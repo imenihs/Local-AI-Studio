@@ -1,7 +1,9 @@
 """外部プロジェクト開発方式 A(SSH) / C(エージェント) / B(GitHub) の統合サービス。
 
 安全上の原則:
-- 有効化と権限設定はローカルconfigのみ。MCP/REST/Web UIからは変更できない。
+- 有効化と権限設定はローカルconfigのみ。MCPからは変更できない。
+  Web UIからの設定変更は許可ネットワーク（localhost/LAN/VPN）直接アクセスの場合だけ許可する
+  （remote_settings.py 参照。外部公開経由では変更できない）。
 - 初期値はすべて無効。設定がなければ操作は明示的に拒否される。
 - 任意シェルは提供せず、固定操作だけを公開する。
 - 未実施・失敗を成功として返さない。
@@ -38,16 +40,22 @@ class RemoteService:
             'ssh_enabled': bool(self.remote.get('allow_ssh', False)),
             'ssh_targets': sorted(ssh) if isinstance(ssh, dict) else [],
             'agent_enabled': bool(agent.get('enabled', False)) if isinstance(agent, dict) else False,
-            'agents': self._agents() if self._agent_enabled() else [],
+            'agents': self._agents(),
             'github_enabled': bool(self.remote.get('allow_github_source', False)),
             'github_sources': sorted(github) if isinstance(github, dict) else [],
             'host_test_execution_enabled': host_execution_enabled(self.config),
             'permissions_editable_via_api': False,
+            'settings_editable_via': 'allowed_network_web_ui_only',
         }
 
     def _agents(self):
+        # 状態確認で空DBを作らないよう、既存DBがある場合だけ一覧を返す。
+        agent = self.remote.get('agent', {})
+        db_path = (agent.get('db_path') if isinstance(agent, dict) else None) or str(self.base.parent / 'runtime' / 'agent-server.sqlite3')
+        if self._agent_server is None and not Path(db_path).is_file():
+            return []
         try:
-            return self.agent_server().list_agents()
+            return self.agent_server_for_admin().list_agents()
         except Exception as e:  # 状態確認で全体を落とさない
             return [{'error': str(e)[:500]}]
 
@@ -93,6 +101,57 @@ class RemoteService:
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
             self._agent_server = AgentServer(db_path, lease_seconds=int(agent.get('lease_seconds', 120)))
         return self._agent_server
+
+    def reload(self, config):
+        """設定保存後に新しいconfigを反映する（再起動なしで効かせる）。
+
+        SSH/GitHubのキャッシュは捨てて次回構築し直す。エージェントDBの
+        場所やleaseが変わった場合だけサーバーを作り直す。
+        """
+        old_agent = self.remote.get('agent', {}) if isinstance(self.remote, dict) else {}
+        self.config = config or {}
+        dev = self.config.get('development', {}) if isinstance(self.config, dict) else {}
+        self.remote = dev.get('remote', {}) if isinstance(dev, dict) else {}
+        if not isinstance(self.remote, dict):
+            self.remote = {}
+        self._ssh = {}
+        self._github = {}
+        new_agent = self.remote.get('agent', {})
+        if isinstance(new_agent, dict) and (
+                new_agent.get('db_path') != old_agent.get('db_path')
+                or new_agent.get('lease_seconds', 120) != old_agent.get('lease_seconds', 120)):
+            if self._agent_server is not None:
+                try:
+                    self._agent_server.close()
+                except Exception:
+                    pass
+                self._agent_server = None
+        return self.status()
+
+    def agent_server_for_admin(self):
+        """登録・失効用の入口。有効化前でも準備できるよう enabled を問わない。
+
+        呼び出し側（Web UI設定API）で許可ネットワーク限定を保証すること。
+        ジョブ投入などの実行系は従来どおり enabled が必須。
+        """
+        if self._agent_server is None:
+            agent = self.remote.get('agent', {})
+            if not isinstance(agent, dict):
+                agent = {}
+            db_path = agent.get('db_path') or str(self.base.parent / 'runtime' / 'agent-server.sqlite3')
+            Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+            self._agent_server = AgentServer(db_path, lease_seconds=int(agent.get('lease_seconds', 120)))
+        return self._agent_server
+
+    def agent_register(self, name):
+        # 平文トークンはこの戻り値で一度だけ返す。保存はハッシュのみ。
+        return self.agent_server_for_admin().register_agent(name)
+
+    def agent_revoke(self, agent_id):
+        return self.agent_server_for_admin().revoke_agent(agent_id)
+
+    def agent_list(self):
+        return self.agent_server_for_admin().list_agents()
 
     def agent_submit(self, agent_id, operation, args=None, operation_id=None):
         return self.agent_server().submit_job(agent_id, operation, args or {}, operation_id=operation_id)
