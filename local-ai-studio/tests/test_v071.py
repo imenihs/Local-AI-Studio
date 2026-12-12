@@ -3,10 +3,10 @@ import asyncio, importlib.util, json, os, shutil, sqlite3, tempfile, time, unitt
 from pathlib import Path
 from unittest.mock import patch, AsyncMock
 from fastapi.testclient import TestClient
-from studio07.delegation import apply_edits,model_for
-from studio07.jobs import safe_name
-from studio07.verification import verify_text
-from studio07.test_runner import run_regressions
+from studio.delegation import apply_edits,model_for
+from studio.jobs import safe_name
+from studio.verification import verify_text
+from studio.test_runner import run_regressions
 import release_guard
 
 class TestV071(unittest.TestCase):
@@ -77,7 +77,7 @@ class TestV071(unittest.TestCase):
         async def fake(h,model,messages,stream=False,**extra):
             yield {'done':True,'done_reason':'stop','eval_count':10,'eval_duration':1000000000,'prompt_eval_count':8,'prompt_eval_duration':1000000000,'load_duration':1000000000}
         self.m.infer=fake
-        with patch('studio07.vram.measure',new=AsyncMock(return_value=sample)):
+        with patch('studio.vram.measure',new=AsyncMock(return_value=sample)):
             r=self.c.post('/api/v1/vram/benchmark',json={'model':'qwen','num_ctx':4096});r.raise_for_status();self.assertEqual(r.json()['generation_tps'],10);self.assertEqual(r.json()['sampled_peak_mib'],1000);self.assertIn('not_full_context',r.json()['probe_kind']);self.assertTrue(self.c.get('/api/v1/vram/history').json())
     def test_role_and_exact_edit(self):
         self.assertEqual(model_for('code',self.m.CONFIG),'mellum');self.assertEqual(model_for('design',self.m.CONFIG),'gemma');self.assertEqual(apply_edits('abc',[{'old':'b','new':'d'}]),'adc')
@@ -91,6 +91,6 @@ class TestV071(unittest.TestCase):
             if role=='code':return json.dumps({'edits':[{'old':'return 2' if '失敗ログ（参考情報）' in prompt else 'return 1','new':'return 3' if '失敗ログ（参考情報）' in prompt else 'return 2'}]})
             return 'plan/review'
         self.m.dev_jobs.ask=fake
-        with patch('studio07.jobs.run_regressions',new=AsyncMock(side_effect=[{'status':'fail','log_tail':'Expected 3'},{'status':'pass','test_count':29}])):
+        with patch('studio.jobs.run_regressions',new=AsyncMock(side_effect=[{'status':'fail','log_tail':'Expected 3'},{'status':'pass','test_count':29}])):
             id=self.submit();r=self.wait(id)
         self.assertEqual(r['status'],'needs_review',r);self.assertEqual(r['result']['verification']['regressions']['status'],'pass');self.assertIn('return 3',self.c.get(f'/api/v1/dev/jobs/{id}/diff').json()['text']);self.assertIn('return 1',self.source.read_text())

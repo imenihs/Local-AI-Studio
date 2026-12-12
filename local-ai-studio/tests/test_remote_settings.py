@@ -8,8 +8,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from studio07.remote_service import RemoteService
-from studio07.remote_settings import (RemoteSettingsStore, SettingsError,
+from studio.remote_service import RemoteService
+from studio.remote_settings import (RemoteSettingsStore, SettingsError,
                                       is_allowed_client, is_loopback_host,
                                       require_allowed_client, require_loopback,
                                       validate_allowed_networks,
@@ -217,7 +217,7 @@ class SettingsApiTest(unittest.TestCase):
     def _client(self, client_host):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
-        from studio07.integration import install
+        from studio.integration import install
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
         base = Path(tmp.name) / 'local-ai-studio'

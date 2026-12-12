@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Local AI Studio 本体（FastAPI）の入口。起動は従来どおり `uvicorn app:app`。
 
-機能ごとの実装は studio07/ 配下に分割してある:
+機能ごとの実装は studio/ 配下に分割してある:
   runtime.py         共有状態（StudioContext）と定数
   schemas.py         API 入力スキーマ
   engine.py          推論エンジン（Ollama／クラウド送信・生成の振り分け）
@@ -35,15 +35,15 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 import local_config
-from studio07 import (attachments_api, chats_api, engine, ide_api, memory,
+from studio import (attachments_api, chats_api, engine, ide_api, memory,
                       openai_api)
-from studio07.integration import install as install_v071
-from studio07.runtime import (CONTINUE_TOKEN_RATIO, MODES, SYSTEM, URL,
+from studio.integration import install as install_v071
+from studio.runtime import (CONTINUE_TOKEN_RATIO, MODES, SYSTEM, URL,
                               Incomplete, StudioContext)
-from studio07.schemas import Chat, Policy
-from studio07.storage import (initialize_chat_db, normalize_chat_title,
+from studio.schemas import Chat, Policy
+from studio.storage import (initialize_chat_db, normalize_chat_title,
                               open_db)
-from studio07.version import APP_VERSION
+from studio.version import APP_VERSION
 
 BASE = Path(__file__).resolve().parent
 CONFIG = local_config.load(BASE)  # config.json + untracked config.local.json

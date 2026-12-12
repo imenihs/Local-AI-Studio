@@ -8,10 +8,10 @@
 > §1 は設計時点（v0.7.3）の現行構造の記録であり、その後の汎用化で
 > 解消した課題には注記を付けた。
 
-状態: A/C は実装済み（2026-12-13）。作業ツリーに A（`studio07/remote_ops.py` /
-`ssh_executor.py` / `remote_agent.py`）、C（`studio07/agent_server.py` /
-`agent/client_agent.py`）、B（`studio07/github_source.py`、運用方式は一旦保留）と
-MCP 入口（`studio07/remote_service.py`）が入っている。
+状態: A/C は実装済み（2026-12-13）。作業ツリーに A（`studio/remote_ops.py` /
+`ssh_executor.py` / `remote_agent.py`）、C（`studio/agent_server.py` /
+`agent/client_agent.py`）、B（`studio/github_source.py`、運用方式は一旦保留）と
+MCP 入口（`studio/remote_service.py`）が入っている。
 本書は Local AI Studio プロジェクト内の設計資料であり、外部プロジェクトへは配布・生成しない。
 対象: Local AI Studio が外部プロジェクト（例: OfficeKeep）を開発するときの実行方式。
 構築順: A（SSH方式）→ C（クライアントエージェント方式）→ B（GitHub直接編集方式）。
@@ -22,7 +22,7 @@ B の境界は §3.5 に定める。
 1. 開発方式は A → C → B の順に構築する。3方式を別々の開発システムとして作らず、共通基盤の上に接続方式・ソース取得方式として追加する。
 2. 設計資料の追加・更新先は Local AI Studio プロジェクトのみ。外部プロジェクトに `docs/development-agent/` のような独自文書体系を追加しない。
 3. 外部プロジェクトの開発ルールは、そのプロジェクト内の `CLAUDE.md` / `AGENTS.md` / `Agents.md` 等の指示ファイルを正とする。Local AI Studio 専用の文書管理方式（設計記録・却下設計・設計中など）は持ち込まない。外部プロジェクト側に文書作成規則があればそちらを優先する。
-4. 既存の `studio07/jobs.py`、`workflows.py`、`integration.py` を活用する。全面的な作り直しはしない。
+4. 既存の `studio/jobs.py`、`workflows.py`、`integration.py` を活用する。全面的な作り直しはしない。
 5. 実装や既存ソースの変更は、本設計の確定後に工程ごとに行う。
 
 ## 1. 現行構造と課題
@@ -33,16 +33,16 @@ B の境界は §3.5 に定める。
 
 | 要素 | 実装 | 内容 |
 | --- | --- | --- |
-| ワークスペース解決 | `Jobs.workspace_root()`（`studio07/jobs.py`） | `config.json` の `development.workspaces`（名前→ローカルパス）で解決。未指定時は `self` = Local AI Studio 自身。登録外の名前は拒否。**複数パス対応だが、すべて同一PC上のパス**であり、別PCへの接続機能ではない |
+| ワークスペース解決 | `Jobs.workspace_root()`（`studio/jobs.py`） | `config.json` の `development.workspaces`（名前→ローカルパス）で解決。未指定時は `self` = Local AI Studio 自身。登録外の名前は拒否。**複数パス対応だが、すべて同一PC上のパス**であり、別PCへの接続機能ではない |
 | ジョブ受付 | `Jobs.submit()` | goal と明示ファイル1〜8件（既存＋新規）。mode は auto / direct / patch。`client_request_id` による重複投入防止（同一キー・同一内容は既存ジョブを返し、内容が違えば拒否）。`parent_job_id` による候補継承。投入時点で対象ファイルの SHA-256（`base_hashes`）を記録 |
 | パス安全性 | `safe_name()` / `source_path()` | 相対POSIXパスのみ。隠しフォルダ・`DENY`（`.git`、`config.json`、`.env`、`secrets` 等）・秘密らしいファイル名・シンボリックリンク・ワークスペース外を拒否。対象拡張子は `EXTS` の固定集合、1ファイル200KB以下 |
 | 候補作成 | `Jobs.run()` | `.localai-work/<job_id>/candidate/` へ対象ファイルのみコピー（自己改修時は `snapshot_self()` で依存ソース一式も複写）。`manifest.json` に元ハッシュを記録。候補専用の独立Git履歴（`history.py`、hooks無効・全体設定無効）を baseline → 継承 → ファイル単位で刻む |
 | 編集 | `delegation.apply_edits()` | 完全一致アンカーの置換のみ。新規ファイルは全文。大きなファイルは行範囲を限定して編集 |
 | 検証 | `verification.py` / `test_runner.py` | 構文検査は非実行（Pythonは `ast.parse`、JSONは `json.loads`、他は unavailable）。回帰試験は自己改修候補のみ・固定コマンド `python -m unittest discover -v`・`sys.executable`（＝Local AI StudioのPCのPython）で実行。実行には `development.allow_host_test_execution` と環境変数 `LOCALAI_ENABLE_UNSANDBOXED_TESTS=1` の二重opt-inが必要。外部ワークスペースでは regressions は `skipped`（「Use registered project IDE/build environment」） |
 | 状態管理 | SQLite `dev_jobs` / `agent_steps` / `verification_results` / `dev_events` / `dev_request_ids` | 再起動時に queued/running は `interrupted` に落とし、自動再開しない。段階別デッドライン、全体時間制限、キャンセル、明示リトライ |
-| workflow | `studio07/workflows.py` | 最大12工程を順次実行し、成功候補を次工程の親にする。失敗時は事前指定の direct/patch 代替を1回。同一ワークスペース内のみ |
-| 公開面 | `studio07/integration.py` | REST `/api/v1/dev/*` と MCP（Streamable HTTP、tools/list・tools/call の簡易アダプタ）。MCPから本番反映・任意シェル実行はできない。正式反映は独立ガード `release_guard.py` のローカル承認のみ |
-| Gitツール | `studio07/git_tools.py` | Local AI Studio リポジトリ自身が対象。status/log/diff/commit のみ（push/reset/checkout/branch/amend なし）。秘密ファイル拒否・鍵値の混入検査とマスク。`development.git_tools` / `allow_git_commit` で段階的に有効化 |
+| workflow | `studio/workflows.py` | 最大12工程を順次実行し、成功候補を次工程の親にする。失敗時は事前指定の direct/patch 代替を1回。同一ワークスペース内のみ |
+| 公開面 | `studio/integration.py` | REST `/api/v1/dev/*` と MCP（Streamable HTTP、tools/list・tools/call の簡易アダプタ）。MCPから本番反映・任意シェル実行はできない。正式反映は独立ガード `release_guard.py` のローカル承認のみ |
+| Gitツール | `studio/git_tools.py` | Local AI Studio リポジトリ自身が対象。status/log/diff/commit のみ（push/reset/checkout/branch/amend なし）。秘密ファイル拒否・鍵値の混入検査とマスク。`development.git_tools` / `allow_git_commit` で段階的に有効化 |
 | 設定 | `config.json` の `development` | `enabled`、`allow_source_read`、`allow_supervisor_patch`、`allow_host_test_execution`、`allow_existing_test_edits`、`candidate_git`、`max_queued_jobs`、`max_delegations`、`max_revision_rounds`、`job_timeout_seconds`、`test_timeout_seconds`、`step_timeout_seconds`、`git_tools`、`allow_git_commit`。権限系はすべてローカル設定でのみ変更可能で、リモートAPIからは変更できない |
 
 ### 1.2 課題（外部プロジェクト開発に不足するもの）
@@ -132,17 +132,17 @@ Execution Adapter（差分適用・テスト実行）:
 
 | 既存 | 拡張方針 |
 | --- | --- |
-| `studio07/jobs.py` | ジョブのライフサイクル・候補生成・差分・状態管理は共通基盤として維持。ワークスペース解決を「名前 → ターゲット定義（方式＋接続先）」へ拡張し、ソース取得と実行検証を Adapter 経由にする。ローカル方式では現行経路をそのまま使う |
-| `studio07/workflows.py` | 工程の順次実行・候補継承はそのまま使う。workflow 内は同一ターゲットに限定する（現行の「同一ワークスペース」制約を踏襲） |
-| `studio07/integration.py` | REST/MCP の受付は維持。ジョブ投入スキーマに `workspace`（既存）に加え、必要なら `test_profile` 等の明示項目を追加する。接続先の追加・権限変更のAPIは作らない |
-| `studio07/test_runner.py` | ローカル自己改修の固定テスト実行として維持。リモート実行は Execution Adapter 側に新設し、ここの二重opt-inの考え方（設定＋起動時明示）をリモート側にも適用する |
-| `studio07/verification.py` | 非実行構文検査として維持。PHP等の構文検査は対象PC側の固定操作（§4.4）で行い、結果を同じ verification 形式に載せる |
-| `studio07/git_tools.py` | Local AI Studio 自身のリポジトリ用として維持。対象プロジェクトのGit操作は Adapter の固定操作として別に定義し、ここへ混ぜない |
-| `studio07/documents.py` | 添付資料抽出であり本設計とは無関係。変更しない |
+| `studio/jobs.py` | ジョブのライフサイクル・候補生成・差分・状態管理は共通基盤として維持。ワークスペース解決を「名前 → ターゲット定義（方式＋接続先）」へ拡張し、ソース取得と実行検証を Adapter 経由にする。ローカル方式では現行経路をそのまま使う |
+| `studio/workflows.py` | 工程の順次実行・候補継承はそのまま使う。workflow 内は同一ターゲットに限定する（現行の「同一ワークスペース」制約を踏襲） |
+| `studio/integration.py` | REST/MCP の受付は維持。ジョブ投入スキーマに `workspace`（既存）に加え、必要なら `test_profile` 等の明示項目を追加する。接続先の追加・権限変更のAPIは作らない |
+| `studio/test_runner.py` | ローカル自己改修の固定テスト実行として維持。リモート実行は Execution Adapter 側に新設し、ここの二重opt-inの考え方（設定＋起動時明示）をリモート側にも適用する |
+| `studio/verification.py` | 非実行構文検査として維持。PHP等の構文検査は対象PC側の固定操作（§4.4）で行い、結果を同じ verification 形式に載せる |
+| `studio/git_tools.py` | Local AI Studio 自身のリポジトリ用として維持。対象プロジェクトのGit操作は Adapter の固定操作として別に定義し、ここへ混ぜない |
+| `studio/documents.py` | 添付資料抽出であり本設計とは無関係。変更しない |
 | `history.py` / `telemetry.py` | 候補Git履歴・イベント記録は共通基盤として流用。リモート操作もイベントとして記録する（操作名、対象、結果、所要時間。秘密・本文は記録しない） |
 | `mcp_gateway.py` / `oauth_server.py` | C方式の外向き接続の受け口として活用できるかを §5.3 で検討する。既存の監督AI向けMCP公開とは認証・経路を分ける |
 
-新規モジュールは、既存の分割方針（`studio07/` 内で責務分離）に沿って、例えば次の単位で追加する想定とする。ファイル名は実装時に確定する。
+新規モジュールは、既存の分割方針（`studio/` 内で責務分離）に沿って、例えば次の単位で追加する想定とする。ファイル名は実装時に確定する。
 
 - ターゲット定義・指示書管理（共通）
 - Source / Execution Adapter の共通インターフェースとローカル実装
@@ -163,7 +163,7 @@ A/C/B 共通で、ジョブ開始時に次を行う。
 
 ### 3.5 B（GitHub直接編集）の接続点
 
-B の境界は次のとおりとし、`studio07/github_source.py` として実装済みである。
+B の境界は次のとおりとし、`studio/github_source.py` として実装済みである。
 運用方式としては一旦保留（[DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) §6）。
 
 - Source Adapter の実装として「GitHub上の作業ブランチから、指定コミットSHAのソースと指示書を取得する」形を想定する。main を直接編集しない、ジョブ単位の作業ブランチ、日本語コミットメッセージ、検査結果とコミットSHAの紐付け、merge・正式反映は別途承認、という方針は将来設計の前提として記録する。

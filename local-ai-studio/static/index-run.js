@@ -1,7 +1,7 @@
 // 生成ランの監視（ストリーミング受信・再接続・停止）と送信処理。
 // 読み込み順は index.html の <script> 並びで固定（core→history→run→ui→render→handlers）。
 // 全ファイルでトップレベルの宣言（const/let/関数）を共有するため、defer/async は付けない。
-// A reply is a background run on the server (studio07/chat_runs.py). The page only watches
+// A reply is a background run on the server (studio/chat_runs.py). The page only watches
 // it: if the connection drops (phone in background, reload, another page) the server keeps
 // generating and saves the answer, and the page reconnects and replays the run.
 let runId=null,stopRequested=false,streamCtl=null,detached=false,watching=Promise.resolve();

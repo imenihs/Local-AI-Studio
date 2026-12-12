@@ -1,7 +1,7 @@
 # Starts every Ollama server listed in the config "ollama_servers" (project-local binary and
 # model store). A server with "kv_cache_type" runs with flash attention and that KV cache type;
 # the others keep the default f16 cache. Servers already answering are left alone.
-# See studio07/ollama_servers.py for why Qwen has its own server. Stop with tools\stop.ps1.
+# See studio/ollama_servers.py for why Qwen has its own server. Stop with tools\stop.ps1.
 # Servers run hidden; output goes to ..\runtime\logs\ollama-<port>-YYYY-MM-DD.log
 # (日時付き・追記・14日保持。tools\run_logged.py 経由)。
 $ErrorActionPreference = 'Stop'

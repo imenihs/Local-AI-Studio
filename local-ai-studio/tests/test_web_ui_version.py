@@ -15,8 +15,8 @@ class WebUiVersionTest(unittest.TestCase):
             for name in ("index-core.js", "index-history.js", "index-run.js",
                          "index-ui.js", "index-render.js",
                          "index-handlers.js"))
-        # /api/status は分割先の studio07/chats_api.py にある
-        self.app = (ROOT / "studio07" / "chats_api.py").read_text(encoding="utf-8")
+        # /api/status は分割先の studio/chats_api.py にある
+        self.app = (ROOT / "studio" / "chats_api.py").read_text(encoding="utf-8")
 
     def test_version_not_hardcoded(self):
         # バージョンのハードコード表示がないこと
@@ -31,6 +31,21 @@ class WebUiVersionTest(unittest.TestCase):
                 break
         else:
             self.fail("check関数が見つからない")
+
+    def test_dev_version_not_hardcoded(self):
+        # 開発管理画面 (dev.html) もハードコードせず health の version を表示すること
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        self.assertNotRegex(dev, r"Local AI Studio <small>v[0-9]")
+        self.assertIn('id="appVersion"', dev)
+        self.assertIn("text('appVersion','v'+h.version)", dev)
+
+    def test_no_hardcoded_version_in_static(self):
+        # static 配下にバージョン文字列のハードコードが残っていないこと
+        for path in (ROOT / "static").iterdir():
+            if path.suffix in (".html", ".js", ".css"):
+                self.assertNotRegex(
+                    path.read_text(encoding="utf-8", errors="ignore"),
+                    r"\bv[0-9]+\.[0-9]+\.[0-9]+\b", str(path))
 
     def test_status_returns_version(self):
         # /api/status が APP_VERSION を返すこと (成功時・失敗時とも)

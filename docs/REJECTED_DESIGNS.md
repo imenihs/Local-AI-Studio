@@ -35,4 +35,4 @@
 
 - 案: 外部プロジェクト開発方式の追加にあたり、開発機能全体を作り直す。
 - 却下理由: 現行のジョブ管理・候補隔離・ワークフロー・MCP 公開は v0.7.3 で動作しており、作り直しは検証済みの安全策（候補隔離、ハッシュ検証、ローカル承認）を失うリスクが大きい。
-- 代替: 既存の `studio07/jobs.py`、`workflows.py`、`integration.py` 等を活用し、共通基盤（Source Adapter / Execution Adapter 等）をその上に構築する。A → C → B の順に、接続方式・ソース取得方式として追加する。
+- 代替: 既存の `studio/jobs.py`、`workflows.py`、`integration.py` 等を活用し、共通基盤（Source Adapter / Execution Adapter 等）をその上に構築する。A → C → B の順に、接続方式・ソース取得方式として追加する。

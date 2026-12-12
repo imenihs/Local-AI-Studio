@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from studio07.test_runner import snapshot_self
+from studio.test_runner import snapshot_self
 
 
 class TestSnapshotSelf(unittest.TestCase):
@@ -43,6 +43,22 @@ class TestSnapshotSelf(unittest.TestCase):
             self.assertFalse(safe["development"]["allow_host_test_execution"])
             self.assertFalse(safe["development"]["allow_source_read"])
 
+    def test_copies_studio_subpackage_files(self):
+        # studio 配下のサブパッケージ (jobs/ 等) も候補へ写ること。
+        # 写し漏らすと候補内テストが import 失敗で全滅する。
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary) / "source"
+            candidate = Path(temporary) / "candidate"
+            (root / "studio" / "jobs").mkdir(parents=True)
+            candidate.mkdir()
+            (root / "studio" / "__init__.py").write_text("", encoding="utf-8")
+            (root / "studio" / "jobs" / "__init__.py").write_text(
+                "VALUE = 1\n", encoding="utf-8")
+            (root / "config.json").write_text(
+                json.dumps({"ollama_servers": []}), encoding="utf-8")
+            snapshot_self(root, candidate, {"models": {}})
+            self.assertTrue((candidate / "studio" / "jobs" / "__init__.py").is_file())
+
     def test_rejects_invalid_shipped_server_settings(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary) / "source"
@@ -58,7 +74,7 @@ class TestSnapshotSelf(unittest.TestCase):
 
     def test_candidate_git_checkpoint_messages_are_japanese(self):
         # 候補Gitチェックポイントの文言は jobs パッケージの runner.py にある
-        source_file = (Path(__file__).resolve().parents[1] / "studio07"
+        source_file = (Path(__file__).resolve().parents[1] / "studio"
                        / "jobs" / "runner.py")
         source = source_file.read_text(encoding="utf-8")
         expected = (

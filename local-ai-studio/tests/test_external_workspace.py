@@ -16,12 +16,12 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from studio07.git_tools import GitTools
-from studio07.jobs import Jobs, safe_name
-from studio07.project_instructions import collect_instructions
-from studio07.test_runner import (resolve_test_profile, run_test_profile,
+from studio.git_tools import GitTools
+from studio.jobs import Jobs, safe_name
+from studio.project_instructions import collect_instructions
+from studio.test_runner import (resolve_test_profile, run_test_profile,
                                   snapshot_workspace)
-from studio07.verification import verify_text
+from studio.verification import verify_text
 
 
 class ExternalWorkspaceTest(unittest.TestCase):

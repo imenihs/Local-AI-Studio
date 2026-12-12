@@ -4,11 +4,11 @@ from pathlib import Path
 from contextlib import closing
 from unittest.mock import patch, AsyncMock
 from fastapi.testclient import TestClient
-from studio07.context import plan, ceiling
-from studio07.vram_policy import select_verified_context
-from studio07.telemetry import Events, Trace, current, redact
-from studio07.jobs import Jobs
-from studio07.storage import open_db
+from studio.context import plan, ceiling
+from studio.vram_policy import select_verified_context
+from studio.telemetry import Events, Trace, current, redact
+from studio.jobs import Jobs
+from studio.storage import open_db
 from types import SimpleNamespace
 from threading import Event
 import release_guard

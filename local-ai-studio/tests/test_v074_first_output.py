@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from studio07.telemetry import Trace
+from studio.telemetry import Trace
 
 
 class Clock:
@@ -54,8 +54,8 @@ class TestFirstOutputTiming(unittest.TestCase):
         return [row for row in self.sink.rows if row["kind"] == "model_output"][-1]
 
     def test_no_output_timer_stops_at_first_content(self):
-        with patch("studio07.telemetry.time.monotonic", self.clock), \
-             patch("studio07.telemetry.time.time", return_value=100.0):
+        with patch("studio.telemetry.time.monotonic", self.clock), \
+             patch("studio.telemetry.time.time", return_value=100.0):
             trace = self.start_trace()
             self.clock.value = 14.0
             trace.flush(False)
@@ -78,8 +78,8 @@ class TestFirstOutputTiming(unittest.TestCase):
             self.assertIsNone(later["no_output_seconds"])
 
     def test_final_flush_records_time_when_stream_never_outputs(self):
-        with patch("studio07.telemetry.time.monotonic", self.clock), \
-             patch("studio07.telemetry.time.time", return_value=100.0):
+        with patch("studio.telemetry.time.monotonic", self.clock), \
+             patch("studio.telemetry.time.time", return_value=100.0):
             trace = self.start_trace()
             self.clock.value = 16.0
             trace.flush(True)
@@ -90,8 +90,8 @@ class TestFirstOutputTiming(unittest.TestCase):
             self.assertTrue(output["final"])
 
     def test_thinking_is_distinguished_as_first_output(self):
-        with patch("studio07.telemetry.time.monotonic", self.clock), \
-             patch("studio07.telemetry.time.time", return_value=100.0):
+        with patch("studio.telemetry.time.monotonic", self.clock), \
+             patch("studio.telemetry.time.time", return_value=100.0):
             trace = self.start_trace()
             self.clock.value = 13.5
             trace.frame({"message": {"thinking": "reason"}, "done": False})
@@ -101,8 +101,8 @@ class TestFirstOutputTiming(unittest.TestCase):
             self.assertIsNone(output["no_output_seconds"])
 
     def test_same_frame_thinking_and_content_are_marked_together(self):
-        with patch("studio07.telemetry.time.monotonic", self.clock), \
-             patch("studio07.telemetry.time.time", return_value=100.0):
+        with patch("studio.telemetry.time.monotonic", self.clock), \
+             patch("studio.telemetry.time.time", return_value=100.0):
             trace = self.start_trace()
             self.clock.value = 13.0
             trace.frame({
@@ -114,8 +114,8 @@ class TestFirstOutputTiming(unittest.TestCase):
             self.assertEqual(output["first_output_kind"], "both")
 
     def test_new_attempt_resets_first_output_measurement(self):
-        with patch("studio07.telemetry.time.monotonic", self.clock), \
-             patch("studio07.telemetry.time.time", return_value=100.0):
+        with patch("studio.telemetry.time.monotonic", self.clock), \
+             patch("studio.telemetry.time.time", return_value=100.0):
             trace = self.start_trace()
             self.clock.value = 13.0
             trace.frame({"message": {"content": "first"}, "done": False})
@@ -129,8 +129,8 @@ class TestFirstOutputTiming(unittest.TestCase):
             self.assertIsNone(output["first_output_kind"])
 
     def test_empty_frame_does_not_count_as_first_output(self):
-        with patch("studio07.telemetry.time.monotonic", self.clock), \
-             patch("studio07.telemetry.time.time", return_value=100.0):
+        with patch("studio.telemetry.time.monotonic", self.clock), \
+             patch("studio.telemetry.time.time", return_value=100.0):
             trace = self.start_trace()
             self.clock.value = 14.0
             trace.frame({"message": {"content": "", "thinking": ""}, "done": False})
