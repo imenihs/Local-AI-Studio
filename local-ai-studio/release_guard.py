@@ -69,7 +69,11 @@ def approve(base,id):
     (folder/'approved-result.json').write_text(json.dumps({'job_id':id,'candidate_hashes':hashes},indent=2),encoding='utf-8')
 
 def promote(base,id):
-    stopped();completed(base,id);folder,root,files,candidate=load(base,id);approval=json.loads((folder/'approved-result.json').read_text(encoding='utf-8'))
+    folder,root,files,candidate=load(base,id)
+    # Only self-promotion needs the app stopped; an external project's
+    # candidate can be promoted while Local AI Studio keeps running.
+    if root==base.resolve() or base.resolve().is_relative_to(root):stopped()
+    completed(base,id);approval=json.loads((folder/'approved-result.json').read_text(encoding='utf-8'))
     if approval.get('job_id')!=id:raise RuntimeError('Approval mismatch')
     changed=[]
     for name,old in files.items():
@@ -90,7 +94,8 @@ def promote(base,id):
     journal['status']='promoted';jf.write_text(json.dumps(journal,indent=2),encoding='utf-8');print('Promoted. Backup:',backup)
 
 def rollback(base,id):
-    stopped();folder,root,files,candidate=load(base,id);jf=folder/'promotion.json';journal=json.loads(jf.read_text(encoding='utf-8'));backup=folder/'backup'
+    folder,root,files,candidate=load(base,id)
+    if root==base.resolve() or base.resolve().is_relative_to(root):stopped();jf=folder/'promotion.json';journal=json.loads(jf.read_text(encoding='utf-8'));backup=folder/'backup'
     for name in journal['changed']:
         current=digest(safe_path(root,name));old=journal['original_hashes'][name];new=journal['candidate_hashes'][name]
         if current not in (old,new):raise RuntimeError('Source changed since promotion: '+name)

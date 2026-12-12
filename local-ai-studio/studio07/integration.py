@@ -9,7 +9,7 @@ from .workflows import Workflows
 from .vram import measure,load_probe,model_identity
 from .vram_policy import select_verified_context
 from .verification import verify_text
-from .test_runner import host_execution_enabled
+from .test_runner import host_execution_enabled,test_profile_names
 from . import web_sources
 from .textutil import fit_text
 from .git_tools import GitTools
@@ -23,6 +23,16 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         runtime=Path(base).parent/'runtime'
         return [Path(base)/'api-key.txt',*sorted((runtime/'keys').glob('*.txt')),*sorted((runtime/'mcp-gateway').glob('*.txt'))]
     git=GitTools(Path(base).parent,config,secret_files)
+    git_by_workspace={}
+    def git_for(workspace=None):
+        # No workspace: legacy default, the Local AI Studio repository itself.
+        # A registered workspace name targets that project's repository.
+        if workspace is None:return git
+        if workspace not in git_by_workspace:
+            root=jobs.workspace_root(workspace)
+            extra=[root/'api-key.txt',root/'.env']
+            git_by_workspace[workspace]=GitTools(root,config,lambda extra=extra:secret_files()+extra,workspace=workspace)
+        return git_by_workspace[workspace]
     workflows=Workflows(jobs)
     jobs.workflows=workflows
     def store_measurement(result):
@@ -171,7 +181,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def ide_diagnostics():return jobs.events_store.ide_history()
     @app.get('/api/v1/dev/health')
     def health():
-        return {'version':'0.7.3','development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':config.get('development',{}).get('allow_source_read',False),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':config.get('development',{}).get('allow_supervisor_patch',False),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'web_tools':['read_web_page','summarize_web_page']}
+        return {'version':'0.7.3','development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':config.get('development',{}).get('allow_source_read',False),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':config.get('development',{}).get('allow_supervisor_patch',False),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'web_tools':['read_web_page','summarize_web_page'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config)}
     @app.post('/api/v1/dev/workflows',status_code=202)
     async def submit_workflow(p:dict):
         try:return workflows.submit(p)
@@ -209,7 +219,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     tools=[{'name':'delegate_'+role,'description':'Local specialist: '+role+'. Public http(s) URLs in the prompt (max 3) are fetched on the local PC and given to the model as page text; fetch results are reported in web_sources, and pages that failed are marked as unreadable rather than guessed.','inputSchema':schema({'prompt':s},['prompt'])} for role in ('planning','code','design','review','test_design')]
     tools += [ {'name':'get_vram_status','description':'Measure local GPU and loaded models','inputSchema':schema({},[])}, {'name':'verify_code','description':'Non-executing Python/JSON syntax check','inputSchema':schema({'name':s,'text':s},['name','text'])}, {'name':'submit_development_job','description':'Queue bounded isolated edits. auto: local plan/test; direct: supervisor plan, acceptance, exact ranges; patch: supervisor exact edits. Never promotes live source.','inputSchema':schema({'goal':s,'files':{'type':'array','items':s},'new_files':{'type':'array','items':s},'workspace':s},['goal','files'])}, {'name':'get_development_job','description':'Get status and limited diff preview','inputSchema':schema({'id':s},['id'])}, {'name':'cancel_development_job','description':'Cancel a local development job','inputSchema':schema({'id':s},['id'])} ]
     job_schema=next(t['inputSchema'] for t in tools if t['name']=='submit_development_job')
-    job_schema['properties'].update({'mode':{'type':'string','enum':['auto','direct','patch']},'plan':s,'acceptance':s,'ranges':{'type':'object','additionalProperties':{'type':'object','properties':{'start':{'type':'integer'},'end':{'type':'integer'}},'required':['start','end'],'additionalProperties':False}},'patches':{'type':'object','additionalProperties':{'type':'object','properties':{'content':s,'edits':{'type':'array','items':{'type':'object','properties':{'old':s,'new':s},'required':['old','new'],'additionalProperties':False}}},'additionalProperties':False}},'local_review':{'type':'boolean'},'parent_job_id':s,'client_request_id':s})
+    job_schema['properties'].update({'mode':{'type':'string','enum':['auto','direct','patch']},'plan':s,'acceptance':s,'ranges':{'type':'object','additionalProperties':{'type':'object','properties':{'start':{'type':'integer'},'end':{'type':'integer'}},'required':['start','end'],'additionalProperties':False}},'patches':{'type':'object','additionalProperties':{'type':'object','properties':{'content':s,'edits':{'type':'array','items':{'type':'object','properties':{'old':s,'new':s},'required':['old','new'],'additionalProperties':False}}},'additionalProperties':False}},'local_review':{'type':'boolean'},'parent_job_id':s,'client_request_id':s,'test_profile':s})
     tools.append({'name':'get_development_diff','description':'Read a page of the explicitly submitted job diff','inputSchema':schema({'id':s,'offset':{'type':'integer'},'limit':{'type':'integer'}},['id'])})
     tools.extend([{'name':'list_workspace_files','description':'List approved local source files; requires source-read opt-in','inputSchema':schema({'workspace':s},[])},{'name':'read_workspace_source','description':'Read a bounded source range; requires explicit source-read opt-in','inputSchema':schema({'workspace':s,'file':s,'start':{'type':'integer'},'end':{'type':'integer'}},['file'])}])
     integer={'type':'integer'}
@@ -219,10 +229,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         ('read_candidate_source','Read explicitly permitted candidate source',{'id':s,'file':s,'start':integer,'end':integer},['id','file']),
         ('retry_development_job','Retry unsuccessful job with optional explicit new plan/mode',{'id':s,'overrides':{'type':'object'}},['id']),
         ('get_development_health','Inspect server version, queue and enabled features',{},[]),
-        ('git_status','Local AI Studio repository: branch and changed/untracked files (git status --short --branch). Requires development.git_tools.',{},[]),
-        ('git_log','Local AI Studio repository: recent commits (max 50), optionally for one path.',{'limit':integer,'path':s},[]),
-        ('git_diff','Local AI Studio repository: working-tree diff, staged diff (staged=true) or one commit (commit=<id>), optionally limited to paths; paged with offset/limit. Key values are redacted.',{'paths':{'type':'array','items':s},'staged':{'type':'boolean'},'commit':s,'offset':integer,'limit':integer},[]),
-        ('git_commit','Local AI Studio repository: commit exactly the listed changed or untracked files with the message. No push/reset/amend. Secret, runtime and DB files, and files containing key values, are refused. Requires development.allow_git_commit.',{'paths':{'type':'array','items':s},'message':s},['paths','message']),
+        ('git_status','Registered workspace repository (default: Local AI Studio itself): branch and changed/untracked files. Requires development.git_tools.',{'workspace':s},[]),
+        ('git_log','Registered workspace repository (default: Local AI Studio itself): recent commits (max 50), optionally for one path.',{'workspace':s,'limit':integer,'path':s},[]),
+        ('git_diff','Registered workspace repository (default: Local AI Studio itself): working-tree diff, staged diff (staged=true) or one commit (commit=<id>), optionally limited to paths; paged with offset/limit. Key values are redacted.',{'workspace':s,'paths':{'type':'array','items':s},'staged':{'type':'boolean'},'commit':s,'offset':integer,'limit':integer},[]),
+        ('git_commit','Registered workspace repository (default: Local AI Studio itself): commit exactly the listed changed or untracked files with the message. No push/reset/amend. Secret, runtime and DB files, and files containing key values, are refused. Requires development.allow_git_commit.',{'workspace':s,'paths':{'type':'array','items':s},'message':s},['paths','message']),
         ('read_web_page','Fetch a public http(s) web page on the local PC and return its extracted text (max 10,000 chars). JavaScript-rendered content, login pages, PDFs/images and private/LAN addresses are not supported.',{'url':s},['url']),
         ('summarize_web_page','Fetch a public http(s) web page on the local PC and have the local LLM (Qwen) summarize it or answer an instruction about it. Returns the summary and the source URL. Same limits as read_web_page.',{'url':s,'instruction':s},['url']),
         ('submit_development_workflow','Run a bounded sequential candidate chain. Each step uses the same fields as submit_development_job, plus optional fallback (direct/patch overrides only); never promote automatically.',{'title':s,'steps':{'type':'array','items':{'type':'object'}},'parent_job_id':s},['title','steps']),
@@ -275,10 +285,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 elif name=='read_candidate_source':result=jobs.candidate_source(args['id'],args['file'],args.get('start',1),args.get('end',120))
                 elif name=='retry_development_job':result=jobs.retry(args['id'],args.get('overrides'))
                 elif name=='get_development_health':result=health()
-                elif name=='git_status':result=await asyncio.to_thread(git.status)
-                elif name=='git_log':result=await asyncio.to_thread(git.log,args.get('limit',20),args.get('path'))
-                elif name=='git_diff':result=await asyncio.to_thread(git.diff,args.get('paths'),bool(args.get('staged',False)),args.get('commit'),args.get('offset',0),args.get('limit',12000))
-                elif name=='git_commit':result=await asyncio.to_thread(git.commit,args.get('paths'),args.get('message'))
+                elif name=='git_status':result=await asyncio.to_thread(git_for(args.get('workspace')).status)
+                elif name=='git_log':result=await asyncio.to_thread(git_for(args.get('workspace')).log,args.get('limit',20),args.get('path'))
+                elif name=='git_diff':result=await asyncio.to_thread(git_for(args.get('workspace')).diff,args.get('paths'),bool(args.get('staged',False)),args.get('commit'),args.get('offset',0),args.get('limit',12000))
+                elif name=='git_commit':result=await asyncio.to_thread(git_for(args.get('workspace')).commit,args.get('paths'),args.get('message'))
                 elif name=='read_web_page':result=await web_page(args,False)
                 elif name=='summarize_web_page':result=await web_page(args,True)
                 elif name=='submit_development_workflow':result=workflows.submit(args)

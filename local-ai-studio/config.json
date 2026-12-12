@@ -54,7 +54,11 @@
       "code": 360,
       "review": 120,
       "design": 180
-    }
+    },
+    "workspaces": {
+      "self": "."
+    },
+    "test_profiles": {}
   },
   "delegation_roles": {
     "planning": "qwen",

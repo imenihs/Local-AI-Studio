@@ -1,4 +1,7 @@
-"""Git tools for MCP on the Local AI Studio repository itself.
+"""Git tools for MCP on a registered workspace repository.
+
+The default instance serves the Local AI Studio repository itself; other
+instances serve workspaces registered locally in development.workspaces.
 
 Read (status, log, diff) and commit of explicitly listed changed files only. No push,
 reset, checkout, branch or amend. Secret files are refused by path, and the content of
@@ -20,8 +23,9 @@ TRAILER = 'Via: Local AI Studio MCP'
 
 
 class GitTools:
-    def __init__(self, root, config, secret_files):
+    def __init__(self, root, config, secret_files, workspace=None):
         self.root = Path(root).resolve()
+        self.workspace = workspace
         self.config = config
         self.secret_files = secret_files  # callable -> iterable of Paths holding keys
         self.exe = shutil.which('git')
@@ -107,7 +111,7 @@ class GitTools:
         self.require()
         with self.lock:
             out = self.run('status', '--short', '--branch', '--untracked-files=all')
-        return {'repository': str(self.root), 'status': self.redact(out)[:20000]}
+        return {'workspace': self.workspace, 'repository': str(self.root), 'status': self.redact(out)[:20000]}
 
     def log(self, limit=20, path=None):
         self.require()

@@ -64,3 +64,207 @@ def snapshot_self(root,candidate,config):
     safe={'num_ctx':4096,'max_context':16384,'model_context_limits':{m:16384 for m in config['models']},'models':config['models'],'max_output_tokens':1024,'ide_max_output_tokens':4096,'ide_memory_tokens':700,'thinking_models':['qwen','gemma'],'profiles':{},'cloud':{'enabled':False},'development':{'enabled':False,'allow_host_test_execution':False,'allow_source_read':False},'vram_management':{'gpu_index':0,'verified_context_limits':{}},'auto_delegate':{'enabled':True}}
     safe['ollama_servers']=servers
     (candidate/'config.json').write_text(json.dumps(safe,ensure_ascii=False,indent=2),encoding='utf-8')
+
+# --- Fixed test profiles for any registered workspace -----------------------
+# A profile is defined only in local config (development.test_profiles),
+# keyed by workspace name then profile name:
+#   "test_profiles": {"officekeep": {"default": {
+#       "commands": [["php", "-l", "src/Foo.php"], ["vendor/bin/phpunit"]],
+#       "timeout_seconds": 300}}}
+# Commands are fixed argv lists: no shell, no job-supplied command text.
+# A job may only select a profile by name (or omit it to use "default").
+# Execution still needs the same double local opt-in as run_regressions.
+
+_SHELLS = {'sh', 'bash', 'zsh', 'fish', 'cmd', 'cmd.exe', 'powershell',
+           'powershell.exe', 'pwsh', 'pwsh.exe'}
+
+
+def _clean_env(candidate):
+    env = {k: v for k, v in os.environ.items() if k.upper() in
+           ('PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP',
+            'LANG', 'LC_ALL', 'USERPROFILE', 'HOME', 'APPDATA', 'LOCALAPPDATA',
+            'SYSTEMDRIVE', 'HOMEDRIVE', 'HOMEPATH')}
+    env['PYTHONIOENCODING'] = 'utf-8'
+    env['PYTHONUNBUFFERED'] = '1'
+    env['PYTHONPATH'] = str(Path(candidate).resolve())
+    return env
+
+
+def _validate_profile(workspace, name, profile):
+    if not isinstance(profile, dict) or set(profile) - {'commands', 'timeout_seconds'}:
+        raise ValueError(f'Invalid test profile {workspace}/{name}')
+    commands = profile.get('commands')
+    if not isinstance(commands, list) or not 1 <= len(commands) <= 10:
+        raise ValueError(f'Test profile {workspace}/{name} needs 1-10 fixed commands')
+    for argv in commands:
+        if (not isinstance(argv, list) or not 1 <= len(argv) <= 20
+                or any(not isinstance(a, str) or not a or len(a) > 500
+                       or '\x00' in a or '\n' in a for a in argv)):
+            raise ValueError(f'Invalid command in test profile {workspace}/{name}: argv list required')
+        exe = argv[0].replace('\\', '/')
+        if Path(exe).name.lower() in _SHELLS:
+            raise ValueError(f'Shell interpreters are not allowed in test profile {workspace}/{name}')
+        if exe.startswith('/') or ':' in exe.split('/')[0] or '..' in Path(exe).parts:
+            raise ValueError(f'Executable must be a plain name or candidate-relative path in test profile {workspace}/{name}')
+    timeout = profile.get('timeout_seconds', 180)
+    if type(timeout) != int or not 10 <= timeout <= 1800:
+        raise ValueError(f'Invalid timeout_seconds in test profile {workspace}/{name}')
+    return {'workspace': workspace, 'name': name,
+            'commands': [list(c) for c in commands], 'timeout_seconds': timeout}
+
+
+def resolve_test_profile(config, workspace, name=None):
+    """Return the validated profile dict, or None when none applies.
+
+    An explicitly named profile that does not exist is an error, never a
+    silent skip. Omitting the name selects the workspace's "default"
+    profile when one is configured.
+    """
+    profiles = config.get('development', {}).get('test_profiles', {})
+    if not isinstance(profiles, dict):
+        raise ValueError('development.test_profiles must be an object')
+    workspace_profiles = profiles.get(workspace, {})
+    if not isinstance(workspace_profiles, dict):
+        raise ValueError(f'development.test_profiles.{workspace} must be an object')
+    if name is None:
+        if 'default' not in workspace_profiles:
+            return None
+        name = 'default'
+    if name not in workspace_profiles:
+        raise ValueError(f'Test profile not configured locally: {workspace}/{name}')
+    return _validate_profile(workspace, name, workspace_profiles[name])
+
+
+def test_profile_names(config):
+    profiles = config.get('development', {}).get('test_profiles', {})
+    if not isinstance(profiles, dict):
+        return {}
+    return {ws: sorted(names) for ws, names in profiles.items()
+            if isinstance(names, dict)}
+
+
+async def _run_argv(argv, candidate, env, timeout):
+    """Run one fixed argv in the candidate; return (state, returncode, log)."""
+    exe = argv[0].replace('\\', '/')
+    if '/' in exe:
+        resolved = (Path(candidate) / exe).resolve()
+        if not resolved.is_relative_to(Path(candidate).resolve()) or not resolved.is_file():
+            return 'error', None, f'Executable not found in candidate: {argv[0]}'
+        argv = [str(resolved), *argv[1:]]
+    with tempfile.TemporaryFile() as output:
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *argv, cwd=str(candidate), env=env, stdout=output,
+                stderr=asyncio.subprocess.STDOUT)
+        except OSError as e:
+            return 'error', None, f'Could not start {argv[0]}: {e}'
+        state = 'error'
+        try:
+            await asyncio.wait_for(proc.wait(), timeout)
+            state = 'pass' if proc.returncode == 0 else 'fail'
+        except asyncio.TimeoutError:
+            state = 'timeout'
+        finally:
+            if proc.returncode is None:
+                if os.name == 'nt':
+                    try:
+                        killer = await asyncio.create_subprocess_exec(
+                            'taskkill', '/PID', str(proc.pid), '/T', '/F',
+                            stdout=asyncio.subprocess.DEVNULL,
+                            stderr=asyncio.subprocess.DEVNULL)
+                        await asyncio.wait_for(killer.wait(), 5)
+                    except Exception:
+                        pass
+                if proc.returncode is None:
+                    try:
+                        proc.kill()
+                    except ProcessLookupError:
+                        pass
+                await proc.wait()
+        size = output.tell()
+        output.seek(max(0, size - 12000))
+        log = output.read().decode('utf-8', errors='replace')
+    return state, proc.returncode, log
+
+
+async def run_test_profile(candidate, config, profile, timeout=None):
+    """Run a locally configured fixed command list inside the candidate."""
+    if not host_execution_enabled(config):
+        return {'status': 'skipped', 'profile': profile['name'],
+                'detail': 'Test profile configured but host execution requires explicit local opt-in '
+                          '(development.allow_host_test_execution and LOCALAI_ENABLE_UNSANDBOXED_TESTS=1).'}
+    import time as _time
+    budget = max(10, min(1800, int(timeout or profile['timeout_seconds'])))
+    deadline = _time.monotonic() + budget
+    env = _clean_env(candidate)
+    results = []
+    overall = 'pass'
+    for argv in profile['commands']:
+        remaining = deadline - _time.monotonic()
+        if remaining <= 0:
+            results.append({'argv': argv, 'status': 'timeout', 'returncode': None, 'log_tail': ''})
+            overall = 'timeout'
+            break
+        state, returncode, log = await _run_argv(argv, candidate, env, remaining)
+        results.append({'argv': argv, 'status': state, 'returncode': returncode,
+                        'log_tail': log[-4000:]})
+        if state != 'pass':
+            overall = state
+            break
+    return {'status': overall, 'profile': profile['name'],
+            'workspace': profile['workspace'], 'commands': results,
+            'log_tail': results[-1]['log_tail'] if results else '',
+            'scope': 'fixed test profile commands in candidate snapshot; host execution explicitly enabled'}
+
+
+_SNAPSHOT_DENY_DIRS = {'.git', '.localai-work', '.venv', 'venv', '__pycache__',
+                       'node_modules', 'secrets', 'credentials', 'uploads',
+                       'attachments', 'ollama', 'runtime', 'backup'}
+_SNAPSHOT_DENY_SUFFIXES = ('.pem', '.key', '.pfx', '.p12', '.sqlite3',
+                           '.sqlite3-wal', '.sqlite3-shm', '.sqlite3-journal')
+import re as _re
+_SNAPSHOT_SECRET_NAME = _re.compile(
+    r'(secret|credential|api[-_]?key|password|token|^config[.-]|^\.env)', _re.I)
+
+
+def snapshot_workspace(root, candidate, max_files=5000, max_bytes=100_000_000,
+                       max_file_bytes=5_000_000):
+    """Bounded copy of a target project so its fixed tests can run on the
+    candidate. Secret-looking files, databases, VCS data and symlinks are
+    never copied; exceeding the bounds is an explicit error, not a partial
+    snapshot that would make test results misleading."""
+    root = Path(root).resolve()
+    candidate = Path(candidate)
+    copied = skipped = total = 0
+    for dirname, dirs, files in os.walk(root, followlinks=False):
+        dirs[:] = sorted(d for d in dirs
+                         if d.lower() not in _SNAPSHOT_DENY_DIRS
+                         and not (Path(dirname) / d).is_symlink())
+        for name in sorted(files):
+            src = Path(dirname) / name
+            relative = src.relative_to(root)
+            if (src.is_symlink() or name.lower() in ('api-key.txt', 'config.json',
+                                                     'config.local.json', 'chats.sqlite3')
+                    or name.lower().endswith(_SNAPSHOT_DENY_SUFFIXES)
+                    or any(_SNAPSHOT_SECRET_NAME.search(part) for part in relative.parts)):
+                skipped += 1
+                continue
+            try:
+                size = src.stat().st_size
+            except OSError:
+                skipped += 1
+                continue
+            if size > max_file_bytes:
+                skipped += 1
+                continue
+            copied += 1
+            total += size
+            if copied > max_files or total > max_bytes:
+                raise ValueError(
+                    'Workspace snapshot exceeds bounds '
+                    f'({max_files} files / {max_bytes} bytes); narrow the workspace '
+                    'or raise the bounds in code review, not from a job request')
+            dst = candidate / relative
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(src, dst)
+    return {'files': copied, 'bytes': total, 'skipped': skipped}
