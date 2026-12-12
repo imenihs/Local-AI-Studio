@@ -1,14 +1,19 @@
+# SQLite接続の共通生成と、チャットDBの初期化・軽微な移行。
 """Shared SQLite connection factory."""
 import sqlite3
+# 行を辞書風に読めるRow形式で返し、ロック競合時は短時間待ってから失敗させる。
 def open_db(base):
     c=sqlite3.connect(base/'chats.sqlite3',timeout=10);c.row_factory=sqlite3.Row;return c
 
 from contextlib import closing
+# 空白を畳んで表示用タイトルを整え、空なら既定名に落とす。
 def normalize_chat_title(text, max_length=None):
     title=' '.join((text or '').split())
     if max_length is not None:title=title[:max_length].rstrip()
     return title or '新規チャット'
 
+# テーブル・索引は無ければ作る冪等な初期化。既存DBには不足列だけを追加する。
+# 既存タイトルの正規化もここで済ませ、表示側で毎回整形しなくてよいようにする。
 def initialize_chat_db(db):
     with closing(db()) as c:
         c.executescript('CREATE TABLE IF NOT EXISTS chats(id TEXT PRIMARY KEY,title TEXT,updated TEXT DEFAULT CURRENT_TIMESTAMP); CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY,chat_id TEXT,role TEXT,content TEXT);'); c.commit()

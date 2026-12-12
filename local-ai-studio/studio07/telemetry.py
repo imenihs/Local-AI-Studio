@@ -1,3 +1,6 @@
+# 開発ジョブの実行イベントをSQLiteへ有界に記録するモジュール。
+# モデル本文の記録は設定で明示的に有効化した場合のみで、保存前に秘匿情報を伏せる。
+# 伏せ字は完全な秘密検出ではないため、本文記録を監査用途の安全保証とはみなさない。
 """Bounded, authenticated development telemetry. Not an audit-grade secret detector."""
 import contextvars, json, os, re, time
 from contextlib import closing
@@ -6,6 +9,8 @@ current = contextvars.ContextVar('development_trace', default=None)
 
 _SECRET = re.compile(r'(?i)(?:bearer\s+[a-z0-9._~+/=-]{8,}|\b(?:sk-[a-z0-9_-]{8,}|gh[pousr]_[a-z0-9_]{8,}|github_pat_[a-z0-9_]{8,})\b|(?:api[_ -]?key|password|secret|access[_ -]?token|authorization)\s*["\']?\s*[:=]\s*["\']?[^\s,;"\'\}\]]{4,})')
 
+# 既知の秘密値の完全一致置換に加え、Bearer・APIキー・秘密鍵ブロック等の定型パターンを伏せる。
+# 短すぎる秘密値は通常の文章まで壊すため置換対象から外す。
 def redact(value, secrets=()):
     text = str(value)
     for key in secrets:
@@ -14,6 +19,7 @@ def redact(value, secrets=()):
     text = re.sub(r'-----BEGIN [^-\n]*PRIVATE KEY-----[\s\S]*?(?:-----END [^-\n]*PRIVATE KEY-----|$)', '[REDACTED PRIVATE KEY]', text)
     return _SECRET.sub('[REDACTED]', text)
 
+# イベント保存先。1ジョブあたり・全体の件数上限で古い記録を間引き、DB肥大を防ぐ。
 class Events:
     def __init__(self, db, config, base):
         self.db, self.config, self.base = db, config, base
@@ -22,15 +28,19 @@ class Events:
                 CREATE INDEX IF NOT EXISTS dev_events_job ON dev_events(job_id,id);
                 CREATE TABLE IF NOT EXISTS dev_ide_diagnostics(id INTEGER PRIMARY KEY AUTOINCREMENT,payload TEXT NOT NULL,created REAL NOT NULL);''')
             c.commit()
+    # 環境変数とapi-key.txtから実在する秘密値を集めて伏せる。読めない場合はパターン伏せのみで続行する。
     def clean(self, value):
         secrets = [v for k,v in os.environ.items() if re.search(r'KEY|TOKEN|SECRET|PASSWORD|AUTH', k, re.I)]
         try: secrets.append((self.base/'api-key.txt').read_text(encoding='utf-8').strip())
         except OSError: pass
         return redact(value, secrets)
+    # 本文記録が無効なら文字数だけを残し、内容そのものは保存しない（既定で漏らさない）。
+    # 有効時も伏せ字後に上限で切り、切り捨て有無をメタデータとして残す。
     def text(self, value, cap=12000):
         if not self.config.get('development',{}).get('log_model_text',False):
             return {'text': None, 'capture':'disabled', 'chars':len(str(value))}
         return {'text':self.clean(value)[:cap], 'capture':'bounded_redacted', 'chars':len(str(value)), 'truncated':len(str(value))>cap}
+    # 呼び出し側の上限漏れに備えた最終防衛として、イベント全体のバイト数にも上限を掛ける。
     def add(self, job_id, kind, **payload):
         data=json.dumps(payload,ensure_ascii=False)
         # All body fields are bounded by the caller; reject accidentally huge payloads.
@@ -48,6 +58,7 @@ class Events:
             c.execute('DELETE FROM dev_events WHERE job_id=? AND id NOT IN (SELECT id FROM dev_events WHERE job_id=? ORDER BY id DESC LIMIT 1000)',(job_id,job_id))
             c.execute('DELETE FROM dev_events WHERE id <= (SELECT id FROM dev_events ORDER BY id DESC LIMIT 1 OFFSET 20000)')
             c.commit()
+    # ページング引数は型まで厳密に検証し、boolや浮動小数点の混入を許さない。
     def page(self, job_id, after=0, limit=200):
         if type(after)!=int or type(limit)!=int or after<0 or not 1<=limit<=200:raise ValueError('Invalid event page')
         with closing(self.db()) as c:
@@ -55,6 +66,7 @@ class Events:
             rows=c.execute('SELECT * FROM dev_events WHERE job_id=? AND id>? ORDER BY id LIMIT ?',(job_id,after,limit+1)).fetchall()
         events=[{'id':r['id'],'kind':r['kind'],'created':r['created'],'payload':json.loads(r['payload'])} for r in rows[:limit]]
         return {'events':events,'next_after':events[-1]['id'] if events else after,'has_more':len(rows)>limit,'oldest_id':bounds[0],'latest_id':bounds[1]}
+    # IDE診断はメタデータ専用で件数も小さく保つ。本文・引数・認証情報はここに入れない。
     def ide(self, **payload):
         # Metadata only; never record IDE prompt, source, arguments or auth.
         with closing(self.db()) as c:
@@ -63,6 +75,8 @@ class Events:
     def ide_history(self):
         with closing(self.db()) as c:return [{'created':r[1],**json.loads(r[0])} for r in c.execute('SELECT payload,created FROM dev_ide_diagnostics ORDER BY id DESC LIMIT 100')]
 
+# 1回のモデル実行分の思考・回答・速度を集約し、定期的にスナップショットとして記録する。
+# 保持する本文は上限で切り、文字数は別に数えることで切り捨て後も実量が分かる。
 class Trace:
     def __init__(self, events, job_id, role, structured=False):
         self.events,self.job_id,self.role,self.structured=events,job_id,role,structured
@@ -76,6 +90,7 @@ class Trace:
         if attempt!=self.attempt:self.flush(True)
         self.attempt=attempt;self.plan=plan;self.thinking=self.answer='';self.thinking_chars=self.answer_chars=0;self.last_flush=0.;self.generation_estimate=0;self.first_output=None;self.first_output_kind=None;self.model_started=time.monotonic();self.last_activity=None
         self.emit('context_plan',input_estimate=plan['input_estimate'],context=plan['options']['num_ctx'],limit=plan['ceiling'],generation_budget=plan['options']['num_predict'],thinking=plan['think'],estimate=True)
+    # ストリームの各フレームから初回出力時刻と生成量の推定を更新する。推定は実測トークン数ではない。
     def frame(self, data):
         self.last_activity=time.time();msg=data.get('message') or {}
         if self.first_output is None:

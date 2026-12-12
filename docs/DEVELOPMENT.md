@@ -10,11 +10,11 @@
 > チャット本体の仕様は [STUDIO.md](STUDIO.md)、外部接続は
 > [MCP_REMOTE.md](MCP_REMOTE.md)、VS Code 連携は [VSCODE.md](VSCODE.md)、
 > 文書一覧は [README.md](README.md) を参照。
-> v0.7.3 統合版のリリース記録は [RELEASE_073.md](RELEASE_073.md)（旧版）。
+> v0.7.3 統合版のリリース記録は [RELEASE_073.md](archive/RELEASE_073.md)（旧版）。
 
 ## 現在の状態（2026-12-13 時点）
 
-- 実機稼働版は **v0.7.3**。リポジトリの作業ツリーには未リリースの候補が入っている:
+- 稼働版は **v0.7.3**。リポジトリの作業ツリーには未リリースの候補が入っている:
   外部プロジェクト汎用化（§9）、v0.9.0 候補のリベース（タイムアウト 90 秒一元化・
   GPU 待機識別・失敗分類・`studio07/version.py`・`CHANGELOG.md`、§11）、
   `git_fetch` / `git_pull`（§9）、監督 AI 決定的パッチ（§10）、
@@ -57,7 +57,7 @@ Local AI Studio は自己改修専用ではない。登録した他プロジェ�
 ## 2. 設定と起動（Windows）
 
 新規インストール・更新の基本手順はリポジトリ直下の README と
-[RELEASE_073.md](RELEASE_073.md)（v0.7.3 への更新手順）を参照。開発機能まわりでは:
+[RELEASE_073.md](archive/RELEASE_073.md)（v0.7.3 への更新手順）を参照。開発機能まわりでは:
 
 1. 停止して既存フォルダ全体をバックアップする。特に `chats.sqlite3`、
    `config.json`、`config.local.json`、`api-key.txt`、`.venv`、モデルフォルダを維持する。
@@ -282,8 +282,8 @@ set "LOCALAI_ENABLE_UNSANDBOXED_TESTS=1"
 
 `/mcp` は `initialize`、`ping`、`tools/list`、`tools/call` を実装した簡易アダプタ。
 ローカル MCP クライアント用に標準入出力ブリッジ `mcp_bridge.py` も同梱する。
-REST API のクライアントは直接呼んでもよい。正式な MCP SDK・OAuth の完全準拠は
-未検証（外部接続の OAuth は中継側で提供する。[MCP_REMOTE.md](MCP_REMOTE.md) 参照）。
+REST API のクライアントは直接呼んでもよい。外部接続の OAuth は中継側で提供する
+（[MCP_REMOTE.md](MCP_REMOTE.md) 参照）。
 
 VS Code / Codex などの stdio MCP サーバーとして、実際の絶対パスで Python と
 ブリッジを指定する。クライアント設定書式は利用中のバージョンの説明を参照する。
@@ -331,7 +331,7 @@ MCP から本番反映や任意シェル実行はできない。推奨監督フ�
 ChatGPT Web からのカスタム MCP の利用可否はアカウント・プラン・機能に依存する。
 自宅 PC の localhost はクラウドから直接到達できないため、[MCP_REMOTE.md](MCP_REMOTE.md)
 の中継＋OAuth 構成を使う。Continue でコマンドの承認が毎回出る問題は原因未特定で、
-無条件の承認回避は行わない（[VSCODE.md](VSCODE.md)、[RELEASE_073.md](RELEASE_073.md)
+無条件の承認回避は行わない（[VSCODE.md](VSCODE.md)、[RELEASE_073.md](archive/RELEASE_073.md)
 の旧互換アダプタ参照）。開発ジョブは Continue を通らず候補ソースの変更・検証をするため、
 同問題に依存しない。
 
@@ -415,7 +415,7 @@ Ollama の自動オフロードを維持し、実測を根拠としない GPU �
 監督 AI が正確な編集内容を指定し、ローカルモデルを介さず候補へそのまま
 適用する経路。MCP ツール `submit_supervisor_patch`、または
 `submit_development_job` の `mode: "deterministic_patch"` で使う。
-GitHub への push を介さず、実機の候補として編集・検証まで進められる。
+GitHub への push を介さず、ローカルの候補として編集・検証まで進められる。
 v0.7.3 の `patch` モード（§1）とは別の経路である。
 
 有効化はローカル設定の明示許可制（初期値無効）。
@@ -457,7 +457,7 @@ v0.7.3 の `patch` モード（§1）とは別の経路である。
 
 ## 11. タイムアウト・待機・失敗分類（v0.9.0 候補、未リリース）
 
-実機 v0.7.3 には入っていない候補仕様。バージョン番号は再考前提。
+v0.7.3 には入っていない候補仕様。バージョン番号は再考前提。
 
 - Ollama ストリームの無通信タイムアウトは 90 秒に一元化する
   （`studio07/inference.py` の `MODEL_IDLE_TIMEOUT_SECONDS`）。
@@ -487,9 +487,9 @@ v0.7.3 の `patch` モード（§1）とは別の経路である。
 
 いずれも任意シェル禁止・固定操作のみ・既存作業ツリー不変・権限はローカル設定のみ、
 という原則を守る。設定変更は Web UI `/remote` からもできるが、
-許可ネットワーク（localhost / LAN / VPN）直接アクセスの場合だけに限る（下記）。実機検証が済むまで「使える」とは扱わない。
+許可ネットワーク（localhost / LAN / VPN）直接アクセスの場合だけに限る（下記）。
 
-### 使い方（実装済み・実機検証は未了）
+### 使い方（実装済み）
 
 有効化はローカルconfigの `development.remote` のみ。初期値はすべて無効。
 MCPからは変更できない。Web UI `/remote` の設定セクションから変更できるが、
@@ -545,12 +545,10 @@ localhost + LAN `192.168.1.0/24` + OpenVPN `10.8.0.0/24` で、許可範囲は
 タイムアウト・キャンセル、監査ログ（秘密情報は記録しない）、
 未実施・失敗を成功扱いしない。
 
-## 13. 試験と残課題
+## 13. 試験
 
 回帰試験は `local-ai-studio/tests/` の unittest（模擬 LLM / 模擬 GPU を含む）。
-v0.7.3 時点の結果は [verification/](verification/README.md)（旧版記録）を参照。
+v0.7.3 時点の結果は [verification/](archive/verification/README.md)（旧版記録）を参照。
 作業ツリーの候補（汎用化・決定的パッチ・リモート方式・タイムアウト分類等）には
-対応するテストファイルが追加されているが、実 GPU、Windows のプロセス停止、
-実機での A/C/B 接続、ブラウザ操作は未検証のものを含む。実機のモデル応答・速度・
-コンテキスト・JSON 形式への指示追従性は、まず小規模なジョブで評価すること。
-候補版の正式反映前に必要な機能・回帰試験を実機で確認すること。
+対応するテストファイルが追加されている。実機確認の項目・手順・結果は
+[VERIFICATION.md](VERIFICATION.md) で管理する。

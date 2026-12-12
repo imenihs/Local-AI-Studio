@@ -1,8 +1,12 @@
+# 旧方式（OpenAI互換エンドポイント）への明示オプトイン用アダプタ。既定はネイティブ方式。
+# 方式の自動切替やクライアント承認の迂回はしない。診断・A/B比較専用。
 """Opt-in v0.5-style Ollama OpenAI adapter for Continue A/B diagnosis.
 Native remains default. Never silently switch transports or bypass client approval.
 """
 import json,re
 
+# 旧方式ではnum_ctxをリクエストで指定できないため、モデル側の固定値が必須値と一致するか事前に確認する。
+# 不一致のまま流すと静かに文脈が切り捨てられるので、ここで明示的に失敗させる。
 async def fixed_context(h,url,tag,required):
     response=await h.post(url+'/api/show',json={'model':tag});response.raise_for_status()
     text=response.json().get('parameters','')
@@ -12,6 +16,7 @@ async def fixed_context(h,url,tag,required):
     if ctx!=required:raise ValueError(f'Legacy adapter model num_ctx={ctx}; required fixed context={required}. Use native mode or configure matching context.')
     return ctx
 
+# 許可リスト方式でフィールドを通し、未知の項目を上流へ素通ししない。生成上限は計画値で上書きする。
 def openai_payload(payload,plan):
     # The legacy adapter owns wire encoding; Python still preflights and caps generation.
     allowed={'model','messages','stream','tools','temperature','top_p','stop','seed','response_format','stream_options','frequency_penalty','presence_penalty'}
@@ -20,6 +25,8 @@ def openai_payload(payload,plan):
     if not plan['think']:out['reasoning_effort']='none'
     return out
 
+# SSEの終端（finish_reason付きの[DONE]）まで確認し、途中で切れた応答を正常完了として扱わない。
+# 上流エラーや不正な形式は例外にし、呼び出し側で失敗として記録させる。
 async def events(h,url,payload,mode):
     """Validate terminal SSE, keep Ollama tool IDs and native OpenAI delta format."""
     async with h.stream('POST',url+'/v1/chat/completions',json=payload) as r:

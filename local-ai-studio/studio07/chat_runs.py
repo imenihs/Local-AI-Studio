@@ -1,3 +1,5 @@
+# ブラウザが離れても回答生成を継続させるための、メモリ上だけの実行管理。
+# 回答の永続化は実行エンジン側の責務で、ここはイベント列の保持と再配信に限る。
 """Web UI answers that survive the browser leaving.
 
 The answer used to be generated inside the HTTP response, so a reload, a closed tab or a
@@ -18,6 +20,7 @@ def _line(kind, **kw):
     return json.dumps({'type': kind, **kw}, ensure_ascii=False) + '\n'
 
 
+# 1回分の生成。イベント行を順序どおり保持し、Conditionで購読者へ新着を通知する。
 class ChatRun:
     def __init__(self, chat_id, text):
         self.id = uuid.uuid4().hex
@@ -38,6 +41,7 @@ class ChatRuns:
     def __init__(self):
         self.runs = {}
 
+    # 終了済み実行は一定時間だけ再接続・再表示用に残し、それを過ぎたら破棄してメモリを解放する。
     def _prune(self):
         now = time.time()
         for run_id in [i for i, r in self.runs.items() if r.finished and now - r.finished > KEEP_SECONDS]:
@@ -50,6 +54,7 @@ class ChatRuns:
         self._prune()
         return self.runs.get(run_id)
 
+    # 生成をHTTP応答から切り離して背景タスク化するのが要点。タブを閉じてもタスクは止まらない。
     def start(self, chat_id, text, lines):
         """Run the async iterator of event lines in the background and return the run."""
         self._prune()
@@ -63,6 +68,8 @@ class ChatRuns:
             run.events.append(line)
             run.changed.notify_all()
 
+    # キャンセルと想定外例外もイベントとして残し、購読側が終了理由を判別できるようにする。
+    # finallyで必ず終了時刻を確定させ、待機中の購読者を起こして無限待ちを防ぐ。
     async def _pump(self, run, lines):
         try:
             async for line in lines:
@@ -76,6 +83,7 @@ class ChatRuns:
                 run.finished = time.time()
                 run.changed.notify_all()
 
+    # 途中参加でも最初から再生できるよう、既存分を送ってから新着を追う。複数購読者が同時に読める。
     async def follow(self, run):
         """Replay every event so far, then stream new ones until the run ends."""
         yield _line('run', **run.info())
@@ -91,6 +99,7 @@ class ChatRuns:
             if finished and sent == len(run.events):
                 return
 
+    # 明示的な停止要求のときだけタスクをキャンセルする。切断だけでは止めない。
     def cancel(self, run_id):
         run = self.runs.get(run_id)
         if run and run.finished is None:

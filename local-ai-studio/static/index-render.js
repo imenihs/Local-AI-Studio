@@ -1,0 +1,41 @@
+// Markdown 描画結果の表示、コードブロックのコピー／保存、ダウンロード。
+// 読み込み順は index.html の <script> 並びで固定（core→history→run→ui→render→handlers）。
+// 全ファイルでトップレベルの宣言（const/let/関数）を共有するため、defer/async は付けない。
+const CODE_EXT={python:'py',py:'py',javascript:'js',js:'js',typescript:'ts',ts:'ts',tsx:'tsx',jsx:'jsx',c:'c',h:'h','c++':'cpp',cpp:'cpp',hpp:'hpp',csharp:'cs',cs:'cs','c#':'cs',java:'java',kotlin:'kt',go:'go',rust:'rs',html:'html',css:'css',json:'json',yaml:'yaml',yml:'yaml',toml:'toml',ini:'ini',xml:'xml',sql:'sql',bash:'sh',sh:'sh',shell:'sh',zsh:'sh',powershell:'ps1',ps1:'ps1',pwsh:'ps1',bat:'bat',batch:'bat',cmd:'bat',markdown:'md',md:'md',verilog:'v',systemverilog:'sv',vhdl:'vhd',arduino:'ino',cmake:'cmake',dockerfile:'Dockerfile',makefile:'Makefile',text:'txt',plaintext:'txt'};
+// コードブロック保存時のファイル名推定（言語→拡張子、直前の記述に同拡張子の名前があればそれを使う）。
+function codeFileName(pre){
+    const lang=((pre.querySelector('code')?.className||'').match(/language-(\S+)/)||[])[1]?.toLowerCase()||'';
+    const ext=CODE_EXT[lang]||'txt';
+    if(ext==='Dockerfile'||ext==='Makefile')return ext;
+    // Reuse a file name mentioned just before the block ("main.py:") when it has the same extension.
+    const host=pre.previousElementSibling?.classList.contains('codeTools')?pre.previousElementSibling:pre;
+    const prev=host.previousElementSibling?.textContent||'';
+    const named=[...prev.matchAll(/[\w.-]+\.([A-Za-z0-9]{1,8})\b/g)].reverse().find(m=>m[1].toLowerCase()===ext);
+    return named?named[0]:'code.'+ext;
+}
+// ダウンロードは Blob 経由。認証が要る取得は fetch してから保存する（リンク直行ではヘッダを付けられないため）。
+function saveBlob(blob,name){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+async function downloadFrom(path,name){const r=await fetch(appPath(path),{headers:bearer()});if(!r.ok)throw await responseError(r);saveBlob(await r.blob(),name)}
+// innerHTML を使うのはサーバ側で無害化済みの HTML のみ。コードブロックへコピー／保存ボタンを付ける。
+function applyHtml(el,html){
+    el.innerHTML=html;
+    el.classList.add('rendered');
+    for(const pre of el.querySelectorAll('pre')){
+        const code=pre.textContent,tools=document.createElement('div'),b=document.createElement('button'),d=document.createElement('button');
+        tools.className='codeTools';
+        b.type='button';b.className='copyCode';b.textContent='コードをコピー';
+        b.onclick=async()=>{try{await navigator.clipboard.writeText(code);b.textContent='コピー済み'}catch{alert('コピーできませんでした')}};
+        d.type='button';d.textContent='ダウンロード';
+        d.onclick=()=>{const name=prompt('ファイル名',codeFileName(pre));if(name&&name.trim())saveBlob(new Blob([code],{type:'text/plain;charset=utf-8'}),name.trim())};
+        tools.append(b,d);pre.before(tools);
+    }
+}
+// Markdown 描画はサーバへ依頼する。失敗時はプレーンテキスト表示に落とし、回答自体は失わない。
+async function render(el,raw){
+    try{
+        const result=await api('/api/render',{method:'POST',body:JSON.stringify({text:raw})});
+        applyHtml(el,result.html);
+        if(window.MathJax?.typesetPromise)await MathJax.typesetPromise([el]);
+    }catch{el.textContent=raw}
+    bottom();
+}

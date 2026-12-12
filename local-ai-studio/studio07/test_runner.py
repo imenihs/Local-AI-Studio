@@ -1,15 +1,26 @@
 """Optional, locally opted-in test runner. A subprocess is NOT a security sandbox."""
+# 候補スナップショットに対するテスト実行と、その材料作り。
+# テスト実行は候補内のコードをホスト権限で動かす行為であり、
+# サブプロセスはセキュリティサンドボックスではない。そのため実行は
+# ローカル設定と環境変数の二重オプトインが揃った場合だけ許可し、
+# 未許可時は skipped として明示する（成功と混同させない）。
 import asyncio, json, os, shutil, sys, tempfile
 from pathlib import Path
 
+# 二重ゲート: 設定フラグだけでも環境変数だけでも実行できない。
+# サーバ起動時に意図して有効化した事実を、設定変更だけでは作れない形にする。
 def host_execution_enabled(config):
     """Both local opt-ins: the config flag and LOCALAI_ENABLE_UNSANDBOXED_TESTS=1 at server start."""
     return bool(config.get('development',{}).get('allow_host_test_execution',False)) and os.getenv('LOCALAI_ENABLE_UNSANDBOXED_TESTS')=='1'
 
+# 自プロジェクト用: 候補内の unittest スイートを実行する。
+# 環境変数は許可リスト方式で引き継ぎ、鍵類を含む変数は子へ渡さない。
 async def run_regressions(candidate,config,timeout=180):
     if not host_execution_enabled(config):
         return {'status':'skipped','detail':'Host execution requires explicit local opt-in; run in a disposable VM for untrusted changes.'}
     # Isolated database and config; no credentials in the copied environment.
+    # 子プロセス環境は必要最小限のホワイトリスト。APIキー等が環境経由で
+    # テストコード（＝候補コード）へ渡る経路を塞ぐ。
     env={k:v for k,v in os.environ.items() if k.upper() in ('PATH','SYSTEMROOT','WINDIR','COMSPEC','PATHEXT','TEMP','TMP','LANG','LC_ALL','USERPROFILE','HOME','APPDATA','LOCALAPPDATA','SYSTEMDRIVE','HOMEDRIVE','HOMEPATH')}
     env['PYTHONIOENCODING']='utf-8';env['PYTHONUNBUFFERED']='1'
     env['PYTHONPATH']=str(Path(candidate).resolve())
@@ -20,6 +31,9 @@ async def run_regressions(candidate,config,timeout=180):
         try:
             await asyncio.wait_for(proc.wait(),max(10,min(600,int(timeout))))
             state='pass' if proc.returncode==0 else 'fail'
+        # タイムアウト時はプロセスツリーごと終了を試みる。ただしこれは
+        # 後始末であって封じ込めではない（冒頭の注意書きの通り）。
+        # 終了できなくても状態は timeout として正直に報告する。
         except asyncio.TimeoutError:state='timeout'
         finally:
             if proc.returncode is None:
@@ -36,12 +50,17 @@ async def run_regressions(candidate,config,timeout=180):
         size=output.tell();output.seek(max(0,size-12000));log=output.read().decode('utf-8',errors='replace')
     # unittest returns 0 if it found no tests: don't report that as successful verification.
     import re
+    # unittest はテスト0件でも終了コード0を返すため、件数を確認する。
+    # スナップショット欠落で「何も実行せず合格」になる誤判定を防ぐ下限。
     m=re.findall(r'Ran (\d+) tests? in',log)
     count=int(m[-1]) if m else None
     if state=='pass' and (count is None or count<30):state='fail'
     return {'status':state,'returncode':proc.returncode,'test_count':count,'log_tail':log,'output_truncated':size>12000,'scope':'candidate Python unittest suite; host execution explicitly enabled'}
 
 
+# 自プロジェクトのスナップショットは既知のソースだけを写す許可リスト方式。
+# 実行時データ・鍵・DBは写さず、設定は安全な既定値へ差し替えて、
+# テストが実設定や実サービスへ影響しないようにする。
 def snapshot_self(root,candidate,config):
     """Copy only the known application sources required by the existing suite."""
     names=['app.py','local_config.py','cli.py','dev_cli.py','mcp_bridge.py','mcp_gateway.py',
@@ -61,6 +80,8 @@ def snapshot_self(root,candidate,config):
     servers=defaults.get('ollama_servers', [])
     if not isinstance(servers, list):
         raise ValueError('Invalid shipped ollama_servers')
+    # 候補内configは開発機能・ホスト実行・ソース読み取りをすべて無効化する。
+    # テスト中のアプリが再帰的に開発ジョブ等を起動できないようにするため。
     safe={'num_ctx':4096,'max_context':16384,'model_context_limits':{m:16384 for m in config['models']},'models':config['models'],'max_output_tokens':1024,'ide_max_output_tokens':4096,'ide_memory_tokens':700,'thinking_models':['qwen','gemma'],'profiles':{},'cloud':{'enabled':False},'development':{'enabled':False,'allow_host_test_execution':False,'allow_source_read':False},'vram_management':{'gpu_index':0,'verified_context_limits':{}},'auto_delegate':{'enabled':True}}
     safe['ollama_servers']=servers
     (candidate/'config.json').write_text(json.dumps(safe,ensure_ascii=False,indent=2),encoding='utf-8')
@@ -75,10 +96,16 @@ def snapshot_self(root,candidate,config):
 # A job may only select a profile by name (or omit it to use "default").
 # Execution still needs the same double local opt-in as run_regressions.
 
+# 固定テストプロファイルの要点（上の英語コメント参照）:
+# コマンドはローカル設定に固定されたargv配列のみで、ジョブ側は
+# プロファイル名の選択しかできない。シェル経由の文字列実行は禁止し、
+# 任意コマンド注入の経路そのものを持たない設計。
 _SHELLS = {'sh', 'bash', 'zsh', 'fish', 'cmd', 'cmd.exe', 'powershell',
            'powershell.exe', 'pwsh', 'pwsh.exe'}
 
 
+# プロファイル実行用も同じ環境ホワイトリストを使う。候補をPYTHONPATHに
+# 置くのは、実ソースではなく候補側のモジュールを検証対象にするため。
 def _clean_env(candidate):
     env = {k: v for k, v in os.environ.items() if k.upper() in
            ('PATH', 'SYSTEMROOT', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP',
@@ -90,6 +117,9 @@ def _clean_env(candidate):
     return env
 
 
+# プロファイル定義の検証。コマンド数・引数長・改行混入を制限し、
+# シェル解釈器と絶対パス・親参照の実行ファイルを拒否する。
+# 設定ミスは実行時ではなく解決時点でエラーとして表面化させる。
 def _validate_profile(workspace, name, profile):
     if not isinstance(profile, dict) or set(profile) - {'commands', 'timeout_seconds'}:
         raise ValueError(f'Invalid test profile {workspace}/{name}')
@@ -113,6 +143,9 @@ def _validate_profile(workspace, name, profile):
             'commands': [list(c) for c in commands], 'timeout_seconds': timeout}
 
 
+# 名指しされたプロファイルが無ければエラー（黙って省略しない）。
+# 省略時は default があればそれを使い、無ければ None＝テスト未設定として
+# 呼び出し側が「構文確認のみ」と明示できる形で返す。
 def resolve_test_profile(config, workspace, name=None):
     """Return the validated profile dict, or None when none applies.
 
@@ -135,6 +168,7 @@ def resolve_test_profile(config, workspace, name=None):
     return _validate_profile(workspace, name, workspace_profiles[name])
 
 
+# ヘルス表示用に名前一覧だけを返す。コマンド内容そのものは外部へ出さない。
 def test_profile_names(config):
     profiles = config.get('development', {}).get('test_profiles', {})
     if not isinstance(profiles, dict):
@@ -143,6 +177,9 @@ def test_profile_names(config):
             if isinstance(names, dict)}
 
 
+# 固定argvを1件実行する。候補相対パスの実行ファイルは候補配下に
+# 実在する場合のみ許可し、候補外のバイナリ実行を防ぐ。
+# 起動失敗・タイムアウト・非0終了は区別して報告し、合格に丸めない。
 async def _run_argv(argv, candidate, env, timeout):
     """Run one fixed argv in the candidate; return (state, returncode, log)."""
     exe = argv[0].replace('\\', '/')
@@ -187,6 +224,9 @@ async def _run_argv(argv, candidate, env, timeout):
     return state, proc.returncode, log
 
 
+# プロファイルのコマンド列を順に実行し、最初に失敗した時点で止める。
+# 全体予算（deadline）を共有し、件数が多くても総時間が際限なく伸びない。
+# 二重オプトインが無ければ skipped を返し、未実行を合格と偽らない。
 async def run_test_profile(candidate, config, profile, timeout=None):
     """Run a locally configured fixed command list inside the candidate."""
     if not host_execution_enabled(config):
@@ -217,6 +257,8 @@ async def run_test_profile(candidate, config, profile, timeout=None):
             'scope': 'fixed test profile commands in candidate snapshot; host execution explicitly enabled'}
 
 
+# 外部ワークスペースのスナップショット拒否リスト。VCS・依存物・秘密・
+# アップロード等のディレクトリと、鍵・証明書・DB系の拡張子を除外する。
 _SNAPSHOT_DENY_DIRS = {'.git', '.localai-work', '.venv', 'venv', '__pycache__',
                        'node_modules', 'secrets', 'credentials', 'uploads',
                        'attachments', 'ollama', 'runtime', 'backup'}
@@ -227,6 +269,9 @@ _SNAPSHOT_SECRET_NAME = _re.compile(
     r'(secret|credential|api[-_]?key|password|token|^config[.-]|^\.env)', _re.I)
 
 
+# 対象プロジェクトを上限付きで候補へ写す。秘密らしい名前・DB・リンクは
+# 写さず、上限超過は部分コピーで誤魔化さず明示エラーにする。
+# 不完全なスナップショットでのテスト結果は、合否どちらも信頼できないため。
 def snapshot_workspace(root, candidate, max_files=5000, max_bytes=100_000_000,
                        max_file_bytes=5_000_000):
     """Bounded copy of a target project so its fixed tests can run on the

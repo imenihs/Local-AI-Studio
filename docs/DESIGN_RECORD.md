@@ -1,12 +1,13 @@
 # 設計記録
 
 > 役割: 確定し実装された設計の正本。**現行仕様の設計記録**。
-> 実装中・未検証のものは [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) に置き、
-> ここへは検証後に移す。文書一覧は [README.md](README.md)。
+> 実装中のものは [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) に置き、
+> ここへは実装完了後に移す。実機確認は本書では扱わず
+> [VERIFICATION.md](VERIFICATION.md) で管理する。文書一覧は [README.md](README.md)。
 
 確定し、実装された設計の正本である。未実装の設計は [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md)、採用しなかった案は [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md)、進め方は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) を参照。
 
-初期記録（2026-12-13）として、実機稼働版 v0.7.3 の確定設計を既存コードと既存文書から要約し、その後の作業ツリー候補のうち実装済みの設計（§7〜§9、未リリース）を追記する。各項目に出典を添える。コードと文書で確認できないことは書かない。
+初期記録（2026-12-13）として、稼働版 v0.7.3 の確定設計を既存コードと既存文書から要約し、その後の作業ツリー候補のうち実装済みの設計（§7〜§9、未リリース）を追記する。各項目に出典を添える。コードと文書で確認できないことは書かない。
 
 ## 1. 候補ソース方式（稼働版を書き換えない）
 
@@ -17,7 +18,7 @@
 - 不具合時は本番を停止して `rollback JOB_ID` で戻す。新規ファイルもロールバック可能。ただし OS クラッシュへの完全なトランザクション保証、DB マイグレーションの巻き戻し、自動ヘルスチェックによる無停止切替は未実装。
 - MCP から本番反映や任意シェル実行はできない。監督 AI による直接パッチ（patch モード）も候補版のみを更新し、本番ファイルへの直接書き込みではない。
 
-出典: `docs/DEVELOPMENT.md` §4、`docs/RELEASE_073.md`、`local-ai-studio/studio07/jobs.py`（`run`、`parent`、`checkpoint`）、`local-ai-studio/studio07/integration.py`
+出典: `docs/DEVELOPMENT.md` §4、`docs/archive/RELEASE_073.md`、`local-ai-studio/studio07/jobs.py`（`run`、`parent`、`checkpoint`）、`local-ai-studio/studio07/integration.py`
 
 ## 2. ジョブ状態管理
 
@@ -27,7 +28,7 @@
 - 実モデルのイベントを SQLite へ記録し（各ジョブ 1,000 件・全体 20,000 件の直近イベントに制限）、UI・CLI・REST・MCP から状態・履歴・イベント・差分・候補ソースを取得できる。
 - 開発計画（workflow）は最大 12 工程を事前定義し、成功した候補を次の工程に継承する。失敗時は事前指定された direct / patch の代替経路を 1 回試行し、それも失敗したら `blocked` と原因を保持する。未指定の権限・ファイル・工程を自動追加しない。
 
-出典: `local-ai-studio/studio07/jobs.py`（`Jobs.__init__`、`list`、`retry`、`run_timed`）、`local-ai-studio/studio07/workflows.py`、`docs/RELEASE_073.md`
+出典: `local-ai-studio/studio07/jobs.py`（`Jobs.__init__`、`list`、`retry`、`run_timed`）、`local-ai-studio/studio07/workflows.py`、`docs/archive/RELEASE_073.md`
 
 ## 3. 役割分担
 
@@ -40,7 +41,7 @@
 - 1 ジョブは既存＋新規を合計 8 ファイルまで（決定的パッチのみ §8 の上限）。対象は相対 POSIX 形式、既存 200KB 以下のテキストソース。ファイル削除・任意コマンド・無制限の自律操作は提供しない。既存回帰試験、設定、DB、API キー、隠しフォルダ、外部へのリンクは編集対象から除外する。
 - 検証は非実行構文検査（Python / JSON / TOML / XML・SVG）が基本で、他言語は `unavailable` として固定テストプロファイル等に委ねる。候補版の回帰試験実行は `development.allow_host_test_execution` と `LOCALAI_ENABLE_UNSANDBOXED_TESTS=1` の両方が必要で、自己ワークスペースは `python -m unittest discover -v` 固定、外部ワークスペースは固定テストプロファイルのみ（§7）。未実施の試験は skipped / partial と表示し、合格とは見なさない。
 
-出典: `docs/DEVELOPMENT.md` §1・§3・§5、`docs/RELEASE_073.md`、`local-ai-studio/studio07/delegation.py`（`ROLES`、`apply_edits`）、`local-ai-studio/studio07/verification.py`、`local-ai-studio/studio07/test_runner.py`
+出典: `docs/DEVELOPMENT.md` §1・§3・§5、`docs/archive/RELEASE_073.md`、`local-ai-studio/studio07/delegation.py`（`ROLES`、`apply_edits`）、`local-ai-studio/studio07/verification.py`、`local-ai-studio/studio07/test_runner.py`
 
 ## 4. MCP 公開範囲
 
@@ -50,7 +51,7 @@
 - 認証は Bearer。`/mcp` 専用の別キー（環境変数 `LOCALAI_MCP_API_KEY`）を設定でき、本番 API キーを外部 AI に渡さずに済む。外部接続には認証されたプライベート経路または対応する安全な MCP トンネルを使い、生の Ollama / API を公開しない。
 - ローカルの作業履歴をクラウドに自動送信する処理はない。ジョブ結果の確認は接続したクライアント側の責務であり、サーバーが外部 AI の会話を自動再開することはない。
 
-出典: `docs/DEVELOPMENT.md` §6・§7、`docs/RELEASE_073.md`、`local-ai-studio/studio07/integration.py`（ツール定義と `/mcp` ハンドラ）
+出典: `docs/DEVELOPMENT.md` §6・§7、`docs/archive/RELEASE_073.md`、`local-ai-studio/studio07/integration.py`（ツール定義と `/mcp` ハンドラ）
 
 ## 5. ワークスペース登録方式
 
@@ -65,7 +66,7 @@
 
 - `studio07/` 内でコンテキスト計画、Ollama 転送、IDE 変換、旧互換アダプタ、SQLite 初期化、資料抽出、RAG 検索、Markdown 変換、開発ジョブ、ワークフロー、実測評価、イベント保存、検証、Git 履歴を分離している。`app.py` は既存 API・チャットのオーケストレーションを保持する。既存モジュール名との互換のため、ディレクトリ名は studio07 のままとした。全面リファクタリングはしていない。
 
-出典: `docs/RELEASE_073.md`、`docs/DEVELOPMENT.md` §1
+出典: `docs/archive/RELEASE_073.md`、`docs/DEVELOPMENT.md` §1
 
 ## 7. 外部プロジェクト汎用化（作業ツリー候補、未リリース）
 
@@ -93,6 +94,28 @@
 
 出典: `docs/DEVELOPMENT.md` §11、`local-ai-studio/studio07/inference.py`（`MODEL_IDLE_TIMEOUT_SECONDS`）、`local-ai-studio/studio07/jobs.py`、`local-ai-studio/studio07/version.py`、`local-ai-studio/CHANGELOG.md`
 
+## 10. 外部プロジェクト開発 A（SSH）・C（エージェント）と Web UI 設定（実装済み、2026-12-13）
+
+- 本来の意図は自己改修専用ではなく、指定した他プロジェクトにも `CLAUDE.md` / `AGENTS.md` を読んでそのプロジェクトに合ったコーディング・テスト・実行をすること（2026-12-13 ユーザ指示）。構築順は A（SSH）→ C（エージェント）→ B（GitHub）。B は同日のユーザ判断で一旦保留（main でガンガン開発しない、出口設計が難しい。詳細は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) §6）。
+- A/C 共通: 固定操作11種のみ、任意シェル禁止、既存作業ツリー不変の独立 worktree、基準SHA固定と不一致時の適用拒否、固定テストプロファイルのみ実行、結果は succeeded / failed / refused / not_executed / timeout / cancelled を区別し未実施を成功扱いしない、dry-run計画、監査ログ（秘密は記録しない）。
+- A: 鍵認証のみ・LAN内限定・厳密ホスト鍵。鍵ファイル不在・権限過大・known_hosts不在は接続前に拒否。apply部分失敗はロールバック、検査プロセスは SIGTERM→SIGKILL で停止確認、cancel は実行中検査のロックを迂回できる。
+- C: 外向きHTTPS pollingのみ、受信ポートなし。Agent単位トークン（ハッシュ保存・個別失効）、leaseで二重実行防止（再貸出試行上限あり）、操作ID冪等性、heartbeat途絶検出、再起動後は実行中だった操作を再実行せず unknown 報告、失効後もlease済みジョブの結果記録だけ受け付けて終端化、トークン失効時はpollingを明示停止。
+- 監査ログ書込失敗時は実行せず拒否する（fail-closed）。
+- C のクライアントは単一ファイル維持（2026-12-13 判断）: `agent/client_agent.py`（標準ライブラリのみ）を対象PCの専用フォルダへそのまま配置する。機能分割（ポリシー／固定操作／状態記録／polling／CLI）は可能だが、(1) 対象PC側で実行物をそのまま読んで監査・差分確認できること、(2) ビルド成果物（zipapp等）とソースの鮮度ずれという新しい事故要因を持ち込まないこと、(3) コマンド実行・ファイル書込の安全境界（`FixedOperations`）と許可/拒否ポリシーを1ファイルで一望できることが、分割の保守性向上より勝る。ファイル内は §1〜§7 のセクション見出しで機能境界を明示する。実質1000行を超える機能追加時、または署名付き配布・ビルド工程が整った時点で、配置手間が増えない zipapp（単一 `.pyz` 配置、成果物の自己診断とハッシュ確認付き）への分割を再検討する。
+- Web UI `/remote` で対象PC・接続方式・ジョブ・検証結果・安全実行状態の確認と、SSHターゲット登録・エージェント登録/失効・GitHubソース登録ができる。config手編集は前提にしない（2026-12-13 ユーザ指示）。設定変更は許可ネットワーク（localhost + 192.168.1.0/24 + OpenVPN 10.8.0.0/24）からの直接アクセスのみ。送信元IPは直接接続で判定し X-Forwarded-For は信頼しない。許可範囲自体はローカルconfigでのみ変更でき、保存時はバックアップを作って原子的に書き込む。
+- 実機確認の項目は [VERIFICATION.md](VERIFICATION.md) で管理する。
+
+出典: `docs/DEVELOPMENT.md` §12、`local-ai-studio/studio07/remote_ops.py`、`ssh_executor.py`、`remote_agent.py`、`agent_server.py`、`remote_service.py`、`remote_settings.py`、`local-ai-studio/agent/client_agent.py`、`local-ai-studio/static/remote.html`、テスト `test_remote_ssh.py` / `test_agent.py` / `test_remote_service.py` / `test_remote_settings.py`
+
+## 11. 運用の当たり前品質（2026-12-13 ユーザ指示）
+
+- `start.bat` 実行時にウインドウを開かない（Ollama・uvicorn・MCPゲートウェイとも非表示起動、ログは `runtime/logs`、エラー時だけ原因とログ場所が分かる）。
+- ログには日時情報を必須とし追跡可能にする。起動のたびに前回ログを消さない。
+- バージョン表記は実態と一致させ、表示側にハードコードしない。`APP_VERSION` を唯一の定義とし UI はサーバ応答から表示する。
+
+出典: `start.bat`、`local-ai-studio/start.bat`、`local-ai-studio/tools/start-studio.ps1`、`start-ollama.ps1`、`local-ai-studio/studio07/version.py`
+
 ## 旧文書の扱い
 
 - `docs/v07_design.md`（v0.7 初期の機能設計案。`ModelRouter` / `AutoVerifier` / `VRAMManager` 等の未実装案を含む）は、実装が別形で確定し本記録と [DEVELOPMENT.md](DEVELOPMENT.md) に移ったため、2026-12-13 の文書整理で削除した。専門モデル委任・自動検証・VRAM 実測という目標自体は §3・§4 と DEVELOPMENT.md §1・§5・§8 に引き継がれている。
+- `docs/RELEASE_073.md` と `docs/verification/` は、旧版記録が現行文書に混ざる状態を解消するため、2026-12-13 に `docs/archive/RELEASE_073.md` と `docs/archive/verification/` へ移動した。RELEASE_073 には `upgrade073.py` による v0.7.3 更新手順など現行文書に取り込まれていない固有情報があり、verification には当時の検証証跡があるため、削除せず旧版記録として保管する。旧版記録は `docs/archive/` 配下にのみ置き、`docs/` 直下は現行文書のみとする。

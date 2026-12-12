@@ -5,8 +5,7 @@
 > 本体仕様は [STUDIO.md](STUDIO.md)、開発ジョブ・MCP は [DEVELOPMENT.md](DEVELOPMENT.md)、
 > 文書一覧は [README.md](README.md) を参照。
 > Continue 承認問題への対応（native 経路＋固定コンテキストを照合する明示的な
-> 旧互換アダプタ）は [RELEASE_073.md](RELEASE_073.md)（旧版記録）を参照。
-> Continue 実機の承認挙動は未検証であり、原因確定・解消済みとは扱わない。
+> 旧互換アダプタ）は [RELEASE_073.md](archive/RELEASE_073.md)（旧版記録）を参照。
 
 ## 設計
 
@@ -34,11 +33,11 @@ Web UI・CLI・既存 `/v1` は従来通り。IDEゲートウェイはチャッ�
 | review | 既存のQwen / Gemma独立検討→Qwen統合 | Chatでの設計・コードレビュー |
 | detail / auto | 既存協調制御 | 詳細検討 / 自動選択 |
 
-Tool Callingを含むリクエストはqwen/normalのみ。Qwen AgentがIDEのツールを呼び、IDEがローカルで実行し、結果をQwenへ返す。サーバーはファイル操作やシェルコマンドを実行しない。Mellumへの自動委任をAgentループ内で行う機能は未実装。コードチームはツールなしのChatに限定する。設定例のEdit/Applyでコードの生成・変更が利用できるかはContinue実機で確認すること。FIM補完、`/v1/completions`、`/v1/responses`、画像付きIDE入力、強制tool_choice、複数候補n>1は未対応。並列ツール数の強制制御はしない。構造化出力は直接モードでOllamaの対応範囲内。チームモードは従来の生成設定・コンテキスト管理を使うため、IDE指定の細かな生成パラメータやツールの互換性は保証しない。
+Tool Callingを含むリクエストはqwen/normalのみ。Qwen AgentがIDEのツールを呼び、IDEがローカルで実行し、結果をQwenへ返す。サーバーはファイル操作やシェルコマンドを実行しない。Mellumへの自動委任をAgentループ内で行う機能は未実装。コードチームはツールなしのChatに限定する。FIM補完、`/v1/completions`、`/v1/responses`、画像付きIDE入力、強制tool_choice、複数候補n>1は未対応。並列ツール数の強制制御はしない。構造化出力は直接モードでOllamaの対応範囲内。チームモードは従来の生成設定・コンテキスト管理を使うため、IDE指定の細かな生成パラメータやツールの互換性は保証しない。
 
 ## GTX 1080向け設定
 
-ネイティブOllama `/api/chat` へ変換して、要求ごとに `num_ctx` と `num_predict` を設定する。4096は下限、モデル別上限は既定16384（未実測）。IDE直接は既定で思考なし。入力・ツール定義・思考と回答予算・ルールを見積もる。直接推論時に共通プランナーを使用し、任意の記憶を削減、必要なら古い読み取り結果を明示的に省略し再取得を促す。現在の入力や最新のソースを黙って切り詰めない。非思考モードの生成予算は必要に応じて縮小する。`ollama ps` でCPU/GPU配置を確認し、config.jsonのmodel_context_limitsを調整する。全モードは共通GPU排他ロックを使用し、モデル保持時間は5分。
+ネイティブOllama `/api/chat` へ変換して、要求ごとに `num_ctx` と `num_predict` を設定する。4096は下限、モデル別上限は既定16384。IDE直接は既定で思考なし。入力・ツール定義・思考と回答予算・ルールを見積もる。直接推論時に共通プランナーを使用し、任意の記憶を削減、必要なら古い読み取り結果を明示的に省略し再取得を促す。現在の入力や最新のソースを黙って切り詰めない。非思考モードの生成予算は必要に応じて縮小する。`ollama ps` でCPU/GPU配置を確認し、config.jsonのmodel_context_limitsを調整する。全モードは共通GPU排他ロックを使用し、モデル保持時間は5分。
 
 ## API
 
@@ -58,7 +57,7 @@ Invoke-RestMethod -Uri "$base/chat/completions" -Headers $headers -Method Post -
 
 接続確認では応答の `choices[0].finish_reason` を確認する。`stop` は正常終了、`length` は生成上限到達（HTTP 200、途中回答ありまたは思考のみ）を示す。`max_tokens=256` に変更しても上限到達自体は502にならない。SSEも length と `[DONE]` を返す。思考を含む生成総量に上限が適用され、不完全なツール呼び出しは返さない。
 
-Continue以外のOpenAI互換クライアントにも利用できるが、Cline等の完全互換性は未確認。ツール呼び出しの機能とモデル自身が正しくツールを選べる能力は別。実機では小さなファイル読取→編集→ビルドを段階的に確認する。
+Continue以外のOpenAI互換クライアントにも利用できるが、Cline等の完全互換性は保証しない。ツール呼び出しの機能とモデル自身が正しくツールを選べる能力は別。
 
 ## 参考仕様
 
@@ -66,19 +65,17 @@ Continue以外のOpenAI互換クライアントにも利用できるが、Cline�
 - Ollama OpenAI互換: https://github.com/ollama/ollama/blob/main/docs/api/openai-compatibility.mdx
 - Ollama設定: https://github.com/ollama/ollama/blob/main/docs/faq.mdx
 
-## 試験と確認
+## 試験
 
 回帰試験は `local-ai-studio/tests/` の unittest（モック Ollama を含む）。
-外部接続は自宅サーバー経由の `/models` と `chat/completions`（SSE）の疎通を
-curl で確認済み（2026-12-12、`tests/test_ide_relay.py` で中継の認証・経路制限も試験）。
-実 GPU、実際の Continue/Cline による Tool Calling、実モデルの性能、Continue の
-承認挙動は未確認。コード生成結果の実行・検証は利用者の IDE で行うこと。
+`tests/test_ide_relay.py` で中継の認証・経路制限も試験する。
+コード生成結果の実行・検証は利用者の IDE で行うこと。
+実機確認の項目・手順・結果は [VERIFICATION.md](VERIFICATION.md) で管理する。
 
 設定まわりの確認事項:
 
 1. 既存の `config.json` を保持する。`num_ctx` は 4096 を推奨（固定上限ではない）。
-   Qwen の 32768 はすでに実機で部分 CPU オフロードが確認された設定なので速度を
-   確認して利用する。`max_context` は全体上限。
+   Qwen の 32768 は部分 CPU オフロードになる設定なので速度に注意して利用する。`max_context` は全体上限。
 2. 設定変更後は `stop.bat` → `start.bat` で再起動し、VS Code ボタンから Continue
    設定を再生成して適用する。古いエラーのチャットでは、必要なら新しい Agent
    セッションで再開する。古い履歴の元データは削除しない。

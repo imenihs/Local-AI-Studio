@@ -1,3 +1,5 @@
+# GPU・ロード済みモデルの読み取り専用計測。num_ctxやGPU割当そのものは変更しない。
+# 計測失敗は例外で全体を落とさず、errorsに種類だけを残して部分結果を返す。
 """Read-only hardware measurements. Never changes num_ctx or GPU allocation."""
 import asyncio, json, shutil, time
 import httpx
@@ -6,6 +8,8 @@ def _urls(url):
     # One Ollama URL or a list (several servers share the GPU, see ollama_servers.py).
     return [url] if isinstance(url,str) else list(url)
 
+# Ollamaの/api/psとnvidia-smiを突き合わせ、モデル占有とGPU全体の使用量を分けて見る。
+# 外部コマンドは引数配列で直接実行し、タイムアウト時は確実に終了させる。
 async def measure(url, gpu_index=0):
     out={'measured_at':time.time(),'gpu':None,'loaded_models':None,'errors':[]}
     try:
@@ -31,6 +35,8 @@ async def measure(url, gpu_index=0):
     else:out['errors'].append('nvidia-smi unavailable')
     return out
 
+# 明示実行のプローブ。実行中1秒間隔でVRAMを採取し、ピークと最小空きを記録する。
+# 短時間プローブは疎通確認にすぎず、フルコンテキスト検証の合格証拠にはならない。
 async def load_probe(url,model,ctx,run,gpu_index=0,kind="short",tag=None,timeout=300):
     """Explicit probe; only full mode with measured coverage and matching hardware can qualify."""
     before=await measure(url,gpu_index);samples=[];finished=asyncio.Event()
@@ -55,6 +61,8 @@ async def load_probe(url,model,ctx,run,gpu_index=0,kind="short",tag=None,timeout
     result['measured_at']=time.time()
     free=[x['gpu'].get('free_mib') for x in samples if x.get('gpu') and type(x['gpu'].get('free_mib'))==int]
     result['sampled_min_free_mib']=min(free,default=None)
+    # フル検証は、モデルダイジェスト・GPU UUID・ドライバが前後で一致し、
+    # 実測トークンがコンテキストの大半を覆った場合にのみ合格とする（タグ名だけでは同一性を保証しない）。
     if kind=='full':
         bg=before.get('gpu') or {};ag=after.get('gpu') or {}
         env={'model_digest':identity,'gpu_uuid':bg.get('uuid'),'driver':bg.get('driver')}
@@ -67,6 +75,7 @@ async def load_probe(url,model,ctx,run,gpu_index=0,kind="short",tag=None,timeout
             result['status']='fail' if status=='pass' else status;result['error']=error or 'Full context coverage or hardware identity not verified'
     return result
 
+# タグからダイジェストを引く。取得できない場合はNoneとし、検証側で不合格として扱わせる。
 async def model_identity(url,tag):
     if not tag:return None
     try:

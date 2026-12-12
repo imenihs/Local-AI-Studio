@@ -57,7 +57,9 @@ class TestSnapshotSelf(unittest.TestCase):
                 snapshot_self(root, candidate, {"models": {"qwen": "qwen:latest"}})
 
     def test_candidate_git_checkpoint_messages_are_japanese(self):
-        source_file = Path(__file__).resolve().parents[1] / "studio07" / "jobs.py"
+        # 候補Gitチェックポイントの文言は jobs パッケージの runner.py にある
+        source_file = (Path(__file__).resolve().parents[1] / "studio07"
+                       / "jobs" / "runner.py")
         source = source_file.read_text(encoding="utf-8")
         expected = (
             "'基準ソース'",

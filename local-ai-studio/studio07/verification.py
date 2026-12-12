@@ -1,8 +1,11 @@
+# 生成コードを実行せずに構文だけを検証する層。候補コードをimportすることは決してない。
 """Non-executing checks. No generated code is imported here."""
 import ast, json, tomllib
 import xml.etree.ElementTree as ElementTree
 from pathlib import Path
 
+# 拡張子ごとに標準パーサで解析する。パーサの無い言語は「未検証」として正直に返し、
+# 合格と偽らない。機能の正しさはここでは保証しない。
 def verify_text(name, text):
     ext=Path(name).suffix.lower()
     try:
@@ -15,6 +18,7 @@ def verify_text(name, text):
         return {'file':name,'status':'fail','check':'syntax','detail':str(e)}
     return {'file':name,'status':'pass','check':'syntax','detail':'Syntax only; no functional test performed'}
 
+# 1件でも構文エラーがあれば全体をfailとし、それ以外はpartial（機能テスト未実施）と明示する。
 def verify_candidate(root,files):
     checks=[verify_text(name,(root/name).read_text(encoding='utf-8')) for name in files]
     return {'status':'fail' if any(c['status']=='fail' for c in checks) else 'partial','checks':checks,'functional_tests':'not_run'}

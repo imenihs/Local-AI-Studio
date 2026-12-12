@@ -4,7 +4,7 @@
 > 構成・手順・キー管理の正本。**現行仕様**。本体仕様は [STUDIO.md](STUDIO.md)、
 > 開発ジョブ・MCP ツールは [DEVELOPMENT.md](DEVELOPMENT.md)、VS Code 連携は
 > [VSCODE.md](VSCODE.md)、文書一覧は [README.md](README.md) を参照。
-> 実機稼働版は v0.7.3。作業ツリー候補を反映した場合はバージョン表示が変わる
+> 稼働版は v0.7.3。作業ツリー候補を反映した場合はバージョン表示が変わる
 > （バージョン番号は再考前提。[DEVELOPMENT.md](DEVELOPMENT.md)「現在の状態」）。
 
 外部（スマホ・外出先の PC・ChatGPT など）から使うための構成。Studio 本体は `127.0.0.1` だけで待ち受け、HTTPS のリバースプロキシ（Apache など）→ 自宅PCの中継（`mcp_gateway.py`）を経由して接続する。以下の `<公開ホスト>` は自分のドメインに読み替える。
@@ -24,7 +24,7 @@
 
 2. `setup.bat` をもう一度実行すると、未作成の接続用キー（下の「接続用キーの一覧」）を乱数で作る。
 3. 中継の TLS 証明書と秘密鍵を `runtime/mcp-gateway/tls/gateway.pem` と `gateway-key.pem` に置く。プロキシからはこの証明書を検証して接続する（専用 CA で発行するなど）。
-4. リバースプロキシで `https://<公開ホスト>/local-ai-studio/` 配下を `https://<自宅PC>:18766/local-ai-studio/` へ転送する。転送時に `X-Forwarded-For` を付ける（Apache の mod_proxy は既定で付ける）。中継はログインコードと OAuth 承認の失敗回数を、このヘッダーの最後のアドレスごとに数える。Apache の例（未検証の雛形。自分の環境に合わせる）:
+4. リバースプロキシで `https://<公開ホスト>/local-ai-studio/` 配下を `https://<自宅PC>:18766/local-ai-studio/` へ転送する。転送時に `X-Forwarded-For` を付ける（Apache の mod_proxy は既定で付ける）。中継はログインコードと OAuth 承認の失敗回数を、このヘッダーの最後のアドレスごとに数える。Apache の例（雛形。自分の環境に合わせる）:
 
    ```apache
    SSLProxyEngine on
@@ -47,7 +47,7 @@
 1. クライアントの MCP 設定で、既存の **Local AI Studio** の接続を開く。
 2. トランスポートを **Streamable HTTP** にし、URL を `https://<公開ホスト>/local-ai-studio/mcp` に変更する。
 3. `Authorization` ヘッダーを `Bearer <MCP 接続用キー>` にする。以前の HTTPS MCP で同じキーを使っていた場合は、そのまま使える。
-4. 保存して再接続する。`get_development_health` が利用でき、実行結果のバージョンが稼働版（実機は `0.7.3`）と一致することを確認する。
+4. 保存して再接続する。`get_development_health` が利用でき、実行結果のバージョンが稼働版（`0.7.3`）と一致することを確認する。
 
 接続用キーは各 MCP クライアントのシークレット設定から指定する。HTTP に任意の認証ヘッダーを付けられるクライアントで使える。固定キーを送れないクライアント（ChatGPT のカスタムコネクタなど）は、次の節の OAuth で接続する。
 
@@ -163,4 +163,4 @@ sh apache-alias.sh remove studio-alias
 
 ## 疎通確認
 
-認証なしの `/local-ai-studio/mcp` は HTTP 401 を返し、`WWW-Authenticate` で OAuth の設定情報の場所（`/local-ai-studio/mcp/.well-known/oauth-protected-resource`）を示す。認証後の `initialize` は稼働版のサーバー版（実機は `0.7.3`）を返す。`tools/list` で `get_development_health` や `get_development_events` を取得できる。Web UI のトップ画面は表示でき、チャット履歴などの API は Web UI 接続用キーで認証する。IDE 経路は、キーなしの `/local-ai-studio/ide/<チャットID>/v1/models` が HTTP 401、IDE 接続用キー付きで HTTP 200 とモデル一覧を返す。IDE 接続用キーで `/local-ai-studio/mcp` を呼ぶと HTTP 401 になる。
+認証なしの `/local-ai-studio/mcp` は HTTP 401 を返し、`WWW-Authenticate` で OAuth の設定情報の場所（`/local-ai-studio/mcp/.well-known/oauth-protected-resource`）を示す。認証後の `initialize` は稼働版のサーバー版（`0.7.3`）を返す。`tools/list` で `get_development_health` や `get_development_events` を取得できる。Web UI のトップ画面は表示でき、チャット履歴などの API は Web UI 接続用キーで認証する。IDE 経路は、キーなしの `/local-ai-studio/ide/<チャットID>/v1/models` が HTTP 401、IDE 接続用キー付きで HTTP 200 とモデル一覧を返す。IDE 接続用キーで `/local-ai-studio/mcp` を呼ぶと HTTP 401 になる。

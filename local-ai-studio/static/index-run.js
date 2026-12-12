@@ -1,0 +1,173 @@
+// 生成ランの監視（ストリーミング受信・再接続・停止）と送信処理。
+// 読み込み順は index.html の <script> 並びで固定（core→history→run→ui→render→handlers）。
+// 全ファイルでトップレベルの宣言（const/let/関数）を共有するため、defer/async は付けない。
+// A reply is a background run on the server (studio07/chat_runs.py). The page only watches
+// it: if the connection drops (phone in background, reload, another page) the server keeps
+// generating and saves the answer, and the page reconnects and replays the run.
+let runId=null,stopRequested=false,streamCtl=null,detached=false,watching=Promise.resolve();
+// ストリーミング中の暫定表示（思考・段階・回答・メタ情報）。確定後はサーバ描画 HTML へ置き換える。
+function liveView(text){
+    const v={userMsg:text===null?null:msg('user',text),reply:document.createElement('div')};
+    v.reply.className='liveReply';
+    v.reset=()=>{
+        v.stages=document.createElement('div');v.out=document.createElement('div');v.out.className='msg assistant';
+        v.answer=document.createTextNode('');v.out.append(v.answer);
+        v.meta=document.createElement('div');v.meta.className='meta';
+        v.reply.replaceChildren(v.stages,v.out,v.meta);v.thoughtKey=null;v.thoughtBody=null;
+    };
+    v.reset();$('messages').append(v.reply);trimMessages();bottom();
+    return v;
+}
+function fatal(message){const e=Error(message);e.fatal=true;return e}
+// NDJSON ストリームの読み取り。正常終了と切断を区別して返し、切断時は再接続判断に回す。
+// error／cancelled は fatal として投げ、再試行させない。
+async function readRun(v,response){
+    // Returns true when the run finished; false when the stream just ended (connection lost).
+    if(!response.ok)throw fatal((await responseError(response)).message);
+    const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer='';
+    while(true){
+        const {value='',done}=await reader.read();
+        const lines=(buffer+value).split('\n');
+        buffer=done?'':lines.pop();
+        const scroll=$('scroll'),follow=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<48;
+        for(const line of lines){
+            if(!line.trim())continue;
+            const x=JSON.parse(line);
+            switch(x.type){
+            case 'run':runId=x.id;break;
+            case 'thinking':{
+                setProgress(x.model+' が検討中…');
+                if(!x.text)break;
+                const label=x.model+' · '+x.stage+'の思考内容'+(x.attempt>1?'（再試行 '+x.attempt+'）':'');
+                if(v.thoughtKey!==label){
+                    v.thoughtKey=label;
+                    const panel=stageItem(v.stages,label,'');
+                    v.thoughtBody=document.createTextNode('');
+                    panel.lastElementChild.append(v.thoughtBody);
+                }
+                v.thoughtBody.appendData(x.text);
+                break;
+            }
+            case 'token':
+                v.answer.appendData(x.text);
+                setProgress('回答を生成中…');
+                break;
+            case 'stage':
+                stageItem(v.stages,x.model+'：'+x.text,x.detail);
+                if(!x.detail&&!x.text.startsWith('推論予算'))setProgress(x.model+' · '+x.text);
+                break;
+            case 'metrics':
+                v.meta.textContent=x.model+' / '+x.mode+' / '+(x.tps??'—')+' t/s';
+                break;
+            case 'warning':
+                v.meta.append(document.createTextNode((v.meta.textContent?' / ':'')+x.text));
+                break;
+            case 'error':throw fatal(x.text);
+            case 'cancelled':throw fatal(x.text);
+            case 'done':
+                if(v.userMsg)v.userMsg.dataset.id=x.user_id;
+                v.reply.dataset.id=x.assistant_id;
+                return true;
+            }
+        }
+        if(follow)bottom();
+        if(done)return false;
+    }
+}
+// 再接続込みの生成監視。切断時は同じランへ再接続し（最大 30 回・間隔は漸増）、fatal と停止要求では即座に抜ける。
+async function watchRun(v,open,chat){
+    // open(signal) starts the first stream; later attempts reattach to the same run.
+    for(let attempt=0;;attempt++){
+        streamCtl=new AbortController();
+        try{
+            const response=attempt===0?await open(streamCtl.signal):await fetch(appPath('/api/chat/runs/'+runId+'/events'),{headers:bearer(),signal:streamCtl.signal});
+            if(attempt>0)v.reset();  // the reattached stream replays the run from the start
+            if(await readRun(v,response))return;
+        }catch(err){
+            if(detached)throw fatal('detached');
+            if(err.fatal||stopRequested)throw err;
+            if(!runId)try{runId=(await api('/api/chats/'+chat+'/run')).run?.id||null}catch{}
+            if(!runId||attempt>=30)throw Error('接続が切れました。回答はサーバーで生成を続けている可能性があります。チャットを開き直すと続きを表示します。');
+        }
+        if(stopRequested)throw fatal('停止しました');
+        setProgress('接続が切れたため再接続中…');
+        await new Promise(r=>setTimeout(r,Math.min(10000,1000*(attempt+1))));
+    }
+}
+// 送信 1 回分のライフサイクル管理。失敗時は入力文を入力欄へ戻し、未保存の可能性を明示する。
+async function runChat(v,open,text){
+    let finishWatch;watching=new Promise(r=>finishWatch=r);
+    busy=true;stopRequested=false;runId=null;
+    const chat=current;
+    historyControls();
+    $('send').disabled=true;
+    $('stop').disabled=false;
+    setProgress('AIが検討中…');
+    try{
+        await watchRun(v,open,chat);
+        setProgress('');
+        await render(v.out,v.answer.data);
+        attached=[];drawChips();
+        await refresh();
+    }catch(err){
+        if(!detached){
+            v.meta.textContent=stopRequested?'停止しました':err.message+'（未保存の可能性あり）';
+            if(text&&!stopRequested&&!$('input').value)$('input').value=text;
+        }
+    }finally{
+        setProgress('');
+        busy=false;runId=null;streamCtl=null;
+        historyControls();
+        $('send').disabled=false;
+        $('stop').disabled=true;
+        finishWatch();
+    }
+}
+// 監視を止めるだけ。サーバ側の生成は継続し、回答は保存される。
+async function detachRun(){
+    // Stop watching only; the server keeps generating and saves the reply.
+    if(!busy)return;
+    detached=true;streamCtl?.abort();
+    await watching;
+    detached=false;
+}
+// 送信処理。cloud モードは外部送信前に必ず確認ダイアログを出し、allow_cloud はその確認とセットで送る。
+$('form').onsubmit=async e=>{
+    e.preventDefault();
+    if(busy||uploading||loadingHistory)return;
+    const text=$('input').value.trim();
+    if(!text)return;
+    const mode=$('mode').value,effort=$('effort').value||null,cloud=mode==='cloud';
+    if(cloud&&!confirm('入力した文章をOpenAIへ送信します。機密情報がないことを確認してください。続行しますか？'))return;
+    try{
+        if(!current)current=(await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})})).id;
+        if(newer!==null)await showHistory();
+    }catch(err){alert(err.message);return}
+    const sentIds=attached.map(x=>x.id),chat=current;
+    $('input').value='';
+    const v=liveView(text+(attached.length?'\n添付: '+attached.map(x=>x.name).join(', '):''));
+    await runChat(v,signal=>fetch(appPath('/api/chat'),{method:'POST',headers:auth(),signal,
+        body:JSON.stringify({chat_id:chat,text,mode,reasoning_effort:effort,localai:{allow_cloud:cloud},attachment_ids:sentIds})}),text);
+};
+async function resumeRun(id){
+    // Show a reply that is still being generated (after a reload, from another device, ...).
+    if(busy)return;
+    const r=await api('/api/chats/'+id+'/run');
+    if(!r.run||current!==id||busy)return;
+    runId=r.run.id;
+    const v=liveView(r.run.text);
+    await runChat(v,signal=>fetch(appPath('/api/chat/runs/'+r.run.id+'/events'),{headers:bearer(),signal}),null);
+}
+// 停止はサーバ側ランをキャンセルする（表示だけ止めない）。失敗しても監視側は打ち切る。
+async function stopChat(){
+    stopRequested=true;
+    try{
+        let id=runId;
+        if(!id&&current)id=(await api('/api/chats/'+current+'/run')).run?.id;
+        if(id)await api('/api/chat/runs/'+id,{method:'DELETE'});
+    }catch{}
+    streamCtl?.abort();
+}
+// A phone that comes back from the background often holds a dead connection: reconnect now.
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&busy&&runId&&!stopRequested)streamCtl?.abort()});
