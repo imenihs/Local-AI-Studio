@@ -59,3 +59,50 @@ class RegressionScopeTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class VerificationLevelTest(unittest.TestCase):
+    def setUp(self):
+        RegressionScopeTest.setUp(self)
+
+    def test_none_skips_regressions_not_pass(self):
+        result = asyncio.run(run_regressions(
+            self.candidate, self.config, changed_files=['studio/alpha.py'],
+            verification_level='none'))
+        self.assertEqual(result['status'], 'not_applicable')
+        self.assertNotEqual(result['status'], 'pass')
+        self.assertEqual(result['test_scope'], 'none')
+        self.assertEqual(result['verification_level'], 'none')
+
+    def test_related_script_selects_startup_tests(self):
+        (self.candidate / 'tests' / 'test_start_scripts.py').write_text(
+            'import unittest\n# start.bat / stop.bat の起動確認\n'
+            'class T(unittest.TestCase):\n'
+            '    def test_ok(self): self.assertTrue(True)\n', encoding='utf-8')
+        sel = select_related_tests(self.candidate, ['reboot.bat'], explicit=True)
+        self.assertEqual(sel['test_scope'], 'related')
+        self.assertIn('test_start_scripts', sel['selected_tests'])
+
+    def test_explicit_related_unmapped_does_not_fall_back_to_full(self):
+        result = asyncio.run(run_regressions(
+            self.candidate, self.config,
+            changed_files=['studio/unknown_xyz.py'],
+            verification_level='related'))
+        self.assertEqual(result['test_scope'], 'related')
+        self.assertEqual(result['status'], 'not_applicable')
+        self.assertIn('未検証', result['selection_reason'])
+
+    def test_full_regression_compat_means_full(self):
+        sel = select_related_tests(self.candidate, ['studio/alpha.py'])
+        self.assertEqual(sel['test_scope'], 'related')
+        result = asyncio.run(run_regressions(
+            self.candidate, {'development': {}},
+            changed_files=['studio/alpha.py'], full_regression=True,
+            verification_level='none'))
+        self.assertEqual(result['test_scope'], 'full')
+        self.assertEqual(result['verification_level'], 'full')
+
+    def test_invalid_level_rejected(self):
+        with self.assertRaises(ValueError):
+            asyncio.run(run_regressions(
+                self.candidate, self.config, verification_level='everything'))

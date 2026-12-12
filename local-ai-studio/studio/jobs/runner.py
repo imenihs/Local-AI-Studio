@@ -22,9 +22,9 @@ from .paths import (DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
 # 互換のための差し替え口: 分割前は studio.jobs.run_regressions を
 # patch して回帰実行を差し替えるテストがあった。実行時にパッケージ
 # 属性を引くことで、その差し替え口を分割後もそのまま保つ。
-async def run_regressions(candidate, config, timeout, changed_files=None, full_regression=False):
+async def run_regressions(candidate, config, timeout, changed_files=None, full_regression=False, verification_level=None):
     from . import run_regressions as _impl
-    return await _impl(candidate, config, timeout, changed_files=changed_files, full_regression=full_regression)
+    return await _impl(candidate, config, timeout, changed_files=changed_files, full_regression=full_regression, verification_level=verification_level)
 
 
 class JobRunnerMixin:
@@ -87,6 +87,20 @@ class JobRunnerMixin:
         if not file.is_file():raise ValueError('No completed diff')
         text=file.read_text(encoding='utf-8');end=min(len(text),offset+limit)
         return {'offset':offset,'total_chars':len(text),'next_offset':end if end<len(text) else None,'text':text[offset:end],'complete':row['status']=='needs_review','status':row['status']}
+    # 検証テストの実行範囲を決める。verification_level は呼び出し側指定で、
+    # none は固定プロファイルも回さない (未実行を合格と表示しない)。
+    # 旧ジョブ (level未記録) は決定的パッチ=related、それ以外=full の従来動作。
+    async def _run_verification_tests(self,candidate,profile,timeout,scope,req,deterministic):
+        level=req.get('verification_level') or ('related' if deterministic else 'full')
+        if req.get('full_regression'):level='full'
+        if level=='none':
+            reason='verification_level=none 明示指定のため回帰テスト未実行 (合格ではない)。構文チェックのみ実施'
+            return {'status':'not_applicable','test_count':0,'test_scope':'none','selected_tests':[],'selection_reason':reason,'verification_level':'none','detail':reason}
+        if profile:
+            result=await run_test_profile(candidate,self.config,profile,timeout)
+            result.setdefault('verification_level',level);result.setdefault('test_scope','profile')
+            return result
+        return await run_regressions(candidate,self.config,timeout,changed_files=scope,full_regression=bool(req.get('full_regression')),verification_level=level)
     # 実行本体。候補スナップショット作成→編集→検証→レビューの順に進み、
     # どの段階で失敗しても実ソースには触れず、候補と差分だけが残る。
     async def run(self,id,root,req):
@@ -221,9 +235,9 @@ class JobRunnerMixin:
             verification=verify_candidate(candidate,scope)
             self.update(id,stage='verification')
             self.events_store.add(id,'verification_started',files=scope)
+            timeout=self.config.get('development',{}).get('test_timeout_seconds',180)
             if verification['status']!='fail' and (profile or self_job):
-                timeout=self.config.get('development',{}).get('test_timeout_seconds',180)
-                verification['regressions']=await (run_test_profile(candidate,self.config,profile,timeout) if profile else run_regressions(candidate,self.config,timeout,changed_files=scope if deterministic else None,full_regression=bool(req.get('full_regression'))))
+                verification['regressions']=await self._run_verification_tests(candidate,profile,timeout,scope,req,deterministic)
                 repairs=[]
                 # Only bounded functional repair when local execution has been explicitly enabled.
                 # Qwen selects an already authorised file; no extra paths or shell commands.
@@ -252,11 +266,13 @@ class JobRunnerMixin:
                         if check['status']=='fail':path.write_bytes(raw);raise ValueError('Repair syntax check failed')
                         repairs.append({'file':name,'status':'applied_to_candidate'})
                         self.checkpoint(id,folder,candidate,originals);await asyncio.to_thread(history.commit,candidate,[name],'回帰試験の修復: '+name)
-                        verification=verify_candidate(candidate,scope);verification['regressions']=await (run_test_profile(candidate,self.config,profile,timeout) if profile else run_regressions(candidate,self.config,timeout,changed_files=scope if deterministic else None,full_regression=bool(req.get('full_regression'))))
+                        verification=verify_candidate(candidate,scope);verification['regressions']=await self._run_verification_tests(candidate,profile,timeout,scope,req,deterministic)
                     except (ValueError,TypeError,KeyError,RuntimeError) as e:repairs.append({'status':'failed','detail':str(e)[:500]})
                 verification['repairs']=repairs
                 if verification['regressions']['status'] in ('fail','error','timeout'):verification['status']='fail'
-            else:verification['regressions']={'status':'skipped','detail':('Syntax checks only: no test profile configured for workspace '+repr(req.get('workspace','self'))+' (development.test_profiles in local config), so no project tests were run.' if not self_job else 'Syntax checks failed; regression suite not run.')}
+            elif req.get('verification_level')=='none' and verification['status']!='fail':
+                verification['regressions']=await self._run_verification_tests(candidate,profile,timeout,scope,req,deterministic)
+            else:verification['regressions']={'status':'skipped','test_scope':'skipped','verification_level':req.get('verification_level'),'detail':('Syntax checks only: no test profile configured for workspace '+repr(req.get('workspace','self'))+' (development.test_profiles in local config), so no project tests were run.' if not self_job else 'Syntax checks failed; regression suite not run.')}
             self.events_store.add(id,'verification_finished',verification=verification)
             with closing(self.db()) as c:c.execute('INSERT INTO verification_results(job_id,result,created) VALUES (?,?,?)',(id,json.dumps(verification,ensure_ascii=False),time.time()));c.commit()
             changes,diff=self.checkpoint(id,folder,candidate,originals)
