@@ -6,8 +6,16 @@
     "mellum": "hf.co/JetBrains/Mellum2.1-12B-A2.5B-Instruct-GGUF:Q4_K_M"
   },
   "ollama_servers": [
-    {"url": "http://127.0.0.1:11434"},
-    {"url": "http://127.0.0.1:11435", "kv_cache_type": "q8_0", "models": ["qwen"]}
+    {
+      "url": "http://127.0.0.1:11434"
+    },
+    {
+      "url": "http://127.0.0.1:11435",
+      "kv_cache_type": "q8_0",
+      "models": [
+        "qwen"
+      ]
+    }
   ],
   "remote": {
     "public_url": "",
@@ -61,7 +69,17 @@
     "workspaces": {
       "self": "."
     },
-    "test_profiles": {}
+    "test_profiles": {},
+    "remote": {
+      "allow_ssh": false,
+      "ssh_targets": {},
+      "agent": {
+        "enabled": false,
+        "lease_seconds": 120
+      },
+      "allow_github_source": false,
+      "github_sources": {}
+    }
   },
   "delegation_roles": {
     "planning": "qwen",

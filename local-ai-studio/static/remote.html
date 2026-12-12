@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>外部プロジェクト開発 — Local AI Studio</title>
+<link rel="stylesheet" href="/static/remote.css">
+</head>
+<body>
+<header>
+  <h1>外部プロジェクト開発</h1>
+  <p class="sub">A: SSH ／ C: クライアントエージェント ／ B: GitHub直接編集の検証連携</p>
+  <p class="note">権限設定はローカルconfigでのみ変更できます。この画面からは変更できません。未実施の検査は合格として表示しません。</p>
+</header>
+
+<section id="status">
+  <h2>状態</h2>
+  <div id="status-cards" class="cards">読み込み中…</div>
+  <button id="refresh">再読み込み</button>
+</section>
+
+<section>
+  <h2>A: SSH（固定操作のみ・任意シェル不可）</h2>
+  <label>ターゲット <select id="ssh-target"></select></label>
+  <label>操作
+    <select id="ssh-operation">
+      <option>probe</option><option>repo_state</option><option>read_instructions</option>
+      <option>list_files</option><option>read_files</option><option>create_worktree</option>
+      <option>apply_files</option><option>run_checks</option><option>collect_diff</option>
+      <option>remove_worktree</option><option>cancel_checks</option>
+    </select>
+  </label>
+  <label>ジョブID <input id="ssh-job" placeholder="job-001"></label>
+  <label>基準SHA <input id="ssh-sha" placeholder="40桁SHA"></label>
+  <label>パラメータ(JSON) <input id="ssh-params" value="{}"></label>
+  <button id="ssh-plan">dry-run計画</button>
+  <button id="ssh-run">実行</button>
+  <pre id="ssh-result" class="result"></pre>
+</section>
+
+<section>
+  <h2>C: クライアントエージェント</h2>
+  <div id="agents"></div>
+  <label>エージェントID <input id="agent-id"></label>
+  <label>操作
+    <select id="agent-operation">
+      <option>probe</option><option>repo_state</option><option>read_instructions</option>
+      <option>list_files</option><option>read_files</option><option>create_worktree</option>
+      <option>apply_files</option><option>run_checks</option><option>collect_diff</option>
+      <option>remove_worktree</option><option>cancel_checks</option>
+    </select>
+  </label>
+  <label>引数(JSON) <input id="agent-args" value="{}"></label>
+  <button id="agent-submit">ジョブ投入</button>
+  <button id="agent-jobs-refresh">ジョブ一覧</button>
+  <div id="agent-jobs"></div>
+  <pre id="agent-result" class="result"></pre>
+</section>
+
+<section>
+  <h2>B: GitHub（指定SHAの取得と検証）</h2>
+  <label>ソース <select id="github-source"></select></label>
+  <label>コミットSHA <input id="github-sha" placeholder="40桁SHA"></label>
+  <label>ジョブID <input id="github-job" placeholder="job-001"></label>
+  <label>テストプロファイル <input id="github-profile" value="default"></label>
+  <button id="github-verify">取得して検証</button>
+  <pre id="github-result" class="result"></pre>
+</section>
+
+<script src="/static/remote.js"></script>
+</body>
+</html>

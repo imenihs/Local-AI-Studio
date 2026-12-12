@@ -1,28 +1,24 @@
-# Local AI Studio v0.7.3（v0.7.2 / v0.7.3 統合版）
+# Local AI Studio 本体仕様（チャット・資料・推論制御）
 
-Windows / Python 3.11+ / Ollama / GTX 1080 (8GB) を想定した単一ユーザー用のローカルAI試作。v0.4の全機能にVS Code用ゲートウェイを追加。既存モデル設定・チャット・プロジェクト・ルール・REST APIを維持する。
+> 役割: チャット Web UI、プロジェクト・資料、長期記憶・RAG、REST API、
+> 推論制御、クラウド連携、外部接続の概要の正本。**現行仕様**。
+> 開発ジョブ・MCP は [DEVELOPMENT.md](DEVELOPMENT.md)、外部接続の手順は
+> [MCP_REMOTE.md](MCP_REMOTE.md)、VS Code 連携は [VSCODE.md](VSCODE.md)、
+> v0.7.3 のリリース記録は [RELEASE_073.md](RELEASE_073.md)（旧版）、
+> 文書一覧は [README.md](README.md) を参照。
+> 実機稼働版は v0.7.3、作業ツリーには未リリース候補が入っている
+> （[DEVELOPMENT.md](DEVELOPMENT.md)「現在の状態」）。
 
-## v0.7.3 の更新
+Windows / Python 3.11+ / Ollama / GTX 1080 (8GB) を想定した単一ユーザー用のローカルAI試作。既存モデル設定・チャット・プロジェクト・ルール・REST APIを維持する。
 
-[RELEASE_073.md](RELEASE_073.md) に統合版の実装・更新・操作・検証範囲を記載。更新は同文書の手順を優先する。
+開発ジョブ・MCP・自己改修・安全上の制限は [DEVELOPMENT.md](DEVELOPMENT.md) を先に読む。
+開発ジョブは本番ソースを直接変更せず、外部ガードで差分承認、停止、反映、必要時ロールバックする。
 
-## v0.7.1の追加機能（旧版履歴）
-
-**v0.6.2をベースにv0.7・v0.7.1を統合した試作版。** 自動委任、独立テスト設計・構文検査・任意の回帰試験、VRAM実測、MCP・開発ジョブ、自己改修用候補ソースと独立リリースガードを追加。旧API、DB、起動停止スクリプトを維持する。
-
-- **更新・開発ジョブ・MCP・自己改修・安全上の制限は [DEVELOPMENT.md](DEVELOPMENT.md) を先に読む。**
-- `development.enabled` は初期OFF。候補版の生成を有効にするにはローカル設定を変更して再起動する。
-- 旧config.jsonは展開前に退避し、同梱の `merge_config.py` で既存設定を優先してマージできる。
-- 回帰試験は既存19件＋新規11件。実GPU、Windows、MCP実接続、ブラウザは未確認。既存のContinue承認問題は直接修正していない。
-- 開発ジョブは本番ソースを直接変更しない。外部ガードで差分承認、停止、反映、必要時ロールバックする。
-
-以下は旧版から引き継ぐ仕様・履歴。競合する説明は上記DEVELOPMENT.mdのv0.7.1仕様を優先する。
-
-## v0.5から引き継ぐ機能
+## VS Code 連携（概要）
 - VS Code向けの詳細な設定・運用・APIは [VSCODE.md](VSCODE.md) を参照。
 - Web UIの「VS Code」から選択したチャットのContinue設定を生成する。
 - 直接モードのTool CallingとストリーミングをOllamaネイティブAPIへ変換し、既存のWeb UI/CLIとGPUを排他利用する。
-- IDE記録は初期OFF。v0.7.1はMCPによる専門モデル委任と独立開発ジョブを追加（実クライアント接続は未確認）。
+- IDE記録は初期OFF。MCPによる専門モデル委任と独立開発ジョブは [DEVELOPMENT.md](DEVELOPMENT.md) を参照。
 
 ## 起動・移行
 1. 旧版を終了し、フォルダ全体（特に chats.sqlite3、api-key.txt、config.json）をバックアップする。
@@ -116,10 +112,10 @@ curl -H "Authorization: Bearer $LOCALAI_API_KEY" \
 ## 検証結果
 `python -m unittest tests.test_app tests.test_v04` にて模擬LLMによるDB移行、プロジェクト、参照、全体ルール、API、SSE、タスク、添付、画像ペイロード、PDFページ画像化、Office抽出、要約、自動更新、資料共有分離、Markdown/XSS基本検査がPASS。PythonとJavaScript構文確認済み。ブラウザ試験は環境管理者の制限でローカルHTTPページを開けず未完了。Windows実機、GTX1080、Ollama実推論、外部接続、数式の実表示、モデルの画像認識精度は未確認。
 
-## 今後
-今後：Agent内専門モデル委任、自動検証、SPICE、Git連携、ベクトル検索、専用IDE拡張。現版では添付コードや資料を実行しない。
+## 未実装
+SPICE自動実行、ベクトル検索、専用IDE拡張は未実装。現版では添付コードや資料を実行しない（開発ジョブの検証は [DEVELOPMENT.md](DEVELOPMENT.md) §5）。
 
-## v0.6 推論制御とクラウド連携
+## 推論制御とクラウド連携（v0.6系で導入、現行仕様）
 
 - `policy_for()` が処理段階・要求設定から思考と出力の予算を決め、`infer()` はネイティブ `/api/chat` の通信のみを担当する。`num_ctx` は入力推定値＋思考・回答の合計予算＋256の余裕に基づき段階的に選ぶ。上限を超えた場合はエラーとする。
 - `profiles` に route, summary, plan, specialist, answer, integration, ide の設定を追加できる。各設定は thinking, thinking_budget, answer_budget。route/summary はリクエスト上書き対象外。モデルの思考対応は thinking_models で設定する。
@@ -148,9 +144,8 @@ python cli.py --mode cloud --allow-cloud '公開情報だけの質問'
 python cli.py --mode review --effort high '設計レビュー'
 ```
 
-v0.6の試験: `python -m unittest discover -v`。模擬推論で確認し、実GPU・Windows・VS Code・有料APIでの試験とは区別する。
 
-## v0.6.1 変更点
+## 生成上限と打ち切りの扱い（v0.6.1で導入、現行仕様）
 
 - `/v1/chat/completions` と `/ide/{id}/v1/chat/completions` の最終生成で上限に達した場合、HTTP 200 と `finish_reason: "length"` を返す。SSE でも終端チャンクに length を設定し `[DONE]` を送る。思考だけで上限に達した場合は本文が空になる場合がある。通信中断・不正な終了・通常終了なのに空の回答は引き続きエラー。
 - `max_completion_tokens`（優先）または `max_tokens` は最終生成の思考＋本文の合計上限として扱う。IDE側のサーバー設定による上限も維持する。明示された上限を再試行で増やさない。チームの振り分け・仕様策定・専門処理には別の予算を使うため、複数段階を合算した消費量の上限ではない。
@@ -158,9 +153,8 @@ v0.6の試験: `python -m unittest discover -v`。模擬推論で確認し、実
 - Web UIでは途中回答を保存し、未完了の警告を表示する。保存された回答には未完了の注記を追加する。IDEの履歴記録を有効にしている場合も同様。非同期タスクでは completed と未完了を示す stage を返す。
 - チャット名は改行・タブ・連続空白を正規化する。自動生成は36文字、手動設定は従来の200文字上限。既存DBは起動時に空白だけを正規化する。Continue設定の生成は既存のJSON形式（YAML 1.2互換）を利用し、引用符等をエスケープする。
 - 更新前に既存のDBと設定をバックアップする。v0.6の設定ファイルおよび起動停止スクリプトは変更していない。
-- テスト: `python -m unittest discover -v`。従来6ケースとv0.6.1追加ケースで模擬推論による回帰確認を実施。実GPU・Windows・Continue・クラウド実接続は未検証。
 
-## v0.6.2: IDEコンテキスト管理の修正
+## IDEコンテキスト管理（v0.6.2で導入、現行仕様）
 
 - IDE直接推論では、Ollamaネイティブ形式に変換したメッセージ、ツール定義、構造化出力スキーマを共通プランナーで見積もる。送信前の別計算を廃止し、確定済み計画を通信層へ渡す。旧 `IDE input + tools + rules exceeds context budget` 判定を廃止。
 - 入力の改行や引用符をJSONエスケープした文字列の長さではなく、実際の文字列から見積もる。モデル固有の厳密なトークナイザーではない。

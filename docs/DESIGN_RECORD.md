@@ -1,8 +1,12 @@
 # 設計記録
 
+> 役割: 確定し実装された設計の正本。**現行仕様の設計記録**。
+> 実装中・未検証のものは [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) に置き、
+> ここへは検証後に移す。文書一覧は [README.md](README.md)。
+
 確定し、実装された設計の正本である。未実装の設計は [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md)、採用しなかった案は [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md)、進め方は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) を参照。
 
-初期記録（2026-12-13）として、現行 v0.7.3 の確定設計を既存コードと既存文書から要約する。各項目に出典を添える。コードと文書で確認できないことは書かない。
+初期記録（2026-12-13）として、実機稼働版 v0.7.3 の確定設計を既存コードと既存文書から要約し、その後の作業ツリー候補のうち実装済みの設計（§7〜§9、未リリース）を追記する。各項目に出典を添える。コードと文書で確認できないことは書かない。
 
 ## 1. 候補ソース方式（稼働版を書き換えない）
 
@@ -13,7 +17,7 @@
 - 不具合時は本番を停止して `rollback JOB_ID` で戻す。新規ファイルもロールバック可能。ただし OS クラッシュへの完全なトランザクション保証、DB マイグレーションの巻き戻し、自動ヘルスチェックによる無停止切替は未実装。
 - MCP から本番反映や任意シェル実行はできない。監督 AI による直接パッチ（patch モード）も候補版のみを更新し、本番ファイルへの直接書き込みではない。
 
-出典: `docs/DEVELOPMENT.md` 4章、`docs/RELEASE_073.md`、`local-ai-studio/studio07/jobs.py`（`run`、`parent`、`checkpoint`）、`local-ai-studio/studio07/integration.py`
+出典: `docs/DEVELOPMENT.md` §4、`docs/RELEASE_073.md`、`local-ai-studio/studio07/jobs.py`（`run`、`parent`、`checkpoint`）、`local-ai-studio/studio07/integration.py`
 
 ## 2. ジョブ状態管理
 
@@ -32,33 +36,63 @@
 - Gemma は独立した受入テスト条件の作成と差分レビューを担当する（role: `test_design`、`review`、`design`）。
 - Mellum はコードの生成と正確な文字列置換を担当する（role: `code`）。コード実行は担当しない。編集は範囲内で一意に一致する置換だけを採用する。
 - Python 側が権限・回数・終了状態・推論予算・ロックを制御する。モデルが提示したコマンドは実行しない。
-- 実装モードは 3 つ。`auto`（Qwen 計画、Gemma テスト設計、Mellum 実装、必要に応じ Gemma レビュー）、`direct`（監督 AI が plan と acceptance と編集範囲を指定し Mellum へ直接委任）、`patch`（監督 AI が完全一致の置換アンカーまたは新規ファイル全文を指定し候補版のみ更新）。
-- 1 ジョブは既存＋新規を合計 8 ファイルまで。対象は相対 POSIX 形式、既存 200KB 以下のテキストソース。ファイル削除・任意コマンド・無制限の自律操作は提供しない。既存回帰試験、設定、DB、API キー、隠しフォルダ、外部へのリンクは編集対象から除外する。
-- 検証は Python / JSON の非実行構文検査が基本。候補版の回帰試験実行は `development.allow_host_test_execution` と `LOCALAI_ENABLE_UNSANDBOXED_TESTS=1` の両方が必要で、実行コマンドは `python -m unittest discover -v` 固定。未実施の試験は skipped / partial と表示し、合格とは見なさない。
+- 実装モードは v0.7.3 時点で 3 つ。`auto`（Qwen 計画、Gemma テスト設計、Mellum 実装、必要に応じ Gemma レビュー）、`direct`（監督 AI が plan と acceptance と編集範囲を指定し Mellum へ直接委任）、`patch`（監督 AI が完全一致の置換アンカーまたは新規ファイル全文を指定し候補版のみ更新）。作業ツリー候補で 4 つ目 `deterministic_patch` を追加した（§8）。
+- 1 ジョブは既存＋新規を合計 8 ファイルまで（決定的パッチのみ §8 の上限）。対象は相対 POSIX 形式、既存 200KB 以下のテキストソース。ファイル削除・任意コマンド・無制限の自律操作は提供しない。既存回帰試験、設定、DB、API キー、隠しフォルダ、外部へのリンクは編集対象から除外する。
+- 検証は非実行構文検査（Python / JSON / TOML / XML・SVG）が基本で、他言語は `unavailable` として固定テストプロファイル等に委ねる。候補版の回帰試験実行は `development.allow_host_test_execution` と `LOCALAI_ENABLE_UNSANDBOXED_TESTS=1` の両方が必要で、自己ワークスペースは `python -m unittest discover -v` 固定、外部ワークスペースは固定テストプロファイルのみ（§7）。未実施の試験は skipped / partial と表示し、合格とは見なさない。
 
-出典: `docs/DEVELOPMENT.md` 1章・3章・5章、`docs/RELEASE_073.md`、`local-ai-studio/studio07/delegation.py`（`ROLES`、`apply_edits`）、`local-ai-studio/studio07/verification.py`、`local-ai-studio/studio07/test_runner.py`
+出典: `docs/DEVELOPMENT.md` §1・§3・§5、`docs/RELEASE_073.md`、`local-ai-studio/studio07/delegation.py`（`ROLES`、`apply_edits`）、`local-ai-studio/studio07/verification.py`、`local-ai-studio/studio07/test_runner.py`
 
 ## 4. MCP 公開範囲
 
 - `/mcp` は `initialize`、`ping`、`tools/list`、`tools/call` を実装した Streamable HTTP の簡易アダプタ。ローカル MCP クライアント用に標準入出力ブリッジ `mcp_bridge.py` を同梱する。
-- 公開ツールは大きく次の範囲。専門モデルへの委任（`delegate_planning` / `delegate_code` / `delegate_design` / `delegate_review` / `delegate_test_design`）、開発ジョブの投入・状態・差分・キャンセル・再試行・イベント・候補ソース取得、開発計画（workflow）の投入・一覧・状態・再開・中止、ワークスペースのファイル一覧・ソース読み（ローカルで明示許可した場合のみ）、非実行の構文検査（`verify_code`）、VRAM 状態・履歴・ポリシー・ベンチマーク、開発基盤の健全性（`get_development_health`）、IDE 診断メタデータ。
+- 公開ツールは大きく次の範囲。専門モデルへの委任（`delegate_planning` / `delegate_code` / `delegate_design` / `delegate_review` / `delegate_test_design`）、開発ジョブの投入・状態・差分・キャンセル・再試行・イベント・候補ソース取得、決定的パッチ（`submit_supervisor_patch`、§8）、開発計画（workflow）の投入・一覧・状態・再開・中止、ワークスペースのファイル一覧・ソース読み（ローカルで明示許可した場合のみ）、非実行の構文検査（`verify_code`）、git ツール（§7）、Web ページ取得・要約（`read_web_page` / `summarize_web_page`）、VRAM 状態・履歴・ポリシー・ベンチマーク、開発基盤の健全性（`get_development_health`）、IDE 診断メタデータ。リモート開発方式 A/C/B のツールは実装中であり、ここには含めない（[DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md)）。
 - MCP から本番反映や任意シェル実行はできない。実行許可（ホスト試験実行など）をリモート API から変更することもできない。
 - 認証は Bearer。`/mcp` 専用の別キー（環境変数 `LOCALAI_MCP_API_KEY`）を設定でき、本番 API キーを外部 AI に渡さずに済む。外部接続には認証されたプライベート経路または対応する安全な MCP トンネルを使い、生の Ollama / API を公開しない。
 - ローカルの作業履歴をクラウドに自動送信する処理はない。ジョブ結果の確認は接続したクライアント側の責務であり、サーバーが外部 AI の会話を自動再開することはない。
 
-出典: `docs/DEVELOPMENT.md` 6章・7章、`docs/RELEASE_073.md`、`local-ai-studio/studio07/integration.py`（ツール定義と `/mcp` ハンドラ）
+出典: `docs/DEVELOPMENT.md` §6・§7、`docs/RELEASE_073.md`、`local-ai-studio/studio07/integration.py`（ツール定義と `/mcp` ハンドラ）
 
 ## 5. ワークスペース登録方式
 
 - 開発対象は `config.json` の `development.workspaces` に、名前とローカルパスの対応で登録する。未指定なら `self` が自分自身のプロジェクトルートになる。別プロジェクトは、ローカル設定で必要なルートだけを指定して登録する。
 - ジョブ投入時はワークスペース名で対象を指定する。未登録の名前、存在しないパス、開発機能が無効な場合はエラーにする。リモートからワークスペースを登録・変更する手段はない。
 - ソース一覧・読み取りは `development.allow_source_read` をローカルで明示許可した場合のみ可能。一覧は最大 500 件、読み取りは最大 400 行・24,000 文字。隠しフォルダ、除外対象、シンボリックリンク経由の外部参照は対象外。
-- 現行のワークスペースは「この PC 上のローカルパス」であり、別 PC への接続機能ではない。ソースを扱う機能と、実際にコードを実行する機能は分離されていない（候補のテストは `sys.executable` でこの PC 上で実行する）。この分離は設計中の外部プロジェクト開発方式で扱う（[DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) 参照）。
+- ローカルワークスペースは「この PC 上のローカルパス」である。別 PC 上のプロジェクトへの接続はリモート開発方式 A/C/B で扱い、実装中である（[DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) 参照）。
 
-出典: `docs/DEVELOPMENT.md` 3章、`local-ai-studio/studio07/jobs.py`（`workspace_root`、`workspace_files`、`read_source`）、`local-ai-studio/studio07/test_runner.py`、`local-ai-studio/config.json` の `development`
+出典: `docs/DEVELOPMENT.md` §3・§9、`local-ai-studio/studio07/jobs.py`（`workspace_root`、`workspace_files`、`read_source`）、`local-ai-studio/studio07/test_runner.py`、`local-ai-studio/config.json` の `development`
 
 ## 6. ソース構成
 
 - `studio07/` 内でコンテキスト計画、Ollama 転送、IDE 変換、旧互換アダプタ、SQLite 初期化、資料抽出、RAG 検索、Markdown 変換、開発ジョブ、ワークフロー、実測評価、イベント保存、検証、Git 履歴を分離している。`app.py` は既存 API・チャットのオーケストレーションを保持する。既存モジュール名との互換のため、ディレクトリ名は studio07 のままとした。全面リファクタリングはしていない。
 
-出典: `docs/RELEASE_073.md`、`docs/DEVELOPMENT.md` 1章
+出典: `docs/RELEASE_073.md`、`docs/DEVELOPMENT.md` §1
+
+## 7. 外部プロジェクト汎用化（作業ツリー候補、未リリース）
+
+- Local AI Studio は自己改修専用ではない。`development.workspaces` に登録した他プロジェクトも同じ候補方式で対象になる。対象プロジェクトの `CLAUDE.md` / `AGENTS.md` / `Agents.md`（ルートと編集対象の親ディレクトリ）を読み、計画・実装・レビューのプロンプトへ注入し、SHA-256 を manifest と結果に記録する。見つからない場合はその旨を明示する。Local AI Studio 専用の文書を対象プロジェクトへ生成せず、指示ファイルは安全原則を上書きできない。
+- 編集対象は PHP・TypeScript・SQL・Makefile 等の一般的なテキストソースに対応する（`EXTS` / `SPECIAL_NAMES`）。秘密ファイル等の除外は従来どおり。
+- テストは `development.test_profiles` の固定コマンド列（argv 形式、シェル不可）だけを実行でき、ジョブは `test_profile` 名で選択するだけ。実行には二重の明示許可が必要で、プロファイル未設定では skipped と理由を明示する。候補は対象プロジェクトの限定スナップショット（秘密ファイル・DB・.git・シンボリックリンク除外、5000 ファイル/100MB 上限）を使う。
+- git ツールは `workspace` 引数で登録済みワークスペースを指定できる。`git_fetch` / `git_pull` は `development.allow_git_pull`（初期値 false）の明示許可が必要で、remote・ブランチ・オプション引数を受け付けず、`git_pull` は fast-forward のみ・作業ツリー完全クリーン時のみ。
+
+出典: `docs/DEVELOPMENT.md` §9、`local-ai-studio/studio07/project_instructions.py`、`local-ai-studio/studio07/jobs.py`、`local-ai-studio/studio07/git_tools.py`、`local-ai-studio/tests/test_external_workspace.py`
+
+## 8. 監督 AI 決定的パッチ（作業ツリー候補、未リリース）
+
+- 監督 AI の正確な編集（完全一致アンカー置換／新規ファイル全文）をローカルモデルを介さず候補へ適用し、構文検査と設定済み回帰試験まで回して `needs_review` で止まる経路。`submit_supervisor_patch` または `mode: "deterministic_patch"`。v0.7.3 の `patch` モードとは別経路。
+- 有効化は `development.allow_deterministic_patch`（初期値無効）の明示許可制。ファイル数上限は `supervisor_patch_max_files`（初期値 32、1〜64）、1 ファイルの編集は最大 64 件。`local_review: true` は拒否し、結果の `model_used` は `false`。
+- `parent_job_id` は `needs_review` 候補に加え、候補が残っている `failed` ジョブも指定できる。基準ずれ時は編集対象を現在の実ソースへ適用（アンカー完全一致 1 回が条件、満たさなければ明示エラー）、編集対象でない継承は落として巻き戻さない。結果は `parent_reconciliation` に記録する。
+- ワークフローのステージとしては未対応（単発ジョブのみ）。
+
+出典: `docs/DEVELOPMENT.md` §10、`local-ai-studio/studio07/integration.py`、`local-ai-studio/tests/test_deterministic_patch.py`
+
+## 9. タイムアウト・待機・失敗分類とバージョン管理（v0.9.0 候補、未リリース）
+
+- Ollama ストリームの無通信タイムアウトを 90 秒に一元化し、モデル状態（GPU 待ち／準備・入力処理／生成中／無応答）と最終活動からの経過を表示する。GPU 待ちをモデル無応答と誤分類しない。
+- 失敗原因を `model_idle_timeout` / `step_timeout` / `job_timeout` / `step_error` に分類し、原因と手動復旧の案内を日本語で表示する。自動再試行・再起動後の自動再開はしない。
+- バージョンは `studio07/version.py` の `APP_VERSION` を唯一の定義とし、変更履歴は `local-ai-studio/CHANGELOG.md` に候補・未リリースを明記して残す。バージョン番号自体は再考前提であり、候補番号を正式版として扱わない。
+
+出典: `docs/DEVELOPMENT.md` §11、`local-ai-studio/studio07/inference.py`（`MODEL_IDLE_TIMEOUT_SECONDS`）、`local-ai-studio/studio07/jobs.py`、`local-ai-studio/studio07/version.py`、`local-ai-studio/CHANGELOG.md`
+
+## 旧文書の扱い
+
+- `docs/v07_design.md`（v0.7 初期の機能設計案。`ModelRouter` / `AutoVerifier` / `VRAMManager` 等の未実装案を含む）は、実装が別形で確定し本記録と [DEVELOPMENT.md](DEVELOPMENT.md) に移ったため、2026-12-13 の文書整理で削除した。専門モデル委任・自動検証・VRAM 実測という目標自体は §3・§4 と DEVELOPMENT.md §1・§5・§8 に引き継がれている。
