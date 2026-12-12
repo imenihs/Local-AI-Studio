@@ -65,7 +65,7 @@ def snapshot_self(root,candidate,config):
     """Copy only the known application sources required by the existing suite."""
     names=['app.py','local_config.py','cli.py','dev_cli.py','mcp_bridge.py','mcp_gateway.py',
            'failure_limit.py','login_code.py','ide_relay.py','oauth_server.py',
-           'release_guard.py','upgrade073.py','merge_config.py','requirements.txt','start.bat','stop.bat']
+           'release_guard.py','upgrade073.py','merge_config.py','requirements.txt','start.bat','stop.bat','CHANGELOG.md']
     names += [p.name for p in root.glob('test_*.py') if p.is_file() and not p.is_symlink()]
     # studio 配下はサブパッケージ (jobs/ 等) を含むため再帰的に写す。
     # __pycache__ は実行時生成物なので写さない。
