@@ -4,7 +4,7 @@
 # サブプロセスはセキュリティサンドボックスではない。そのため実行は
 # ローカル設定と環境変数の二重オプトインが揃った場合だけ許可し、
 # 未許可時は skipped として明示する（成功と混同させない）。
-import asyncio, json, os, shutil, sys, tempfile
+import ast, asyncio, json, os, shutil, sys, tempfile
 from pathlib import Path
 
 # 二重ゲート: 設定フラグだけでも環境変数だけでも実行できない。
@@ -15,9 +15,52 @@ def host_execution_enabled(config):
 
 # 自プロジェクト用: 候補内の unittest スイートを実行する。
 # 環境変数は許可リスト方式で引き継ぎ、鍵類を含む変数は子へ渡さない。
-async def run_regressions(candidate,config,timeout=180):
+# 変更ファイルに関係するテストだけを選ぶ。文書のみなら回帰は not_applicable。
+# 対応が特定できないコード変更は安全側で全件 (full) にフォールバックする。
+_DOC_EXTS={'.md','.rst','.txt','.csv'}
+def select_related_tests(candidate,changed_files):
+    candidate=Path(candidate);changed=[str(x).replace('\\','/') for x in (changed_files or [])]
+    if changed and all(Path(x).suffix.lower() in _DOC_EXTS for x in changed):
+        return {'test_scope':'skipped','selected_tests':[],'selection_reason':'文書のみの変更のため回帰テストは対象外 (not_applicable、合格ではない): '+', '.join(changed)}
+    tests=sorted((candidate/'tests').glob('test_*.py')) if (candidate/'tests').is_dir() else []
+    selected={};unmapped=[]
+    for name in changed:
+        path=Path(name)
+        if path.suffix.lower() in _DOC_EXTS:continue
+        hits=[]
+        if path.name.startswith('test_') and path.suffix=='.py':
+            hits=[path.stem]
+        else:
+            module='.'.join(path.with_suffix('').parts) if path.suffix=='.py' else None
+            for t in tests:
+                text=t.read_text(encoding='utf-8',errors='replace')
+                if t.stem=='test_'+path.stem or (module and module in text) or path.name in text:
+                    hits.append(t.stem)
+                elif module:
+                    # import 関係: from studio.x import / import studio.x.y
+                    try:tree=ast.parse(text)
+                    except SyntaxError:continue
+                    for node in ast.walk(tree):
+                        mods=[]
+                        if isinstance(node,ast.Import):mods=[a.name for a in node.names]
+                        elif isinstance(node,ast.ImportFrom) and node.module:mods=[node.module]
+                        if any(m==module or m.startswith(module+'.') or module.startswith(m+'.') for m in mods):
+                            hits.append(t.stem);break
+        if hits:
+            for h in hits:selected[h]=name
+        else:unmapped.append(name)
+    if unmapped or not selected:
+        return {'test_scope':'full','selected_tests':[],'selection_reason':'関係テストを特定できない変更があるため全件実行: '+', '.join(unmapped or changed)}
+    return {'test_scope':'related','selected_tests':sorted(selected),'selection_reason':'変更ファイルに関係するテストのみ実行: '+', '.join(f'{t}←{selected[t]}' for t in sorted(selected))}
+
+async def run_regressions(candidate,config,timeout=180,changed_files=None,full_regression=False):
+    selection={'test_scope':'full','selected_tests':[],'selection_reason':'全件実行 (full_regression指定または既定の全件経路)'}
+    if changed_files is not None and not full_regression:
+        selection=select_related_tests(candidate,changed_files)
+        if selection['test_scope']=='skipped':
+            return {'status':'not_applicable','test_count':0,**selection,'detail':selection['selection_reason']}
     if not host_execution_enabled(config):
-        return {'status':'skipped','detail':'Host execution requires explicit local opt-in; run in a disposable VM for untrusted changes.'}
+        return {'status':'skipped',**selection,'detail':'Host execution requires explicit local opt-in; run in a disposable VM for untrusted changes.'}
     # Isolated database and config; no credentials in the copied environment.
     # 子プロセス環境は必要最小限のホワイトリスト。APIキー等が環境経由で
     # テストコード（＝候補コード）へ渡る経路を塞ぐ。
@@ -26,7 +69,8 @@ async def run_regressions(candidate,config,timeout=180):
     env['PYTHONPATH']=str(Path(candidate).resolve())
     # The candidate is a source snapshot, but this process still has host user privileges.
     with tempfile.TemporaryFile() as output:
-        proc=await asyncio.create_subprocess_exec(sys.executable,'-m','unittest','discover','-v',cwd=str(candidate),env=env,stdout=output,stderr=asyncio.subprocess.STDOUT)
+        argv=[sys.executable,'-m','unittest']+(['discover'] if selection['test_scope']=='full' else ['tests.'+t for t in selection['selected_tests']])+['-v']
+        proc=await asyncio.create_subprocess_exec(*argv,cwd=str(candidate),env=env,stdout=output,stderr=asyncio.subprocess.STDOUT)
         state='error'
         try:
             await asyncio.wait_for(proc.wait(),max(10,min(600,int(timeout))))
@@ -54,8 +98,8 @@ async def run_regressions(candidate,config,timeout=180):
     # スナップショット欠落で「何も実行せず合格」になる誤判定を防ぐ下限。
     m=re.findall(r'Ran (\d+) tests? in',log)
     count=int(m[-1]) if m else None
-    if state=='pass' and (count is None or count<30):state='fail'
-    return {'status':state,'returncode':proc.returncode,'test_count':count,'log_tail':log,'output_truncated':size>12000,'scope':'candidate Python unittest suite; host execution explicitly enabled'}
+    if state=='pass' and (count is None or count<(30 if selection['test_scope']=='full' else 1)):state='fail'
+    return {'status':state,'returncode':proc.returncode,'test_count':count,'log_tail':log,'output_truncated':size>12000,'scope':'candidate Python unittest suite; host execution explicitly enabled',**selection}
 
 
 # 自プロジェクトのスナップショットは既知のソースだけを写す許可リスト方式。
