@@ -16,3 +16,6 @@ th, td { border: 1px solid #ccc; padding: 0.25rem 0.6rem; text-align: left; }
 .pass { color: #0a7a2f; font-weight: bold; }
 .fail { color: #b00020; font-weight: bold; }
 .notrun { color: #8a5a00; font-weight: bold; }
+fieldset { border: 1px solid #ccc; margin: 0.6rem 0; }
+legend { padding: 0 0.4rem; color: #555; }
+#settings-save { font-weight: bold; padding: 0.4rem 1.2rem; }

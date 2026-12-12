@@ -2,55 +2,84 @@
 
 > 役割: 検討中・実装中の設計と工程チェックリストの管理。**現行の進捗記録**。
 > 完了分は [DESIGN_RECORD.md](DESIGN_RECORD.md) へ移動する。文書一覧は [README.md](README.md)。
+> 実機確認は本書では扱わず [VERIFICATION.md](VERIFICATION.md) で管理する。
 
-検討中・実装中の設計と、その工程の管理ファイルである。実装と検証が完了した項目は、内容を [DESIGN_RECORD.md](DESIGN_RECORD.md) へ移動し、ここからは削除する。やめた設計は [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) へ移す。進め方は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) を参照。
+検討中・実装中の設計と、その工程の管理ファイルである。実装が完了した項目は、内容を [DESIGN_RECORD.md](DESIGN_RECORD.md) へ移動し、ここからは削除する。やめた設計は [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) へ移す。進め方は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) を参照。
 
-## 外部プロジェクト開発方式 A（SSH）・C（クライアントエージェント）・B（GitHub SHA 検証）
+実装と実機確認は別に管理する（2026-12-13 ユーザ指示）。本書の状態は
+実装を基準とし、実機確認の項目・手順・結果は
+[VERIFICATION.md](VERIFICATION.md) に書く。
 
-状態: 実装中（2026-12-13 開始）。作業ツリーに A（`studio07/remote_ops.py` /
-`ssh_executor.py` / `remote_agent.py`）、C（`studio07/agent_server.py` /
-`agent/client_agent.py`）、B（`studio07/github_source.py`）と MCP 入口
-（`studio07/remote_service.py`、`remote_status` 等）が入っているが、
-**実機検証は未了**であり、工程チェックは実機確認が済むまで付けない。
-使い方は [DEVELOPMENT.md](DEVELOPMENT.md) §12 に追記予定。
+## ユーザ指示の洗い出しと実装照合（2026-12-13 再照合）
 
-Local AI Studio が外部プロジェクトを開発するときの実行方式を設計する。構築順は A → C → B。設計の前提は次のとおり固定する。
+ユーザ（清水）の指示について、実装の状態を照合した表。
 
-- 設計資料の追加・更新先は Local AI Studio プロジェクトのみ。外部プロジェクトに独自の文書体系を追加しない。
-- 外部プロジェクトでは、そのプロジェクトの `CLAUDE.md` / `AGENTS.md` / `Agents.md`（編集対象の親ディレクトリ含む）を読み、その開発規約に従う。指示の SHA を記録し、矛盾・取得不能の場合は停止する。
-- 3方式を別々に作らず、共通基盤（Source Adapter / Execution Adapter / 共通 Job 管理 / プロジェクト指示書管理 / Git・候補管理 / テスト結果・ログ / 認証・権限管理）を先に置く。既存の `studio07/jobs.py`、`workflows.py`、`integration.py` を活用し、全面作り直しはしない。
-- 対象 PC への任意シェル実行は行わず、固定された操作だけを許可する。既存作業ツリーには触らず、独立した隔離領域へ差分を適用する。
+状態の定義: **実装済み**＝コードとテストがある。
+**未完了**＝実装のいずれかが欠けている。
+**完了（運用ルール）**＝進め方のルールとして確定し運用中。
 
-設計書本体: [REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md)
+| # | 指示（2026-12-13） | 状態 | 根拠 | 残作業（実装） |
+| --- | --- | --- | --- | --- |
+| 1 | 他プロジェクトにもCLAUDE.md/AGENTS.mdを読んで開発 | 実装済み | `studio07/project_instructions.py`、jobs経路へ注入、test_external_workspace | delegate_*経路は未対応（#18） |
+| 2 | A(SSH)→C(エージェント)→B(GitHub)、Bは一旦保留 | 実装済み（B保留） | ssh_executor / agent_server / github_source、テスト計53件超 | Bは出口設計が再開条件 |
+| 3 | 安全実行機構、入口と出口、見切り発車禁止 | 実装済み | remote_ops固定操作・dry-run・監査ログ、DEVELOPMENT_PROCESS §7 | ジョブ本体への固定操作列組み込み |
+| 4 | 異常条件対応が一人前の条件、当たり前品質 | 実装済み | A/C異常監査で16項目実装、テスト43件追加 | worktree自動破棄、DNSリバインディング検出、冪等再開、Windows停止 |
+| 5 | Web UIで見えて管理、config手編集禁止、許可NW localhost+192.168.10.0/24+10.8.0.0/24 | 実装済み | `/remote`設定画面、remote_settings.py、DEFAULT_ALLOWED_NETWORKS、テスト17件 | なし |
+| 6 | 日本語コメント（既存ソース全体） | **未完了** | 新規ファイルは対応済み。既存は並行作業中で、app.py・jobs.py・git_tools.py・project_instructions.py・test_runner.py・workflows.pyは日本語コメントほぼ0 | 既存全ファイルへの追加完了と件数確認 |
+| 7 | 1ファイル1000行上限、機能分割、階層整理、Web UIも同様 | **未完了** | app.py 1138行で上限超過。client_agent.py 997行・github_source.py 975行は上限近傍。Web UIはremote系分割済み、index.html 532行にJS内包 | app.py分割。index.htmlのJS/CSS分離検討 |
+| 8 | docs古い記述の統合整理 | 実装済み | DEVELOPMENT.md正本化、v07_design.md削除（ローカル）、docs/README.md索引 | v07_design.md削除がリポジトリ未反映（削除push未実施） |
+| 9 | CLAUDE.md設計ルールのみ・.gitignore・プロジェクトルート配置 | 実装済み | ローカルに存在、.gitignore登録済み、ユーザへファイル手渡し済み | なし（配置の確認は [VERIFICATION.md](VERIFICATION.md)） |
+| 10 | ブランチ1本、分かれたら合流 | 実装済み | feat/external-workspaceへ合流済み、CLAUDE.md・DEVELOPMENT_PROCESS §8に明記 | PR #1クローズ、mainへの合流判断 |
+| 11 | 修正はどんどん、操作を止めない、Claude主導、委任時のみ細かい確認 | 完了（運用ルール） | CLAUDE.md、DEVELOPMENT_PROCESS §7 | なし（継続運用） |
+| 12 | MCP候補方式維持、正式反映はローカル承認 | 実装済み | submit_supervisor_patch、候補→テスト→needs_review | なし |
+| 13 | GitHub経由不要、MCP直接 | 実装済み | deterministic_patch / git_pull | git_commitのパス解決バグ（リポジトリルート基準ずれ）修正 |
+| 14 | start.bat非表示起動 | 実装済み | start.bat / start-studio.ps1 / start-ollama.ps1 Hidden化 | なし |
+| 15 | ログ日時必須・追跡可能 | 実装済み | tools/run_logged.py、日次分割・14日保持、テスト6件。監査ログはts付き | 監査ログのローテーション未実装 |
+| 16 | バージョン表記一致（UI含む） | 実装済み | version.py APP_VERSION=0.9.0、index.htmlは/api/statusから取得、check()コメント化バグ修正 | なし |
+| 17 | 候補管理・回帰・失敗原因特定、バージョン番号再考 | 実装済み | v0.9.0候補リベース、回帰288件、失敗原因特定済み | バージョン番号再考、安定候補保全と採用判断 |
+| 18 | delegate_*ワークスペース引数 | **未完了** | delegation.pyにworkspace引数なし。ジョブ経路のみ対応 | delegate_*へ引数追加と指示書注入 |
+| 19 | エージェントクライアントの形（専用フォルダ、標準ライブラリ、外向きのみ） | 実装済み | agent/client_agent.py単一ファイル・標準ライブラリのみ・外向きHTTPS polling | 対象PC配置・設定作成の自動化。Windows常駐化 |
+| 20 | SSHとエージェントを有効にしたい | 実装済み | Web UI `/remote` で有効化・ターゲット登録・エージェント登録ができる。config初期値は無効 | なし（有効化と接続の確認は [VERIFICATION.md](VERIFICATION.md)） |
 
-### A: SSH 方式
+### 今回新たに見つかった漏れ（前回照合との差分）
 
-LAN 内対象 PC へ SSH 接続し、指示書とソースを取得、ローカル LLM で改修、対象 PC の独立 worktree へ差分適用、対象 PC 上でテストし、差分と結果を回収する。SSH 鍵認証、専用の非 sudo 実行ユーザー推奨、初期は LAN 内限定、対象 PC に追加パッケージを入れず既存の SSH・Git・Python・PHP を利用する。
+- #6 コメント: 新規ファイルのみで「対応済み」としていた。既存ファイルが未対応。
+- #7 分割: app.pyが上限超過のまま「ルール化済み」としていた。
+- #13 git_commitパス解決バグ、#15 監査ログ無ローテーション、#8 削除未反映も未完了として明記した。
 
-- [ ] A0: SSH 接続・環境調査（認証・接続確認）
-- [ ] A1: リモートソース取得（指定ファイルと指示書を取得）
-- [ ] A2: 隔離作業領域（既存作業ツリー不変）
-- [ ] A3: 差分適用・検査（対象 PC 上で実行成功）
-- [ ] A4: 障害・復旧（通信断・キャンセル・再開を確認）
+## 今やること（未完了のみ）
 
-### C: クライアントエージェント方式
+### B: GitHub 直接編集方式（一旦保留、2026-12-13 ユーザ判断）
 
-A の実行機構を共通化してから開発する。対象 PC から Local AI Studio へ HTTPS 外向き接続のみで、対象 PC 側に受信ポートを開けない。PC ごとに認証・失効可能とし、ジョブの重複実行防止、再起動後の状態復旧、キャンセル・更新機能を持つ。エージェントは専用フォルダと専用 venv に収め、システムの Python やライブラリは変更しない。
+保留理由: main でガンガン開発する運用ではなく、作業ブランチの切り方・合流・コンフリクト対応という出口設計が難しいため。入口だけ作る見切り発車にしない。再開条件は、出口（PR・レビュー・merge・ブランチ削除・対象PCでの再検証・デプロイ承認の分離、コンフリクト時は自動解決せず判断を仰ぐ）まで設計できること。`studio07/github_source.py` の指定SHA取得・一致検証・独立worktree検証は実装済みだが、運用方式としては未確定である。
 
-- [ ] C1: Python エージェント（専用環境で起動）
-- [ ] C2: HTTPS 通信（外向き接続・認証・失効）
-- [ ] C3: Linux 実機（A と同じ試験を通過）
-- [ ] C4: Windows 対応（Windows 実機試験）
+- [ ] B再開判断（出口設計を含めて再検討するか）
 
-### B: GitHub 直接編集方式
+### A/C 異常条件の残課題（2026-12-13 監査）
 
-GitHub 上の作業ブランチを直接編集し、対象 PC が指定 SHA を取得して独立 worktree で実行・検証する方式。従来の「ローカル clone を編集して差分転送」案は却下済み（[REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) 参照）。編集主体は監督 AI の GitHub 連携であり、Local AI Studio は GitHub 認証情報を保存しない。`studio07/github_source.py` が指定 SHA の取得・一致検証・独立 worktree での固定チェック・結果の SHA 紐付けを担う（実装中、実機検証未了）。
+監査で対応済み・今回実装した項目は [DESIGN_RECORD.md](DESIGN_RECORD.md) §10 へ移動した。残りは次のとおり。
 
-- [ ] B1: 指定 SHA の取得と一致検証（実リポジトリで確認）
-- [ ] B2: 独立 worktree での固定チェック実行と結果の SHA 紐付け（実機確認）
+- worktree保持期限・期限切れ自動破棄（A/C共通）。現状は明示的な remove_worktree のみ。自動破棄は「検証途中の証拠を消す」事故と表裏のため、保持期間と対象条件を決めてから実装する。
+- A: ホスト名が名前解決でLAN外IPへ向くケース（DNSリバインディング相当）は未検出。解決結果の検証は接続先固定（`HostKeyAlias` 等）とセットで設計する。
+- A: ジョブ単位の冪等性（同一job_idの再実行で create/apply を安全に再開）は未実装。再実行は明示拒否になるため事故にはならないが、再開は手動判断。
+- C: Windowsでのプロセスツリー停止（ジョブオブジェクト）と常駐化は未実装。
+- C: 対象PCへの client_agent.py 配置・設定ファイル作成の自動化は未実装（現状は手作業）。
+
+### 汎用化・運用の残課題
+
+- delegate_*（planning / code / design / review / test_design）へのワークスペース引数と対象プロジェクト指示書の注入。現状はジョブ経路のみ対応。
+- 指示ファイル同士の矛盾検出がプロンプト指示レベルであること（機械的検出への格上げは未検討）。
+- app.py の分割（1000行上限超過。回帰を起こさない範囲で機能ごとに分ける）。
+- バージョン番号の再考（候補番号を正式版として扱わない。安定候補の保全と採用判断を含む）。
+- ジョブ（jobs.py）本体への固定操作列の組み込み（現状は MCP/REST/Web UI から固定操作を直接呼ぶ形）。
+- 既存ソース全体への日本語コメント追加の完了（app.py・jobs.py等が未対応）。
+- git_commitのパス解決バグ修正（リポジトリルート基準ずれ）。
+- 監査ログ（remote-audit.jsonl等）のローテーション・保持上限。
+- v07_design.md削除のリポジトリ反映。
 
 ## 運用
 
-- 工程が完了したらチェックを付け、実装と検証が終わった設計の内容は [DESIGN_RECORD.md](DESIGN_RECORD.md) へ移動する。移動した項目は本ファイルから削除する。
+- 工程が完了したらチェックを付け、実装が終わった設計の内容は [DESIGN_RECORD.md](DESIGN_RECORD.md) へ移動する。移動した項目は本ファイルから削除する。
 - 部分的に完了した場合は、完了部分だけを設計記録へ移し、残りの範囲を本ファイルに明記する。
 - 設計方針を変更した場合は、旧方針を [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) に理由つきで記録してから本ファイルを更新する。
+- 実機確認の項目・手順・結果は本書に書かず、[VERIFICATION.md](VERIFICATION.md) に書く。

@@ -1,0 +1,52 @@
+// 添付・ファイル一覧・要約・IDE連携などのボタン操作と初期化呼び出し。
+// 読み込み順は index.html の <script> 並びで固定（core→history→run→ui→render→handlers）。
+// 全ファイルでトップレベルの宣言（const/let/関数）を共有するため、defer/async は付けない。
+// 添付チップの表示と取り外し。送信対象は attached のみ。圧縮行には添付・ファイル一覧・要約・IDE 連携のハンドラが続く。
+function drawChips(){$('chips').replaceChildren();for(let f of attached){let chip=document.createElement('span');chip.className='chip';chip.textContent=f.name;let b=document.createElement('button');b.type='button';b.textContent='×';b.onclick=()=>{attached=attached.filter(x=>x.id!==f.id);drawChips()};chip.append(b);$('chips').append(chip)}}
+$('attach').onclick=()=>{if(!busy&&!uploading)$('fileInput').click()};
+$('fileInput').onchange=async()=>{if(busy||uploading)return;let files=[...$('fileInput').files];$('fileInput').value='';if(!files.length)return;uploading=true;$('send').disabled=true;try{if(!current)await create();for(let file of files){if(attached.length>=8)throw Error('一度に8ファイルまで');let data=new FormData();data.append('file',file);data.append('scope',$('scope').value);let r=await fetch(appPath('/api/chats/'+current+'/attachments'),{method:'POST',headers:bearer(),body:data});if(!r.ok)throw Error(await r.text());let f=await r.json();attached.push(f);drawChips()}}catch(e){alert(e.message)}finally{uploading=false;$('send').disabled=false}};
+$('files').onclick=async()=>{if(busy||uploading||!current)return;let rows=await api('/api/chats/'+current+'/attachments');let fields=[],checks=[];for(let f of rows){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=attached.some(x=>x.id===f.id);checks.push([c,f]);l.append(c,document.createTextNode(' '+f.name+' / '+f.scope+' / '+(f.kind==='image'?'画像':(f.kind==='pdf'?'PDF / ':'')+f.indexed_chars+'文字')));let dl=document.createElement('button');dl.type='button';dl.textContent='取得';dl.onclick=async()=>{try{let r=await fetch(appPath('/api/chats/'+current+'/attachments/'+f.id+'/download'),{headers:bearer()});if(!r.ok)throw Error(await r.text());let u=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=u;a.download=f.kind==='image'?f.name.replace(/\.[^.]+$/,'.jpg'):f.name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}catch(e){alert(e.message)}};l.append(dl);if(f.kind==='pdf'){let pg=document.createElement('button');pg.type='button';pg.textContent='ページ画像化';pg.onclick=async()=>{let page=Number(prompt('画像として添付するPDFページ番号（1から）'));if(!Number.isInteger(page)||page<1)return;if(attached.length>=8){alert('最大8ファイル');return}pg.disabled=true;try{let x=await api('/api/chats/'+current+'/attachments/'+f.id+'/page-image',{method:'POST',body:JSON.stringify({page})});attached.push(x);drawChips();$('modal').close()}catch(e){alert(e.message)}finally{pg.disabled=false}};l.append(pg)}if(f.chat_id===current){let b=document.createElement('button');b.type='button';b.textContent='削除';b.onclick=async()=>{if(confirm('資料を完全に削除しますか？')){await api('/api/chats/'+current+'/attachments/'+f.id,{method:'DELETE'});attached=attached.filter(x=>x.id!==f.id);drawChips();$('modal').close();$('files').click()}};l.append(b)}fields.push(l)}if(!fields.length)fields.push(document.createTextNode('資料はありません'));show('資料管理・次の質問で参照する画像/資料',fields,async()=>{let list=checks.filter(x=>x[0].checked).map(x=>x[1]);if(list.length>8)throw Error('最大8ファイル');attached=list;drawChips()})};
+$('summary').onclick=async()=>{if(busy||uploading||!current)return;let id=current,r=await api('/api/chats/'+id+'/summary');let [a,t]=field('現在の長期記憶（編集可）','textarea',r.content);t.className='summaryText';let info=document.createElement('p');info.textContent='要約済み発言ID: '+r.through_id+' / 全履歴は別途保持';let b=document.createElement('button');b.type='button';b.textContent='未要約分を更新';b.onclick=async()=>{b.disabled=true;try{let x=await api('/api/chats/'+id+'/summary',{method:'POST'});t.value=x.content;info.textContent='要約済み発言ID: '+x.through_id}catch(e){alert(e.message)}finally{b.disabled=false}};show('チャット要約・長期記憶',[info,a,b],()=>api('/api/chats/'+id+'/summary',{method:'PUT',body:JSON.stringify({rules:t.value})}))};
+$('ide').onclick=async()=>{
+    if(busy||uploading)return;
+    try{
+        const id=current,x=id?await api('/api/chats/'+id+'/ide'):null;
+        const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e};
+        // Rich text with `code` spans, built without innerHTML.
+        const note=text=>{const p=el('p','ideNote');text.split('`').forEach((part,i)=>p.append(i%2?el('code','',part):document.createTextNode(part)));return p};
+        // A button keeps its label; the result appears next to it for a few seconds.
+        const action=(row,text,run,okText)=>{const b=el('button','',text),done=el('span','ideDone');b.type='button';
+            b.onclick=async()=>{b.disabled=true;done.textContent='';try{await run();done.textContent='✓ '+okText;setTimeout(()=>{done.textContent=''},4000)}catch(e){done.textContent=e.message}finally{b.disabled=false}};
+            row.append(b,done)};
+        const step1=el('section','ideStep'),row1=el('div','ideButtons');
+        action(row1,'Continue 設定をダウンロード',()=>downloadFrom('/api/continue-config','local-ai-studio.yaml'),'ダウンロードしました');
+        step1.append(el('h4','','① Continue 設定（PCごとに最初の1回だけ）'),
+            note('ダウンロードした `local-ai-studio.yaml` を `%USERPROFILE%\\.continue\\configs\\` に置き、Continue の設定切り替えで「Local AI Studio」を選ぶ。'),
+            note('全アプリ共通で、自宅でも外出先でも同じファイルを使える。IDE 接続用キー入りなので、共有・Git 登録はしない。'),row1);
+        const step2=el('section','ideStep');
+        step2.append(el('h4','','② アプリごとのルールファイル'));
+        if(!x){
+            step2.append(note('使うチャットを開いてから「VS Code」を押すと、そのチャット用のルールファイルを取得できる。'));
+        }else{
+            const response=await fetch(appPath('/api/chats/'+id+'/continue-rule'),{headers:bearer()});
+            if(!response.ok)throw await responseError(response);
+            const rule=await response.text();
+            const ta=el('textarea','ideRule');ta.value=rule;ta.readOnly=true;
+            const row2=el('div','ideButtons');
+            action(row2,'ルールファイルをダウンロード',async()=>saveBlob(new Blob([rule],{type:'text/markdown;charset=utf-8'}),'local-ai-studio.md'),'ダウンロードしました');
+            action(row2,'内容をコピー',()=>navigator.clipboard.writeText(rule),'コピーしました');
+            const l=el('label'),record=el('input'),saved=el('span','ideDone');record.type='checkbox';record.checked=x.record;
+            record.onchange=async()=>{saved.textContent='';try{await api('/api/chats/'+id+'/ide',{method:'PUT',body:JSON.stringify({record:record.checked})});saved.textContent=' ✓ 保存しました'}catch(e){record.checked=!record.checked;saved.textContent=' '+e.message}};
+            l.append(record,document.createTextNode(' Continue の最終回答をこのチャットに保存（入力のコードも保存され得る）'),saved);
+            step2.append(note('開発するアプリのフォルダに `.continue/rules/local-ai-studio.md` として置く。Continue で質問すると「'+x.title+'」チャットのプロジェクトルール・要約・参照チャットが使われる。'),
+                note('中身はチャット ID だけでキーは含まないため、アプリのリポジトリに登録してよい。'),ta,row2,l);
+        }
+        show('VS Code（Continue）連携',[step1,step2,note('Agent は Qwen、Edit/Apply は Mellum、専門チームは Chat モードで使う。')],async()=>{});
+        const submit=$('modalForm').querySelector('button[type=submit]');if(submit)submit.hidden=true;  // nothing to save: actions apply immediately
+    }catch(e){alert(e.message)}
+};
+
+$('devJobs').onclick=()=>{location.href=appPath('/dev')};
+$('gpuInfo').onclick=async()=>{try{let x=await api('/api/v1/vram'),out=document.createElement('pre');out.style.cssText='white-space:pre-wrap;max-height:50vh;overflow:auto';out.textContent=JSON.stringify(x,null,2);let [a,m]=field('モデル','select',''),[b,c]=field('計測コンテキスト','select','');for(let k of ['qwen','gemma','mellum'])opt(m,k,k);for(let k of [4096,8192,16384,24576,32768])opt(c,k,k);let run=document.createElement('button');run.type='button';run.textContent='短時間の実測プローブ';run.onclick=async()=>{run.disabled=true;try{out.textContent='測定中…';out.textContent=JSON.stringify(await api('/api/v1/vram/benchmark',{method:'POST',body:JSON.stringify({model:m.value,num_ctx:Number(c.value)})}),null,2)}catch(e){out.textContent=e.message}finally{run.disabled=false}};show('GPU測定（全コンテキスト保証ではない）',[a,b,run,out],async()=>{})}catch(e){alert(e.message)}};
+
+init();setInterval(()=>{if(signedIn)check()},15000);

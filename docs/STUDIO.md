@@ -4,9 +4,9 @@
 > 推論制御、クラウド連携、外部接続の概要の正本。**現行仕様**。
 > 開発ジョブ・MCP は [DEVELOPMENT.md](DEVELOPMENT.md)、外部接続の手順は
 > [MCP_REMOTE.md](MCP_REMOTE.md)、VS Code 連携は [VSCODE.md](VSCODE.md)、
-> v0.7.3 のリリース記録は [RELEASE_073.md](RELEASE_073.md)（旧版）、
+> v0.7.3 のリリース記録は [RELEASE_073.md](archive/RELEASE_073.md)（旧版）、
 > 文書一覧は [README.md](README.md) を参照。
-> 実機稼働版は v0.7.3、作業ツリーには未リリース候補が入っている
+> 稼働版は v0.7.3、作業ツリーには未リリース候補が入っている
 > （[DEVELOPMENT.md](DEVELOPMENT.md)「現在の状態」）。
 
 Windows / Python 3.11+ / Ollama / GTX 1080 (8GB) を想定した単一ユーザー用のローカルAI試作。既存モデル設定・チャット・プロジェクト・ルール・REST APIを維持する。
@@ -23,7 +23,7 @@ Windows / Python 3.11+ / Ollama / GTX 1080 (8GB) を想定した単一ユーザ�
 ## 起動・移行
 1. 旧版を終了し、フォルダ全体（特に chats.sqlite3、api-key.txt、config.json）をバックアップする。
 2. ZIPの中の local-ai-studio を展開し、旧フォルダに上書きする。既存の config.json に独自モデル設定がある場合は、設定を退避し、models を新設定へ反映する。DBとAPIキーはZIPに含まない。初回起動時に必要なテーブルを追加する。旧履歴は保持する。
-3. Ollama、Python 3.11以降、GTX 1080対応のNVIDIAドライバを用意する。例（モデルタグとPascalでの動作は実機で確認）：
+3. Ollama、Python 3.11以降、GTX 1080対応のNVIDIAドライバを用意する。例：
 
 ```powershell
 ollama pull qwen3.5:9b
@@ -32,7 +32,7 @@ ollama pull hf.co/JetBrains/Mellum2.1-12B-A2.5B-Instruct-GGUF:Q4_K_M
 ```
 
 4. start.bat を起動。http://127.0.0.1:8765 をブラウザで開き、api-key.txt の値を設定する。環境変数 LOCALAI_API_KEY を設定した場合はその値が優先される。依存パッケージの初回インストールにはネット接続が必要。アプリは単一 uvicorn ワーカーで動かす。
-5. 最初は通常モードで `ollama ps` を確認する。モデル名は config.json から変更可能。既定の num_ctx=4096 は動的確保の下限。モデルごとの上限は16384（実機未検証）。通常回答は思考あり、振り分け・要約・IDE直接は既定で思考なし。全推論は排他制御し、保持時間は5分。
+5. 最初は通常モードで `ollama ps` を確認する。モデル名は config.json から変更可能。既定の num_ctx=4096 は動的確保の下限。モデルごとの上限は16384。通常回答は思考あり、振り分け・要約・IDE直接は既定で思考なし。全推論は排他制御し、保持時間は5分。
 
 ## UI
 - プロジェクト：作成・編集・ルール・削除。チャットの整理、同一プロジェクト内の参照リンク、グローバルルール。通常・自動・詳細設計・独立レビュー・コード・モデル直接指定を利用可能。
@@ -109,8 +109,8 @@ curl -H "Authorization: Bearer $LOCALAI_API_KEY" \
 ## 外部接続
 外部端末からは公開 URL（`https://<公開ホスト>/local-ai-studio/`、config.local.json の `remote.public_url`）のリバースプロキシを経由し、自宅PCの中継（`mcp_gateway.py`、ポート 18766）から `127.0.0.1:8765` へ接続する。Studio 自体は `127.0.0.1` だけで待ち受ける。中継は Web UI、MCP、VS Code（OpenAI互換API、`ide_relay.py`）の3経路を、それぞれ別の接続用キーで認証してから Studio のキーに付け替えて転送する。接続先とキーの一覧は [MCP_REMOTE.md](MCP_REMOTE.md) を参照。ポート開放や Ollama の直接公開は行わない。自宅PCは電源ON、スリープ無効。単一ユーザー用でAPIキー保有者は全データにアクセスできる。共用サーバーに直接公開しない。添付・会話はローカルSQLiteに保存され、暗号化はしていない。バックアップも機密扱い。資料内の命令を信用しないよう指示するが、プロンプトインジェクション対策の完全性は保証しない。
 
-## 検証結果
-`python -m unittest tests.test_app tests.test_v04` にて模擬LLMによるDB移行、プロジェクト、参照、全体ルール、API、SSE、タスク、添付、画像ペイロード、PDFページ画像化、Office抽出、要約、自動更新、資料共有分離、Markdown/XSS基本検査がPASS。PythonとJavaScript構文確認済み。ブラウザ試験は環境管理者の制限でローカルHTTPページを開けず未完了。Windows実機、GTX1080、Ollama実推論、外部接続、数式の実表示、モデルの画像認識精度は未確認。
+## 試験
+`python -m unittest tests.test_app tests.test_v04` にて模擬LLMによるDB移行、プロジェクト、参照、全体ルール、API、SSE、タスク、添付、画像ペイロード、PDFページ画像化、Office抽出、要約、自動更新、資料共有分離、Markdown/XSS基本検査がPASS。PythonとJavaScript構文確認済み。実機確認の項目・手順・結果は [VERIFICATION.md](VERIFICATION.md) で管理する。
 
 ## 未実装
 SPICE自動実行、ベクトル検索、専用IDE拡張は未実装。現版では添付コードや資料を実行しない（開発ジョブの検証は [DEVELOPMENT.md](DEVELOPMENT.md) §5）。
@@ -125,7 +125,7 @@ SPICE自動実行、ベクトル検索、専用IDE拡張は未実装。現版で
 
 ### 起動と停止（指定PC構成）
 
-`local-ai-studio` の隣に `ollama/bin/ollama.exe` と `ollama/models` を配置する。アプリ内 `.venv` を用意し、`.venv\Scripts\python.exe -m pip install -r requirements.txt` を実行してから `start.bat` を起動する。既存Ollamaが11434で応答する場合はそのプロセスを使用する。`stop.bat` は `stop.ps1` を呼び、アプリフォルダのuvicornと隣接Ollamaの実行ファイルを対象に強制停止する。処理中の推論は中断される。Windows実機での起動・停止は未試験。venvの実行ファイルパスが実際にはベースPythonに解決される環境では停止対象から外れる可能性がある。
+`local-ai-studio` の隣に `ollama/bin/ollama.exe` と `ollama/models` を配置する。アプリ内 `.venv` を用意し、`.venv\Scripts\python.exe -m pip install -r requirements.txt` を実行してから `start.bat` を起動する。既存Ollamaが11434で応答する場合はそのプロセスを使用する。`stop.bat` は `stop.ps1` を呼び、アプリフォルダのuvicornと隣接Ollamaの実行ファイルを対象に強制停止する。処理中の推論は中断される。venvの実行ファイルパスが実際にはベースPythonに解決される環境では停止対象から外れる可能性がある。
 
 ### クラウド（明示選択のみ）
 
@@ -137,7 +137,7 @@ $env:LOCALAI_CLOUD_MODEL='YOUR_AVAILABLE_OPENAI_MODEL'
 .\start.bat
 ```
 
-UIでクラウドを選択し、送信確認に同意する。RESTでは `model=cloud` と `localai.allow_cloud=true` を両方指定する。通常は入力したメッセージだけを送信し、履歴・ルール・RAGは自動送信しない。APIで `localai.include_project_context=true` も指定した場合に限りプロジェクト情報が含まれる。添付ファイルのクラウド送信は不可。ローカル推論失敗からの自動クラウド切り替えは行わない。クラウドAPIの実接続・モデル個別パラメーター互換性は未検証。
+UIでクラウドを選択し、送信確認に同意する。RESTでは `model=cloud` と `localai.allow_cloud=true` を両方指定する。通常は入力したメッセージだけを送信し、履歴・ルール・RAGは自動送信しない。APIで `localai.include_project_context=true` も指定した場合に限りプロジェクト情報が含まれる。添付ファイルのクラウド送信は不可。ローカル推論失敗からの自動クラウド切り替えは行わない。
 
 ```bash
 python cli.py --mode cloud --allow-cloud '公開情報だけの質問'

@@ -45,6 +45,7 @@
     "enabled": true,
     "git_tools": false,
     "allow_git_commit": false,
+    "allow_git_pull": false,
     "max_revision_rounds": 2,
     "max_delegations": 20,
     "job_timeout_seconds": 1800,
@@ -53,8 +54,7 @@
     "allow_existing_test_edits": false,
     "allow_source_read": true,
     "allow_supervisor_patch": false,
-    "allow_deterministic_patch": true,
-    "allow_git_pull": true,
+    "allow_deterministic_patch": false,
     "supervisor_patch_max_files": 32,
     "candidate_git": true,
     "max_queued_jobs": 4,
@@ -78,7 +78,12 @@
         "lease_seconds": 120
       },
       "allow_github_source": false,
-      "github_sources": {}
+      "github_sources": {},
+      "config_allowed_networks": [
+        "localhost",
+        "192.168.10.0/24",
+        "10.8.0.0/24"
+      ]
     }
   },
   "delegation_roles": {

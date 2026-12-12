@@ -8,8 +8,8 @@ $studio = Split-Path -Parent $PSScriptRoot
 $root = Split-Path -Parent $studio
 $logs = Join-Path $root 'runtime\logs'
 $python = Join-Path $studio '.venv\Scripts\python.exe'
-$stdoutLog = Join-Path $logs 'studio.log'
-$stderrLog = Join-Path $logs 'studio-error.log'
+# 日次ログ (studio-YYYY-MM-DD.log)。日時付き・追記・14日保持は run_logged.py が担う。
+$todayLog = Join-Path $logs ("studio-{0}.log" -f (Get-Date -Format 'yyyy-MM-dd'))
 
 function Test-Studio {
     try {
@@ -30,10 +30,14 @@ if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
 
 New-Item -ItemType Directory -Path $logs -Force | Out-Null
 # uvicorn must run with a single worker (see README).
-$arguments = @('-m', 'uvicorn', 'app:app', '--host', '127.0.0.1', '--port', '8765', '--workers', '1')
+# 出力は run_logged.py 経由で日時付き日次ログへ追記する (上書きしない)。
+$wrapper = Join-Path $PSScriptRoot 'run_logged.py'
+$arguments = @('-B', ('"' + $wrapper + '"'), '--log-dir', ('"' + $logs + '"'),
+    '--name', 'studio', '--cwd', ('"' + $studio + '"'), '--',
+    ('"' + $python + '"'), '-m', 'uvicorn', 'app:app',
+    '--host', '127.0.0.1', '--port', '8765', '--workers', '1')
 $process = Start-Process -FilePath $python -ArgumentList $arguments -WorkingDirectory $studio `
-    -WindowStyle Hidden -PassThru `
-    -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+    -WindowStyle Hidden -PassThru
 
 # 起動確認: 応答するか、プロセスが落ちるか、60秒経つまで待つ。
 for ($i = 0; $i -lt 60; $i++) {
@@ -51,5 +55,5 @@ if (-not $process.HasExited) {
 } else {
     Write-Host "[ERROR] Local AI Studio exited during startup (exit code $($process.ExitCode))."
 }
-Write-Host "Check the logs: $stdoutLog / $stderrLog"
+Write-Host "Check the log: $todayLog"
 exit 1

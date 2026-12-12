@@ -1,3 +1,5 @@
+# チャット本文に明示された公開URLだけを取得し、本文テキストをプロンプト用資料にする。
+# SSRF対策が中心：公開アドレスのみ・標準ポートのみ・リダイレクト先も毎回再検証する。
 """Read public pages explicitly linked in a chat message."""
 import asyncio
 import codecs
@@ -15,6 +17,7 @@ MAX_CHARS = 10_000
 URL_PATTERN = re.compile(r"""https?://[^\s<>"'｜「」『』【】、。！？（）\x60]+""", re.I)
 
 
+# 日本語の括弧・句読点にURLが食い込まないよう終端を整え、重複は取得前に除く。
 def message_urls(text):
     urls = []
     for match in URL_PATTERN.finditer(text):
@@ -27,6 +30,8 @@ def message_urls(text):
     return urls
 
 
+# HTMLから可視テキストだけを抜く簡易パーサ。script/style/svg/template配下は捨てる。
+# ブロック要素で改行を入れることで、段落構造が潰れて意味が混ざるのを避ける。
 class PageText(HTMLParser):
     skipped = {'script', 'style', 'svg', 'template'}
     blocks = {'br', 'p', 'div', 'section', 'article', 'li', 'tr', 'header', 'footer',
@@ -54,6 +59,8 @@ class PageText(HTMLParser):
             self.parts.append(data)
 
 
+# グローバルなユニキャストだけを許可する。プライベート・ループバック・リンクローカル等は全て拒否。
+# IPv6は通常のグローバル範囲に限り、6to4/Teredo経由の内部到達も塞ぐ。
 def public_address(value):
     ip = ipaddress.ip_address(value)
     if not ip.is_global or ip.is_multicast or ip.is_reserved:
@@ -63,6 +70,9 @@ def public_address(value):
     return True
 
 
+# DNS解決結果の全アドレスが公開であることを確認してから、そのアドレスへ直接接続する。
+# 検証後にホスト名で再解決するとDNSリバインディングで内部へ逸れるため、接続先を固定し
+# HostヘッダとSNIだけ本来のホスト名を保ってTLS証明書検証を成立させる。
 async def read_page(raw_url):
     for hop in range(5):
         if len(raw_url) > 4096:
@@ -86,11 +96,14 @@ async def read_page(raw_url):
         async with httpx.AsyncClient(trust_env=False, timeout=6) as client:
             async with client.stream('GET', url.copy_with(host=address), headers=headers,
                                      extensions={'sni_hostname': host}) as response:
+                # リダイレクトは自動追従せず、次ホップでスキーム・ポート・アドレス検証を最初からやり直す。
                 if response.is_redirect and response.headers.get('location'):
                     raw_url = urljoin(str(url), response.headers['location'])
                     continue
                 if not response.is_success:
                     raise ValueError(f'HTTP {response.status_code}')
+                # HTMLとプレーンテキスト系だけを受け付け、バイナリや想定外の圧縮形式は本文化しない。
+                # 解凍後のバイト数で上限を数えるため、圧縮爆弾でもメモリ使用は上限内に収まる。
                 mime = response.headers.get('content-type', '').split(';')[0].strip().lower()
                 if mime not in ('text/html', 'application/xhtml+xml', 'text/plain', 'text/markdown'):
                     raise ValueError('HTML・テキスト以外の形式です')
@@ -123,6 +136,7 @@ async def read_page(raw_url):
     raise ValueError('転送回数が上限を超えました')
 
 
+# 取得失敗は例外で会話全体を落とさず、理由付きの失敗結果として返す。
 async def source_for(url):
     try:
         final_url, text = await asyncio.wait_for(read_page(url), timeout=12)
@@ -143,6 +157,7 @@ async def sources_for(text):
     return fetched + [{'url': u, 'error': f'1回の質問で取得するのは{MAX_URLS}件までのため未取得'} for u in urls[MAX_URLS:]]
 
 
+# 失敗したページも出典として明示し、モデルが未取得内容を推測で補わないようにする。
 def sources_section(sources):
     """Prompt text for fetched pages. Failed pages are listed so the model does not guess them."""
     parts = []

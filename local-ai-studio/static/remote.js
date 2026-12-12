@@ -1,5 +1,5 @@
-// 外部プロジェクト開発画面。状態確認と許可範囲内の操作だけを行う。
-// 権限設定の変更はこの画面からはできない（ローカルconfigのみ）。
+// 外部プロジェクト開発画面。状態確認と許可範囲内の操作を行う。
+// 設定変更は remote-settings.js 側で、localhost直接アクセスの場合だけ可能。
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -7,8 +7,15 @@ const show = (id, value) => {
   $(id).textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
 };
 
-async function api(path, options) {
-  const res = await fetch(path, options);
+async function api(path, options = {}) {
+  // ローカル表示時は既存UIと同じくAPIキーを付ける（外部公開経由では
+  // ゲートウェイ側で認証済みのため付けない）。
+  const local = ["localhost", "127.0.0.1", "::1"].includes(location.hostname);
+  const key = local ? (sessionStorage.getItem("localai_key") ||
+    localStorage.getItem("localai_key") || "") : "";
+  const headers = { ...(options.headers || {}),
+    ...(key ? { Authorization: "Bearer " + key } : {}) };
+  const res = await fetch(path, { ...options, headers });
   const body = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(body.detail || res.statusText);
   return body;
@@ -41,7 +48,7 @@ async function loadStatus() {
     ? "<table><tr><th>ID</th><th>名前</th><th>状態</th></tr>" +
       s.agents.map((a) => `<tr><td>${a.agent_id || ""}</td><td>${a.name || ""}</td>` +
         `<td>${a.revoked_at ? "失効済み" : "有効"}</td></tr>`).join("") + "</table>"
-    : "<p>登録エージェントなし（登録・失効はローカル操作のみ）</p>";
+    : "<p>登録エージェントなし（下の設定で登録できます）</p>";
 }
 
 async function loadAgentJobs() {

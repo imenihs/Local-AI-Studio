@@ -10,10 +10,14 @@ import re
 
 from fastapi import Request, Response
 
+# 役割: VS Code/Continue向けOpenAI互換IDE APIの中継(MCPとは別物)。
+# クライアントはIDE用キーだけを持ち、Studio用キーへの差し替えは中継側で行う。
 IDE_CHAT_ID = re.compile(r'[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 IDE_MAX_BODY = 2 * 1024 * 1024  # Same limit Studio enforces on /ide chat completions.
 
 
+# 通すのはIDEに必要な2操作だけ。chat ID形式も検証し、任意経路への中継を防ぐ。
+# 'auto'はワークスペース規則からStudio側が解決する特別値。
 def ide_route_allowed(method, chat, endpoint):
     """Only the two calls an IDE needs, for a well-formed chat id or 'auto' (chat from the
     workspace rule file, resolved by Studio)."""
@@ -22,6 +26,8 @@ def ide_route_allowed(method, chat, endpoint):
     return (method, endpoint) in (('GET', 'models'), ('POST', 'chat/completions'))
 
 
+# IDE経路を中継へ組み込む。Web UIのcatch-allより前に登録する必要がある。
+# IDEキーが未設定なら経路自体を404にし、機能の存在を外へ見せない。
 def add_ide_routes(app, prefix, ide_key, studio_key, relay, authorized, unauthorized):
     """Register the IDE route. Call before any catch-all route under the same prefix."""
 

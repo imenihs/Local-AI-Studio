@@ -1,7 +1,11 @@
+# 添付資料と関連チャットから、質問に関連する断片を語彙ベースで拾う検索層。
+# DBと対象範囲の決定は注入され、ここはスコアリングと出典付き整形に専念する。
 """Scoped lexical retrieval and summary access. Injected DB and scope functions."""
 import math
 from contextlib import closing
 from .textutil import terms
+# 資料を重なり付きの小片に割り、語の一致度で順位付けする。明示選択された資料は加点する。
+# 検索範囲は自チャットと同一プロジェクト内のリンク先に限り、他プロジェクトの内容を混ぜない。
 def retrieve(p,db,selected,get_chat):
     query=terms(p.text); candidates=[]
     with closing(db()) as c:
@@ -23,6 +27,7 @@ def retrieve(p,db,selected,get_chat):
                     for i in range(0,min(len(part),30000),650):
                         chunk=part[i:i+850];t=terms(chunk);score=sum(min(t[k],3)*(1+math.log(1+v)) for k,v in query.items())/math.sqrt(max(1,sum(t.values())))
                         if score>0:candidates.append((score,'チャット '+cid[:8]+' / 発言 '+str(row['id']),i,chunk))
+    # 上位断片だけを総文字数の上限内で採用し、出典（資料名・文字位置）を付けて返す。
     candidates.sort(key=lambda x:x[0],reverse=True)
     result=[];remaining=3000
     for _,name,i,part in candidates[:5]:
@@ -31,6 +36,7 @@ def retrieve(p,db,selected,get_chat):
         result.append(snippet[:remaining]);remaining-=len(result[-1])
     return '\n\n'.join(result)
 
+# 要約とその到達位置（カーソル）の取得。無ければ空として扱い、呼び出し側で分岐させる。
 def summary_text(c,id):
     r=c.execute('SELECT content FROM summaries WHERE chat_id=?',(id,)).fetchone();return r[0] if r else ''
 def summary_cursor(c,id):

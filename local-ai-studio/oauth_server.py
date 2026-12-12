@@ -27,6 +27,10 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 import failure_limit
 
+# 役割: ChatGPTコネクタ向けOAuth 2.1認可サーバ。固定APIキーを送れないクライアントに、
+# 認可コード+PKCE(S256)でMCP用アクセストークンを発行する。承認には接続キーかWeb UIセッションが要る。
+# トークン寿命は短いアクセス(1時間)と長いリフレッシュ(30日)に分け、認可コードは5分で失効させる。
+# 本文サイズと失敗回数の上限は、巨大リクエストやキー総当たりで認可口を潰されないための歯止め。
 ACCESS_TTL = 3600
 REFRESH_TTL = 30 * 24 * 3600
 CODE_TTL = 300
@@ -49,6 +53,8 @@ def b64d(text):
     return base64.urlsafe_b64decode(text + '=' * (-len(text) % 4))
 
 
+# クライアントID/トークンはDBを持たずHMAC署名付き自己完結形式にする。再起動後も有効だが、
+# 署名鍵を差し替えれば全登録・全トークンを一括失効できる(漏洩時の最終手段)。
 class Signer:
     def __init__(self, key):
         self.key = key
@@ -60,6 +66,8 @@ class Signer:
         head = kind + '.' + b64e(json.dumps(payload, separators=(',', ':')).encode())
         return head + '.' + self.mac(head)
 
+    # 検証は種別・署名・期限をすべて満たす場合のみ成功。形式不正や改竄は例外にせずNoneで
+    # 一律に拒否し、攻撃者に失敗理由の手掛かりを与えない。比較は定数時間(compare_digest)。
     def open(self, kind, token):
         if not isinstance(token, str) or len(token) > 4096 or token.count('.') != 2:
             return None
@@ -75,6 +83,8 @@ class Signer:
         return data
 
 
+# 動的登録(RFC 7591)を許す代わり、戻り先はChatGPTの正規URIだけに限定する。
+# 任意URLを許すと認可コードを攻撃者サイトへ横流しできるため、ここが登録時の要。
 def redirect_allowed(uri):
     if not isinstance(uri, str) or len(uri) > 512:
         return False
@@ -84,6 +94,8 @@ def redirect_allowed(uri):
     return bool(re.fullmatch(r'[A-Za-z0-9_-]{1,128}', tail))
 
 
+# メタデータ/登録/認可/トークンの各口を中継(mcp_gateway)へ組み込む。公開URL配下に置くことで
+# リバースプロキシ側の変更なしに、401応答からの自動発見(discovery)が成立する。
 def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
     """Register metadata, registration, authorization and token endpoints.
 
@@ -94,6 +106,7 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
     resource = issuer + '/mcp'
     prm_url = resource + '/.well-known/oauth-protected-resource'
     signer = Signer(signing_key)
+    # 認可コードはメモリ内のみ・短命・使い切り。再起動で消えるのは安全側の挙動として許容する。
     codes = {}
     failures = failure_limit.FailureLimit(MAX_FAILURES, window=FAILURE_WINDOW)  # per sender
 
@@ -117,6 +130,7 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
     def client_hash(client_id):
         return hashlib.sha256(client_id.encode()).hexdigest()[:32]
 
+    # クライアントシークレットは保存せず署名鍵から都度導出する。漏洩面を鍵ファイル1つに絞るため。
     def client_secret(client_id):
         return signer.mac('client-secret:' + client_id)
 
@@ -124,6 +138,7 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
         return JSONResponse({'error': error, 'error_description': description},
                             status_code=status, headers=NO_STORE)
 
+    # 本文は上限を超えた時点で打ち切る。読み切ってから判定するとメモリ枯渇を防げない。
     async def read_body(request):
         body = b''
         async for chunk in request.stream():
@@ -138,6 +153,7 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
         except UnicodeDecodeError:
             return None
 
+    # MCP口が使う判定器。aud(宛先)とscopeまで確認し、他用途トークンの流用を防ぐ。
     class OAuth:
         def access_valid(self, request):
             header = request.headers.get('authorization', '')
@@ -164,6 +180,7 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
     for path in ('/.well-known/oauth-authorization-server', '/.well-known/openid-configuration'):
         app.add_api_route(prefix + path, asm, methods=['GET'])
 
+    # 動的クライアント登録。戻り先URIと認証方式の許可リスト検証を通ったものだけIDを発行する。
     @app.post(prefix + '/oauth/register')
     async def register(request: Request):
         body = await read_body(request)
@@ -190,6 +207,8 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
             result.update(client_secret=client_secret(client_id), client_secret_expires_at=0)
         return JSONResponse(result, status_code=201, headers=NO_STORE)
 
+    # 認可リクエスト検証。未登録クライアント/戻り先不一致ではリダイレクトせず画面で止める
+    # (検証できない戻り先へエラーすら返さない)。PKCEはS256必須で、平文方式は受け付けない。
     def check_request(params):
         """Validate an authorization request. Returns (client, redirect_error, page_error)."""
         client = signer.open('lsc', params.get('client_id', ''))
@@ -206,6 +225,7 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
             return client, 'invalid_target', None
         return client, None, None
 
+    # 検証済み戻り先への復帰。stateはCSRF照合用にそのまま返し、issで発行者を明示する。
     def back(params, **values):
         query = {k: v for k, v in values.items()}
         if params.get('state'):
@@ -213,6 +233,8 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
         query['iss'] = issuer
         return RedirectResponse(params['redirect_uri'] + '?' + urlencode(query), status_code=303, headers=NO_STORE)
 
+    # 承認画面はフレーム埋め込み禁止・最小CSP・no-storeで、クリックジャッキングと
+    # 認可情報のキャッシュ残留を防ぐ。
     def page(body, status=200):
         headers = {**NO_STORE, 'X-Frame-Options': 'DENY',
                    # not no-referrer: with it, Chrome sends 'Origin: null' on the form POST and the origin check rejects it
@@ -227,6 +249,8 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
                             'button{padding:.5rem 1.2rem;margin:.8rem .5rem 0 0}.error{color:#b00020}</style>'
                             + body + '</html>', status_code=status, headers=headers)
 
+    # 承認画面。クライアント名や戻り先ホストは利用者が判断できるよう表示し、HTMLエスケープする。
+    # キー入力か、同一端末のWeb UIログイン済みセッションのどちらかで承認できる。
     def consent(params, client, error=''):
         hidden = ''.join(f'<input type="hidden" name="{html.escape(k)}" value="{html.escape(params.get(k, ""))}">'
                          for k in ('response_type', 'client_id', 'redirect_uri', 'code_challenge',
@@ -255,6 +279,8 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
             return back(params, error=redirect_error)
         return consent(params, client)
 
+    # 承認の実行。Origin照合で他サイトからの勝手な承認POST(CSRF)を弾き、
+    # キー誤りは送信元ごとに数えて一時停止する(総当たり対策)。拒否も正規の応答として返す。
     @app.post(prefix + '/oauth/authorize')
     async def authorize(request: Request):
         if request.headers.get('origin') not in (None, origin):
@@ -287,6 +313,7 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
                        'challenge': params['code_challenge'], 'exp': now + CODE_TTL}
         return back(params, code=code)
 
+    # confidentialクライアントの認証。'none'はPKCEが実質の証明になるためここでは通す。
     def client_authenticated(request, form, client_id, client):
         if client['m'] == 'none':
             return True
@@ -301,6 +328,8 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
                 return False
         return hmac.compare_digest(supplied, client_secret(client_id))
 
+    # アクセス/リフレッシュを同時発行。cidはクライアントIDのハッシュで、トークン単体から
+    # 登録内容(戻り先等)を復元できないようにする。
     def tokens(client_id):
         now = int(time.time())
         common = {'aud': resource, 'cid': client_hash(client_id), 'scp': SCOPE, 'iat': now}
@@ -310,6 +339,9 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
             'refresh_token': signer.seal('lrt', {**common, 'exp': now + REFRESH_TTL, 'jti': secrets.token_urlsafe(9)}),
         }, headers=NO_STORE)
 
+    # トークン交換。認可コードは取り出した時点で消費済みにし(再利用不可)、
+    # クライアント・戻り先・PKCE検証子の一致をすべて確認してから発行する。
+    # リフレッシュ時もaudとcidの一致を見て、別クライアントへの付け替えを防ぐ。
     @app.post(prefix + '/oauth/token')
     async def token(request: Request):
         body = await read_body(request)

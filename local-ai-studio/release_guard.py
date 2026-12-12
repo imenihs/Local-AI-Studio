@@ -4,8 +4,14 @@ Only local, interactive commands; never exposed via HTTP/MCP. Python standard li
 import argparse, hashlib, json, shutil, sqlite3, time, uuid, socket, os, subprocess, re
 from pathlib import Path, PurePosixPath
 
+# 役割: 候補(自己改修・外部プロジェクト改修)を正式反映する最後の門番。本体とは別に置き、
+# ローカルの対話コマンドからだけ使う。HTTP/MCPからは到達できず、リモートのAIが自分の変更を
+# 自分で承認・反映することはできない。承認は人が差分を見てAPPROVEと打つ行為に結び付ける。
+# ハッシュは「承認した中身」と「反映する中身」が同一であることの証明に使う。
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
+# 対象パスの検証。絶対パス・親参照・隠し要素・設定/鍵/DB等の保護対象・シンボリックリンク経由の
+# 脱出をすべて拒否する。候補が触れてよいのは通常のソースファイルだけ。
 def safe_path(root,name):
     if not isinstance(name,str) or not name or any(c in name for c in ('\\',':','\x00')):raise ValueError('Invalid path')
     p=PurePosixPath(name)
@@ -14,6 +20,8 @@ def safe_path(root,name):
     if not dest.resolve().is_relative_to(root.resolve()) or any(x.is_symlink() for x in [dest,*dest.parents] if x!=root and x.is_relative_to(root)):raise ValueError('Invalid source path')
     return dest
 
+# 自己反映の前に本体が停止しているか確認する。稼働中に差し替えると、旧コードと新コードが
+# 混ざった状態で動き続ける恐れがある。確認できない場合は安全側に倒して止める(fail-closed)。
 def stopped():
     if os.name=='nt':
         # A connect timeout can be caused by TIME_WAIT / SYN_SENT, not a listener.
@@ -34,6 +42,8 @@ def stopped():
         raise RuntimeError('Cannot confirm listener stopped') from e
     raise RuntimeError('Stop Local AI Studio before apply or rollback')
 
+# ジョブのマニフェスト読み込み。ID形式と対象ファイルの安全性をここでも再検証する
+# (マニフェスト自体が改竄されていても保護対象へは届かないように)。
 def load(base,id):
     if len(id)!=32 or any(c not in '0123456789abcdef' for c in id):raise ValueError('Invalid job ID')
     folder=base/'.localai-work'/id;manifest=json.loads((folder/'manifest.json').read_text(encoding='utf-8'));root=Path(manifest['root']).resolve();files=manifest['files'];candidate=folder/'candidate'
@@ -41,6 +51,7 @@ def load(base,id):
     for name in files:safe_path(root,name);safe_path(candidate,name)
     return folder,root,files,candidate
 
+# 承認できるのは検証を終えてレビュー待ちになった候補だけ。未完了ジョブの先行承認を防ぐ。
 def completed(base,id):
     db=sqlite3.connect(base/'chats.sqlite3')
     try:row=db.execute('SELECT status,result FROM dev_jobs WHERE id=?',(id,)).fetchone()
@@ -48,12 +59,15 @@ def completed(base,id):
     if not row or row[0]!='needs_review' or not row[1]:raise RuntimeError('Only a completed review candidate can be approved')
     return json.loads(row[1])
 
+# 一時ファイル経由の置換で、途中失敗しても宛先が半端な内容にならないようにする。
 def atomic_copy(src,dst):
     dst.parent.mkdir(parents=True,exist_ok=True);temp=dst.with_name(dst.name+'.localai-'+uuid.uuid4().hex+'.tmp')
     try:shutil.copy2(src,temp);temp.replace(dst)
     finally:
         if temp.exists():temp.unlink()
 
+# ローカル承認。差分全文を表示し、差分ハッシュと候補ハッシュがジョブ記録と一致する場合のみ、
+# 人のAPPROVE入力を受け付ける。承認記録はそのハッシュ群に結び付け、後のすり替えを検出する。
 def approve(base,id):
     result=completed(base,id);folder,root,files,candidate=load(base,id)
     if result['verification']['status']=='fail':raise RuntimeError('Verification failed')
@@ -62,12 +76,15 @@ def approve(base,id):
     # Display the full diff, then bind approval to hashes of the reviewed files.
     diff=(folder/'changes.diff').read_text(encoding='utf-8');print(diff)
     if hashlib.sha256(diff.encode('utf-8')).hexdigest()!=result.get('diff_hash'):raise RuntimeError('Diff changed after job')
+    # 承認対象を内容ハッシュで固定する。承認後に候補が変われば反映時に不一致で止まる。
     hashes={n:digest(safe_path(candidate,n)) for n in files}
     if any(v is None for v in hashes.values()) or hashes!=result.get('candidate_hashes'):raise RuntimeError('Candidate changed since job')
     if input('After reviewing changes and required tests, type APPROVE: ')!='APPROVE':raise RuntimeError('Not approved')
     if hashes!={n:digest(safe_path(candidate,n)) for n in files}:raise RuntimeError('Candidate changed during review')
     (folder/'approved-result.json').write_text(json.dumps({'job_id':id,'candidate_hashes':hashes},indent=2),encoding='utf-8')
 
+# 正式反映。承認済みハッシュと現行ファイル・候補の両方を照合し、想定外の変更があれば止める。
+# 自分自身への反映だけ本体停止を要求し、外部プロジェクトへの反映は稼働中でも許す。
 def promote(base,id):
     folder,root,files,candidate=load(base,id)
     # Only self-promotion needs the app stopped; an external project's
@@ -75,6 +92,7 @@ def promote(base,id):
     if root==base.resolve() or base.resolve().is_relative_to(root):stopped()
     completed(base,id);approval=json.loads((folder/'approved-result.json').read_text(encoding='utf-8'))
     if approval.get('job_id')!=id:raise RuntimeError('Approval mismatch')
+    # 反映前に現行・候補・承認記録の三者照合を済ませ、途中まで書いてから気付く事態を避ける。
     changed=[]
     for name,old in files.items():
         dst=safe_path(root,name);src=safe_path(candidate,name);new=digest(src)
@@ -93,6 +111,8 @@ def promote(base,id):
         rollback(base,id);raise
     journal['status']='promoted';jf.write_text(json.dumps(journal,indent=2),encoding='utf-8');print('Promoted. Backup:',backup)
 
+# 反映の取り消し。現行が「反映前」か「反映後」のどちらかである場合のみ戻し、第三の変更が
+# 入っていたら上書きせず止める。バックアップ自体のハッシュも戻す前に検証する。
 def rollback(base,id):
     folder,root,files,candidate=load(base,id)
     if root==base.resolve() or base.resolve().is_relative_to(root):stopped();jf=folder/'promotion.json';journal=json.loads(jf.read_text(encoding='utf-8'));backup=folder/'backup'
@@ -107,6 +127,7 @@ def rollback(base,id):
         else:atomic_copy(safe_path(backup,name),dest)
     journal['status']='rolled_back';jf.write_text(json.dumps(journal,indent=2),encoding='utf-8');print('Restored sources; DB rollback is separate.')
 
+# 入口はローカルCLIのみ。approve/promote/rollbackのいずれも対話端末での実行を前提とする。
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('--base',required=True,type=Path);p.add_argument('action',choices=['approve','promote','rollback']);p.add_argument('id');a=p.parse_args();{'approve':approve,'promote':promote,'rollback':rollback}[a.action](a.base.resolve(),a.id)
 if __name__=='__main__':main()

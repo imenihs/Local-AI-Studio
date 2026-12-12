@@ -85,9 +85,13 @@ if (Test-Path -LiteralPath $ideKey -PathType Leaf) {
 # replace (delete) it and restart the relay to revoke every OAuth token at once.
 $arguments += @('--oauth-signing-key-file', ('"' + (Join-Path $gateway 'oauth-signing-key.txt') + '"'))
 New-Item -ItemType Directory -Path $logs -Force | Out-Null
-$process = Start-Process -FilePath $python -ArgumentList $arguments -WorkingDirectory $studio `
-    -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logs 'access.log') `
-    -RedirectStandardError (Join-Path $logs 'gateway.log')
+# 日時付き日次ログ (gateway-YYYY-MM-DD.log、追記・14日保持) へ run_logged.py 経由で出す。
+$wrapper = Join-Path $PSScriptRoot 'run_logged.py'
+$wrapped = @('-B', ('"' + $wrapper + '"'), '--log-dir', ('"' + $logs + '"'),
+    '--name', 'gateway', '--cwd', ('"' + $studio + '"'), '--',
+    ('"' + $python + '"')) + $arguments
+$process = Start-Process -FilePath $python -ArgumentList $wrapped -WorkingDirectory $studio `
+    -WindowStyle Hidden -PassThru
 for ($attempt = 0; $attempt -lt 20; $attempt++) {
     if (Get-NetTCPConnection -LocalPort $port -State Listen -OwningProcess $process.Id -ErrorAction SilentlyContinue) {
         Write-Host 'Web and MCP gateway is listening.'
