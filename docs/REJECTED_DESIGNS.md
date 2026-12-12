@@ -1,5 +1,8 @@
 # 却下設計
 
+> 役割: 採用しなかった設計案と理由の記録。**現行の記録**（旧版仕様ではない）。
+> 文書一覧は [README.md](README.md)。
+
 採用しなかった設計案と、その理由の記録である。再提案する場合は、ここを引用して前提の変化を明示すること。進め方は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md)、確定設計は [DESIGN_RECORD.md](DESIGN_RECORD.md)、検討中は [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) を参照。
 
 ## 2026-12-13
@@ -8,7 +11,7 @@
 
 - 案: 外部プロジェクト開発方式 B として、ローカルに clone したリポジトリを編集し、差分を対象環境へ転送する。
 - 却下理由: 編集の正本がローカル clone と GitHub の二重管理になり、対象 PC が取得する内容との一致（SHA の紐付け）が保証しにくい。変更履歴も GitHub 上に残らない。
-- 代替: GitHub 上の作業ブランチを直接編集し、対象 PC が指定コミット SHA を取得して独立 worktree で実行・検証する方式に変更した。ただし B 自体は現在保留であり、着手時期と詳細設計は未定（[DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) 参照）。
+- 代替: GitHub 上の作業ブランチを直接編集し、対象 PC が指定コミット SHA を取得して独立 worktree で実行・検証する方式に変更した。B は 2026-12-13 時点で実装中（[DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) 参照）。
 
 ### Local AI Studio 専用の文書体系を外部プロジェクトへ持ち込む
 

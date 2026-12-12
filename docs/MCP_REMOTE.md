@@ -1,4 +1,11 @@
-# 自宅サーバー経由の Local AI Studio
+# 自宅サーバー経由の Local AI Studio（外部接続）
+
+> 役割: HTTPS リバースプロキシ＋自宅 PC 中継による外部接続（Web UI / MCP / IDE）の
+> 構成・手順・キー管理の正本。**現行仕様**。本体仕様は [STUDIO.md](STUDIO.md)、
+> 開発ジョブ・MCP ツールは [DEVELOPMENT.md](DEVELOPMENT.md)、VS Code 連携は
+> [VSCODE.md](VSCODE.md)、文書一覧は [README.md](README.md) を参照。
+> 実機稼働版は v0.7.3。作業ツリー候補を反映した場合はバージョン表示が変わる
+> （バージョン番号は再考前提。[DEVELOPMENT.md](DEVELOPMENT.md)「現在の状態」）。
 
 外部（スマホ・外出先の PC・ChatGPT など）から使うための構成。Studio 本体は `127.0.0.1` だけで待ち受け、HTTPS のリバースプロキシ（Apache など）→ 自宅PCの中継（`mcp_gateway.py`）を経由して接続する。以下の `<公開ホスト>` は自分のドメインに読み替える。
 
@@ -40,7 +47,7 @@
 1. クライアントの MCP 設定で、既存の **Local AI Studio** の接続を開く。
 2. トランスポートを **Streamable HTTP** にし、URL を `https://<公開ホスト>/local-ai-studio/mcp` に変更する。
 3. `Authorization` ヘッダーを `Bearer <MCP 接続用キー>` にする。以前の HTTPS MCP で同じキーを使っていた場合は、そのまま使える。
-4. 保存して再接続する。`get_development_health` が利用でき、実行結果に `0.7.3` が含まれることを確認する。
+4. 保存して再接続する。`get_development_health` が利用でき、実行結果のバージョンが稼働版（実機は `0.7.3`）と一致することを確認する。
 
 接続用キーは各 MCP クライアントのシークレット設定から指定する。HTTP に任意の認証ヘッダーを付けられるクライアントで使える。固定キーを送れないクライアント（ChatGPT のカスタムコネクタなど）は、次の節の OAuth で接続する。
 
@@ -72,19 +79,23 @@ ChatGPT のカスタムコネクタは固定キーを送れないため、OAuth�
 
 ## MCP の git ツール
 
-MCP から Local AI Studio 自身のリポジトリ（Studio を置いたフォルダ）を git で扱える。既定では無効。対象はこのリポジトリだけで、push・pull・reset・checkout はできない。
+MCP から登録済みワークスペースのリポジトリを git で扱える（`workspace` 引数で指定、
+省略時は Local AI Studio 自身のリポジトリ）。既定では無効。push・reset・checkout・
+amend はできない。詳細は [DEVELOPMENT.md](DEVELOPMENT.md) §9。
 
 | ツール | 内容 |
 | --- | --- |
-| `git_status` | 変更ファイルの一覧 |
+| `git_status` | ブランチと変更ファイルの一覧 |
 | `git_log` | 最近のコミット（最大50件） |
 | `git_diff` | 未コミットの差分、`staged`、または `commit` 指定のコミット。`offset` / `limit` で分割取得 |
 | `git_commit` | `paths` に挙げた変更ファイルだけをコミットする。メッセージの末尾に `Via: Local AI Studio MCP` を付ける |
+| `git_fetch` | 設定済み remote を prune 付きで fetch する。remote・ブランチ引数は受け付けない |
+| `git_pull` | 現在ブランチの upstream を fast-forward のみで pull する。作業ツリーが完全にクリーンなときだけ実行される |
 
 - `runtime`・`backup`・`ollama`・`.venv`・`.git` 以下、`api-key.txt`、`.env*`、`.sqlite3*`・`.pem`・`.key` などはコミットを拒否する。
 - 接続用キーの値を含むファイルはコミットを拒否し、差分や状態の出力ではキーの値を伏せる。
 - 他で `git add` 済みのファイルは、`paths` に入れない限りコミットに含めない。
-- `development` の `"git_tools"` で全体を、`"allow_git_commit"` でコミットだけを有効・無効にする。既定はどちらも `false`。有効にするときは config.local.json に書く（変更後は Studio を再起動）。状態は `get_development_health` の `git_tools_enabled` / `git_commit_enabled` で確認できる。
+- `development` の `"git_tools"` で全体を、`"allow_git_commit"` でコミットだけ、`"allow_git_pull"` で fetch/pull を有効・無効にする。既定はいずれも `false`。有効にするときは config.local.json に書く（変更後は Studio を再起動）。状態は `get_development_health` の `git_tools_enabled` / `git_commit_enabled` / `git_pull_enabled` で確認できる。
 
 ## VS Code / Continue での利用
 
@@ -152,4 +163,4 @@ sh apache-alias.sh remove studio-alias
 
 ## 疎通確認
 
-認証なしの `/local-ai-studio/mcp` は HTTP 401 を返し、`WWW-Authenticate` で OAuth の設定情報の場所（`/local-ai-studio/mcp/.well-known/oauth-protected-resource`）を示す。認証後の `initialize` はサーバー版 `0.7.3` を返す。`tools/list` で `get_development_health` や `get_development_events` を取得できる。Web UI のトップ画面は表示でき、チャット履歴などの API は Web UI 接続用キーで認証する。IDE 経路は、キーなしの `/local-ai-studio/ide/<チャットID>/v1/models` が HTTP 401、IDE 接続用キー付きで HTTP 200 とモデル一覧を返す。IDE 接続用キーで `/local-ai-studio/mcp` を呼ぶと HTTP 401 になる。
+認証なしの `/local-ai-studio/mcp` は HTTP 401 を返し、`WWW-Authenticate` で OAuth の設定情報の場所（`/local-ai-studio/mcp/.well-known/oauth-protected-resource`）を示す。認証後の `initialize` は稼働版のサーバー版（実機は `0.7.3`）を返す。`tools/list` で `get_development_health` や `get_development_events` を取得できる。Web UI のトップ画面は表示でき、チャット履歴などの API は Web UI 接続用キーで認証する。IDE 経路は、キーなしの `/local-ai-studio/ide/<チャットID>/v1/models` が HTTP 401、IDE 接続用キー付きで HTTP 200 とモデル一覧を返す。IDE 接続用キーで `/local-ai-studio/mcp` を呼ぶと HTTP 401 になる。

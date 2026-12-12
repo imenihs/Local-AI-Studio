@@ -1,51 +1,128 @@
-# v0.7.3 更新事項
+# 開発ジョブ・自己改修・MCP（現行仕様）
 
-統合版の操作・開発モード・MCP・workflow・可視化・制限事項は [RELEASE_073.md](RELEASE_073.md) を優先する。以下は旧版の設計・操作履歴。
+> 役割: 開発ジョブ（候補方式）・外部プロジェクト対応・MCP/REST・検証・VRAM の
+> 操作仕様の正本。**現行仕様**であり、旧版の記録ではない。
+> 進め方は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md)、確定設計は
+> [DESIGN_RECORD.md](DESIGN_RECORD.md)、設計中は
+> [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md)、却下案は
+> [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md)、リモート開発方式 A/C/B の設計は
+> [REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md)、
+> チャット本体の仕様は [STUDIO.md](STUDIO.md)、外部接続は
+> [MCP_REMOTE.md](MCP_REMOTE.md)、VS Code 連携は [VSCODE.md](VSCODE.md)、
+> 文書一覧は [README.md](README.md) を参照。
+> v0.7.3 統合版のリリース記録は [RELEASE_073.md](RELEASE_073.md)（旧版）。
 
-# Local AI Studio v0.7.1 — 開発ジョブ・自己改修・MCP
+## 現在の状態（2026-12-13 時点）
 
-## 1. 設計方針
+- 実機稼働版は **v0.7.3**。リポジトリの作業ツリーには未リリースの候補が入っている:
+  外部プロジェクト汎用化（§9）、v0.9.0 候補のリベース（タイムアウト 90 秒一元化・
+  GPU 待機識別・失敗分類・`studio07/version.py`・`CHANGELOG.md`、§11）、
+  `git_fetch` / `git_pull`（§9）、監督 AI 決定的パッチ（§10）、
+  リモート開発方式 A（SSH）/ C（エージェント）/ B（GitHub SHA 検証）の実装（§12）。
+- バージョン番号は再考前提。作業ツリーの `APP_VERSION`（`studio07/version.py`）や
+  `CHANGELOG.md` の候補番号を正式版として扱わない。
+- 開発ブランチは `feat/external-workspace` 1 本で進める方針
+  （[DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) §7）。
 
-v0.6.2を基準とし、未完成だったv0.7とv0.7.1の要件を統合した試作版。推論API、IDEのTool Calling、DB、ファイル添付、長期記憶、クラウド明示許可を維持する。
+## 1. 設計方針と実装モード
 
-- 外部監督AI（ChatGPT/Codexなど）は要件・設計・監査・難問を担当する。
-- Qwenは計画、編集対象・修正範囲の選択、原因候補の整理を担当する。
-- Gemmaは独立した受入テスト条件の作成と差分レビューを担当する。
-- Mellumはコードの生成と正確な文字列置換を担当する。コード実行は担当しない。
-- Python側が権限・回数・終了状態・推論予算・ロックを制御する。
+Local AI Studio は自己改修専用ではない。登録した他プロジェクトも同じ候補方式で
+コーディング・テスト・実行の対象になる（§9）。推論 API、IDE の Tool Calling、DB、
+ファイル添付、長期記憶、クラウド明示許可は維持する（[STUDIO.md](STUDIO.md)）。
 
-`studio07/context.py` が容量決定を担当し、`studio07/inference.py` は通信だけを行う。`jobs.py` は状態管理、`delegation.py` は役割・編集形式、`verification.py` は非実行の構文検査、`test_runner.py` は明示許可済みの試験、`vram.py` は実測、`integration.py` はAPI/MCPの受付を担当する。既存のWebチャットのオーケストレーションとコンテキスト推定・圧縮処理の一部はapp.pyに残して互換性を維持した。全面リファクタリングではない。
+- 外部監督 AI（ChatGPT / Codex / Muse など）は要件・設計・監査・難問を担当する。
+- Qwen は計画、編集対象・修正範囲の選択、原因候補の整理を担当する。
+- Gemma は独立した受入テスト条件の作成と差分レビューを担当する。
+- Mellum はコードの生成と正確な文字列置換を担当する。コード実行は担当しない。
+- Python 側が権限・回数・終了状態・推論予算・ロックを制御する。
+  モデルが提示したコマンドは実行しない。
 
-## 2. 更新と起動（Windows）
+実装モードは 4 つ。どのモードでも対象ファイル制限、候補隔離、ハッシュ検証、
+構文検査、ローカル承認（§4）を維持し、本番ファイルへ直接書き込まない。
 
-1. `stop.bat`で停止。既存フォルダ全体をバックアップ。特に `chats.sqlite3`、`config.json`、`api-key.txt`、`.venv`、モデルフォルダを維持する。
-2. 既存 `config.json` を `config.v062.backup.json` などにコピーしてからZIPを上書き展開する。
-3. PowerShellで以下を実行すると独自モデル名・既存コンテキスト設定などを優先してマージできる。
+| モード | 仕様 |
+| --- | --- |
+| `auto` | Qwen 計画、Gemma テスト設計、Mellum 実装、必要に応じ Gemma レビュー。計画・テスト設計がタイムアウトした場合は明示的な代替条件で継続する。 |
+| `direct` | 監督 AI が `plan` と `acceptance` を指定し、Mellum へ直接委任。大きいファイルには `ranges` を指定する。既定でローカルレビュー省略、監督 AI による差分監査が必要。 |
+| `patch` | 認証済み監督 AI が完全一致の置換アンカー、または新規ファイル全文を指定し、候補版のみを更新する（v0.7.3 から）。ローカル LLM の JSON 生成が失敗する場合の救済経路。有効化は `development.allow_supervisor_patch`。 |
+| `deterministic_patch` | 監督 AI の正確な編集をローカルモデルを介さず候補へ適用し、構文検査と設定済み回帰試験まで回す（§10）。`patch` とは別経路で、有効化は `development.allow_deterministic_patch`。 |
 
-```powershell
-.\.venv\Scripts\python.exe merge_config.py ..\backup\legacy\config.v062.backup.json
-```
+モジュール分割: `studio07/context.py` が容量決定、`studio07/inference.py` は通信、
+`jobs.py` は状態管理、`delegation.py` は役割・編集形式、`verification.py` は
+非実行の構文検査、`test_runner.py` は明示許可済みの試験、`vram.py` は実測、
+`integration.py` は API/MCP の受付、`project_instructions.py` は対象プロジェクトの
+指示書収集を担当する。既存 Web チャットのオーケストレーションとコンテキスト
+推定・圧縮処理の一部は `app.py` に残して互換性を維持した。全面リファクタリングではない。
 
-4. `config.json` の `development.enabled` を `true` にする。新規機能の初期値は安全のため無効。必要時だけ `development.allow_source_read` を `true` にする（ソース一覧/行範囲のREST/MCP取得を許可）。
-5. `tools\install-guard.bat` を一度実行する。独立復旧ツールが親フォルダの `localai-supervisor\release_guard.py` に保存される。既存コピーは上書きしない。
-6. `start.bat`で通常起動する。指定済みのプロジェクトローカルOllama・venvの起動方式は変更していない。依存ライブラリの追加はない。
+## 2. 設定と起動（Windows）
 
-既存DBはテーブル追加のみ。新規テーブルは `dev_jobs`、`agent_steps`、`verification_results`、`vram_measurements`。開発ジョブは再起動時に中断扱いになり、自動で再開・再適用しない。
+新規インストール・更新の基本手順はリポジトリ直下の README と
+[RELEASE_073.md](RELEASE_073.md)（v0.7.3 への更新手順）を参照。開発機能まわりでは:
 
-## 3. Web UI / CLIで使う
+1. 停止して既存フォルダ全体をバックアップする。特に `chats.sqlite3`、
+   `config.json`、`config.local.json`、`api-key.txt`、`.venv`、モデルフォルダを維持する。
+2. 旧 `config.json` を退避してから上書き展開し、必要なら同梱の `merge_config.py` で
+   独自モデル名・既存コンテキスト設定などを優先してマージする。
+3. 開発機能は `config.json` / `config.local.json`（git 管理外、設置ごとの値）の
+   `development` で制御する。権限系（`allow_source_read`、`allow_supervisor_patch`、
+   `allow_deterministic_patch`、`allow_host_test_execution`、`git_tools`、
+   `allow_git_commit`、`allow_git_pull` 等）はローカル設定でのみ変更でき、
+   リモート API/MCP からは変更できない。現在の有効状態は
+   `get_development_health` で確認する。
+4. `tools\install-guard.bat` を一度実行する。独立復旧ツールが親フォルダの
+   `localai-supervisor\release_guard.py` に保存される。既存コピーは上書きしない。
+5. `start.bat` で通常起動する。プロジェクトローカル Ollama・venv の起動方式は
+   変更していない。
 
-Web UIの「開発ジョブ」から要求・既存ファイル・新規ファイルを指定して登録できる。画面を閉じてもサーバー上でジョブが続く（サーバーの稼働が必要）。再度「開発ジョブ」を開くと履歴・状態・差分を確認できる。
+既存 DB はテーブル追加のみ（`dev_jobs`、`agent_steps`、`verification_results`、
+`vram_measurements`、`dev_events` 等）。開発ジョブは再起動時に中断扱いになり、
+自動で再開・再適用しない。
 
-CLIの例（PowerShell、プロジェクトフォルダ内）:
+## 3. Web UI / CLI で使う
+
+Web UI の「開発ジョブ」および独立画面 `/dev`（チャット画面の「開発管理」からも移動可）
+で、要求・既存ファイル・新規ファイルを指定して登録できる。画面を閉じてもサーバー上で
+ジョブが続く（サーバーの稼働が必要）。履歴検索、ジョブ一覧、段階、役割、実行中の
+モデル、対象ファイル、途中ログ、終了理由、再試行、タイムアウト、差分、検証、
+候補 Git 履歴を確認できる。
+
+- 実モデルのストリーム由来イベントを SQLite へ記録する。入力・thinking・回答の本文は
+  ローカルの本文ログ許可（`development.log_model_text`）時のみ記録する。本文ログの
+  機密情報マスクは完全ではないため、機密情報を扱う場合は無効にする。
+  トークン数・速度は終了時の Ollama 計測値と途中概算を区別する。保存は各ジョブ
+  1,000 件・全体 20,000 件の直近イベントに制限し、本文も抜粋する。
+  推論のない決定的パッチにはモデル出力がない。
+- ジョブの段階別制限時間、ストリーム無応答の上限（§11）、全体時間制限、GPU ロック、
+  キャンセル、重複投入防止用の `client_request_id` を持つ。同時に複数ジョブを
+  登録しても候補開発処理は順次実行する。再起動後は中断扱いにし、勝手に再実行しない。
+- `parent_job_id` による候補継承。元の稼働版と候補版のハッシュを検証し、親候補を
+  反映せずに複数段階の変更を積み上げられる。候補版の Git 履歴は別リポジトリに保存し、
+  既存 Git や稼働版にコミットしない。Git 未導入ならその旨を表示する。
+- 開発計画（workflow）: 最大 12 工程を事前定義し、成功した候補を次の工程に継承する。
+  失敗時は事前指定された direct / patch の代替経路を 1 回試行する。未指定の権限・
+  ファイル・工程を自動追加しない。代替経路も失敗した場合は `blocked` と原因を保持し、
+  再開または修正指示が必要。最終候補の正式反映は従来どおり独立ガードでローカル承認する。
+  決定的パッチはワークフローのステージとしては未対応（単発ジョブのみ）。
+- UI・CLI・REST・MCP から現在のジョブ、履歴、イベント、差分、候補ソース、計画を
+  取得し、必要に応じて中止・再試行する。CLI のポーリング中断はサーバージョブを
+  中止しない。明示的な cancel を使用する。
+
+CLI の例（PowerShell、プロジェクトフォルダ内）:
 
 ```powershell
 .\.venv\Scripts\python.exe dev_cli.py submit "IDEの応答終了理由の処理を調査し、必要な修正案を作成" app.py --wait
 .\.venv\Scripts\python.exe dev_cli.py submit "小さなヘルパー関数を独立モジュールへ分離" app.py --new-file studio07/helper.py --wait
 .\.venv\Scripts\python.exe dev_cli.py status JOB_ID
 .\.venv\Scripts\python.exe dev_cli.py cancel JOB_ID
+# その他: health / list / submit-json request.json --wait / events ID / diff ID / workflow plan.json --wait
 ```
 
-`--wait`なしはジョブIDを返して終了。待機中のCtrl+CはキャンセルAPIを呼ぶ。APIキーは既存 `api-key.txt` または `LOCALAI_API_KEY`。外部サーバーからは `LOCALAI_URL` または `--url` を設定する。登録済みのワークスペースを `--workspace` で指定可能。`development.workspaces` が未指定なら `self` が自分自身のプロジェクトルートになる。別プロジェクトを登録する場合は、ローカル設定で必要なルートだけを指定する。
+`--wait` なしはジョブ ID を返して終了。待機中の Ctrl+C はキャンセル API を呼ぶ。
+API キーは既存 `api-key.txt` または `LOCALAI_API_KEY`。外部サーバーからは
+`LOCALAI_URL` または `--url` を設定する。登録済みのワークスペースを `--workspace`
+で指定可能。`development.workspaces` が未指定なら `self` が自分自身の
+プロジェクトルートになる。別プロジェクトを登録する場合は、ローカル設定で必要な
+ルートだけを指定する（§9）。
 
 ```json
 {
@@ -53,9 +130,10 @@ CLIの例（PowerShell、プロジェクトフォルダ内）:
     "enabled": true,
     "allow_source_read": false,
     "workspaces": {
-      "self": "D:/ai/local-ai-studio",
+      "self": ".",
       "firmware": "D:/development/firmware"
     },
+    "test_profiles": {},
     "max_delegations": 20,
     "max_revision_rounds": 2,
     "job_timeout_seconds": 1800,
@@ -64,15 +142,28 @@ CLIの例（PowerShell、プロジェクトフォルダ内）:
 }
 ```
 
-上記はconfig.jsonの該当部分の例。実際のパスに置換し、既存モデル設定は維持する。
+上記は `config.json` の該当部分の例。実際のパスに置換し、既存モデル設定は維持する。
 
-1ジョブは既存＋新規を合計8ファイルまで。対象は相対POSIX形式（`studio07/jobs.py` など）で、既存200KB以下のテキストソース、新規ファイルも明示指定する。大きなファイルではQwenに連続した編集範囲を選ばせ、Mellumの出力は範囲内で一意に一致する置換だけを採用する。複数箇所の大改造は小さなタスクに分ける。ファイル削除・任意コマンド・無制限の自律操作は提供しない。既存回帰試験、設定、DB、APIキー、隠しフォルダ、外部へのリンクなどは編集対象から除外する。ソース本文に埋め込まれた秘密までは自動検出できない。
+1 ジョブは既存＋新規を合計 8 ファイルまで（決定的パッチのみ §10 の上限）。
+対象は相対 POSIX 形式（`studio07/jobs.py` など）で、既存 200KB 以下のテキスト
+ソース、新規ファイルも明示指定する。対応拡張子は PHP・TypeScript・SQL・Makefile 等
+一般的なテキストソースを含む（`studio07/jobs.py` の `EXTS` / `SPECIAL_NAMES`）。
+大きなファイルでは Qwen に連続した編集範囲を選ばせ、Mellum の出力は範囲内で
+一意に一致する置換だけを採用する。複数箇所の大改造は小さなタスクに分ける。
+ファイル削除・任意コマンド・無制限の自律操作は提供しない。既存回帰試験、設定、
+DB、API キー、隠しフォルダ、外部へのリンクなどは編集対象から除外する。
+ソース本文に埋め込まれた秘密までは自動検出できない。
 
-処理フロー：計画 → 独立テスト条件 → ファイル単位実装 → 構文検査（失敗時限定再試行） → 許可済み回帰試験（失敗時限定再修正） → 差分レビュー → `needs_review`。不完全な応答は既存のchecked()で検出。中間出力は正式版に反映しない。上限に達した場合は失敗状態・取得可能な差分・ログを返して監督AIや人間の判断を待つ。GPUロックは専門モデル呼出し単位で解放し、次モデルに引き継がない。Web/IDEの従来推論も同じロックを使う。
+処理フロー: 計画 → 独立テスト条件 → ファイル単位実装 → 構文検査（失敗時限定再試行）
+→ 許可済み回帰試験（失敗時限定再修正）→ 差分レビュー → `needs_review`。
+不完全な応答は既存の `checked()` で検出する。中間出力は正式版に反映しない。
+上限に達した場合は失敗状態・取得可能な差分・ログを返して監督 AI や人間の判断を待つ。
+GPU ロックは専門モデル呼出し単位で解放し、次モデルに引き継がない。
+Web/IDE の従来推論も同じロックを使う。
 
-## 4. 自己改修とロールバック
+## 4. 候補方式とロールバック（自己改修・外部プロジェクト共通）
 
-稼働版を書き換えず、別の候補ソースを生成する。
+稼働版（対象プロジェクトの実ソース）を書き換えず、別の候補ソースを生成する。
 
 ```text
 親フォルダ/
@@ -92,11 +183,14 @@ CLIの例（PowerShell、プロジェクトフォルダ内）:
         promotion.json          # 反映・復旧ジャーナル
 ```
 
-候補版には本番DBやAPIキーをコピーせず、自己改修の検証用にはクラウド・開発実行を無効にした設定を別途生成する。候補を動かしても本番サーバーは別のソースを使い続ける。候補のコードが検証に失敗しても、その場で稼働版を壊さない。
+候補版には本番 DB や API キーをコピーせず、自己改修の検証用にはクラウド・開発実行を
+無効にした設定を別途生成する。候補を動かしても本番サーバーは別のソースを使い続ける。
+候補のコードが検証に失敗しても、その場で稼働版を壊さない。
 
-**正式反映はローカルで一度だけ承認する。** ジョブ完了までは個別の編集・構文検査・許可済み試験ごとの承認を求めない。
+**正式反映はローカルで一度だけ承認する。** ジョブ完了までは個別の編集・構文検査・
+許可済み試験ごとの承認を求めない。MCP から本番反映はできない。
 
-PowerShell（プロジェクトフォルダ内、JOB_IDを置換）:
+PowerShell（プロジェクトフォルダ内、JOB_ID を置換）:
 
 ```powershell
 # 候補の差分と検証内容を確認、APPROVE と入力してハッシュを確定
@@ -113,59 +207,86 @@ PowerShell（プロジェクトフォルダ内、JOB_IDを置換）:
 .\.venv\Scripts\python.exe ..\localai-supervisor\release_guard.py --base . rollback JOB_ID
 ```
 
-反映時に元ファイル・候補ファイルのSHA-256を確認する。他の編集が入った場合は中止する。全対象をバックアップし、個別ファイルを置換する前にジャーナルを作る。新規ファイルもロールバック可能。ただしOSクラッシュへの完全なトランザクション保証、DBマイグレーションの巻き戻し、自動ヘルスチェックによる無停止切替は未実装。DBの更新を含む改修では別途DBのバックアップと移行計画が必要。ガードは本体から独立させるが、OSのアクセス権による完全な隔離ではない。
+反映時に元ファイル・候補ファイルの SHA-256 を確認する。他の編集が入った場合は中止する。
+全対象をバックアップし、個別ファイルを置換する前にジャーナルを作る。新規ファイルも
+ロールバック可能。外部プロジェクトの候補反映では Local AI Studio の停止は不要
+（自己反映時のみ停止確認する）。ただし OS クラッシュへの完全なトランザクション保証、
+DB マイグレーションの巻き戻し、自動ヘルスチェックによる無停止切替は未実装。
+DB の更新を含む改修では別途 DB のバックアップと移行計画が必要。ガードは本体から
+独立させるが、OS のアクセス権による完全な隔離ではない。
 
 ## 5. 自動検証の範囲と実行許可
 
-| 検証 | v0.7.1 |
-|---|---|
-| Python構文 | ast.parseによる非実行検査 |
-| JSON構文 | json.loadsによる非実行検査 |
-| 受入テスト条件 | Gemmaで独立生成（設計案であり実行結果ではない） |
-| 候補版Python回帰試験 | 明示的に有効化した場合のみ実行、失敗時は指定ファイル内で限定再修正 |
-| C/C++/C#ビルド・実行 | VS Code側の既存環境で実行。サーバー側は未実施をunavailableと返す |
-| 回路・PCB | Gemmaによるレビュー支援。SPICE/DRCの自動実行は未実装 |
+| 検証 | 現行仕様 |
+| --- | --- |
+| Python / JSON / TOML / XML・SVG 構文 | 非実行検査（`ast.parse` / `json.loads` / `tomllib` / `ElementTree`） |
+| その他の言語（PHP 等） | 非実行パーサなしのため `unavailable`。固定テストプロファイル（例: `php -l`）や対象プロジェクトのツールチェーンで確認する |
+| 受入テスト条件 | Gemma で独立生成（設計案であり実行結果ではない） |
+| 候補版回帰試験 | 明示的に有効化した場合のみ実行。自己ワークスペースは固定コマンド、外部ワークスペースは固定テストプロファイル（§9）。失敗時は指定ファイル内で限定再修正 |
+| C/C++/C# ビルド・実行 | VS Code 側の既存環境、または固定テストプロファイルで実行。未実施は `unavailable` / skipped と返す |
+| 回路・PCB | Gemma によるレビュー支援。SPICE/DRC の自動実行は未実装 |
 
-初期状態では生成コードを実行しない。構文検査を通過しただけでは全体PASSにしない。回帰試験をローカルで無人実行させる場合、**候補コードは自宅PCのユーザー権限で実行される。作業フォルダの分離はセキュリティサンドボックスではない。** 悪意あるコード、外部由来の未確認コード、秘密情報のある環境では専用VMや隔離環境を使用する。実行許可をリモートAPIから変更することはできない。
+初期状態では生成コードを実行しない。構文検査を通過しただけでは全体 PASS にしない。
+未実施の試験は skipped / partial と表示し、合格とは見なさない。回帰試験をローカルで
+無人実行させる場合、**候補コードは自宅 PC のユーザー権限で実行される。作業フォルダの
+分離はセキュリティサンドボックスではない。** 悪意あるコード、外部由来の未確認コード、
+秘密情報のある環境では専用 VM や隔離環境を使用する。実行許可をリモート API から
+変更することはできない。
 
-信頼できる開発環境でのみ、次の2つを両方行う（どちらか一方では実行しない）。
+信頼できる開発環境でのみ、次の 2 つを両方行う（どちらか一方では実行しない）。
 
 1. `local-ai-studio/config.local.json` の `development.allow_host_test_execution` を `true` にする。
-2. `local-ai-studio/start.local.bat`（git 管理外。start.bat が起動時に読み込む）に次の1行を書く。
+2. `local-ai-studio/start.local.bat`（git 管理外。`start.bat` が起動時に読み込む）に次の 1 行を書く。
 
 ```bat
 set "LOCALAI_ENABLE_UNSANDBOXED_TESTS=1"
 ```
 
-再起動後、`get_development_health`（`/api/v1/dev/health`）の `host_test_execution_enabled` が `true` になる。`host_test_execution_requires_opt_in` は「明示的な許可が必要な機能」という固定の表示で、常に `true`。
+再起動後、`get_development_health`（`/api/v1/dev/health`）の
+`host_test_execution_enabled` が `true` になる。`host_test_execution_requires_opt_in`
+は「明示的な許可が必要な機能」という固定の表示で、常に `true`。
 
-実行コマンドは `python -m unittest discover -v` 固定。自己改修の候補版で実行する。タイムアウト・取消時は子プロセスを停止する（Windowsの子孫停止はベストエフォート）。固定コマンドでもPythonテスト自体が任意コードを実行できるので、設定を安易にONにしないこと。通常の自動検証は構文検査のみ。C/C#のビルド・テストは既存のIDEに任せる。
+自己ワークスペースの実行コマンドは `python -m unittest discover -v` 固定で、
+自己改修の候補版で実行する。外部ワークスペースは §9 の固定テストプロファイルだけを
+実行できる。タイムアウト・取消時は子プロセスを停止する（Windows の子孫停止は
+ベストエフォート）。固定コマンドでもテスト自体が任意コードを実行できるので、
+設定を安易に ON にしないこと。通常の自動検証は構文検査のみ。
 
 ## 6. REST API
 
-既存APIとOpenAI互換APIは変更しない。追加APIはいずれもBearer認証を使用する。
+既存 API と OpenAI 互換 API は変更しない。追加 API はいずれも Bearer 認証を使用する。
 
 | Method | Path | 内容 |
-|---|---|---|
+| --- | --- | --- |
 | POST | `/api/v1/delegate` | `{role,prompt}` 専門モデルへの直接委任（planning, code, design, review, test_design, general） |
 | POST | `/api/v1/verify` | `{name,text}` 非実行の構文検査 |
-| POST | `/api/v1/dev/jobs` | `{goal,files,new_files?,workspace?}` 開発ジョブ登録 |
-| GET | `/api/v1/dev/jobs` | 最新30件の状態 |
+| POST | `/api/v1/dev/jobs` | `{goal,files,new_files?,workspace?,mode?,plan?,acceptance?,ranges?,patches?,local_review?,parent_job_id?,client_request_id?,test_profile?}` 開発ジョブ登録 |
+| GET | `/api/v1/dev/jobs` | ジョブ一覧（状態・検索で絞り込み、ページング） |
 | GET | `/api/v1/dev/jobs/{id}` | 状態、段階、レビュー、検証、差分概要 |
 | DELETE | `/api/v1/dev/jobs/{id}` | キャンセル |
+| GET | `/api/v1/dev/jobs/{id}/events` | イベント取得（増分） |
 | GET | `/api/v1/dev/jobs/{id}/diff?offset=0&limit=12000` | 全差分をページ単位取得（文字オフセット） |
-| GET | `/api/v1/dev/workspaces/{workspace}/files` | 許可したソース一覧（最大500件） |
-| POST | `/api/v1/dev/read-source` | `{workspace,file,start,end}` 許可した行範囲取得（最大400行、24000文字） |
-| GET | `/api/v1/vram` | GPU実測・Ollamaロード状態 |
-| POST | `/api/v1/vram/benchmark` | `{model,num_ctx}` 短時間の実測プローブ |
-| GET | `/api/v1/vram/history` | 最新30件の測定結果 |
-| POST | `/mcp` | MCP互換JSON-RPC（旧世代のステートレスStreamable HTTP） |
+| GET | `/api/v1/dev/jobs/{id}/source` | 候補ソースの行範囲取得 |
+| POST | `/api/v1/dev/jobs/{id}/retry` | 失敗・取消・中断ジョブの再試行 |
+| GET/POST | `/api/v1/dev/workflows` | 開発計画の一覧・登録 |
+| GET/POST/DELETE | `/api/v1/dev/workflows/{id}`（`/resume` 含む） | 個別状態・再開・中止 |
+| GET | `/api/v1/dev/health` | バージョン・有効機能・キュー状態 |
+| GET | `/api/v1/dev/workspaces/{workspace}/files` | 許可したソース一覧（最大 500 件） |
+| POST | `/api/v1/dev/read-source` | `{workspace,file,start,end}` 許可した行範囲取得（最大 400 行、24000 文字） |
+| GET | `/api/v1/vram` | GPU 実測・Ollama ロード状態 |
+| POST | `/api/v1/vram/benchmark` | `{model,num_ctx,kind?}` 実測プローブ（§8） |
+| GET | `/api/v1/vram/history` | 最新 30 件の測定結果 |
+| POST | `/mcp` | MCP 互換 JSON-RPC（ステートレス Streamable HTTP） |
 
-## 7. MCP / 外部監督AI / Continue
+## 7. MCP / 外部監督 AI
 
-`/mcp`は `initialize`、`ping`、`tools/list`、`tools/call` を実装した簡易アダプタ。ローカルMCPクライアント用に標準入出力ブリッジ `mcp_bridge.py` も同梱。REST APIのクライアントは直接呼んでもよい。正式なMCP SDK・OAuth・最新2026-07-28の完全準拠・各クライアント実接続は未検証。
+`/mcp` は `initialize`、`ping`、`tools/list`、`tools/call` を実装した簡易アダプタ。
+ローカル MCP クライアント用に標準入出力ブリッジ `mcp_bridge.py` も同梱する。
+REST API のクライアントは直接呼んでもよい。正式な MCP SDK・OAuth の完全準拠は
+未検証（外部接続の OAuth は中継側で提供する。[MCP_REMOTE.md](MCP_REMOTE.md) 参照）。
 
-VS Code/Codexなどのstdio MCPサーバーとして、実際の絶対パスでPythonとブリッジを指定する。クライアント設定書式は利用中のバージョンの説明を参照する。
+VS Code / Codex などの stdio MCP サーバーとして、実際の絶対パスで Python と
+ブリッジを指定する。クライアント設定書式は利用中のバージョンの説明を参照する。
 
 ```json
 {
@@ -174,25 +295,66 @@ VS Code/Codexなどのstdio MCPサーバーとして、実際の絶対パスでP
 }
 ```
 
-主要ツール:
-- `delegate_code`, `delegate_design`, `delegate_review`, `delegate_planning`, `delegate_test_design`
-- `submit_development_job`, `get_development_job`, `get_development_diff`, `cancel_development_job`
-- `list_workspace_files`, `read_workspace_source`（ローカルで明示許可した場合のみ）
-- `verify_code`, `get_vram_status`
+主要ツール（正確な一覧と引数は `tools/list` が正）:
 
-推奨監督フロー：設計と受入条件を決定 → ジョブ登録 → 状態確認 → 必要な差分ページだけ取得 → 監査 → 次の指示または正式反映。ローカルの作業履歴をクラウドに自動送信する処理はない。クラウド利用時はAPI/MCPで取得した内容がクラウド側に渡るため、NDAや機密情報を確認すること。ジョブ結果の確認は接続したクライアント側の責務。サーバーは自動的にChatGPTの会話を再開したり、無断でOpenAIへ送信したりしない。
+- 委任: `delegate_planning`, `delegate_code`, `delegate_design`, `delegate_review`,
+  `delegate_test_design`（依頼文中の公開 URL は取得して本文を渡し、`web_sources` に返す）
+- ジョブ: `submit_development_job`, `submit_supervisor_patch`（§10）,
+  `list_development_jobs`, `get_development_job`, `get_development_events`,
+  `get_development_diff`, `read_candidate_source`, `retry_development_job`,
+  `cancel_development_job`, `get_development_health`
+- ワークフロー: `submit_development_workflow`, `list_development_workflows`,
+  `get_development_workflow`, `resume_development_workflow`,
+  `cancel_development_workflow`
+- ソース・検査: `list_workspace_files`, `read_workspace_source`
+  （ローカルで明示許可した場合のみ）, `verify_code`
+- git: `git_status`, `git_log`, `git_diff`, `git_commit`, `git_fetch`, `git_pull`
+  （§9。[MCP_REMOTE.md](MCP_REMOTE.md) の「MCP の git ツール」も参照）
+- Web: `read_web_page`, `summarize_web_page`（[STUDIO.md](STUDIO.md) 参照）
+- VRAM・診断: `get_vram_status`, `get_vram_history`, `get_vram_policy`,
+  `benchmark_vram`, `get_ide_diagnostics`
+- リモート開発（実装中、§12）: `remote_status`, `ssh_operation`, `ssh_plan`,
+  `agent_submit_operation`, `agent_list_jobs`, `agent_cancel_job`, `github_verify_sha`
 
-本番APIキーを外部AIに渡さず、環境変数 `LOCALAI_MCP_API_KEY` に別のランダムなキーを設定できる（そのキーは `/mcp` にだけ有効）。接続を許可する範囲はローカル設定で制限する。外部接続には認証されたプライベート経路または対応する安全なMCPトンネルを使用し、生のOllama/APIを公開しない。既存APIキーも同等のアクセスを持つので管理すること。
+MCP から本番反映や任意シェル実行はできない。推奨監督フロー: 設計と受入条件を決定
+→ ジョブ登録 → 状態確認 → 必要な差分ページだけ取得 → 監査 → 次の指示または正式反映。
+ローカルの作業履歴をクラウドに自動送信する処理はない。クラウド利用時は API/MCP で
+取得した内容がクラウド側に渡るため、NDA や機密情報を確認すること。ジョブ結果の
+確認は接続したクライアント側の責務。サーバーは自動的に外部 AI の会話を再開したり、
+無断で外部へ送信したりしない。
 
-ChatGPT WebからのカスタムMCPの利用可否はアカウント・プラン・機能に依存する。公式ヘルプ: https://help.openai.com/ja-jp/articles/12584461-connecting-custom-mcp-servers-in-chatgpt 。自宅PCのlocalhostはクラウドから直接到達できない。フルMCP接続を利用できない場合は、Codex/Continueのstdio MCPか、別途課金のOpenAI APIを使う監督クライアントを利用する。本ZIPにはクラウド監督ループを自動的に常駐させる機能は含めていない。
+本番 API キーを外部 AI に渡さず、環境変数 `LOCALAI_MCP_API_KEY` に別のランダムな
+キーを設定できる（そのキーは `/mcp` にだけ有効）。接続を許可する範囲はローカル設定で
+制限する。外部接続には認証されたプライベート経路または対応する安全な MCP トンネルを
+使用し、生の Ollama/API を公開しない。既存 API キーも同等のアクセスを持つので管理すること。
 
-Continueでコマンドの承認が毎回出る問題の原因は未特定。開発ジョブはContinueを通らず候補ソースの変更・検証をするため、同問題に依存しない。従来のContinueエージェントツールをすべて自動承認する改変は行わない。
+ChatGPT Web からのカスタム MCP の利用可否はアカウント・プラン・機能に依存する。
+自宅 PC の localhost はクラウドから直接到達できないため、[MCP_REMOTE.md](MCP_REMOTE.md)
+の中継＋OAuth 構成を使う。Continue でコマンドの承認が毎回出る問題は原因未特定で、
+無条件の承認回避は行わない（[VSCODE.md](VSCODE.md)、[RELEASE_073.md](RELEASE_073.md)
+の旧互換アダプタ参照）。開発ジョブは Continue を通らず候補ソースの変更・検証をするため、
+同問題に依存しない。
 
-## 8. VRAMの実測と推論条件
+## 8. VRAM の実測と推論条件
 
-Web UI「GPU計測」またはREST APIで `nvidia-smi` のGPU全体使用量・空き容量とOllama `/api/ps` のロード済みモデルサイズ・GPU割当量・コンテキスト長を取得する。取得不能な項目はnullまたはエラー表示。GPU割当との差分はCPU割当の目安であって層数の実測ではない。
+Web UI「GPU 計測」または REST/MCP で `nvidia-smi` の GPU 全体使用量・空き容量と
+Ollama `/api/ps` のロード済みモデルサイズ・GPU 割当量・コンテキスト長を取得する
+（Ollama 2 台構成では両方の分を表示する。[STUDIO.md](STUDIO.md) 参照）。
+取得不能な項目は null またはエラー表示。GPU 割当との差分は CPU 割当の目安であって
+層数の実測ではない。
 
-短時間プローブは、指定num_ctxでロードして96トークン以内の生成を試し、推論メトリクスとサンプリングしたピークVRAMを記録する。全コンテキストを実際に埋める長時間の負荷試験ではない。結果を見て実機で許容する上限を決めたら、既存 `max_context`・`model_context_limits` と `vram_management.verified_context_limits` を設定する。共通プランナーが最小の上限を使用する。
+`/api/v1/vram/benchmark` または `benchmark_vram` で明示的に model、num_ctx、
+kind（short / full）を指定する。short はロードと短時間生成の測定であり、
+コンテキスト認証には使用しない。full は実測トークン数・生成速度・サンプル時の
+空き VRAM・モデルダイジェスト・GPU UUID・ドライバの一致を条件とする。指定長に
+十分到達しない、実測情報が取得不能、空き VRAM 不足、失敗・期限切れの測定は
+自動選択に使わない。同一環境の有効な full 結果から最大の許容コンテキストを選び、
+手動上限（既存 `max_context`・`model_context_limits` と
+`vram_management.verified_context_limits`。共通プランナーが最小の上限を使用）を
+超えない。新しい結果がない場合は従来の手動上限で動く（実測保証なし）。
+実測ログと適用上限を MCP/REST/画面から確認可能。自動ポリシーは定期的に再評価されるが、
+GPU 負荷試験は勝手に起動しない。GPU メモリは離散サンプリングであり、瞬間ピークの
+完全保証ではない。
 
 ```json
 "vram_management": {
@@ -201,17 +363,14 @@ Web UI「GPU計測」またはREST APIで `nvidia-smi` のGPU全体使用量・�
 }
 ```
 
-数値は設定例で、GTX1080に対して保証する値ではない。未測定なら空のままにする。Ollamaの自動オフロードを維持し、実測を根拠としないGPU層数変更や `api/pull` は行わない。測定結果から自動的に安定最大コンテキストを認定する機能・強制CPUオフロード制御は未実装。
+数値は設定例で、GTX 1080 に対して保証する値ではない。未測定なら空のままにする。
+Ollama の自動オフロードを維持し、実測を根拠としない GPU 層数変更や `api/pull` は
+行わない。測定結果から自動的に安定最大コンテキストを認定する機能・強制 CPU
+オフロード制御は未実装。
 
-## 9. 試験と残課題
+## 9. 他プロジェクトの開発（外部ワークスペース）
 
-`python -m unittest discover -v`：旧v0.6.2の19件＋v0.7.1の11件。模擬LLM/模擬GPUの試験であり、実GPU、Windowsのプロセス停止、Continue/Codex/ChatGPTのMCP実接続、ブラウザ操作は未検証。JavaScript構文検査とZIP検査は実施。実機のモデル応答・速度・コンテキスト・JSON形式への指示追従性は、まず小規模なジョブで評価すること。
-
-
-## 10. 他プロジェクトの開発（外部ワークスペース）
-
-Local AI Studioは自己改修専用ではない。`development.workspaces` に登録した
-他プロジェクトも、同じ候補方式でコーディング・テスト・実行の対象になる。
+`development.workspaces` に登録した他プロジェクトも、同じ候補方式で対象になる。
 
 ```json
 "development": {
@@ -228,35 +387,36 @@ Local AI Studioは自己改修専用ではない。`development.workspaces` に�
 - ジョブは `workspace` 名で対象を指定する。相対パスはアプリのフォルダ基準。
 - 対象プロジェクトの `CLAUDE.md` / `AGENTS.md` / `Agents.md`（ルートと編集対象の
   親ディレクトリ）を読み、計画・実装・レビューのプロンプトへ注入する。
-  SHA-256はmanifestと結果に記録される。見つからない場合はその旨を明示する。
-  Local AI Studio専用の文書を対象プロジェクトへ生成しない。指示ファイルは
+  SHA-256 は manifest と結果に記録される。見つからない場合はその旨を明示する。
+  Local AI Studio 専用の文書を対象プロジェクトへ生成しない。指示ファイルは
   安全原則（候補方式・承認なし正式反映禁止・任意コマンド禁止）を上書きできない。
-- 編集対象はPHP・TypeScript・SQL・Makefile等、一般的なテキストソースに対応。
+- 編集対象は PHP・TypeScript・SQL・Makefile 等、一般的なテキストソースに対応。
   秘密ファイル等の除外は従来どおり。
 - テストは `development.test_profiles` にローカル設定した固定コマンド列
-  （argv形式、シェル不可）だけを実行できる。ジョブは `test_profile` 名で
+  （argv 形式、シェル不可）だけを実行できる。ジョブは `test_profile` 名で
   選択するだけ（省略時は `default`）。実行には従来どおり
   `allow_host_test_execution` と `LOCALAI_ENABLE_UNSANDBOXED_TESTS=1` の
   二重の明示許可が必要。プロファイル未設定のワークスペースではテストは
-  skippedとなり、その理由が結果に明示される。候補には対象プロジェクトの
+  skipped となり、その理由が結果に明示される。候補には対象プロジェクトの
   限定スナップショット（秘密ファイル・DB・.git・シンボリックリンク除外、
-  5000ファイル/100MB上限）が使われる。
-- MCPの `git_status` / `git_log` / `git_diff` / `git_commit` / `git_fetch` /
+  5000 ファイル/100MB 上限）が使われる。
+- MCP の `git_status` / `git_log` / `git_diff` / `git_commit` / `git_fetch` /
   `git_pull` は `workspace` 引数で登録済みワークスペースのリポジトリを指定
-  できる。省略時は従来どおりLocal AI Studio自身のリポジトリ。
-  `git_fetch` / `git_pull` は `development.allow_git_pull`（初期値false）の
+  できる。省略時は従来どおり Local AI Studio 自身のリポジトリ。
+  `git_fetch` / `git_pull` は `development.allow_git_pull`（初期値 false）の
   明示許可が必要で、remote・ブランチ・オプション引数は受け付けない。
   `git_pull` は fast-forward のみで、作業ツリーが完全にクリーンなときだけ
-  実行される。
+  実行される。push・reset・checkout・amend は提供しない。
 - 正式反映は従来どおり `release_guard` のローカル承認のみ。外部プロジェクトの
-  候補反映ではLocal AI Studioの停止は不要（自己反映時のみ停止確認する）。
+  候補反映では Local AI Studio の停止は不要（自己反映時のみ停止確認する）。
 
-## 11. 監督AI向け決定的パッチ（MCP経由の正確な編集）
+## 10. 監督 AI 向け決定的パッチ（MCP 経由の正確な編集）
 
-監督AIが正確な編集内容を指定し、ローカルモデルを介さず候補へそのまま
-適用する経路。MCPツール `submit_supervisor_patch`、または
+監督 AI が正確な編集内容を指定し、ローカルモデルを介さず候補へそのまま
+適用する経路。MCP ツール `submit_supervisor_patch`、または
 `submit_development_job` の `mode: "deterministic_patch"` で使う。
-GitHubへのpushを介さず、実機の候補として編集・検証まで進められる。
+GitHub への push を介さず、実機の候補として編集・検証まで進められる。
+v0.7.3 の `patch` モード（§1）とは別の経路である。
 
 有効化はローカル設定の明示許可制（初期値無効）。
 
@@ -269,7 +429,7 @@ GitHubへのpushを介さず、実機の候補として編集・検証まで進�
 
 - 引数: `goal`、`files`、`patches` が必須。`patches` はファイルごとに
   既存ファイルは `{"edits": [{"old": "...", "new": "..."}]}`（`old` は
-  適用先内容に完全一致で1回だけ現れること）、新規ファイルは
+  適用先内容に完全一致で 1 回だけ現れること）、新規ファイルは
   `new_files` に挙げて `{"content": "..."}`。`workspace`、
   `parent_job_id`、`client_request_id`、`test_profile`、`plan`、
   `acceptance` は任意（`plan` / `acceptance` 省略時は自動補完）。
@@ -277,20 +437,103 @@ GitHubへのpushを介さず、実機の候補として編集・検証まで進�
   適用後は構文検査と、設定済みの回帰試験（自己ワークスペースの固定
   回帰、外部ワークスペースの固定テストプロファイル）まで回し、
   `needs_review` で止まる。結果の `model_used` は `false`。
-- ファイル数上限は `supervisor_patch_max_files`（初期値32、1〜64で
-  ローカル変更可能）。他のモードは従来どおり8ファイルまで。
-  1ファイルの編集は最大64件まで。
+- ファイル数上限は `supervisor_patch_max_files`（初期値 32、1〜64 で
+  ローカル変更可能）。他のモードは従来どおり 8 ファイルまで。
+  1 ファイルの編集は最大 64 件まで。
 - `parent_job_id` には `needs_review` 候補に加え、候補がディスクに
   残っている `failed` ジョブも指定できる。候補が残っていない場合は
   明示エラーになる。
 - 基準ずれの扱い: 親候補の基準から実ソースが変わっている場合、
   編集対象ファイルは現在の実ソースへ編集を適用する（`old` が実ソースに
-  完全一致で1回だけ現れなければ明示エラーで停止）。編集対象でない
+  完全一致で 1 回だけ現れなければ明示エラーで停止）。編集対象でない
   継承ファイルは継承を落とし、古い候補で新しい実ソースを巻き戻さない。
   結果の `parent_reconciliation`（`superseded` / `dropped`）に記録される。
 - 安全原則は従来どおり。候補方式、正式反映は `release_guard` の
   ローカル承認のみ、任意コマンド実行なし、秘密ファイル・DB・設定の
-  編集除外、権限系設定はローカルconfigのみ。
+  編集除外、権限系設定はローカル config のみ。
 - `get_development_health` の `deterministic_patch_enabled` と
   `supervisor_patch_max_files` で有効状態を確認できる。
 - ワークフローのステージとしては未対応（単発ジョブのみ）。
+
+## 11. タイムアウト・待機・失敗分類（v0.9.0 候補、未リリース）
+
+実機 v0.7.3 には入っていない候補仕様。バージョン番号は再考前提。
+
+- Ollama ストリームの無通信タイムアウトは 90 秒に一元化する
+  （`studio07/inference.py` の `MODEL_IDLE_TIMEOUT_SECONDS`）。
+  現在のモデル状態と最終活動からの経過秒数を開発ジョブ詳細に表示する。
+- GPU 待ち（`waiting_gpu`）、モデル準備・入力処理、生成中、モデル無応答を区別する。
+  GPU 待ちをモデル無応答と誤分類しない。
+- 失敗原因を分類して日本語で表示する: モデル無通信
+  （`model_idle_timeout`）、役割別ステップ期限（`step_timeout`）、
+  ジョブ全体の時間上限（`job_timeout`）、その他（`step_error`）。
+  原因と手動復旧の案内を表示し、自動再試行や再起動後の自動再開は行わない。
+- 初回モデル出力までの時間と、thinking / content のどちらが先に出たかの記録、
+  試行単位の計測リセット（v0.8.0 候補分）も同じ候補群に含まれる。
+  経緯は `local-ai-studio/CHANGELOG.md`（候補・未リリース）を参照。
+
+## 12. リモート開発方式 A / C / B（実装中）
+
+対象 PC 上の外部プロジェクトを開発する方式。設計は
+[REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md)、進捗は
+[DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) を参照。構築順は A → C → B。
+
+- **A: SSH 方式** — LAN 内対象 PC へ SSH 接続し、固定操作のみで指示書・ソース取得、
+  独立 worktree への差分適用、対象 PC 上のテスト、結果回収を行う。
+- **C: クライアントエージェント方式** — 対象 PC から Local AI Studio へ HTTPS
+  外向き接続のみ。LAN 外・Windows 対応。
+- **B: GitHub 直接編集方式** — GitHub 上の作業ブランチを直接編集し、対象 PC が
+  指定コミット SHA を取得して独立 worktree で実行・検証する。SHA 一致検証が要。
+
+いずれも任意シェル禁止・固定操作のみ・既存作業ツリー不変・権限はローカル設定のみ、
+という原則を守る。実機検証が済むまで「使える」とは扱わない。
+
+### 使い方（実装済み・実機検証は未了）
+
+有効化はローカルconfigの `development.remote` のみ。初期値はすべて無効で、
+MCP/REST/Web UIからは変更できない。
+
+```json
+"remote": {
+  "allow_ssh": false,
+  "ssh_targets": {"officekeep": {"host": "192.168.1.10", "user": "dev",
+    "key_file": "C:/keys/id_ed25519", "project_root": "/home/dev/officekeep",
+    "allowed": true, "test_profiles": {"default": {"commands": [["php", "-l", "index.php"]]}}}},
+  "agent": {"enabled": false, "lease_seconds": 120},
+  "allow_github_source": false,
+  "github_sources": {"officekeep": {"repository_root": "D:/repos/officekeep",
+    "worktree_root": "D:/repos/worktrees", "branch": "feat/example"}}
+}
+```
+
+- A: MCP `remote_status` で状態確認、`ssh_plan` でdry-run計画（何も送信しない）、
+  `ssh_operation` で固定操作を1件実行する。基準SHAは `repo_state` で固定し、
+  不一致の差分適用は拒否される。監査ログは `runtime/remote-audit.jsonl`。
+- C: エージェント登録・失効はローカル操作のみ。登録後に
+  `local-ai-studio/agent/client_agent.py` を対象PCの専用フォルダへ配置し、
+  設定ファイル（接続先・agent_id・トークン・作業ルート許可リスト）を置く。
+  MCP `agent_submit_operation` で固定操作を投入し、`agent_list_jobs` /
+  `agent_cancel_job` で確認・キャンセルする。対象PC側は外向きHTTPSのみで、
+  受信ポートは開けない。署名なし自動更新はしない。
+- B: GitHub上の作業ブランチ編集は監督AIのGitHub連携で行い、PATは保存しない。
+  MCP `github_verify_sha` で指定SHAを取得し、独立worktreeで固定テスト
+  プロファイルを実行する。結果はSHAとジョブIDに紐付き、未実施は合格にならない。
+  merge・正式反映・デプロイは別途承認。
+- Web UI: `/remote` で対象・接続方式・ジョブ・検証結果・安全実行状態を確認し、
+  許可範囲内の操作（dry-run、固定操作、ジョブ投入・キャンセル、SHA検証）ができる。
+  権限設定の変更はできない。
+
+安全機構: 固定操作のみ（任意シェル禁止）、パス脱出・秘密ファイル・
+シンボリックリンク拒否、基準SHA固定、既存作業ツリー不変（独立worktree）、
+タイムアウト・キャンセル、監査ログ（秘密情報は記録しない）、
+未実施・失敗を成功扱いしない。
+
+## 13. 試験と残課題
+
+回帰試験は `local-ai-studio/tests/` の unittest（模擬 LLM / 模擬 GPU を含む）。
+v0.7.3 時点の結果は [verification/](verification/README.md)（旧版記録）を参照。
+作業ツリーの候補（汎用化・決定的パッチ・リモート方式・タイムアウト分類等）には
+対応するテストファイルが追加されているが、実 GPU、Windows のプロセス停止、
+実機での A/C/B 接続、ブラウザ操作は未検証のものを含む。実機のモデル応答・速度・
+コンテキスト・JSON 形式への指示追従性は、まず小規模なジョブで評価すること。
+候補版の正式反映前に必要な機能・回帰試験を実機で確認すること。

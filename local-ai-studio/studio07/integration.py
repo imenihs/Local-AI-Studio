@@ -14,6 +14,8 @@ from .test_runner import host_execution_enabled,test_profile_names
 from . import web_sources
 from .textutil import fit_text
 from .git_tools import GitTools
+from .remote_service import RemoteService
+from .agent_server import AgentError
 from .context import ceiling
 from fastapi.responses import FileResponse
 
@@ -35,6 +37,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             git_by_workspace[workspace]=GitTools(root,config,lambda extra=extra:secret_files()+extra,workspace=workspace)
         return git_by_workspace[workspace]
     workflows=Workflows(jobs)
+    remote=RemoteService(base,config)
     jobs.workflows=workflows
     def store_measurement(result):
         with closing(db()) as c:
@@ -182,7 +185,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def ide_diagnostics():return jobs.events_store.ide_history()
     @app.get('/api/v1/dev/health')
     def health():
-        return {'version':APP_VERSION,'development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':config.get('development',{}).get('allow_source_read',False),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':config.get('development',{}).get('allow_supervisor_patch',False),'deterministic_patch_enabled':jobs.deterministic_patch_enabled(),'supervisor_patch_max_files':jobs.supervisor_patch_max_files(),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch','deterministic_patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'git_pull_enabled':git.settings()[0] and git.pull_enabled(),'web_tools':['read_web_page','summarize_web_page'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config)}
+        return {'version':APP_VERSION,'development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':config.get('development',{}).get('allow_source_read',False),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':config.get('development',{}).get('allow_supervisor_patch',False),'deterministic_patch_enabled':jobs.deterministic_patch_enabled(),'supervisor_patch_max_files':jobs.supervisor_patch_max_files(),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch','deterministic_patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'git_pull_enabled':git.settings()[0] and git.pull_enabled(),'web_tools':['read_web_page','summarize_web_page'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config),'remote':remote.status()}
     @app.post('/api/v1/dev/workflows',status_code=202)
     async def submit_workflow(p:dict):
         try:return workflows.submit(p)
@@ -222,6 +225,16 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     job_schema=next(t['inputSchema'] for t in tools if t['name']=='submit_development_job')
     job_schema['properties'].update({'mode':{'type':'string','enum':['auto','direct','patch','deterministic_patch']},'plan':s,'acceptance':s,'ranges':{'type':'object','additionalProperties':{'type':'object','properties':{'start':{'type':'integer'},'end':{'type':'integer'}},'required':['start','end'],'additionalProperties':False}},'patches':{'type':'object','additionalProperties':{'type':'object','properties':{'content':s,'edits':{'type':'array','items':{'type':'object','properties':{'old':s,'new':s},'required':['old','new'],'additionalProperties':False}}},'additionalProperties':False}},'local_review':{'type':'boolean'},'parent_job_id':s,'client_request_id':s,'test_profile':s})
     tools.append({'name':'submit_supervisor_patch','description':'Deterministic supervisor patch: apply exact edits (patches: per-file edits old/new, or content for new_files) to an isolated candidate without using the local model, then run syntax checks and the configured regression tests and stop at needs_review. Never promotes live source. Requires development.allow_deterministic_patch in local config. File limit is development.supervisor_patch_max_files (default 32). parent_job_id may be a needs_review or a failed candidate still on disk; baseline drift is reconciled per file (edit anchors must match current live source exactly once, drifted unedited inheritance is dropped, never rolled back).','inputSchema':schema({'goal':s,'files':{'type':'array','items':s},'new_files':{'type':'array','items':s},'workspace':s,'plan':s,'acceptance':s,'patches':{'type':'object','additionalProperties':{'type':'object','properties':{'content':s,'edits':{'type':'array','items':{'type':'object','properties':{'old':s,'new':s},'required':['old','new'],'additionalProperties':False}}},'additionalProperties':False}},'parent_job_id':s,'client_request_id':s,'test_profile':s},['goal','files','patches'])})
+    # 外部プロジェクト開発方式 A(SSH)/C(エージェント)/B(GitHub)。権限設定はローカルconfigのみで変更不可。
+    tools.extend([
+        {'name':'remote_status','description':'External project development status: SSH targets, agents, GitHub sources and whether each method is enabled in local config. Permissions cannot be changed via API.','inputSchema':schema({},[])},
+        {'name':'ssh_operation','description':'Run one fixed operation (probe/repo_state/read_instructions/list_files/read_files/create_worktree/apply_files/run_checks/collect_diff/remove_worktree/cancel_checks) on a registered SSH target. No arbitrary shell. Requires development.remote.allow_ssh and per-target allowed in local config.','inputSchema':schema({'target':s,'operation':s,'params':{'type':'object'},'job_id':s,'base_sha':s,'files':{'type':'array','items':{'type':'object'}}},['target','operation'])},
+        {'name':'ssh_plan','description':'Dry-run plan for an SSH job: shows the fixed operation sequence and impact without sending anything.','inputSchema':schema({'target':s,'job_id':s,'files':{'type':'array','items':s},'profile':s,'base_sha':s},['target','job_id','files'])},
+        {'name':'agent_submit_operation','description':'Queue one fixed operation for a registered client agent (outbound HTTPS polling). Requires development.remote.agent.enabled in local config.','inputSchema':schema({'agent_id':s,'operation':s,'args':{'type':'object'},'operation_id':s},['agent_id','operation'])},
+        {'name':'agent_list_jobs','description':'List client-agent operation jobs and their verification results.','inputSchema':schema({'agent_id':s,'status':s,'limit':{'type':'integer'}},[])},
+        {'name':'agent_cancel_job','description':'Request cancellation of a client-agent operation job.','inputSchema':schema({'job_id':s},['job_id'])},
+        {'name':'github_verify_sha','description':'Fetch an exact commit SHA from a registered GitHub source, create an isolated worktree and run the fixed test profile there. Result is bound to the SHA and job id; not_run is never a pass. Requires development.remote.allow_github_source in local config.','inputSchema':schema({'source':s,'sha':s,'job_id':s,'profile':s},['source','sha','job_id'])},
+    ])
     tools.append({'name':'get_development_diff','description':'Read a page of the explicitly submitted job diff','inputSchema':schema({'id':s,'offset':{'type':'integer'},'limit':{'type':'integer'}},['id'])})
     tools.extend([{'name':'list_workspace_files','description':'List approved local source files; requires source-read opt-in','inputSchema':schema({'workspace':s},[])},{'name':'read_workspace_source','description':'Read a bounded source range; requires explicit source-read opt-in','inputSchema':schema({'workspace':s,'file':s,'start':{'type':'integer'},'end':{'type':'integer'}},['file'])}])
     integer={'type':'integer'}
@@ -249,6 +262,65 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         ('get_vram_policy','Refresh environment and measured context policy',{},[]),
         ('benchmark_vram','Explicit GPU benchmark; short or full-context stress test',{'model':s,'num_ctx':integer,'kind':{'type':'string','enum':['short','full']}},['model','num_ctx'])]:
         tools.append({'name':name,'description':description,'inputSchema':schema(props,required)})
+    # --- 外部プロジェクト開発方式 A/C/B のREST面 ---
+    # 権限設定はローカルconfigのみ。ここでは状態確認と許可範囲内の操作だけを提供する。
+    @app.get('/remote')
+    def remote_dashboard():return FileResponse(base/'static/remote.html')
+    @app.get('/static/remote.css')
+    def remote_css():return FileResponse(base/'static/remote.css',media_type='text/css')
+    @app.get('/static/remote.js')
+    def remote_js():return FileResponse(base/'static/remote.js',media_type='application/javascript')
+    @app.get('/api/v1/remote/status')
+    def remote_status():return remote.status()
+    @app.post('/api/v1/remote/ssh/plan')
+    def remote_ssh_plan(p:dict):
+        try:return remote.ssh_plan(p['target'],p['job_id'],p.get('files') or [],p.get('profile'),p.get('base_sha'))
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
+    @app.post('/api/v1/remote/ssh/operation')
+    async def remote_ssh_operation(p:dict):
+        try:return await asyncio.to_thread(remote.ssh_operation,p['target'],p['operation'],p.get('params'),p.get('job_id'),p.get('base_sha'),p.get('files'))
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
+    @app.get('/api/v1/remote/agent/jobs')
+    def remote_agent_jobs(agent_id:str|None=None,status:str|None=None,limit:int=50):
+        try:return {'jobs':remote.agent_jobs(agent_id,status,limit)}
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
+    @app.post('/api/v1/remote/agent/jobs')
+    def remote_agent_submit(p:dict):
+        try:return remote.agent_submit(p['agent_id'],p['operation'],p.get('args'),p.get('operation_id'))
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
+    @app.delete('/api/v1/remote/agent/jobs/{job_id}')
+    def remote_agent_cancel(job_id:str):
+        try:return remote.agent_cancel(job_id)
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
+    @app.post('/api/v1/remote/github/verify')
+    async def remote_github_verify(p:dict):
+        try:return await asyncio.to_thread(remote.github_verify,p['source'],p['sha'],p['job_id'],p.get('profile','default'))
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
+    # エージェント側からの外向きpolling用。認証はMCP共通キーと分離し、Agent単位トークンで検証する。
+    def _agent_auth(request):
+        agent_id=request.headers.get('x-agent-id','')
+        token=request.headers.get('authorization','')
+        token=token[7:] if token.lower().startswith('bearer ') else ''
+        try:remote.agent_server().require_agent(agent_id,token)
+        except Exception:raise HTTPException(403,'agent authentication failed')
+        return agent_id
+    @app.post('/api/v1/agent/poll')
+    async def agent_poll(request:Request):
+        agent_id=_agent_auth(request);p=await request.json()
+        job=await asyncio.to_thread(remote.agent_server().next_job,agent_id,min(float(p.get('wait_seconds',0)),30))
+        return {'job':job}
+    @app.post('/api/v1/agent/heartbeat')
+    async def agent_heartbeat(request:Request):
+        agent_id=_agent_auth(request);p=await request.json()
+        return remote.agent_server().heartbeat(agent_id,p.get('job_id'),p.get('lease_id'),p.get('agent_version'))
+    @app.post('/api/v1/agent/jobs/{job_id}/running')
+    async def agent_running(job_id:str,request:Request):
+        agent_id=_agent_auth(request);p=await request.json()
+        return {'job':remote.agent_server().mark_running(agent_id,job_id,p.get('lease_id'))}
+    @app.post('/api/v1/agent/jobs/{job_id}/result')
+    async def agent_result(job_id:str,request:Request):
+        agent_id=_agent_auth(request);p=await request.json()
+        return {'job':remote.agent_server().report_result(agent_id,job_id,p.get('result'),p.get('lease_id'))}
     @app.get('/mcp')
     async def mcp_get():return Response(status_code=405)
     @app.post('/mcp')
@@ -307,6 +379,13 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 elif name=='get_vram_history':result=vram_history()
                 elif name=='get_vram_policy':result=await refresh_policy()
                 elif name=='benchmark_vram':result=await benchmark(args)
+                elif name=='remote_status':result=remote.status()
+                elif name=='ssh_operation':result=await asyncio.to_thread(remote.ssh_operation,args['target'],args['operation'],args.get('params'),args.get('job_id'),args.get('base_sha'),args.get('files'))
+                elif name=='ssh_plan':result=remote.ssh_plan(args['target'],args['job_id'],args.get('files') or [],args.get('profile'),args.get('base_sha'))
+                elif name=='agent_submit_operation':result=remote.agent_submit(args['agent_id'],args['operation'],args.get('args'),args.get('operation_id'))
+                elif name=='agent_list_jobs':result=remote.agent_jobs(args.get('agent_id'),args.get('status'),args.get('limit',50))
+                elif name=='agent_cancel_job':result=remote.agent_cancel(args['job_id'])
+                elif name=='github_verify_sha':result=await asyncio.to_thread(remote.github_verify,args['source'],args['sha'],args['job_id'],args.get('profile','default'))
                 else:raise ValueError('Unknown tool')
             except Exception as e:result={'error':jobs.events_store.clean(str(e))[:2000]};error=True
             return reply({'content':[{'type':'text','text':json.dumps(result,ensure_ascii=False)}],'isError':error})

@@ -1,5 +1,8 @@
 # 開発の進め方
 
+> 役割: 開発文書体系と設計→実装の進め方の正本。**現行の運用ルール**。
+> 文書一覧は [README.md](README.md)、操作仕様は [DEVELOPMENT.md](DEVELOPMENT.md)。
+
 このファイルは Local AI Studio の開発文書体系と、設計から実装までの進め方の正本である。
 設計の状態は「設計中」「設計記録（確定・実装済み）」「却下設計」の3つで管理し、状態が変わったら文書も同じ変更で移動する。
 
@@ -8,9 +11,10 @@
 - [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) — 設計中（未実装の設計と進捗）
 - [DESIGN_RECORD.md](DESIGN_RECORD.md) — 設計記録（確定・実装済み設計の正本）
 - [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) — 却下設計（採用しなかった案と理由）
-- [REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md) — 外部プロジェクト開発方式 A/C の設計書本体
-- [DEVELOPMENT.md](DEVELOPMENT.md) — v0.7.3 更新事項と旧版の設計・操作履歴。本ファイルとは別物であり、運用ルールは本ファイルを正とする
-- [RELEASE_073.md](RELEASE_073.md) — v0.7.3 統合版の操作・開発モード・MCP・制限事項
+- [REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md) — 外部プロジェクト開発方式 A/C/B の設計書本体
+- [DEVELOPMENT.md](DEVELOPMENT.md) — 開発ジョブ・MCP の操作仕様の正本（現行仕様）。運用ルールは本ファイルを正とする
+- [STUDIO.md](STUDIO.md) / [MCP_REMOTE.md](MCP_REMOTE.md) / [VSCODE.md](VSCODE.md) — 本体仕様・外部接続・VS Code 連携（現行仕様）
+- [RELEASE_073.md](RELEASE_073.md) / [verification/](verification/README.md) — v0.7.3 のリリース記録と検証記録（旧版）
 
 ## 1. 文書体系
 
@@ -68,15 +72,13 @@ Local AI Studio が外部プロジェクト（OfficeKeep 等）を開発対象�
 
 - **A: SSH 方式**（先行）— LAN 内対象 PC へ SSH 接続し、指示書とソースを取得、独立 worktree へ差分適用、対象 PC 上でテストし、結果を回収する。
 - **C: クライアントエージェント方式**（次期）— 対象 PC から Local AI Studio へ HTTPS 外向き接続のみ。LAN 外・Windows 対応。
-- **B: GitHub 直接編集方式**（最後、現在保留）— GitHub 上の作業ブランチを直接編集し、対象 PC が指定 SHA を取得して実行・検証する。着手時期は未定であり、詳細設計も保留する。
+- **B: GitHub 直接編集方式**（最後）— GitHub 上の作業ブランチを直接編集し、対象 PC が指定 SHA を取得して実行・検証する。SHA 一致検証が要であり、GitHub 認証情報は Local AI Studio の外で管理する。
 
-進捗は DESIGN_IN_PROGRESS.md の工程チェックリスト（A0〜A4 / C1〜C4）で管理する。
+2026-12-13 時点で A/C/B とも実装中（実機検証は未了）。進捗は DESIGN_IN_PROGRESS.md の工程チェックリスト（A0〜A4 / C1〜C4）で管理する。
 
-## 7. ブランチ・コミット・承認のルール案
+## 7. ブランチ・コミット・承認のルール
 
-以下は案であり、確定したら本章を更新する。
-
-- ブランチ: 作業単位でブランチを切る。main へ直接コミットしない。候補ソース方式のジョブは候補版 Git 履歴で管理し、正式反映後に通常の Git へ取り込む。
+- ブランチ: `feat/external-workspace` 1 本で進める。ブランチを増やしすぎず、1 つ切ったらそのブランチで修正を進める。main へ直接コミットしない。候補ソース方式のジョブは候補版 Git 履歴で管理し、正式反映後に通常の Git へ取り込む。
 - コミットメッセージ: 日本語で書く。何を・なぜ変えたかが分かる1行目にする。
 - 承認: 候補版の正式反映はローカルで一度だけ承認する（現行方式、DESIGN_RECORD.md 参照）。ジョブ完了までは個別の編集・検査ごとの承認を求めない。
 - マージ・正式反映は、差分と検証結果を確認したうえで別途承認する。未実施の試験は合格と見なさない。
