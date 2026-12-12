@@ -12,6 +12,7 @@ async def run_regressions(candidate,config,timeout=180):
     # Isolated database and config; no credentials in the copied environment.
     env={k:v for k,v in os.environ.items() if k.upper() in ('PATH','SYSTEMROOT','WINDIR','COMSPEC','PATHEXT','TEMP','TMP','LANG','LC_ALL','USERPROFILE','HOME','APPDATA','LOCALAPPDATA','SYSTEMDRIVE','HOMEDRIVE','HOMEPATH')}
     env['PYTHONIOENCODING']='utf-8';env['PYTHONUNBUFFERED']='1'
+    env['PYTHONPATH']=str(Path(candidate).resolve())
     # The candidate is a source snapshot, but this process still has host user privileges.
     with tempfile.TemporaryFile() as output:
         proc=await asyncio.create_subprocess_exec(sys.executable,'-m','unittest','discover','-v',cwd=str(candidate),env=env,stdout=output,stderr=asyncio.subprocess.STDOUT)
@@ -43,7 +44,9 @@ async def run_regressions(candidate,config,timeout=180):
 
 def snapshot_self(root,candidate,config):
     """Copy only the known application sources required by the existing suite."""
-    names=['app.py','cli.py','dev_cli.py','mcp_bridge.py','mcp_gateway.py','release_guard.py','upgrade073.py','merge_config.py','requirements.txt','start.bat','stop.bat']
+    names=['app.py','local_config.py','cli.py','dev_cli.py','mcp_bridge.py','mcp_gateway.py',
+           'failure_limit.py','login_code.py','ide_relay.py','oauth_server.py',
+           'release_guard.py','upgrade073.py','merge_config.py','requirements.txt','start.bat','stop.bat']
     names += [p.name for p in root.glob('test_*.py') if p.is_file() and not p.is_symlink()]
     for dirname in ('studio07','static','tests','tools'):
         path=root/dirname
@@ -54,5 +57,10 @@ def snapshot_self(root,candidate,config):
         if not src.is_file() or src.is_symlink() or not src.resolve().is_relative_to(root.resolve()):continue
         dst=candidate/name;dst.parent.mkdir(parents=True,exist_ok=True);shutil.copy2(src,dst)
     # Preserve model aliases; reset test expectations to the shipped default limits.
+    defaults=json.loads((root/'config.json').read_text(encoding='utf-8-sig'))
+    servers=defaults.get('ollama_servers', [])
+    if not isinstance(servers, list):
+        raise ValueError('Invalid shipped ollama_servers')
     safe={'num_ctx':4096,'max_context':16384,'model_context_limits':{m:16384 for m in config['models']},'models':config['models'],'max_output_tokens':1024,'ide_max_output_tokens':4096,'ide_memory_tokens':700,'thinking_models':['qwen','gemma'],'profiles':{},'cloud':{'enabled':False},'development':{'enabled':False,'allow_host_test_execution':False,'allow_source_read':False},'vram_management':{'gpu_index':0,'verified_context_limits':{}},'auto_delegate':{'enabled':True}}
+    safe['ollama_servers']=servers
     (candidate/'config.json').write_text(json.dumps(safe,ensure_ascii=False,indent=2),encoding='utf-8')
