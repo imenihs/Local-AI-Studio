@@ -4,6 +4,7 @@
 # caller can show them. Stop with tools\stop.ps1 (it finds the process by
 # executable path and command line, so hidden windows do not matter).
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'process_tree.ps1')
 $studio = Split-Path -Parent $PSScriptRoot
 $root = Split-Path -Parent $studio
 $logs = Join-Path $root 'runtime\logs'
@@ -50,7 +51,8 @@ for ($i = 0; $i -lt 60; $i++) {
 }
 if (-not $process.HasExited) {
     # 応答しないまま残すと次回起動と競合するので止める。
-    Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue
+    # ラッパーだけ止めると uvicorn が孤児として残るためツリーで止める。
+    Stop-ProcessTree $process.Id
     Write-Host '[ERROR] Local AI Studio did not respond within 60 seconds; stopped it.'
 } else {
     Write-Host "[ERROR] Local AI Studio exited during startup (exit code $($process.ExitCode))."

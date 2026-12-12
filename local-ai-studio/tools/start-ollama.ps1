@@ -5,6 +5,7 @@
 # Servers run hidden; output goes to ..\runtime\logs\ollama-<port>-YYYY-MM-DD.log
 # (日時付き・追記・14日保持。tools\run_logged.py 経由)。
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'process_tree.ps1')
 $studio = Split-Path -Parent $PSScriptRoot
 $root = [IO.Path]::GetFullPath((Join-Path $studio '..\ollama'))
 $exe = Join-Path $root 'bin\ollama.exe'
@@ -48,7 +49,8 @@ foreach ($server in $servers) {
         Start-Sleep -Seconds 1; $ready = Test-Ollama $url
     }
     if (-not $ready) {
-        if (-not $process.HasExited) { Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue }
+        # ラッパーだけ止めると ollama 本体が孤児として残るためツリーで止める。
+        if (-not $process.HasExited) { Stop-ProcessTree $process.Id }
         Write-Host "[ERROR] Ollama on $hostPort did not respond within 30 seconds. Check the log: $todayLog"
         exit 1
     }

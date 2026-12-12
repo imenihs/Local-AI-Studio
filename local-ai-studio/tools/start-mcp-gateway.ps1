@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'process_tree.ps1')
 $studio = Split-Path -Parent $PSScriptRoot
 $root = Split-Path -Parent $studio
 $runtime = Join-Path $root 'runtime'
@@ -34,9 +35,25 @@ if ($listeners.Count) {
         throw "Port $port is in use by a different process."
     }
     if ($Stop) {
-        $running = Get-Process -Id $process.ProcessId -ErrorAction Stop
-        Stop-Process -InputObject $running -ErrorAction Stop
-        if (-not $running.WaitForExit(10000)) { throw 'Web and MCP gateway did not exit.' }
+        # listenしているのはラッパーの子。親 (ラッパー) ごとツリーで止める。
+        # 子だけ止めてもラッパーは終了するが、逆にラッパーだけ止めると
+        # 子が孤児としてlistenし続けるため、必ずツリー単位で止める。
+        $parentId = [int]$process.ParentProcessId
+        $parent = if ($parentId) {
+            Get-CimInstance Win32_Process -Filter "ProcessId=$parentId" -ErrorAction SilentlyContinue
+        }
+        if ($parent -and $parent.CommandLine -and $parent.CommandLine.Contains('run_logged.py')) {
+            Stop-ProcessTree $parentId
+        } else {
+            Stop-ProcessTree ([int]$process.ProcessId)
+        }
+        for ($i = 0; $i -lt 20; $i++) {
+            if (-not (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)) { break }
+            Start-Sleep -Milliseconds 500
+        }
+        if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
+            throw 'Web and MCP gateway did not exit.'
+        }
         Write-Host 'Web and MCP gateway stopped.'
     } else {
         Write-Host 'Web and MCP gateway is already running.'
@@ -92,13 +109,16 @@ $wrapped = @('-B', ('"' + $wrapper + '"'), '--log-dir', ('"' + $logs + '"'),
     ('"' + $python + '"')) + $arguments
 $process = Start-Process -FilePath $python -ArgumentList $wrapped -WorkingDirectory $studio `
     -WindowStyle Hidden -PassThru
-for ($attempt = 0; $attempt -lt 20; $attempt++) {
-    if (Get-NetTCPConnection -LocalPort $port -State Listen -OwningProcess $process.Id -ErrorAction SilentlyContinue) {
+# 起動確認: listenしているのはラッパーの子 (uvicorn) なので、
+# ラッパーPIDとの一致ではなく「ツリー内の誰かがlistenしているか」で判定する。
+for ($attempt = 0; $attempt -lt 40; $attempt++) {
+    if (Test-ListenerInTree $process.Id $port) {
         Write-Host 'Web and MCP gateway is listening.'
         exit 0
     }
     if ($process.HasExited) { break }
     Start-Sleep -Milliseconds 250
 }
-if (-not $process.HasExited) { Stop-Process -InputObject $process -ErrorAction Stop }
+# 失敗時は子ごと止める。ラッパーだけ止めると子が孤児として残る。
+if (-not $process.HasExited) { Stop-ProcessTree $process.Id }
 throw 'Web and MCP gateway failed to start.'
