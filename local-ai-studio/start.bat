@@ -1,0 +1,42 @@
+@echo off
+rem Starts Local AI Studio on 127.0.0.1:8765.
+rem - Uses the project venv (.venv) and the project-local Ollama (..\ollama\bin, models in ..\ollama\models).
+rem - Run ..\setup.bat once first to create both.
+setlocal
+cd /d "%~dp0"
+
+set "OLLAMA_DIR=%~dp0..\ollama"
+set "OLLAMA_MODELS=%OLLAMA_DIR%\models"
+set "OLLAMA_HOST=127.0.0.1:11434"
+set "MCP_KEY_FILE=%~dp0..\runtime\mcp-gateway\studio-upstream-key.txt"
+if exist "%MCP_KEY_FILE%" set /p "LOCALAI_MCP_API_KEY="<"%MCP_KEY_FILE%"
+set "PYTHONDONTWRITEBYTECODE=1"
+
+curl.exe --silent --fail --output nul http://127.0.0.1:8765/dev
+if not errorlevel 1 (
+  echo Local AI Studio is already running on 127.0.0.1:8765.
+  exit /b 0
+)
+
+if not exist ".venv\Scripts\python.exe" (
+  echo [ERROR] .venv not found. Run setup.bat in the project root first.
+  pause
+  exit /b 1
+)
+if not exist "%OLLAMA_DIR%\bin\ollama.exe" (
+  echo [ERROR] %OLLAMA_DIR%\bin\ollama.exe not found. Run setup.bat in the project root first.
+  pause
+  exit /b 1
+)
+
+rem Starts each Ollama in config.json "ollama_servers" (Qwen has its own q8_0-KV server).
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\start-ollama.ps1"
+if errorlevel 1 (
+  pause
+  exit /b 1
+)
+
+:run_app
+rem uvicorn must run with a single worker (see README).
+".venv\Scripts\python.exe" -m uvicorn app:app --host 127.0.0.1 --port 8765 --workers 1
+pause

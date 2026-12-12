@@ -1,0 +1,530 @@
+<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local AI Studio</title><style>
+:root{color-scheme:dark;--bg:#212224;--side:#17181a;--border:#3b3d41;--muted:#a5a8ad;--accent:#9bbaf1}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:#eee;font:15px/1.65 system-ui,sans-serif;display:flex;height:100dvh}dialog{width:min(560px,95vw);background:#212224;color:#eee;border:1px solid #555;border-radius:12px}dialog::backdrop{background:#0009}dialog input:not([type=checkbox]),dialog select{width:100%;background:#303236;color:#eee;padding:8px;border:1px solid #555}dialog label{display:block;margin:8px 0}dialog textarea{border:1px solid #555;min-height:170px}button,select,textarea{font:inherit;color:inherit}button,select{background:#303236;border:1px solid var(--border);border-radius:8px;padding:7px 12px;cursor:pointer}button:disabled{opacity:.45;cursor:default}aside{width:245px;background:var(--side);padding:16px;display:flex;flex-direction:column;gap:12px;overflow:auto}aside h2{font-size:16px;margin:0}#list{display:grid;gap:5px}.chatitem{display:flex;gap:4px}.chatitem button:first-child{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.active{background:#444850}main{flex:1;min-width:0;display:flex;flex-direction:column}header{display:flex;align-items:center;gap:10px;padding:12px 18px;border-bottom:1px solid var(--border)}#status{margin-left:auto;font-size:12px;color:var(--muted)}#scroll{flex:1;overflow:auto}#messages{max-width:850px;margin:auto;padding:24px 20px;display:flex;flex-direction:column;gap:24px}.msg{max-width:100%;white-space:pre-wrap;overflow-wrap:anywhere}.user{align-self:flex-end;background:#37393d;padding:12px 18px;border-radius:18px;max-width:85%}.assistant{align-self:stretch}.stage{font-size:12px;color:var(--accent);margin:4px 0}.stage pre{white-space:pre-wrap;max-height:300px;overflow:auto;color:#ccc}.meta{font-size:12px;color:var(--muted);margin-top:8px}.composer{width:min(850px,100%);margin:0 auto;padding:12px 20px 16px}form{background:#303236;border:1px solid var(--border);border-radius:20px;padding:12px}textarea{display:block;width:100%;min-height:70px;max-height:220px;resize:vertical;border:0;background:transparent;outline:0;padding:4px}.actions{display:flex;gap:8px;justify-content:flex-end}.send{background:#eee;color:#161719;font-weight:bold}#toggle{display:none}.hint{font-size:11px;color:var(--muted);text-align:center;margin-top:6px}@media(max-width:700px){#toggle{display:block}aside{display:none;position:fixed;z-index:4;inset:0 auto 0 0;width:260px;box-shadow:0 0 30px #000}aside.open{display:flex}header{padding:10px;gap:6px;flex-wrap:wrap}#status{max-width:90px;line-height:1.2}#messages{padding:16px}.composer{padding:8px 12px}}
+.msg.assistant.rendered{white-space:normal}.rendered pre{background:#161719;padding:14px;border-radius:8px;overflow:auto;white-space:pre}.rendered code{font-family:Consolas,monospace}.rendered table{border-collapse:collapse;display:block;overflow:auto}.rendered td,.rendered th{border:1px solid var(--border);padding:6px 10px}.rendered blockquote{border-left:3px solid #777;padding-left:12px;color:#bbb}.codeTools{display:flex;gap:6px;justify-content:flex-end}.codeTools button{font-size:12px}.ideStep{border:1px solid var(--border);border-radius:10px;padding:10px 14px;margin:10px 0}.ideStep h4{margin:0 0 4px;font-size:15px}.ideNote{font-size:13px;color:var(--muted);margin:4px 0}.ideNote code{font-family:Consolas,monospace;color:#ddd;background:#161719;padding:1px 4px;border-radius:4px}.ideRule{width:100%;min-height:0;height:7.5em;font-family:Consolas,monospace;font-size:12px;background:#161719;color:#ddd;resize:vertical}.ideButtons{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:6px 0}.ideDone{font-size:12px;color:var(--accent)}dialog form{background:none;border:0;border-radius:0;padding:0}.attachmentbar{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:6px 0}.chip{display:inline-flex;gap:6px;align-items:center;background:#252629;border:1px solid #555;border-radius:8px;padding:3px 7px;font-size:12px;max-width:100%;overflow-wrap:anywhere}.chip button{padding:0 5px}.attachmentbar select{font-size:12px}.summaryText{min-height:280px} .rendered mjx-container{max-width:100%;overflow-x:auto;overflow-y:hidden}
+#chatProgress{color:var(--accent);font-size:13px;padding:0 4px 6px}.stage summary{cursor:pointer}.stage pre{overflow-wrap:anywhere}.assistant:empty,.meta:empty{display:none}
+#historyNav{text-align:center;padding:4px}#historyNav button{font-size:13px}.liveReply{display:grid;gap:8px;min-width:0}
+pre { line-height: 125%; }
+td.linenos .normal { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+span.linenos { color: inherit; background-color: transparent; padding-left: 5px; padding-right: 5px; }
+td.linenos .special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+span.linenos.special { color: #000000; background-color: #ffffc0; padding-left: 5px; padding-right: 5px; }
+.rendered pre .hll { background-color: #49483e }
+.rendered pre { background: #272822; color: #F8F8F2 }
+.rendered pre .c { color: #959077 } /* Comment */
+.rendered pre .err { color: #ED007E; background-color: #1E0010 } /* Error */
+.rendered pre .esc { color: #F8F8F2 } /* Escape */
+.rendered pre .g { color: #F8F8F2 } /* Generic */
+.rendered pre .k { color: #66D9EF } /* Keyword */
+.rendered pre .l { color: #AE81FF } /* Literal */
+.rendered pre .n { color: #F8F8F2 } /* Name */
+.rendered pre .o { color: #FF4689 } /* Operator */
+.rendered pre .x { color: #F8F8F2 } /* Other */
+.rendered pre .p { color: #F8F8F2 } /* Punctuation */
+.rendered pre .ch { color: #959077 } /* Comment.Hashbang */
+.rendered pre .cm { color: #959077 } /* Comment.Multiline */
+.rendered pre .cp { color: #959077 } /* Comment.Preproc */
+.rendered pre .cpf { color: #959077 } /* Comment.PreprocFile */
+.rendered pre .c1 { color: #959077 } /* Comment.Single */
+.rendered pre .cs { color: #959077 } /* Comment.Special */
+.rendered pre .gd { color: #FF4689 } /* Generic.Deleted */
+.rendered pre .ge { color: #F8F8F2; font-style: italic } /* Generic.Emph */
+.rendered pre .ges { color: #F8F8F2; font-weight: bold; font-style: italic } /* Generic.EmphStrong */
+.rendered pre .gr { color: #F8F8F2 } /* Generic.Error */
+.rendered pre .gh { color: #F8F8F2 } /* Generic.Heading */
+.rendered pre .gi { color: #A6E22E } /* Generic.Inserted */
+.rendered pre .go { color: #66D9EF } /* Generic.Output */
+.rendered pre .gp { color: #FF4689; font-weight: bold } /* Generic.Prompt */
+.rendered pre .gs { color: #F8F8F2; font-weight: bold } /* Generic.Strong */
+.rendered pre .gu { color: #959077 } /* Generic.Subheading */
+.rendered pre .gt { color: #F8F8F2 } /* Generic.Traceback */
+.rendered pre .kc { color: #66D9EF } /* Keyword.Constant */
+.rendered pre .kd { color: #66D9EF } /* Keyword.Declaration */
+.rendered pre .kn { color: #FF4689 } /* Keyword.Namespace */
+.rendered pre .kp { color: #66D9EF } /* Keyword.Pseudo */
+.rendered pre .kr { color: #66D9EF } /* Keyword.Reserved */
+.rendered pre .kt { color: #66D9EF } /* Keyword.Type */
+.rendered pre .ld { color: #E6DB74 } /* Literal.Date */
+.rendered pre .m { color: #AE81FF } /* Literal.Number */
+.rendered pre .s { color: #E6DB74 } /* Literal.String */
+.rendered pre .na { color: #A6E22E } /* Name.Attribute */
+.rendered pre .nb { color: #F8F8F2 } /* Name.Builtin */
+.rendered pre .nc { color: #A6E22E } /* Name.Class */
+.rendered pre .no { color: #66D9EF } /* Name.Constant */
+.rendered pre .nd { color: #A6E22E } /* Name.Decorator */
+.rendered pre .ni { color: #F8F8F2 } /* Name.Entity */
+.rendered pre .ne { color: #A6E22E } /* Name.Exception */
+.rendered pre .nf { color: #A6E22E } /* Name.Function */
+.rendered pre .nl { color: #F8F8F2 } /* Name.Label */
+.rendered pre .nn { color: #F8F8F2 } /* Name.Namespace */
+.rendered pre .nx { color: #A6E22E } /* Name.Other */
+.rendered pre .py { color: #F8F8F2 } /* Name.Property */
+.rendered pre .nt { color: #FF4689 } /* Name.Tag */
+.rendered pre .nv { color: #F8F8F2 } /* Name.Variable */
+.rendered pre .ow { color: #FF4689 } /* Operator.Word */
+.rendered pre .pm { color: #F8F8F2 } /* Punctuation.Marker */
+.rendered pre .w { color: #F8F8F2 } /* Text.Whitespace */
+.rendered pre .mb { color: #AE81FF } /* Literal.Number.Bin */
+.rendered pre .mf { color: #AE81FF } /* Literal.Number.Float */
+.rendered pre .mh { color: #AE81FF } /* Literal.Number.Hex */
+.rendered pre .mi { color: #AE81FF } /* Literal.Number.Integer */
+.rendered pre .mo { color: #AE81FF } /* Literal.Number.Oct */
+.rendered pre .sa { color: #E6DB74 } /* Literal.String.Affix */
+.rendered pre .sb { color: #E6DB74 } /* Literal.String.Backtick */
+.rendered pre .sc { color: #E6DB74 } /* Literal.String.Char */
+.rendered pre .dl { color: #E6DB74 } /* Literal.String.Delimiter */
+.rendered pre .sd { color: #E6DB74 } /* Literal.String.Doc */
+.rendered pre .s2 { color: #E6DB74 } /* Literal.String.Double */
+.rendered pre .se { color: #AE81FF } /* Literal.String.Escape */
+.rendered pre .sh { color: #E6DB74 } /* Literal.String.Heredoc */
+.rendered pre .si { color: #E6DB74 } /* Literal.String.Interpol */
+.rendered pre .sx { color: #E6DB74 } /* Literal.String.Other */
+.rendered pre .sr { color: #E6DB74 } /* Literal.String.Regex */
+.rendered pre .s1 { color: #E6DB74 } /* Literal.String.Single */
+.rendered pre .ss { color: #E6DB74 } /* Literal.String.Symbol */
+.rendered pre .bp { color: #F8F8F2 } /* Name.Builtin.Pseudo */
+.rendered pre .fm { color: #A6E22E } /* Name.Function.Magic */
+.rendered pre .vc { color: #F8F8F2 } /* Name.Variable.Class */
+.rendered pre .vg { color: #F8F8F2 } /* Name.Variable.Global */
+.rendered pre .vi { color: #F8F8F2 } /* Name.Variable.Instance */
+.rendered pre .vm { color: #F8F8F2 } /* Name.Variable.Magic */
+.rendered pre .il { color: #AE81FF } /* Literal.Number.Integer.Long */
+</style><body><aside id="sidebar"><h2>Local AI Studio <small>v0.7.3</small></h2><button id="login">APIキー設定</button><select id="project" aria-label="プロジェクト"></select><div class="actions"><button id="addProject">＋</button><button id="editProject">編集</button><button id="deleteProject">削除</button></div><button id="rules">グローバルルール</button><button id="new">＋ 新規チャット</button><button id="devJobs">開発ジョブ</button><button id="gpuInfo">GPU計測</button><div id="list"></div><div class="hint">履歴は自宅PCに保存</div></aside><main><header><button id="toggle">☰</button><select id="mode" aria-label="処理モード"><option value="auto">自動</option><option value="normal">通常</option><option value="detail">詳細設計</option><option value="review">ダブルチェック</option><option value="code">コーディング</option><option value="qwen">Qwen直接</option><option value="gemma">Gemma直接</option><option value="mellum">Mellum直接</option><option value="cloud">クラウド（OpenAI）</option></select><select id="effort" aria-label="思考設定"><option value="">自動思考</option><option value="none">高速・思考なし</option><option value="low">軽量思考</option><option value="medium">標準思考</option><option value="high">詳細思考</option></select><button id="editChat">整理</button><button id="links">参照</button><button id="summary">要約</button><button id="ide">VS Code</button><button id="files">資料</button><span id="status">接続確認中</span></header><nav id="historyNav" aria-label="会話履歴" hidden><button id="older">前の発言</button><button id="newer">次の発言</button><button id="latest">最新に戻る</button></nav><div id="scroll"><div id="messages"></div></div><div class="composer"><div id="chatProgress" role="status" aria-live="polite" hidden></div><form id="form"><textarea id="input" placeholder="メッセージを入力..." enterkeyhint="enter" required></textarea><div class="attachmentbar"><input id="fileInput" type="file" multiple hidden><button type="button" id="attach">📎 添付</button><select id="scope"><option value="chat">このチャット</option><option value="project">プロジェクト共有</option></select><span id="chips" class="attachmentbar"></span></div><div class="actions"><button type="button" id="stop" disabled>停止</button><button type="submit" class="send" id="send">送信 ↑</button></div></form></div></main><dialog id="modal"><form id="modalForm"><h3 id="modalTitle"></h3><div id="modalBody"></div><div class="actions"><button type="button" id="cancelModal">閉じる</button><button type="submit">保存</button></div></form></dialog><script>window.MathJax={tex:{inlineMath:[['\\(','\\)'],['$','$']],displayMath:[['\\[','\\]'],['$$','$$']],packages:['base','ams','newcommand','noundefined']},options:{enableMenu:false,skipHtmlTags:['script','noscript','style','textarea','pre','code']}};</script><script defer src="assets/tex-svg.js"></script><script>
+const appBase=new URL('.',location.href).pathname;const appPath=path=>appBase+path.replace(/^\//,'');const remoteWeb=appBase!=='/';const keySlot='localai_key';if(remoteWeb)sessionStorage.removeItem('localai_key:'+appBase);const $=id=>document.getElementById(id);let attached=[],uploading=false;let current=null,busy=false,controller=null,projectId='',projects=[],allChats=[];let key=remoteWeb?'':localStorage.getItem(keySlot)||sessionStorage.getItem(keySlot)||'';let signedIn=false;
+function bearer(){return remoteWeb?{}:{Authorization:'Bearer '+key}}
+function auth(){return {...bearer(),'Content-Type':'application/json'}}
+async function responseError(response){
+    let detail;
+    try{detail=(await response.json()).detail}catch{}
+    let err=Error(typeof detail==='string'?detail:response.status===401?'APIキーを確認してください。':'通信エラー（HTTP '+response.status+'）');
+    err.status=response.status;
+    return err;
+}
+async function api(path,opts={}){let r=await fetch(appPath(path),{...opts,headers:{...auth(),...opts.headers}});if(!r.ok)throw await responseError(r);return r.json()}function bottom(){$('scroll').scrollTop=$('scroll').scrollHeight}function msg(role,content){let d=document.createElement('div');d.className='msg '+role;d.textContent=content;$('messages').append(d);bottom();return d}async function refresh(){allChats=await api('/api/chats');let rows=allChats.filter(x=>(x.project_id||'')===projectId);$('list').replaceChildren();for(let x of rows){let row=document.createElement('div');row.className='chatitem';let b=document.createElement('button');b.textContent=x.title;b.className=x.id===current?'active':'';b.onclick=async()=>{if(uploading)return;await detachRun();load(x.id)};let ren=document.createElement('button');ren.textContent='✎';ren.ariaLabel='名前を変更';ren.title='名前を変更';ren.onclick=async()=>{if(busy||uploading)return;let title=prompt('チャット名',x.title);if(title===null||!title.trim()||title.trim()===x.title)return;try{await api('/api/chats/'+x.id,{method:'PATCH',body:JSON.stringify({title:title.trim(),project_id:x.project_id||null})});await refresh()}catch(e){alert(e.message)}};let del=document.createElement('button');del.textContent='×';del.ariaLabel='削除';del.onclick=async()=>{if(!busy&&!uploading&&confirm('この履歴を削除しますか？')){await api('/api/chats/'+x.id,{method:'DELETE'});if(current===x.id)resetChat();await refresh()}};row.append(b,ren,del);$('list').append(row)}}
+let older=null,newer=null,historyRequest=0,loadingHistory=false;
+function historyControls(){
+    $('older').hidden=older===null;
+    $('newer').hidden=$('latest').hidden=newer===null;
+    $('historyNav').hidden=older===null&&newer===null;
+    for(const id of ['older','newer','latest'])$(id).disabled=busy||loadingHistory;
+}
+function clearMessages(){
+    const messages=$('messages');
+    window.MathJax?.typesetClear?.([messages]);
+    messages.replaceChildren();
+}
+function trimMessages(){
+    const messages=$('messages');
+    while(messages.childElementCount>20){
+        const first=messages.firstElementChild;
+        if(first.dataset.id)older=Number(first.dataset.id)+1;
+        window.MathJax?.typesetClear?.([first]);
+        first.remove();
+    }
+    historyControls();
+}
+async function showHistory(query=''){
+    const ticket=++historyRequest;
+    loadingHistory=true;
+    historyControls();
+    try{
+        const page=await api('/api/chats/'+current+'/messages'+query);
+        if(ticket!==historyRequest)return;
+        const fragment=document.createDocumentFragment();
+        for(const m of page.messages){
+            const el=document.createElement('div');
+            el.className='msg '+m.role;
+            el.dataset.id=m.id;
+            if(m.role==='assistant')applyHtml(el,m.html);
+            else el.textContent=m.content+(m.attachments?.length?'\n添付: '+m.attachments.map(x=>x.name).join(', '):'');
+            fragment.append(el);
+        }
+        clearMessages();
+        $('messages').append(fragment);
+        older=page.older;
+        newer=page.newer;
+        if(window.MathJax?.typesetPromise)await MathJax.typesetPromise([$('messages')]);
+        if(ticket!==historyRequest)return;
+        if(query)$('scroll').scrollTop=0;
+        else bottom();
+    }finally{
+        if(ticket===historyRequest){loadingHistory=false;historyControls()}
+    }
+}
+async function browseHistory(query){
+    if(!busy&&!loadingHistory){
+        try{await showHistory(query)}catch(err){alert(err.message)}
+    }
+}
+$('older').onclick=()=>browseHistory('?before='+older);
+$('newer').onclick=()=>browseHistory('?after='+newer);
+$('latest').onclick=()=>browseHistory('');
+async function load(id){
+    resetChat();
+    current=id;
+    $('sidebar').classList.remove('open');
+    try{await showHistory();await refresh();await resumeRun(id)}catch(err){if(current===id)alert(err.message)}
+}
+async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id)}$('new').onclick=()=>{if(!uploading)create()};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.async function check(){try{let s=await api('/api/status');$('status').textContent=s.online?'Ollama 接続中':'Ollama 未接続';$('status').title=JSON.stringify(s.installed)}catch{$('status').textContent='接続エラー'}}
+function setProgress(text){
+    const progress=$('chatProgress');
+    if(progress.textContent!==text)progress.textContent=text;
+    progress.hidden=!text;
+}
+function stageItem(parent,label,detail){
+    const item=document.createElement(detail===undefined?'div':'details');
+    item.className='stage';
+    if(detail===undefined)item.textContent=label;
+    else{
+        const summary=document.createElement('summary'),body=document.createElement('pre');
+        summary.textContent=label;
+        body.textContent=detail;
+        item.append(summary,body);
+    }
+    parent.append(item);
+    return item;
+}
+// A reply is a background run on the server (studio07/chat_runs.py). The page only watches
+// it: if the connection drops (phone in background, reload, another page) the server keeps
+// generating and saves the answer, and the page reconnects and replays the run.
+let runId=null,stopRequested=false,streamCtl=null,detached=false,watching=Promise.resolve();
+function liveView(text){
+    const v={userMsg:text===null?null:msg('user',text),reply:document.createElement('div')};
+    v.reply.className='liveReply';
+    v.reset=()=>{
+        v.stages=document.createElement('div');v.out=document.createElement('div');v.out.className='msg assistant';
+        v.answer=document.createTextNode('');v.out.append(v.answer);
+        v.meta=document.createElement('div');v.meta.className='meta';
+        v.reply.replaceChildren(v.stages,v.out,v.meta);v.thoughtKey=null;v.thoughtBody=null;
+    };
+    v.reset();$('messages').append(v.reply);trimMessages();bottom();
+    return v;
+}
+function fatal(message){const e=Error(message);e.fatal=true;return e}
+async function readRun(v,response){
+    // Returns true when the run finished; false when the stream just ended (connection lost).
+    if(!response.ok)throw fatal((await responseError(response)).message);
+    const reader=response.body.pipeThrough(new TextDecoderStream()).getReader();
+    let buffer='';
+    while(true){
+        const {value='',done}=await reader.read();
+        const lines=(buffer+value).split('\n');
+        buffer=done?'':lines.pop();
+        const scroll=$('scroll'),follow=scroll.scrollHeight-scroll.scrollTop-scroll.clientHeight<48;
+        for(const line of lines){
+            if(!line.trim())continue;
+            const x=JSON.parse(line);
+            switch(x.type){
+            case 'run':runId=x.id;break;
+            case 'thinking':{
+                setProgress(x.model+' が検討中…');
+                if(!x.text)break;
+                const label=x.model+' · '+x.stage+'の思考内容'+(x.attempt>1?'（再試行 '+x.attempt+'）':'');
+                if(v.thoughtKey!==label){
+                    v.thoughtKey=label;
+                    const panel=stageItem(v.stages,label,'');
+                    v.thoughtBody=document.createTextNode('');
+                    panel.lastElementChild.append(v.thoughtBody);
+                }
+                v.thoughtBody.appendData(x.text);
+                break;
+            }
+            case 'token':
+                v.answer.appendData(x.text);
+                setProgress('回答を生成中…');
+                break;
+            case 'stage':
+                stageItem(v.stages,x.model+'：'+x.text,x.detail);
+                if(!x.detail&&!x.text.startsWith('推論予算'))setProgress(x.model+' · '+x.text);
+                break;
+            case 'metrics':
+                v.meta.textContent=x.model+' / '+x.mode+' / '+(x.tps??'—')+' t/s';
+                break;
+            case 'warning':
+                v.meta.append(document.createTextNode((v.meta.textContent?' / ':'')+x.text));
+                break;
+            case 'error':throw fatal(x.text);
+            case 'cancelled':throw fatal(x.text);
+            case 'done':
+                if(v.userMsg)v.userMsg.dataset.id=x.user_id;
+                v.reply.dataset.id=x.assistant_id;
+                return true;
+            }
+        }
+        if(follow)bottom();
+        if(done)return false;
+    }
+}
+async function watchRun(v,open,chat){
+    // open(signal) starts the first stream; later attempts reattach to the same run.
+    for(let attempt=0;;attempt++){
+        streamCtl=new AbortController();
+        try{
+            const response=attempt===0?await open(streamCtl.signal):await fetch(appPath('/api/chat/runs/'+runId+'/events'),{headers:bearer(),signal:streamCtl.signal});
+            if(attempt>0)v.reset();  // the reattached stream replays the run from the start
+            if(await readRun(v,response))return;
+        }catch(err){
+            if(detached)throw fatal('detached');
+            if(err.fatal||stopRequested)throw err;
+            if(!runId)try{runId=(await api('/api/chats/'+chat+'/run')).run?.id||null}catch{}
+            if(!runId||attempt>=30)throw Error('接続が切れました。回答はサーバーで生成を続けている可能性があります。チャットを開き直すと続きを表示します。');
+        }
+        if(stopRequested)throw fatal('停止しました');
+        setProgress('接続が切れたため再接続中…');
+        await new Promise(r=>setTimeout(r,Math.min(10000,1000*(attempt+1))));
+    }
+}
+async function runChat(v,open,text){
+    let finishWatch;watching=new Promise(r=>finishWatch=r);
+    busy=true;stopRequested=false;runId=null;
+    const chat=current;
+    historyControls();
+    $('send').disabled=true;
+    $('stop').disabled=false;
+    setProgress('AIが検討中…');
+    try{
+        await watchRun(v,open,chat);
+        setProgress('');
+        await render(v.out,v.answer.data);
+        attached=[];drawChips();
+        await refresh();
+    }catch(err){
+        if(!detached){
+            v.meta.textContent=stopRequested?'停止しました':err.message+'（未保存の可能性あり）';
+            if(text&&!stopRequested&&!$('input').value)$('input').value=text;
+        }
+    }finally{
+        setProgress('');
+        busy=false;runId=null;streamCtl=null;
+        historyControls();
+        $('send').disabled=false;
+        $('stop').disabled=true;
+        finishWatch();
+    }
+}
+async function detachRun(){
+    // Stop watching only; the server keeps generating and saves the reply.
+    if(!busy)return;
+    detached=true;streamCtl?.abort();
+    await watching;
+    detached=false;
+}
+$('form').onsubmit=async e=>{
+    e.preventDefault();
+    if(busy||uploading||loadingHistory)return;
+    const text=$('input').value.trim();
+    if(!text)return;
+    const mode=$('mode').value,effort=$('effort').value||null,cloud=mode==='cloud';
+    if(cloud&&!confirm('入力した文章をOpenAIへ送信します。機密情報がないことを確認してください。続行しますか？'))return;
+    try{
+        if(!current)current=(await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})})).id;
+        if(newer!==null)await showHistory();
+    }catch(err){alert(err.message);return}
+    const sentIds=attached.map(x=>x.id),chat=current;
+    $('input').value='';
+    const v=liveView(text+(attached.length?'\n添付: '+attached.map(x=>x.name).join(', '):''));
+    await runChat(v,signal=>fetch(appPath('/api/chat'),{method:'POST',headers:auth(),signal,
+        body:JSON.stringify({chat_id:chat,text,mode,reasoning_effort:effort,localai:{allow_cloud:cloud},attachment_ids:sentIds})}),text);
+};
+async function resumeRun(id){
+    // Show a reply that is still being generated (after a reload, from another device, ...).
+    if(busy)return;
+    const r=await api('/api/chats/'+id+'/run');
+    if(!r.run||current!==id||busy)return;
+    runId=r.run.id;
+    const v=liveView(r.run.text);
+    await runChat(v,signal=>fetch(appPath('/api/chat/runs/'+r.run.id+'/events'),{headers:bearer(),signal}),null);
+}
+async function stopChat(){
+    stopRequested=true;
+    try{
+        let id=runId;
+        if(!id&&current)id=(await api('/api/chats/'+current+'/run')).run?.id;
+        if(id)await api('/api/chat/runs/'+id,{method:'DELETE'});
+    }catch{}
+    streamCtl?.abort();
+}
+// A phone that comes back from the background often holds a dead connection: reconnect now.
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&busy&&runId&&!stopRequested)streamCtl?.abort()});
+function show(title,fields,save){
+    const feedback=document.createElement('p'),submit=$('modalForm').querySelector('button[type=submit]');
+    feedback.setAttribute('role','alert');feedback.hidden=true;if(submit)submit.hidden=false;
+    $('modalTitle').textContent=title;$('modalBody').replaceChildren(...fields,feedback);
+    $('modalForm').onsubmit=async e=>{
+        e.preventDefault();feedback.hidden=true;if(submit)submit.disabled=true;
+        try{await save();$('modal').close()}
+        catch(err){feedback.textContent=err.message||'保存できませんでした。';feedback.hidden=false}
+        finally{if(submit)submit.disabled=false}
+    };
+    $('modal').showModal();
+}
+function field(title,tag,value){let label=document.createElement('label');label.textContent=title;let el=document.createElement(tag);el.value=value||'';label.append(el);return [label,el]}
+function opt(select,value,text){let o=document.createElement('option');o.value=value;o.textContent=text;select.append(o)}
+async function loadProjects(){projects=await api('/api/projects');$('project').replaceChildren();opt($('project'),'','未分類');for(let p of projects)opt($('project'),p.id,p.name);if(!projects.some(p=>p.id===projectId))projectId='';$('project').value=projectId;await refresh()}
+function resetChat(){historyRequest++;loadingHistory=false;older=newer=null;current=null;attached=[];drawChips();clearMessages();historyControls()}
+$('project').onchange=async()=>{if(uploading){$('project').value=projectId;return}const next=$('project').value;await detachRun();projectId=next;resetChat();await refresh()};
+function projectDialog(p){if(busy)return;let [a,n]=field('プロジェクト名','input',p?.name),[b,r]=field('プロジェクトルール','textarea',p?.rules);n.required=true;show(p?'プロジェクト編集':'新規プロジェクト',[a,b],async()=>{let x=await api('/api/projects'+(p?'/'+p.id:''),{method:p?'PUT':'POST',body:JSON.stringify({name:n.value,rules:r.value})});projectId=p?p.id:x.id;resetChat();await loadProjects()})}
+$('addProject').onclick=()=>projectDialog();$('editProject').onclick=()=>{let p=projects.find(x=>x.id===projectId);if(p)projectDialog(p)};
+$('deleteProject').onclick=async()=>{if(busy||!projectId||!confirm('プロジェクトを削除し、チャットを未分類へ移動しますか？ 参照リンクは解除されます。'))return;await api('/api/projects/'+projectId,{method:'DELETE'});projectId='';resetChat();await loadProjects()};
+$('rules').onclick=async()=>{let p=await api('/api/settings/rules');let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}))};
+$('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name);p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;await loadProjects()})};
+$('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}let ids=await api('/api/chats/'+current+'/links');let choices=allChats.filter(x=>x.project_id===projectId&&x.id!==current);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+current+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}))};
+$('cancelModal').onclick=()=>$('modal').close();
+async function init(){
+    try{await loadProjects();signedIn=true;await check()}
+    catch(e){
+        $('status').textContent=e.status===401?'認証が必要':e.message;
+        if(e.status===401)$('login').click();
+    }
+}
+$('login').onclick=()=>{
+    if(busy)return;
+    const [label,input]=field(remoteWeb?'Web UI 接続用キー または ログインコード':'自宅PCの api-key.txt の値','input',key);
+    input.type='password';input.autocomplete='current-password';input.required=true;
+    const fields=[label];
+    if(remoteWeb){
+        const keyHint=document.createElement('small');
+        keyHint.textContent='設置PCの runtime/keys/web-ui-connection-key.txt の内容か、自宅PCの「APIキー設定」で表示した8桁のログインコードを入力してください。';
+        fields.push(keyHint);
+    }
+    if((!remoteWeb&&key)||(remoteWeb&&signedIn)){
+        // Phone login without pasting the key: show a short-lived 8-digit code (login_code.py).
+        // Home PC asks Studio; a browser signed in through the home server asks the relay.
+        const phone=document.createElement('button');
+        phone.type='button';phone.textContent='スマホ用ログインコードを表示';
+        const out=document.createElement('p');out.hidden=true;
+        phone.onclick=async()=>{
+            try{
+                let r;
+                if(remoteWeb){
+                    const response=await fetch(appPath('/session/code'));
+                    if(!response.ok)throw await responseError(response);
+                    r=await response.json();
+                }else r=await api('/api/remote-login-code');
+                const until=new Date(r.expires*1000).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
+                out.textContent='ログインコード: '+r.code.slice(0,4)+' '+r.code.slice(4)+'（'+until+' まで有効・1回限り。押すたびに新しいコードになる）。ログインしたい端末で '+r.url+' を開き、「APIキー設定」に入力してください。';
+            }catch(err){out.textContent=err.message}
+            out.hidden=false;
+        };
+        fields.push(phone,out);
+        if(!remoteWeb){
+            const forget=document.createElement('button');
+            forget.type='button';forget.textContent='このPCに記憶したキーを消す';
+            forget.onclick=()=>{localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot);key='';location.reload()};
+            fields.push(forget);
+        }
+    }
+    if(remoteWeb&&signedIn){
+        const logout=document.createElement('button');
+        logout.type='button';logout.textContent='ログアウト';
+        logout.onclick=async()=>{
+            try{
+                const response=await fetch(appPath('/session'),{method:'DELETE'});
+                if(!response.ok)throw await responseError(response);
+                location.reload();
+            }catch(err){
+                const feedback=$('modalBody').querySelector('[role=alert]');
+                feedback.textContent=err.message;feedback.hidden=false;
+            }
+        };
+        fields.push(logout);
+    }
+    show('APIキー設定',fields,async()=>{
+        const raw=input.value.trim();
+        // A login code may be typed with spaces, hyphens or full-width digits ("１２３４ ５６７８").
+        const folded=raw.normalize('NFKC');
+        const entered=remoteWeb&&/^[0-9\s-]+$/.test(folded)?folded.replace(/[\s-]/g,''):raw;
+        if(remoteWeb){
+            const response=await fetch(appPath('/session'),{method:'POST',headers:{Authorization:'Bearer '+entered}});
+            if(!response.ok)throw await responseError(response);
+        }else{
+            const previous=key;key=entered;
+            try{await api('/api/chats')}
+            catch(err){key=previous;throw err}
+            localStorage.setItem(keySlot,key);sessionStorage.removeItem(keySlot);
+        }
+        signedIn=true;input.value='';resetChat();await loadProjects();await check();
+    });
+};
+const CODE_EXT={python:'py',py:'py',javascript:'js',js:'js',typescript:'ts',ts:'ts',tsx:'tsx',jsx:'jsx',c:'c',h:'h','c++':'cpp',cpp:'cpp',hpp:'hpp',csharp:'cs',cs:'cs','c#':'cs',java:'java',kotlin:'kt',go:'go',rust:'rs',html:'html',css:'css',json:'json',yaml:'yaml',yml:'yaml',toml:'toml',ini:'ini',xml:'xml',sql:'sql',bash:'sh',sh:'sh',shell:'sh',zsh:'sh',powershell:'ps1',ps1:'ps1',pwsh:'ps1',bat:'bat',batch:'bat',cmd:'bat',markdown:'md',md:'md',verilog:'v',systemverilog:'sv',vhdl:'vhd',arduino:'ino',cmake:'cmake',dockerfile:'Dockerfile',makefile:'Makefile',text:'txt',plaintext:'txt'};
+function codeFileName(pre){
+    const lang=((pre.querySelector('code')?.className||'').match(/language-(\S+)/)||[])[1]?.toLowerCase()||'';
+    const ext=CODE_EXT[lang]||'txt';
+    if(ext==='Dockerfile'||ext==='Makefile')return ext;
+    // Reuse a file name mentioned just before the block ("main.py:") when it has the same extension.
+    const host=pre.previousElementSibling?.classList.contains('codeTools')?pre.previousElementSibling:pre;
+    const prev=host.previousElementSibling?.textContent||'';
+    const named=[...prev.matchAll(/[\w.-]+\.([A-Za-z0-9]{1,8})\b/g)].reverse().find(m=>m[1].toLowerCase()===ext);
+    return named?named[0]:'code.'+ext;
+}
+function saveBlob(blob,name){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)}
+async function downloadFrom(path,name){const r=await fetch(appPath(path),{headers:bearer()});if(!r.ok)throw await responseError(r);saveBlob(await r.blob(),name)}
+function applyHtml(el,html){
+    el.innerHTML=html;
+    el.classList.add('rendered');
+    for(const pre of el.querySelectorAll('pre')){
+        const code=pre.textContent,tools=document.createElement('div'),b=document.createElement('button'),d=document.createElement('button');
+        tools.className='codeTools';
+        b.type='button';b.className='copyCode';b.textContent='コードをコピー';
+        b.onclick=async()=>{try{await navigator.clipboard.writeText(code);b.textContent='コピー済み'}catch{alert('コピーできませんでした')}};
+        d.type='button';d.textContent='ダウンロード';
+        d.onclick=()=>{const name=prompt('ファイル名',codeFileName(pre));if(name&&name.trim())saveBlob(new Blob([code],{type:'text/plain;charset=utf-8'}),name.trim())};
+        tools.append(b,d);pre.before(tools);
+    }
+}
+async function render(el,raw){
+    try{
+        const result=await api('/api/render',{method:'POST',body:JSON.stringify({text:raw})});
+        applyHtml(el,result.html);
+        if(window.MathJax?.typesetPromise)await MathJax.typesetPromise([el]);
+    }catch{el.textContent=raw}
+    bottom();
+}
+function drawChips(){$('chips').replaceChildren();for(let f of attached){let chip=document.createElement('span');chip.className='chip';chip.textContent=f.name;let b=document.createElement('button');b.type='button';b.textContent='×';b.onclick=()=>{attached=attached.filter(x=>x.id!==f.id);drawChips()};chip.append(b);$('chips').append(chip)}}
+$('attach').onclick=()=>{if(!busy&&!uploading)$('fileInput').click()};
+$('fileInput').onchange=async()=>{if(busy||uploading)return;let files=[...$('fileInput').files];$('fileInput').value='';if(!files.length)return;uploading=true;$('send').disabled=true;try{if(!current)await create();for(let file of files){if(attached.length>=8)throw Error('一度に8ファイルまで');let data=new FormData();data.append('file',file);data.append('scope',$('scope').value);let r=await fetch(appPath('/api/chats/'+current+'/attachments'),{method:'POST',headers:bearer(),body:data});if(!r.ok)throw Error(await r.text());let f=await r.json();attached.push(f);drawChips()}}catch(e){alert(e.message)}finally{uploading=false;$('send').disabled=false}};
+$('files').onclick=async()=>{if(busy||uploading||!current)return;let rows=await api('/api/chats/'+current+'/attachments');let fields=[],checks=[];for(let f of rows){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=attached.some(x=>x.id===f.id);checks.push([c,f]);l.append(c,document.createTextNode(' '+f.name+' / '+f.scope+' / '+(f.kind==='image'?'画像':(f.kind==='pdf'?'PDF / ':'')+f.indexed_chars+'文字')));let dl=document.createElement('button');dl.type='button';dl.textContent='取得';dl.onclick=async()=>{try{let r=await fetch(appPath('/api/chats/'+current+'/attachments/'+f.id+'/download'),{headers:bearer()});if(!r.ok)throw Error(await r.text());let u=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=u;a.download=f.kind==='image'?f.name.replace(/\.[^.]+$/,'.jpg'):f.name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}catch(e){alert(e.message)}};l.append(dl);if(f.kind==='pdf'){let pg=document.createElement('button');pg.type='button';pg.textContent='ページ画像化';pg.onclick=async()=>{let page=Number(prompt('画像として添付するPDFページ番号（1から）'));if(!Number.isInteger(page)||page<1)return;if(attached.length>=8){alert('最大8ファイル');return}pg.disabled=true;try{let x=await api('/api/chats/'+current+'/attachments/'+f.id+'/page-image',{method:'POST',body:JSON.stringify({page})});attached.push(x);drawChips();$('modal').close()}catch(e){alert(e.message)}finally{pg.disabled=false}};l.append(pg)}if(f.chat_id===current){let b=document.createElement('button');b.type='button';b.textContent='削除';b.onclick=async()=>{if(confirm('資料を完全に削除しますか？')){await api('/api/chats/'+current+'/attachments/'+f.id,{method:'DELETE'});attached=attached.filter(x=>x.id!==f.id);drawChips();$('modal').close();$('files').click()}};l.append(b)}fields.push(l)}if(!fields.length)fields.push(document.createTextNode('資料はありません'));show('資料管理・次の質問で参照する画像/資料',fields,async()=>{let list=checks.filter(x=>x[0].checked).map(x=>x[1]);if(list.length>8)throw Error('最大8ファイル');attached=list;drawChips()})};
+$('summary').onclick=async()=>{if(busy||uploading||!current)return;let id=current,r=await api('/api/chats/'+id+'/summary');let [a,t]=field('現在の長期記憶（編集可）','textarea',r.content);t.className='summaryText';let info=document.createElement('p');info.textContent='要約済み発言ID: '+r.through_id+' / 全履歴は別途保持';let b=document.createElement('button');b.type='button';b.textContent='未要約分を更新';b.onclick=async()=>{b.disabled=true;try{let x=await api('/api/chats/'+id+'/summary',{method:'POST'});t.value=x.content;info.textContent='要約済み発言ID: '+x.through_id}catch(e){alert(e.message)}finally{b.disabled=false}};show('チャット要約・長期記憶',[info,a,b],()=>api('/api/chats/'+id+'/summary',{method:'PUT',body:JSON.stringify({rules:t.value})}))};
+$('ide').onclick=async()=>{
+    if(busy||uploading)return;
+    try{
+        const id=current,x=id?await api('/api/chats/'+id+'/ide'):null;
+        const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e};
+        // Rich text with `code` spans, built without innerHTML.
+        const note=text=>{const p=el('p','ideNote');text.split('`').forEach((part,i)=>p.append(i%2?el('code','',part):document.createTextNode(part)));return p};
+        // A button keeps its label; the result appears next to it for a few seconds.
+        const action=(row,text,run,okText)=>{const b=el('button','',text),done=el('span','ideDone');b.type='button';
+            b.onclick=async()=>{b.disabled=true;done.textContent='';try{await run();done.textContent='✓ '+okText;setTimeout(()=>{done.textContent=''},4000)}catch(e){done.textContent=e.message}finally{b.disabled=false}};
+            row.append(b,done)};
+        const step1=el('section','ideStep'),row1=el('div','ideButtons');
+        action(row1,'Continue 設定をダウンロード',()=>downloadFrom('/api/continue-config','local-ai-studio.yaml'),'ダウンロードしました');
+        step1.append(el('h4','','① Continue 設定（PCごとに最初の1回だけ）'),
+            note('ダウンロードした `local-ai-studio.yaml` を `%USERPROFILE%\\.continue\\configs\\` に置き、Continue の設定切り替えで「Local AI Studio」を選ぶ。'),
+            note('全アプリ共通で、自宅でも外出先でも同じファイルを使える。IDE 接続用キー入りなので、共有・Git 登録はしない。'),row1);
+        const step2=el('section','ideStep');
+        step2.append(el('h4','','② アプリごとのルールファイル'));
+        if(!x){
+            step2.append(note('使うチャットを開いてから「VS Code」を押すと、そのチャット用のルールファイルを取得できる。'));
+        }else{
+            const response=await fetch(appPath('/api/chats/'+id+'/continue-rule'),{headers:bearer()});
+            if(!response.ok)throw await responseError(response);
+            const rule=await response.text();
+            const ta=el('textarea','ideRule');ta.value=rule;ta.readOnly=true;
+            const row2=el('div','ideButtons');
+            action(row2,'ルールファイルをダウンロード',async()=>saveBlob(new Blob([rule],{type:'text/markdown;charset=utf-8'}),'local-ai-studio.md'),'ダウンロードしました');
+            action(row2,'内容をコピー',()=>navigator.clipboard.writeText(rule),'コピーしました');
+            const l=el('label'),record=el('input'),saved=el('span','ideDone');record.type='checkbox';record.checked=x.record;
+            record.onchange=async()=>{saved.textContent='';try{await api('/api/chats/'+id+'/ide',{method:'PUT',body:JSON.stringify({record:record.checked})});saved.textContent=' ✓ 保存しました'}catch(e){record.checked=!record.checked;saved.textContent=' '+e.message}};
+            l.append(record,document.createTextNode(' Continue の最終回答をこのチャットに保存（入力のコードも保存され得る）'),saved);
+            step2.append(note('開発するアプリのフォルダに `.continue/rules/local-ai-studio.md` として置く。Continue で質問すると「'+x.title+'」チャットのプロジェクトルール・要約・参照チャットが使われる。'),
+                note('中身はチャット ID だけでキーは含まないため、アプリのリポジトリに登録してよい。'),ta,row2,l);
+        }
+        show('VS Code（Continue）連携',[step1,step2,note('Agent は Qwen、Edit/Apply は Mellum、専門チームは Chat モードで使う。')],async()=>{});
+        const submit=$('modalForm').querySelector('button[type=submit]');if(submit)submit.hidden=true;  // nothing to save: actions apply immediately
+    }catch(e){alert(e.message)}
+};
+
+$('devJobs').onclick=()=>{location.href=appPath('/dev')};
+$('gpuInfo').onclick=async()=>{try{let x=await api('/api/v1/vram'),out=document.createElement('pre');out.style.cssText='white-space:pre-wrap;max-height:50vh;overflow:auto';out.textContent=JSON.stringify(x,null,2);let [a,m]=field('モデル','select',''),[b,c]=field('計測コンテキスト','select','');for(let k of ['qwen','gemma','mellum'])opt(m,k,k);for(let k of [4096,8192,16384,24576,32768])opt(c,k,k);let run=document.createElement('button');run.type='button';run.textContent='短時間の実測プローブ';run.onclick=async()=>{run.disabled=true;try{out.textContent='測定中…';out.textContent=JSON.stringify(await api('/api/v1/vram/benchmark',{method:'POST',body:JSON.stringify({model:m.value,num_ctx:Number(c.value)})}),null,2)}catch(e){out.textContent=e.message}finally{run.disabled=false}};show('GPU測定（全コンテキスト保証ではない）',[a,b,run,out],async()=>{})}catch(e){alert(e.message)}};
+
+init();setInterval(()=>{if(signedIn)check()},15000);
+</script></body></html>

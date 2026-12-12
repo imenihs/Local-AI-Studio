@@ -1,0 +1,100 @@
+# Starts (or with -Stop, stops) the Web / MCP / IDE relay (mcp_gateway.py).
+# The proxy address, port and public URL come from config.json + config.local.json
+# ("remote" section); -ProxyAddress overrides remote.proxy_ip.
+param(
+    [string]$ProxyAddress = '',
+    [switch]$Stop
+)
+
+$ErrorActionPreference = 'Stop'
+$studio = Split-Path -Parent $PSScriptRoot
+$root = Split-Path -Parent $studio
+$runtime = Join-Path $root 'runtime'
+$gateway = Join-Path $runtime 'mcp-gateway'
+$keys = Join-Path $runtime 'keys'
+$logs = Join-Path $gateway 'logs'
+$python = Join-Path $studio '.venv\Scripts\python.exe'
+$script = Join-Path $studio 'mcp_gateway.py'
+if (-not (Test-Path -LiteralPath $python -PathType Leaf)) { throw "Python environment missing: $python (run setup.bat)" }
+
+function Get-Setting($name) {
+    $json = & $python -B (Join-Path $studio 'local_config.py') $name
+    if ($LASTEXITCODE -ne 0) { throw "Cannot read setting $name" }
+    return ($json | ConvertFrom-Json)
+}
+$port = Get-Setting 'remote.gateway_port'
+if (-not $port) { $port = 18766 }
+
+$listeners = @(Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)
+if ($listeners.Count) {
+    $listener = $listeners[0]
+    $process = Get-CimInstance Win32_Process -Filter "ProcessId=$($listener.OwningProcess)"
+    if ($listeners.Count -ne 1 -or -not $process.CommandLine -or
+        -not $process.CommandLine.Contains($script)) {
+        throw "Port $port is in use by a different process."
+    }
+    if ($Stop) {
+        $running = Get-Process -Id $process.ProcessId -ErrorAction Stop
+        Stop-Process -InputObject $running -ErrorAction Stop
+        if (-not $running.WaitForExit(10000)) { throw 'Web and MCP gateway did not exit.' }
+        Write-Host 'Web and MCP gateway stopped.'
+    } else {
+        Write-Host 'Web and MCP gateway is already running.'
+    }
+    exit 0
+}
+if ($Stop) {
+    Write-Host 'Web and MCP gateway is not running.'
+    exit 0
+}
+if (-not $ProxyAddress) { $ProxyAddress = Get-Setting 'remote.proxy_ip' }
+if (-not $ProxyAddress -or -not (Get-Setting 'remote.public_url')) {
+    Write-Host 'External access is not configured (remote.public_url / remote.proxy_ip in config.local.json); relay not started.'
+    exit 0
+}
+
+$localAddress = (Find-NetRoute -RemoteIPAddress $ProxyAddress |
+    Where-Object { $_.IPAddress } | Select-Object -First 1).IPAddress
+if (-not $localAddress) {
+    throw "No LAN route to the Apache proxy at $ProxyAddress"
+}
+
+$fileArguments = [ordered]@{
+    '--remote-key-file' = Join-Path $keys 'mcp-connection-key.txt'
+    '--studio-key-file' = Join-Path $gateway 'studio-upstream-key.txt'
+    '--web-key-file' = Join-Path $keys 'web-ui-connection-key.txt'
+    '--studio-web-key-file' = Join-Path $studio 'api-key.txt'
+    '--cert' = Join-Path $gateway 'tls/gateway.pem'
+    '--private-key' = Join-Path $gateway 'tls/gateway-key.pem'
+}
+$arguments = @('-B', ('"' + $script + '"'), '--bind', $localAddress, '--port', $port, '--proxy-ip', $ProxyAddress)
+foreach ($entry in $fileArguments.GetEnumerator()) {
+    if (-not (Test-Path -LiteralPath $entry.Value -PathType Leaf)) {
+        throw "Required gateway file missing: $($entry.Value)"
+    }
+    $arguments += @($entry.Key, ('"' + $entry.Value + '"'))
+}
+# Optional: the IDE (OpenAI-compatible) relay is enabled only when its key exists.
+$ideKey = Join-Path $keys 'ide-connection-key.txt'
+if (Test-Path -LiteralPath $ideKey -PathType Leaf) {
+    $arguments += @('--ide-key-file', ('"' + $ideKey + '"'))
+} else {
+    Write-Host "IDE relay disabled: $ideKey not found."
+}
+# OAuth for ChatGPT connectors. The relay creates the signing key on first start;
+# replace (delete) it and restart the relay to revoke every OAuth token at once.
+$arguments += @('--oauth-signing-key-file', ('"' + (Join-Path $gateway 'oauth-signing-key.txt') + '"'))
+New-Item -ItemType Directory -Path $logs -Force | Out-Null
+$process = Start-Process -FilePath $python -ArgumentList $arguments -WorkingDirectory $studio `
+    -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logs 'access.log') `
+    -RedirectStandardError (Join-Path $logs 'gateway.log')
+for ($attempt = 0; $attempt -lt 20; $attempt++) {
+    if (Get-NetTCPConnection -LocalPort $port -State Listen -OwningProcess $process.Id -ErrorAction SilentlyContinue) {
+        Write-Host 'Web and MCP gateway is listening.'
+        exit 0
+    }
+    if ($process.HasExited) { break }
+    Start-Sleep -Milliseconds 250
+}
+if (-not $process.HasExited) { Stop-Process -InputObject $process -ErrorAction Stop }
+throw 'Web and MCP gateway failed to start.'

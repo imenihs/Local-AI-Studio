@@ -1,0 +1,22 @@
+# Large local runtime and models
+ollama/
+
+# Python environment and caches
+.venv/
+__pycache__/
+*.pyc
+
+# Secrets and user data
+api-key.txt
+config.local.json
+docs/LOCAL.md
+*.sqlite3
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+
+# Backups and development job work folders
+backup/
+/runtime/
+.localai-work/
+*.json.tmp

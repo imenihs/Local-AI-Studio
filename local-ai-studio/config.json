@@ -1,0 +1,83 @@
+{
+  "num_ctx": 4096,
+  "models": {
+    "qwen": "qwen3.5:9b",
+    "gemma": "gemma4:12b",
+    "mellum": "hf.co/JetBrains/Mellum2.1-12B-A2.5B-Instruct-GGUF:Q4_K_M"
+  },
+  "ollama_servers": [
+    {"url": "http://127.0.0.1:11434"},
+    {"url": "http://127.0.0.1:11435", "kv_cache_type": "q8_0", "models": ["qwen"]}
+  ],
+  "remote": {
+    "public_url": "",
+    "proxy_ip": "",
+    "gateway_port": 18766
+  },
+  "max_output_tokens": 1024,
+  "ide_memory_tokens": 300,
+  "max_context": 32768,
+  "model_context_limits": {
+    "qwen": 32768,
+    "gemma": 16384,
+    "mellum": 16384
+  },
+  "thinking_models": [
+    "qwen",
+    "gemma"
+  ],
+  "cloud": {
+    "enabled": false,
+    "model": "",
+    "max_completion_tokens": 8192
+  },
+  "profiles": {},
+  "ide_max_output_tokens": 4096,
+  "development": {
+    "enabled": true,
+    "git_tools": false,
+    "allow_git_commit": false,
+    "max_revision_rounds": 2,
+    "max_delegations": 20,
+    "job_timeout_seconds": 1800,
+    "test_timeout_seconds": 180,
+    "allow_host_test_execution": false,
+    "allow_existing_test_edits": false,
+    "allow_source_read": true,
+    "allow_supervisor_patch": false,
+    "candidate_git": true,
+    "max_queued_jobs": 4,
+    "log_model_text": false,
+    "step_timeout_seconds": {
+      "planning": 90,
+      "test_design": 120,
+      "code": 360,
+      "review": 120,
+      "design": 180
+    }
+  },
+  "delegation_roles": {
+    "planning": "qwen",
+    "general": "qwen",
+    "code": "mellum",
+    "design": "gemma",
+    "review": "gemma",
+    "test_design": "gemma"
+  },
+  "vram_management": {
+    "gpu_index": 0,
+    "verified_context_limits": {},
+    "auto_select_verified": true,
+    "min_free_mib": 256,
+    "measurement_max_age_seconds": 2592000,
+    "min_generation_tps": 0.0,
+    "benchmark_timeout_seconds": 300
+  },
+  "auto_delegate": {
+    "enabled": true
+  },
+  "ide_transport": "native",
+  "ide_legacy_context": 4096,
+  "ide_min_output_tokens": 512,
+  "ide_compact_history": true
+}

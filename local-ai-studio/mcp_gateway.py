@@ -1,0 +1,253 @@
+"""Relay Studio MCP, browser, and IDE (OpenAI-compatible) requests from the trusted LAN reverse proxy.
+
+MCP accepts the fixed MCP connection key or an OAuth access token (oauth_server.py, for ChatGPT)."""
+
+import argparse
+import hmac
+import re
+import secrets
+import sys
+import time
+from contextlib import asynccontextmanager
+from pathlib import Path
+from urllib.parse import urlsplit
+
+import httpx
+import uvicorn
+from fastapi import FastAPI, Request, Response
+from starlette.background import BackgroundTask
+from starlette.responses import JSONResponse, StreamingResponse
+
+import failure_limit
+import local_config
+import login_code
+from ide_relay import add_ide_routes
+from oauth_server import add_oauth_routes
+
+PREFIX = '/local-ai-studio'
+WEB_ORIGIN = 'https://studio.example'  # placeholder; main() uses remote.public_url from the config
+WEB_SESSION = 'localai_web_session'
+SESSION_AGE = 30 * 24 * 60 * 60
+PUBLIC_PAGES = {'/', '/dev', '/assets/tex-svg.js'}
+WEB_RESOURCES = {'chat', 'chats', 'continue-config', 'projects', 'render', 'settings', 'status'}
+WEB_V1_RESOURCES = {'dev', 'vram'}
+REQUEST_HEADERS = ('accept', 'content-type', 'mcp-protocol-version', 'origin')
+RESPONSE_HEADERS = (
+    'allow', 'cache-control', 'content-disposition', 'content-encoding', 'content-length',
+    'content-type', 'mcp-session-id', 'www-authenticate', 'x-content-type-options', 'x-frame-options',
+)
+
+
+def web_api_allowed(path):
+    parts = path.split('/')[1:]
+    if any(part in ('', '.', '..') or '\\' in part for part in parts):
+        return False
+    if len(parts) < 2 or parts[0] != 'api':
+        return False
+    if parts[1] == 'v1':
+        return len(parts) >= 3 and parts[2] in WEB_V1_RESOURCES
+    return parts[1] in WEB_RESOURCES
+
+
+def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, ide_key=None, oauth_key=None,
+                   web_origin=WEB_ORIGIN):
+    @asynccontextmanager
+    async def lifespan(app):
+        async with httpx.AsyncClient(timeout=httpx.Timeout(900, connect=5), trust_env=False) as client:
+            app.state.upstream = client
+            yield
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None,
+                  redirect_slashes=False, lifespan=lifespan)
+    upstream = httpx.URL('http://127.0.0.1:8765')
+    session_secret = hmac.digest(studio_web_key.encode(), web_key, 'sha256')
+    codes = login_code.CodeBook()  # random one-time codes issued by /session/code
+    code_failures = failure_limit.FailureLimit()  # wrong login codes, counted per sender
+
+    def login_code_ok(request):
+        """An 8-digit code shown in a signed-in Web UI, instead of pasting the Web UI key."""
+        credential = request.headers.get('authorization', '')
+        code = login_code.normalize(credential[7:]) if credential.startswith('Bearer ') else ''
+        if not login_code.CODE.fullmatch(code):
+            return None
+        sender = failure_limit.client_key(request)
+        if code_failures.locked(sender):
+            return 'locked'
+        if not codes.redeem(code):
+            code_failures.record(sender)
+            print(f'login code rejected; sender={sender}', file=sys.stderr, flush=True)
+            return 'bad'
+        return 'ok'
+
+    def authorized(request, key):
+        credential = request.headers.get('authorization', '').encode('utf-8')
+        return hmac.compare_digest(credential, b'Bearer ' + key)
+
+    def unauthorized():
+        return Response(status_code=401, headers={'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store'})
+
+    def session_signature(payload):
+        return hmac.new(session_secret, payload.encode(), 'sha256').hexdigest()
+
+    def session_valid(request):
+        raw = request.cookies.get(WEB_SESSION, '')
+        timestamp, _, proof = raw.partition('.')
+        expires, _, nonce = timestamp.partition('-')
+        return (len(expires) == 10 and expires.isascii() and expires.isdecimal() and bool(nonce)
+                and 0 < int(expires) - int(time.time()) <= SESSION_AGE
+                and hmac.compare_digest(proof.encode(), session_signature(timestamp).encode()))
+
+    async def relay(request, path, key, max_body):
+        body = bytearray()
+        async for chunk in request.stream():
+            if len(body) + len(chunk) > max_body:
+                return Response(status_code=413)
+            body.extend(chunk)
+
+        headers = {name: request.headers[name] for name in REQUEST_HEADERS if name in request.headers}
+        if key is not None:
+            headers['authorization'] = 'Bearer ' + key
+        client = request.app.state.upstream
+        url = upstream.copy_with(path=path, query=request.scope['query_string'])
+        outgoing = client.build_request(request.method, url, headers=headers, content=bytes(body))
+        try:
+            response = await client.send(outgoing, stream=True)
+        except httpx.TimeoutException:
+            return Response(status_code=504)
+        except httpx.RequestError:
+            return Response(status_code=502)
+        response_headers = {
+            name: response.headers[name] for name in RESPONSE_HEADERS if name in response.headers
+        }
+        return StreamingResponse(response.aiter_raw(), status_code=response.status_code,
+                                 headers=response_headers, background=BackgroundTask(response.aclose))
+
+    @app.middleware('http')
+    async def restrict_proxy(request, call_next):
+        if request.client is None or request.client.host != proxy_ip:
+            return Response(status_code=403)
+        return await call_next(request)
+
+    @app.api_route(PREFIX + '/mcp', methods=['GET', 'POST', 'DELETE'])
+    @app.api_route('/mcp/mcp', methods=['GET', 'POST', 'DELETE'])
+    async def mcp(request: Request):
+        if not authorized(request, remote_key) and not (oauth and oauth.access_valid(request)):
+            return oauth.challenge(request) if oauth else unauthorized()
+        return await relay(request, '/mcp', studio_key, 2_000_000)
+
+    # OAuth for ChatGPT connectors. Approval needs the MCP or Web UI key, or a Web UI session.
+    oauth = None
+    if oauth_key is not None:
+        def password_ok(key):
+            return any(hmac.compare_digest(key, known) for known in (remote_key, web_key))
+        oauth = add_oauth_routes(app, PREFIX, web_origin, oauth_key, password_ok, session_valid)
+
+    # OpenAI-compatible IDE API (not MCP); must precede the Web UI catch-all route.
+    add_ide_routes(app, PREFIX, ide_key, studio_web_key, relay, authorized, unauthorized)
+
+    @app.api_route(PREFIX + '/session', methods=['POST', 'DELETE'])
+    async def web_session(request: Request):
+        if request.headers.get('origin') != web_origin:
+            return Response(status_code=403)
+        response = Response(status_code=204, headers={'Cache-Control': 'no-store'})
+        cookie_path = request.headers.get('x-localai-public-prefix', PREFIX + '/')
+        if not re.fullmatch(r'/[a-z0-9][a-z0-9-]{0,62}/', cookie_path):
+            return Response(status_code=400)
+        cookie_scope = dict(path=cookie_path, secure=True, httponly=True, samesite='strict')
+        if request.method == 'DELETE':
+            response.delete_cookie(WEB_SESSION, **cookie_scope)
+            return response
+        if not authorized(request, web_key):
+            result = login_code_ok(request)
+            if result == 'locked':
+                return JSONResponse({'detail': 'ログインコードの誤りが続いたため、10分ほど受け付けを停止しています。'},
+                                    status_code=429, headers={'Cache-Control': 'no-store'})
+            if result == 'bad':
+                return JSONResponse({'detail': 'ログインコードが違うか、期限切れか、使用済みです。自宅PCで新しいコードを表示してください。'},
+                                    status_code=401, headers={'Cache-Control': 'no-store'})
+            if result != 'ok':
+                return JSONResponse({'detail': 'Web UI 接続用キーが一致しません。MCP 用のキーとは別です。'},
+                                    status_code=401, headers={'Cache-Control': 'no-store'})
+        stamp = f'{int(time.time()) + SESSION_AGE}-{secrets.token_urlsafe(16)}'
+        response.set_cookie(WEB_SESSION, f'{stamp}.{session_signature(stamp)}',
+                            max_age=SESSION_AGE, **cookie_scope)
+        return response
+
+    @app.get(PREFIX + '/session/code')
+    async def session_code(request: Request):
+        # A signed-in browser (key or session) can show a code to sign in another device.
+        if not (authorized(request, web_key) or session_valid(request)):
+            return JSONResponse({'detail': 'Web UI にログインしてから表示してください。'},
+                                status_code=401, headers={'Cache-Control': 'no-store'})
+        code, until = codes.issue()
+        return JSONResponse({'code': code, 'expires': until, 'url': web_origin + PREFIX + '/'},
+                            headers={'Cache-Control': 'no-store'})
+
+    @app.api_route(PREFIX + '/{route:path}', methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
+    async def web(request: Request, route: str):
+        path = '/' + route
+        if path in PUBLIC_PAGES and request.method == 'GET':
+            return await relay(request, path, None, 0)
+        if not web_api_allowed(path):
+            return Response(status_code=404)
+        origin = request.headers.get('origin')
+        if origin not in (None, web_origin):
+            return Response(status_code=403)
+        if not authorized(request, web_key):
+            if not session_valid(request):
+                return JSONResponse({'detail': 'Web UI 接続用キーでログインしてください。'},
+                                    status_code=401, headers={'Cache-Control': 'no-store'})
+            if request.method != 'GET' and origin != web_origin:
+                return Response(status_code=403)
+        return await relay(request, path, studio_web_key, 21 * 1024 * 1024)
+
+    return app
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    config = local_config.load()
+    parser.add_argument('--bind', required=True)
+    parser.add_argument('--port', type=int, default=local_config.get(config, 'remote.gateway_port', 18766))
+    parser.add_argument('--proxy-ip', default=local_config.get(config, 'remote.proxy_ip') or None,
+                        help='The reverse proxy address (config remote.proxy_ip)')
+    parser.add_argument('--public-url', default=local_config.public_url(config),
+                        help='The public Web UI URL (config remote.public_url)')
+    parser.add_argument('--remote-key-file', required=True, type=Path)
+    parser.add_argument('--studio-key-file', required=True, type=Path)
+    parser.add_argument('--web-key-file', required=True, type=Path)
+    parser.add_argument('--studio-web-key-file', required=True, type=Path)
+    parser.add_argument('--ide-key-file', type=Path)
+    parser.add_argument('--oauth-signing-key-file', type=Path,
+                        help='Enables OAuth for ChatGPT; created on first use. Replace it to revoke all tokens.')
+    parser.add_argument('--cert', required=True, type=Path)
+    parser.add_argument('--private-key', required=True, type=Path)
+    args = parser.parse_args()
+    if not args.proxy_ip:
+        parser.error('Set remote.proxy_ip in config.local.json or pass --proxy-ip')
+    public = urlsplit(args.public_url)
+    if public.scheme != 'https' or not public.hostname or public.path.rstrip('/') != PREFIX:
+        parser.error(f'remote.public_url must look like https://your-domain{PREFIX}/')
+    web_origin = f'{public.scheme}://{public.netloc}'
+    remote_key = args.remote_key_file.read_bytes().strip()
+    studio_key = args.studio_key_file.read_text(encoding='utf-8-sig').strip()
+    web_key = args.web_key_file.read_bytes().strip()
+    studio_web_key = args.studio_web_key_file.read_text(encoding='utf-8-sig').strip()
+    ide_key = args.ide_key_file.read_bytes().strip() if args.ide_key_file else None
+    oauth_key = None
+    if args.oauth_signing_key_file:
+        if not args.oauth_signing_key_file.exists():
+            args.oauth_signing_key_file.write_text(secrets.token_urlsafe(48) + '\n', encoding='ascii')
+        oauth_key = args.oauth_signing_key_file.read_bytes().strip()
+    keys = [remote_key, studio_key.encode(), web_key, studio_web_key.encode()]
+    keys += [k for k in (ide_key, oauth_key) if k is not None]
+    if len(set(keys)) != len(keys) or b'' in keys:
+        parser.error('Use distinct, nonempty keys for MCP, Web UI, IDE, and the Studio upstreams')
+    app = create_gateway(remote_key, studio_key, args.proxy_ip, web_key, studio_web_key, ide_key, oauth_key,
+                         web_origin)
+    uvicorn.run(app, host=args.bind, port=args.port, ssl_certfile=args.cert,
+                ssl_keyfile=args.private_key, proxy_headers=False)
+
+
+if __name__ == '__main__':
+    main()

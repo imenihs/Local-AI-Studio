@@ -1,0 +1,348 @@
+"""OAuth 2.1 authorization server for ChatGPT connectors (MCP authorization).
+
+ChatGPT's cloud connectors cannot send a fixed API key; they discover OAuth metadata
+from the 401 on /mcp and run authorization code + PKCE (S256). This module is mounted
+into the home-server relay (mcp_gateway.py), so everything lives under the public
+Web UI URL (config remote.public_url) and the reverse proxy needs no change.
+
+- Approval requires the MCP or Web UI connection key, or a valid Web UI session.
+- Clients register dynamically (RFC 7591), but only ChatGPT redirect URIs are accepted.
+- Client ids, access and refresh tokens are HMAC-signed with a key under
+  runtime/mcp-gateway/, so they survive relay restarts. Replacing that key revokes
+  every token and registration at once. Authorization codes stay in memory (5 min).
+"""
+
+import base64
+import hashlib
+import hmac
+import html
+import json
+import re
+import secrets
+import time
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+from fastapi import Request, Response
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
+
+import failure_limit
+
+ACCESS_TTL = 3600
+REFRESH_TTL = 30 * 24 * 3600
+CODE_TTL = 300
+SCOPE = 'mcp'
+MAX_BODY = 16 * 1024
+MAX_FAILURES = 10
+FAILURE_WINDOW = 600
+REDIRECT_EXACT = {'https://chatgpt.com/connector_platform_oauth_redirect'}
+REDIRECT_PREFIX = 'https://chatgpt.com/connector/oauth/'
+PKCE_VALUE = re.compile(r'[A-Za-z0-9._~-]{43,128}')
+AUTH_METHODS = ('none', 'client_secret_post', 'client_secret_basic')
+NO_STORE = {'Cache-Control': 'no-store', 'Pragma': 'no-cache'}
+
+
+def b64e(raw):
+    return base64.urlsafe_b64encode(raw).rstrip(b'=').decode()
+
+
+def b64d(text):
+    return base64.urlsafe_b64decode(text + '=' * (-len(text) % 4))
+
+
+class Signer:
+    def __init__(self, key):
+        self.key = key
+
+    def mac(self, text):
+        return b64e(hmac.new(self.key, text.encode(), 'sha256').digest())
+
+    def seal(self, kind, payload):
+        head = kind + '.' + b64e(json.dumps(payload, separators=(',', ':')).encode())
+        return head + '.' + self.mac(head)
+
+    def open(self, kind, token):
+        if not isinstance(token, str) or len(token) > 4096 or token.count('.') != 2:
+            return None
+        k, body, mac = token.split('.')
+        if k != kind or not hmac.compare_digest(mac, self.mac(k + '.' + body)):
+            return None
+        try:
+            data = json.loads(b64d(body))
+        except ValueError:
+            return None
+        if not isinstance(data, dict) or ('exp' in data and data['exp'] < time.time()):
+            return None
+        return data
+
+
+def redirect_allowed(uri):
+    if not isinstance(uri, str) or len(uri) > 512:
+        return False
+    if uri in REDIRECT_EXACT:
+        return True
+    tail = uri[len(REDIRECT_PREFIX):] if uri.startswith(REDIRECT_PREFIX) else ''
+    return bool(re.fullmatch(r'[A-Za-z0-9_-]{1,128}', tail))
+
+
+def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
+    """Register metadata, registration, authorization and token endpoints.
+
+    Returns an object whose access_valid()/challenge() the MCP route uses.
+    Call before any catch-all route under the same prefix.
+    """
+    issuer = origin + prefix
+    resource = issuer + '/mcp'
+    prm_url = resource + '/.well-known/oauth-protected-resource'
+    signer = Signer(signing_key)
+    codes = {}
+    failures = failure_limit.FailureLimit(MAX_FAILURES, window=FAILURE_WINDOW)  # per sender
+
+    resource_metadata = {
+        'resource': resource, 'authorization_servers': [issuer], 'scopes_supported': [SCOPE],
+        'bearer_methods_supported': ['header'], 'resource_name': 'Local AI Studio',
+    }
+    server_metadata = {
+        'issuer': issuer,
+        'authorization_endpoint': issuer + '/oauth/authorize',
+        'token_endpoint': issuer + '/oauth/token',
+        'registration_endpoint': issuer + '/oauth/register',
+        'response_types_supported': ['code'],
+        'grant_types_supported': ['authorization_code', 'refresh_token'],
+        'code_challenge_methods_supported': ['S256'],
+        'token_endpoint_auth_methods_supported': list(AUTH_METHODS),
+        'scopes_supported': [SCOPE],
+        'authorization_response_iss_parameter_supported': True,
+    }
+
+    def client_hash(client_id):
+        return hashlib.sha256(client_id.encode()).hexdigest()[:32]
+
+    def client_secret(client_id):
+        return signer.mac('client-secret:' + client_id)
+
+    def json_error(error, description, status=400):
+        return JSONResponse({'error': error, 'error_description': description},
+                            status_code=status, headers=NO_STORE)
+
+    async def read_body(request):
+        body = b''
+        async for chunk in request.stream():
+            body += chunk
+            if len(body) > MAX_BODY:
+                return None
+        return body
+
+    def form_of(body):
+        try:
+            return dict(parse_qsl(body.decode('utf-8'), keep_blank_values=True))
+        except UnicodeDecodeError:
+            return None
+
+    class OAuth:
+        def access_valid(self, request):
+            header = request.headers.get('authorization', '')
+            if not header.startswith('Bearer '):
+                return False
+            data = signer.open('lat', header[7:])
+            return bool(data and data.get('aud') == resource and SCOPE in str(data.get('scp', '')).split())
+
+        def challenge(self, request):
+            value = f'Bearer resource_metadata="{prm_url}", scope="{SCOPE}"'
+            if request.headers.get('authorization'):
+                value += ', error="invalid_token"'
+            return Response(status_code=401, headers={'WWW-Authenticate': value, **NO_STORE})
+
+    def prm():
+        return JSONResponse(resource_metadata)
+
+    def asm():
+        return JSONResponse(server_metadata)
+
+    for path in ('/mcp/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource',
+                 '/.well-known/oauth-protected-resource/mcp'):
+        app.add_api_route(prefix + path, prm, methods=['GET'])
+    for path in ('/.well-known/oauth-authorization-server', '/.well-known/openid-configuration'):
+        app.add_api_route(prefix + path, asm, methods=['GET'])
+
+    @app.post(prefix + '/oauth/register')
+    async def register(request: Request):
+        body = await read_body(request)
+        try:
+            meta = json.loads(body) if body else None
+        except ValueError:
+            meta = None
+        if not isinstance(meta, dict):
+            return json_error('invalid_client_metadata', 'Expected a JSON object')
+        uris = meta.get('redirect_uris')
+        if not isinstance(uris, list) or not 1 <= len(uris) <= 5 or not all(map(redirect_allowed, uris)):
+            return json_error('invalid_redirect_uri', 'Only ChatGPT connector redirect URIs are accepted')
+        method = meta.get('token_endpoint_auth_method', 'none')
+        if method not in AUTH_METHODS:
+            return json_error('invalid_client_metadata', 'Unsupported token_endpoint_auth_method')
+        name = meta.get('client_name') if isinstance(meta.get('client_name'), str) else 'OAuth client'
+        now = int(time.time())
+        client_id = signer.seal('lsc', {'r': uris, 'n': name[:80], 'm': method, 'iat': now,
+                                         'j': secrets.token_urlsafe(9)})
+        result = {'client_id': client_id, 'client_id_issued_at': now, 'redirect_uris': uris,
+                  'client_name': name[:80], 'token_endpoint_auth_method': method,
+                  'grant_types': ['authorization_code', 'refresh_token'], 'response_types': ['code']}
+        if method != 'none':
+            result.update(client_secret=client_secret(client_id), client_secret_expires_at=0)
+        return JSONResponse(result, status_code=201, headers=NO_STORE)
+
+    def check_request(params):
+        """Validate an authorization request. Returns (client, redirect_error, page_error)."""
+        client = signer.open('lsc', params.get('client_id', ''))
+        redirect_uri = params.get('redirect_uri', '')
+        if not client:
+            return None, None, 'このクライアントは登録されていません。ChatGPT で接続をやり直してください。'
+        if redirect_uri not in client['r']:
+            return None, None, '戻り先 URL が登録内容と一致しません。'
+        if params.get('response_type') != 'code':
+            return client, 'unsupported_response_type', None
+        if params.get('code_challenge_method') != 'S256' or not PKCE_VALUE.fullmatch(params.get('code_challenge', '')):
+            return client, 'invalid_request', None
+        if params.get('resource') and params['resource'].rstrip('/') != resource:
+            return client, 'invalid_target', None
+        return client, None, None
+
+    def back(params, **values):
+        query = {k: v for k, v in values.items()}
+        if params.get('state'):
+            query['state'] = params['state']
+        query['iss'] = issuer
+        return RedirectResponse(params['redirect_uri'] + '?' + urlencode(query), status_code=303, headers=NO_STORE)
+
+    def page(body, status=200):
+        headers = {**NO_STORE, 'X-Frame-Options': 'DENY',
+                   # not no-referrer: with it, Chrome sends 'Origin: null' on the form POST and the origin check rejects it
+                   'Referrer-Policy': 'same-origin',
+                   'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; "
+                                              "form-action 'self' https://chatgpt.com; frame-ancestors 'none'"}
+        return HTMLResponse('<!doctype html><html lang="ja"><meta charset="utf-8">'
+                            '<meta name="viewport" content="width=device-width,initial-scale=1">'
+                            '<title>Local AI Studio への接続の承認</title>'
+                            '<style>body{font-family:sans-serif;max-width:32rem;margin:2rem auto;padding:0 1rem;line-height:1.6}'
+                            'input[type=password]{width:100%;padding:.5rem;box-sizing:border-box}'
+                            'button{padding:.5rem 1.2rem;margin:.8rem .5rem 0 0}.error{color:#b00020}</style>'
+                            + body + '</html>', status_code=status, headers=headers)
+
+    def consent(params, client, error=''):
+        hidden = ''.join(f'<input type="hidden" name="{html.escape(k)}" value="{html.escape(params.get(k, ""))}">'
+                         for k in ('response_type', 'client_id', 'redirect_uri', 'code_challenge',
+                                   'code_challenge_method', 'state', 'scope', 'resource'))
+        host = urlsplit(params['redirect_uri']).netloc
+        message = f'<p class="error" role="alert">{html.escape(error)}</p>' if error else ''
+        return page(f'<h1>Local AI Studio への接続の承認</h1>'
+                    f'<p><b>{html.escape(client["n"])}</b>（戻り先: {html.escape(host)}）が、'
+                    'Local AI Studio の MCP ツール（ローカル LLM への依頼、開発ジョブ、Web ページ取得など）を使う許可を求めています。</p>'
+                    + message +
+                    f'<form method="post">{hidden}'
+                    '<label>MCP 接続用キー または Web UI 接続用キー<br>'
+                    '<input type="password" name="key" autocomplete="current-password"></label>'
+                    '<p><small>この端末で Web UI にログイン中なら、空欄のまま承認できます。</small></p>'
+                    '<button name="action" value="approve">承認する</button>'
+                    '<button name="action" value="deny">拒否する</button></form>',
+                    401 if error else 200)
+
+    @app.get(prefix + '/oauth/authorize')
+    async def authorize_page(request: Request):
+        params = dict(request.query_params)
+        client, redirect_error, page_error = check_request(params)
+        if page_error:
+            return page(f'<h1>接続できません</h1><p>{html.escape(page_error)}</p>', 400)
+        if redirect_error:
+            return back(params, error=redirect_error)
+        return consent(params, client)
+
+    @app.post(prefix + '/oauth/authorize')
+    async def authorize(request: Request):
+        if request.headers.get('origin') not in (None, origin):
+            return Response(status_code=403)
+        body = await read_body(request)
+        params = form_of(body) if body is not None else None
+        if params is None:
+            return Response(status_code=400)
+        client, redirect_error, page_error = check_request(params)
+        if page_error:
+            return page(f'<h1>接続できません</h1><p>{html.escape(page_error)}</p>', 400)
+        if redirect_error:
+            return back(params, error=redirect_error)
+        if params.get('action') == 'deny':
+            return back(params, error='access_denied')
+        sender = failure_limit.client_key(request)
+        if failures.locked(sender):
+            return page('<h1>しばらく待ってください</h1><p>キーの誤りが続いたため、承認を一時停止しています。</p>', 429)
+        key = params.get('key', '').strip().encode()
+        if not ((key and password_ok(key)) or (not key and session_ok(request))):
+            failures.record(sender)
+            return consent(params, client, 'キーが一致しません。' if key else 'Web UI のログインが確認できません。キーを入力してください。')
+        now = time.time()
+        for stale in [c for c, v in codes.items() if v['exp'] < now]:
+            del codes[stale]
+        if len(codes) >= 100:
+            return page('<h1>混み合っています</h1><p>少し待ってからやり直してください。</p>', 503)
+        code = secrets.token_urlsafe(32)
+        codes[code] = {'client': params['client_id'], 'redirect_uri': params['redirect_uri'],
+                       'challenge': params['code_challenge'], 'exp': now + CODE_TTL}
+        return back(params, code=code)
+
+    def client_authenticated(request, form, client_id, client):
+        if client['m'] == 'none':
+            return True
+        supplied = form.get('client_secret', '')
+        header = request.headers.get('authorization', '')
+        if header.startswith('Basic '):
+            try:
+                user, _, supplied = b64d(header[6:].strip()).decode().partition(':')
+            except ValueError:
+                return False
+            if user != client_id:
+                return False
+        return hmac.compare_digest(supplied, client_secret(client_id))
+
+    def tokens(client_id):
+        now = int(time.time())
+        common = {'aud': resource, 'cid': client_hash(client_id), 'scp': SCOPE, 'iat': now}
+        return JSONResponse({
+            'access_token': signer.seal('lat', {**common, 'exp': now + ACCESS_TTL, 'jti': secrets.token_urlsafe(9)}),
+            'token_type': 'Bearer', 'expires_in': ACCESS_TTL, 'scope': SCOPE,
+            'refresh_token': signer.seal('lrt', {**common, 'exp': now + REFRESH_TTL, 'jti': secrets.token_urlsafe(9)}),
+        }, headers=NO_STORE)
+
+    @app.post(prefix + '/oauth/token')
+    async def token(request: Request):
+        body = await read_body(request)
+        form = form_of(body) if body is not None else None
+        if form is None:
+            return json_error('invalid_request', 'Expected a form-encoded body')
+        client_id = form.get('client_id', '')
+        header = request.headers.get('authorization', '')
+        if not client_id and header.startswith('Basic '):
+            try:
+                client_id = b64d(header[6:].strip()).decode().partition(':')[0]
+            except ValueError:
+                client_id = ''
+        client = signer.open('lsc', client_id)
+        if not client or not client_authenticated(request, form, client_id, client):
+            return json_error('invalid_client', 'Unknown client or bad client credentials', 401)
+        if form.get('resource') and form['resource'].rstrip('/') != resource:
+            return json_error('invalid_target', 'Unknown resource')
+        grant = form.get('grant_type')
+        if grant == 'authorization_code':
+            entry = codes.pop(form.get('code', ''), None)
+            verifier = form.get('code_verifier', '')
+            if (not entry or entry['exp'] < time.time() or entry['client'] != client_id
+                    or entry['redirect_uri'] != form.get('redirect_uri')
+                    or not PKCE_VALUE.fullmatch(verifier)
+                    or not hmac.compare_digest(b64e(hashlib.sha256(verifier.encode()).digest()), entry['challenge'])):
+                return json_error('invalid_grant', 'Invalid, expired or already used authorization code')
+            return tokens(client_id)
+        if grant == 'refresh_token':
+            data = signer.open('lrt', form.get('refresh_token', ''))
+            if not data or data.get('aud') != resource or data.get('cid') != client_hash(client_id):
+                return json_error('invalid_grant', 'Invalid or expired refresh token')
+            return tokens(client_id)
+        return json_error('unsupported_grant_type', 'Use authorization_code or refresh_token')
+
+    return OAuth()
