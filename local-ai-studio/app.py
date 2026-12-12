@@ -14,10 +14,11 @@ from fastapi.responses import StreamingResponse, FileResponse, JSONResponse
 from pydantic import BaseModel, Field
 BASE=Path(__file__).resolve().parent
 import local_config
+from studio07.version import APP_VERSION
 CONFIG=local_config.load(BASE)  # config.json + untracked config.local.json
 MODELS=CONFIG['models'];
 CLOUD=CONFIG.get('cloud',{}); CLOUD_MODEL=os.getenv('LOCALAI_CLOUD_MODEL',CLOUD.get('model','')); CLOUD_KEY=os.getenv('LOCALAI_CLOUD_API_KEY',''); URL='http://127.0.0.1:11434'
-app=FastAPI(title='Local AI Studio',version='0.7.3',docs_url=None,redoc_url=None,openapi_url=None)
+app=FastAPI(title='Local AI Studio',version=APP_VERSION,docs_url=None,redoc_url=None,openapi_url=None)
 MODES=('auto','normal','detail','review','code','qwen','gemma','mellum','cloud')
 KEYFILE=BASE/'api-key.txt'
 if not KEYFILE.exists():

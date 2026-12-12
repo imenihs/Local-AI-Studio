@@ -31,7 +31,7 @@ class GitToolsTest(unittest.TestCase):
         git(self.root, 'commit', '-qm', 'init')
         key_file = Path(tmp.name) / 'key.txt'
         key_file.write_text(KEY + '\n')
-        self.config = {'development': {'git_tools': True, 'allow_git_commit': True}}
+        self.config = {'development': {'git_tools': True, 'allow_git_commit': True, 'allow_git_pull': True}}
         self.g = GitTools(self.root, self.config, lambda: [key_file])
 
     def test_disabled_by_default(self):
@@ -96,6 +96,68 @@ class GitToolsTest(unittest.TestCase):
         self.assertEqual(len(first['text']), 1000)
         second = self.g.diff(offset=first['next_offset'], limit=1000)
         self.assertNotEqual(first['text'], second['text'])
+
+    def make_remote(self):
+        """Bare remote plus a second clone that can push new commits."""
+        tmp = Path(self.root).parent
+        bare = tmp / 'remote.git'
+        git(tmp, 'init', '-q', '--bare', str(bare))
+        git(self.root, 'remote', 'add', 'origin', str(bare))
+        branch = git(self.root, 'branch', '--show-current').strip()
+        git(self.root, 'push', '-q', '-u', 'origin', branch)
+        other = tmp / 'other'
+        git(tmp, 'clone', '-q', str(bare), str(other))
+        git(other, 'config', 'user.name', 'Tester')
+        git(other, 'config', 'user.email', 'tester@example.invalid')
+        git(other, 'config', 'commit.gpgsign', 'false')
+        return other
+
+    def push_from_other(self, other, text):
+        (other / 'a.py').write_text(text)
+        git(other, 'commit', '-qam', 'remote change')
+        git(other, 'push', '-q')
+
+    def test_fetch_and_pull_fast_forward(self):
+        other = self.make_remote()
+        self.push_from_other(other, 'print(2)\n')
+        fetched = self.g.fetch()
+        self.assertEqual((self.root / 'a.py').read_text(), 'print(1)\n')  # fetch alone changes nothing
+        self.assertIn('behind 1', fetched['status'])
+        result = self.g.pull()
+        self.assertTrue(result['updated'])
+        self.assertNotEqual(result['before'], result['after'])
+        self.assertEqual((self.root / 'a.py').read_text(), 'print(2)\n')
+        again = self.g.pull()
+        self.assertFalse(again['updated'])
+
+    def test_pull_refuses_dirty_tree(self):
+        other = self.make_remote()
+        self.push_from_other(other, 'print(2)\n')
+        (self.root / 'a.py').write_text('local edit\n')
+        with self.assertRaisesRegex(ValueError, 'not clean'):
+            self.g.pull()
+        self.assertEqual((self.root / 'a.py').read_text(), 'local edit\n')
+        git(self.root, 'checkout', '--', 'a.py')
+        (self.root / 'untracked.txt').write_text('x\n')
+        with self.assertRaisesRegex(ValueError, 'not clean'):
+            self.g.pull()
+
+    def test_pull_refuses_non_fast_forward(self):
+        other = self.make_remote()
+        self.push_from_other(other, 'print(2)\n')
+        (self.root / 'b.py').write_text('local\n')
+        git(self.root, 'add', 'b.py')
+        git(self.root, 'commit', '-qm', 'local commit')
+        with self.assertRaisesRegex(ValueError, 'git pull failed'):
+            self.g.pull()
+
+    def test_fetch_pull_disabled_without_opt_in(self):
+        self.make_remote()
+        self.config['development']['allow_git_pull'] = False
+        with self.assertRaisesRegex(ValueError, 'allow_git_pull'):
+            self.g.fetch()
+        with self.assertRaisesRegex(ValueError, 'allow_git_pull'):
+            self.g.pull()
 
 
 if __name__ == '__main__':

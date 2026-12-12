@@ -16,12 +16,12 @@ def parse_object(text):
     if not isinstance(obj,dict):raise ValueError('Expected JSON object')
     return obj
 
-def apply_edits(text,edits):
-    if not isinstance(edits,list) or not 1<=len(edits)<=12:raise ValueError('Expected 1–12 exact edits')
+def apply_edits(text,edits,max_edits=12,max_new=24000):
+    if not isinstance(edits,list) or not 1<=len(edits)<=max_edits:raise ValueError(f'Expected 1–{max_edits} exact edits')
     for edit in edits:
         if not isinstance(edit,dict) or set(edit)!= {'old','new'}:raise ValueError('Invalid edit fields')
         old,new=edit['old'],edit['new']
         if not isinstance(old,str) or not isinstance(new,str) or not old or text.count(old)!=1:raise ValueError('Edit anchor must match exactly once')
-        if len(new)>24000:raise ValueError('Edit too large')
+        if len(new)>max_new:raise ValueError('Edit too large')
         text=text.replace(old,new,1)
     return text

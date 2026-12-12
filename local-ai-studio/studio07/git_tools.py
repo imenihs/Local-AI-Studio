@@ -3,8 +3,9 @@
 The default instance serves the Local AI Studio repository itself; other
 instances serve workspaces registered locally in development.workspaces.
 
-Read (status, log, diff) and commit of explicitly listed changed files only. No push,
-reset, checkout, branch or amend. Secret files are refused by path, and the content of
+Read (status, log, diff), commit of explicitly listed changed files, and fetch /
+fast-forward-only pull of the configured upstream. No push, reset, checkout, branch
+or amend. Fetch and pull need their own opt-in (development.allow_git_pull). Secret files are refused by path, and the content of
 files to be committed is checked for the actual key values before anything is staged.
 Every output is redacted for those key values as well.
 """
@@ -36,20 +37,25 @@ class GitTools:
         dev = self.config.get('development', {})
         return bool(dev.get('git_tools', False)), bool(dev.get('allow_git_commit', False))
 
-    def require(self, commit=False):
+    def pull_enabled(self):
+        return bool(self.config.get('development', {}).get('allow_git_pull', False))
+
+    def require(self, commit=False, pull=False):
         enabled, allow_commit = self.settings()
         if not enabled:
             raise ValueError('Git tools are disabled (config.json development.git_tools)')
         if commit and not allow_commit:
             raise ValueError('Git commit is disabled (config.json development.allow_git_commit)')
+        if pull and not self.pull_enabled():
+            raise ValueError('Git fetch/pull is disabled (config.json development.allow_git_pull)')
         if not self.exe:
             raise ValueError('git executable not found')
 
     # --- helpers -------------------------------------------------------------------
-    def run(self, *args, check=True):
+    def run(self, *args, check=True, timeout=30):
         env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'GIT_OPTIONAL_LOCKS': '0', 'LC_ALL': 'C.UTF-8'}
         result = subprocess.run([self.exe, '-C', str(self.root), '-c', 'core.quotepath=false', *args],
-                                capture_output=True, env=env, timeout=30)
+                                capture_output=True, env=env, timeout=timeout)
         out = result.stdout.decode('utf-8', 'replace')
         if check and result.returncode:
             raise ValueError('git ' + args[0] + ' failed: ' + self.redact(result.stderr.decode('utf-8', 'replace'))[:800])
@@ -141,6 +147,41 @@ class GitTools:
             out = self.redact(self.run(*args))
         return {'total_chars': len(out), 'offset': offset, 'text': out[offset:offset + limit],
                 'next_offset': offset + limit if offset + limit < len(out) else None}
+
+    def fetch(self):
+        """Fetch the configured remote (no remote/branch arguments accepted)."""
+        self.require(pull=True)
+        with self.lock:
+            before = self.run('rev-parse', '--short', 'HEAD').strip()
+            out = self.run('fetch', '--prune', timeout=120)
+            status = self.run('status', '--short', '--branch', '--untracked-files=all')
+        return {'workspace': self.workspace, 'repository': str(self.root), 'head': before,
+                'fetch': self.redact(out)[:4000], 'status': self.redact(status)[:20000]}
+
+    def pull(self):
+        """Fast-forward-only pull of the current branch upstream.
+
+        Refused unless the working tree is completely clean (no staged, unstaged
+        or untracked changes), so a pull can never overwrite local work. No
+        remote, branch or option arguments are accepted.
+        """
+        self.require(pull=True)
+        with self.lock:
+            dirty = sorted(self.changed())
+            if dirty:
+                raise ValueError('Working tree is not clean; refusing to pull. Changed: '
+                                 + ', '.join(dirty[:20]))
+            upstream = self.run('rev-parse', '--abbrev-ref', '--symbolic-full-name',
+                                '@{upstream}', check=False).strip()
+            if not upstream or upstream.startswith('@{'):
+                raise ValueError('Current branch has no upstream; refusing to pull')
+            before = self.run('rev-parse', 'HEAD').strip()
+            out = self.run('pull', '--ff-only', timeout=120)
+            after = self.run('rev-parse', 'HEAD').strip()
+            status = self.run('status', '--short', '--branch', '--untracked-files=all')
+        return {'workspace': self.workspace, 'repository': str(self.root), 'upstream': upstream,
+                'before': before, 'after': after, 'updated': before != after,
+                'pull': self.redact(out)[:4000], 'status': self.redact(status)[:20000]}
 
     def commit(self, paths, message):
         self.require(commit=True)
