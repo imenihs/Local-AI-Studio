@@ -22,9 +22,9 @@ from .paths import (DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
 # 互換のための差し替え口: 分割前は studio.jobs.run_regressions を
 # patch して回帰実行を差し替えるテストがあった。実行時にパッケージ
 # 属性を引くことで、その差し替え口を分割後もそのまま保つ。
-async def run_regressions(candidate, config, timeout):
+async def run_regressions(candidate, config, timeout, changed_files=None, full_regression=False):
     from . import run_regressions as _impl
-    return await _impl(candidate, config, timeout)
+    return await _impl(candidate, config, timeout, changed_files=changed_files, full_regression=full_regression)
 
 
 class JobRunnerMixin:
@@ -223,7 +223,7 @@ class JobRunnerMixin:
             self.events_store.add(id,'verification_started',files=scope)
             if verification['status']!='fail' and (profile or self_job):
                 timeout=self.config.get('development',{}).get('test_timeout_seconds',180)
-                verification['regressions']=await (run_test_profile(candidate,self.config,profile,timeout) if profile else run_regressions(candidate,self.config,timeout))
+                verification['regressions']=await (run_test_profile(candidate,self.config,profile,timeout) if profile else run_regressions(candidate,self.config,timeout,changed_files=scope if deterministic else None,full_regression=bool(req.get('full_regression'))))
                 repairs=[]
                 # Only bounded functional repair when local execution has been explicitly enabled.
                 # Qwen selects an already authorised file; no extra paths or shell commands.
@@ -252,7 +252,7 @@ class JobRunnerMixin:
                         if check['status']=='fail':path.write_bytes(raw);raise ValueError('Repair syntax check failed')
                         repairs.append({'file':name,'status':'applied_to_candidate'})
                         self.checkpoint(id,folder,candidate,originals);await asyncio.to_thread(history.commit,candidate,[name],'回帰試験の修復: '+name)
-                        verification=verify_candidate(candidate,scope);verification['regressions']=await (run_test_profile(candidate,self.config,profile,timeout) if profile else run_regressions(candidate,self.config,timeout))
+                        verification=verify_candidate(candidate,scope);verification['regressions']=await (run_test_profile(candidate,self.config,profile,timeout) if profile else run_regressions(candidate,self.config,timeout,changed_files=scope if deterministic else None,full_regression=bool(req.get('full_regression'))))
                     except (ValueError,TypeError,KeyError,RuntimeError) as e:repairs.append({'status':'failed','detail':str(e)[:500]})
                 verification['repairs']=repairs
                 if verification['regressions']['status'] in ('fail','error','timeout'):verification['status']='fail'
