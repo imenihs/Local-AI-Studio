@@ -8,6 +8,7 @@ from .test_runner import snapshot_self,snapshot_workspace,run_regressions,resolv
 from .project_instructions import collect_instructions
 from .telemetry import Events, Trace, current
 from .history import History
+from .inference import MODEL_IDLE_TIMEOUT_SECONDS
 
 # Editable text sources for any registered project, not only this app.
 EXTS={'.py','.js','.jsx','.ts','.tsx','.vue','.html','.css','.scss','.md','.json','.txt','.bat','.ps1','.sh',
@@ -37,6 +38,9 @@ def source_path(root,name):
 
 def digest(raw):return hashlib.sha256(raw).hexdigest()
 
+DETERMINISTIC_MODE='deterministic_patch'
+PATCH_MODES=('patch',DETERMINISTIC_MODE)
+
 class Jobs:
     def __init__(self,db,base,config,ask):
         self.db=db;self.base=base;self.config=config;self.ask=ask;self.active={};self.run_gate=asyncio.Lock();self.events_store=Events(db,config,base)
@@ -59,6 +63,15 @@ class Jobs:
             latest=c.execute('SELECT kind,created,payload FROM dev_events WHERE job_id=? ORDER BY id DESC LIMIT 1',(id,)).fetchone()
             activity=c.execute("SELECT created,payload FROM dev_events WHERE job_id=? AND kind='model_output' ORDER BY id DESC LIMIT 1",(id,)).fetchone()
             result['latest_event']={'kind':latest[0],'created':latest[1]} if latest else None
+            result['failure_kind']=None
+            if result['status']=='failed':
+                error_text=result.get('error') or ''
+                if 'Job time budget exhausted' in error_text:result['failure_kind']='job_timeout'
+                elif 'Ollama stream idle timeout' in error_text:result['failure_kind']='model_idle_timeout'
+                elif re.search(r'timeout after [0-9]+ seconds',error_text,re.I):result['failure_kind']='step_timeout'
+                elif error_text:result['failure_kind']='step_error'
+            result['current_model_idle_seconds']=None
+            result['current_model_idle_timeout_seconds']=MODEL_IDLE_TIMEOUT_SECONDS
             result['last_model_activity']=json.loads(activity[1]).get('last_model_activity') if activity else None
             result['elapsed_seconds']=max(0,(time.time() if result['status'] in ('queued','running') else result['updated'])-result['created'])
             result['active_in_process']=id in self.active
@@ -66,10 +79,19 @@ class Jobs:
             result['current_deadline_seconds']=self.step_deadline(running['role']) if running else None
             result['current_model_state']=None
             if running:
-                # Limit the state query to this invocation, not the prior model's output.
+                # 現在の実行ステップ内だけを参照し、前のモデル出力を混ぜない。
                 frame=c.execute("SELECT kind,payload FROM dev_events WHERE job_id=? AND created>=? AND kind IN ('waiting_gpu','gpu_acquired','context_plan','model_output','model_metrics') ORDER BY id DESC LIMIT 1",(id,running['created'])).fetchone()
                 result['current_model_state']={'waiting_gpu':'waiting_gpu','gpu_acquired':'loading_or_prefill','context_plan':'loading_or_prefill','model_output':'generating','model_metrics':'finishing'}.get(frame[0],'starting') if frame else 'starting'
                 if not activity or activity[0]<running['created']:result['last_model_activity']=None
+                if result['current_model_state'] in ('loading_or_prefill','generating'):
+                    plan=c.execute("SELECT created FROM dev_events WHERE job_id=? AND created>=? AND kind='context_plan' ORDER BY id DESC LIMIT 1",(id,running['created'])).fetchone()
+                    baselines=[]
+                    if plan:baselines.append(float(plan[0]))
+                    if result['last_model_activity'] is not None:baselines.append(float(result['last_model_activity']))
+                    if baselines:
+                        idle_seconds=max(0,time.time()-max(baselines))
+                        result['current_model_idle_seconds']=round(idle_seconds,1)
+                        if idle_seconds>=MODEL_IDLE_TIMEOUT_SECONDS:result['current_model_state']='model_idle_timeout'
             if result['status']=='queued':result['queue_ahead']=c.execute("SELECT count(*) FROM dev_jobs WHERE status IN ('queued','running') AND created<?",(result['created'],)).fetchone()[0]
             result['next_action']=self.next_action(result)
             if 'patches' in result['request']:result['request']['patches']={n:'[stored candidate edit]' for n in result['request']['patches']}
@@ -78,7 +100,11 @@ class Jobs:
     def next_action(result):
         status=result['status'];error=result.get('error') or '';stage=result.get('stage') or ''
         if status=='queued':return 'GPU/development queue: inspect current job or cancel queued job.'
+        if status=='running' and result.get('current_model_state')=='model_idle_timeout':return f'モデル応答が{MODEL_IDLE_TIMEOUT_SECONDS}秒間停止。モデルとサーバの状態を確認し、必要ならキャンセル後に手動再試行。'
         if status=='running':return 'Inspect events and last model activity; stage deadlines are enforced.'
+        if result.get('failure_kind')=='model_idle_timeout':return f'Ollamaストリームが{MODEL_IDLE_TIMEOUT_SECONDS}秒間無通信。モデルとサーバの状態を確認してから手動再試行。'
+        if result.get('failure_kind')=='step_timeout':return '役割別の処理期限を超過。対象ステップと最終モデル活動を確認してから手動再試行。'
+        if result.get('failure_kind')=='job_timeout':return 'ジョブ全体の実行時間上限を超過。最終候補とイベントを確認してから手動再試行。'
         if status=='needs_review':return 'Inspect full diff and verification. Extend via parent_job_id or approve locally with release_guard.'
         if status=='interrupted':return 'Inspect candidate/checkpoint; retry with explicit request after restart. No silent resume.'
         if status=='cancelled':return 'Inspect partial diff; submit a fresh bounded job if needed.'
@@ -115,7 +141,7 @@ class Jobs:
         if overrides is not None:
             if not isinstance(overrides,dict):raise ValueError('Expected override object')
             req.update(overrides)
-            if req.get('mode')!='patch':req.pop('patches',None)
+            if req.get('mode') not in PATCH_MODES:req.pop('patches',None)
         req['retry_of']=id
         return self.submit(req)
     def candidate_source(self,id,name,start=1,end=120):
@@ -129,19 +155,58 @@ class Jobs:
         lines=path.read_text(encoding='utf-8').splitlines(keepends=True);text=''.join(lines[start-1:end])
         if len(text)>24000:raise ValueError('Line range too large')
         return {'id':id,'file':name,'start':start,'end':min(end,len(lines)),'total_lines':len(lines),'text':text}
+    def deterministic_patch_enabled(self):
+        return bool(self.config.get('development',{}).get('allow_deterministic_patch',False))
+    def supervisor_patch_max_files(self):
+        try:value=int(self.config.get('development',{}).get('supervisor_patch_max_files',32))
+        except (TypeError,ValueError):raise ValueError('development.supervisor_patch_max_files must be an integer')
+        return max(1,min(64,value))
     def parent(self,id,root):
+        plan=self.parent_plan(id,root)
+        return plan['candidate'],plan['files'],plan['hashes']
+    def parent_plan(self,id,root,deterministic=False,edit_files=()):
+        """Verify a parent candidate and decide, per file, what is inherited.
+
+        Strict mode (default) is unchanged: only a needs_review candidate whose
+        live source still matches the manifest baseline may be inherited.
+        Deterministic supervisor patches may also inherit a failed candidate
+        that is still on disk, and reconcile baseline drift per file without
+        ever rolling live source back:
+        - live unchanged since the parent baseline: inherit candidate content;
+        - live drifted and the file is in the edit scope: the edit applies to
+          the current live content (anchor must match it exactly once, checked
+          by the caller); the parent change to that file is superseded;
+        - live drifted and not edited: inheritance is dropped, so promotion
+          cannot overwrite the newer live content with the stale candidate.
+        """
         row=self.get(id)
-        if row['status']!='needs_review' or not row['result']:raise ValueError('Parent must be a completed review candidate')
-        folder=self.base/'.localai-work'/id;manifest=json.loads((folder/'manifest.json').read_text(encoding='utf-8'));candidate=folder/'candidate'
-        if Path(manifest['root']).resolve()!=root.resolve():raise ValueError('Parent workspace mismatch')
-        files=manifest['files'];hashes=row['result']['candidate_hashes']
-        if set(files)!=set(hashes):raise ValueError('Parent manifest mismatch')
+        if deterministic:
+            if row['status'] not in ('needs_review','failed'):raise ValueError('Parent must be a review or failed candidate with a retained candidate')
+        elif row['status']!='needs_review' or not row['result']:raise ValueError('Parent must be a completed review candidate')
+        folder=self.base/'.localai-work'/id;candidate=folder/'candidate'
+        manifest_file=folder/'manifest.json'
+        if not manifest_file.is_file() or not candidate.is_dir():raise ValueError('Parent candidate not retained: '+id)
+        try:manifest=json.loads(manifest_file.read_text(encoding='utf-8'))
+        except (OSError,ValueError):raise ValueError('Parent candidate manifest unreadable: '+id)
+        if Path(manifest.get('root','')).resolve()!=root.resolve():raise ValueError('Parent workspace mismatch')
+        files=manifest.get('files')
+        if not isinstance(files,dict) or not files:raise ValueError('Parent manifest mismatch')
+        recorded=(row['result'] or {}).get('candidate_hashes') if isinstance(row['result'],dict) else None
+        if recorded is not None and set(files)!=set(recorded):raise ValueError('Parent manifest mismatch')
+        hashes={};inherit=[];superseded=[];dropped=[]
         for n,old in files.items():
             dest=source_path(root,n);src=source_path(candidate,n)
+            if not src.is_file():raise ValueError('Parent candidate incomplete, missing file: '+n)
+            candidate_hash=digest(src.read_bytes())
+            if recorded is not None and candidate_hash!=recorded[n]:raise ValueError('Parent candidate changed: '+n)
+            hashes[n]=candidate_hash
             actual=digest(dest.read_bytes()) if dest.is_file() else None
-            if actual!=old or (old is None and dest.exists()):raise ValueError('Source changed since parent: '+n)
-            if not src.is_file() or digest(src.read_bytes())!=hashes[n]:raise ValueError('Parent candidate changed: '+n)
-        return candidate,files,hashes
+            drifted=actual!=old or (old is None and dest.exists())
+            if not drifted:inherit.append(n)
+            elif not deterministic:raise ValueError('Source changed since parent: '+n)
+            elif n in edit_files:superseded.append(n)
+            else:dropped.append(n)
+        return {'candidate':candidate,'files':files,'hashes':hashes,'inherit':inherit,'superseded':superseded,'dropped':dropped,'status':row['status']}
     def workspace_root(self,workspace):
         cfg=self.config.get('development',{})
         if not cfg.get('enabled',False):raise ValueError('Development disabled; enable locally')
@@ -189,36 +254,50 @@ class Jobs:
                 row=self.get(old[1]);return {'id':row['id'],'status':row['status'],'duplicate':True}
         if len(self.active)>=max(1,min(16,int(cfg.get('max_queued_jobs',4)))):raise ValueError('Development queue full')
         goal=request.get('goal');files=request.get('files');workspace=request.get('workspace','self');new_files=request.get('new_files',[])
-        if not isinstance(goal,str) or not 1<=len(goal)<=8000 or not isinstance(files,list) or not isinstance(new_files,list) or not 1<=len(files)+len(new_files)<=8:raise ValueError('goal and 1–8 explicit files required')
-        root=self.workspace_root(workspace);mode=request.get('mode','auto')
+        mode=request.get('mode','auto');deterministic=mode==DETERMINISTIC_MODE
+        max_files=self.supervisor_patch_max_files() if deterministic else 8
+        if not isinstance(goal,str) or not 1<=len(goal)<=8000 or not isinstance(files,list) or not isinstance(new_files,list) or not 1<=len(files)+len(new_files)<=max_files:raise ValueError(f'goal and 1–{max_files} explicit files required')
+        root=self.workspace_root(workspace)
         test_profile=request.get('test_profile')
         if test_profile is not None and (not isinstance(test_profile,str) or not re.fullmatch(r'[a-zA-Z0-9_.:-]{1,64}',test_profile)):raise ValueError('Invalid test_profile name')
         # Resolve now so an unknown profile fails at submission, not after editing.
         resolved_profile=resolve_test_profile(self.config,workspace,test_profile)
-        if mode not in ('auto','direct','patch'):raise ValueError('Unknown development mode')
+        if mode not in ('auto','direct','patch',DETERMINISTIC_MODE):raise ValueError('Unknown development mode')
         if mode=='patch' and not cfg.get('allow_supervisor_patch',False):raise ValueError('Supervisor patch mode disabled locally')
+        if deterministic and not self.deterministic_patch_enabled():raise ValueError('Deterministic supervisor patch disabled locally; enable development.allow_deterministic_patch in local config')
         files=[safe_name(x) for x in files];new_files=[safe_name(x) for x in new_files]
         if len({n.casefold() for n in files+new_files})!=len(files)+len(new_files):raise ValueError('Duplicate paths')
-        parent_id=request.get('parent_job_id');parent_root=root;inherited={}
-        if parent_id is not None:parent_root,inherited,_=self.parent(parent_id,root)
-        if len(set(inherited)|set(files)|set(new_files))>64:raise ValueError('Candidate chain exceeds 64 files; review and promote a checkpoint')
+        parent_id=request.get('parent_job_id');parent_root=root;inherited={};plan_parent=None
+        if parent_id is not None:
+            plan_parent=self.parent_plan(parent_id,root,deterministic=deterministic,edit_files=files)
+            parent_root=plan_parent['candidate'];inherited=plan_parent['files']
+        inherit_set=set(plan_parent['inherit']) if plan_parent else set(inherited)
+        if len((inherit_set|set(files)|set(new_files)))>64:raise ValueError('Candidate chain exceeds 64 files; review and promote a checkpoint')
+        def base_path(name):
+            # Reconciled edit base: inherited candidate content only when the
+            # live source has not drifted; otherwise the current live content.
+            return source_path(parent_root,name) if name in inherit_set else source_path(root,name)
         base_hashes={}
         for name in new_files:
             if name in inherited or source_path(root,name).exists():raise ValueError('New file already exists: '+name)
             base_hashes[name]=None
         for name in files:
-            p=source_path(parent_root if name in inherited else root,name)
+            p=base_path(name)
             if not p.is_file() or p.stat().st_size>MAX_FILE:raise ValueError('File missing or too large: '+name)
             if root==self.base.resolve() and is_regression_test(name) and (name not in inherited or inherited[name] is not None) and not cfg.get('allow_existing_test_edits',False):raise ValueError('Existing regression tests protected: '+name)
             base_hashes[name]=digest(p.read_bytes())
         plan=request.get('plan');acceptance=request.get('acceptance');ranges=request.get('ranges',{});patches=request.get('patches',{})
+        if deterministic:
+            # Exact edits are the plan; no local model is consulted.
+            if plan is None:plan=goal
+            if acceptance is None:acceptance='Deterministic supervisor patch applied exactly as specified; syntax checks and the configured regression tests must pass.'
         if mode!='auto' and (not isinstance(plan,str) or not 1<=len(plan)<=8000 or not isinstance(acceptance,str) or not 1<=len(acceptance)<=8000):raise ValueError('Direct/patch mode requires explicit plan and acceptance')
         if not isinstance(ranges,dict) or any(n not in files or not isinstance(r,dict) or set(r)!={'start','end'} or type(r['start'])!=int or type(r['end'])!=int or not 1<=r['start']<=r['end'] for n,r in ranges.items()):raise ValueError('Invalid ranges')
         if mode=='direct':
             for name in files:
-                p=source_path(parent_root if name in inherited else root,name)
+                p=base_path(name)
                 if len(p.read_text(encoding='utf-8'))>18000 and name not in ranges:raise ValueError('Direct mode requires an exact range for large file: '+name)
-        if mode=='patch':
+        if mode in PATCH_MODES:
             if not isinstance(patches,dict) or set(patches)!=set(files+new_files):raise ValueError('Patch entries must exactly match declared files')
             for n,item in patches.items():
                 if not isinstance(item,dict):raise ValueError('Invalid patch entry')
@@ -226,15 +305,19 @@ class Jobs:
                     if set(item)!={'content'} or not isinstance(item['content'],str) or not item['content'].strip() or len(item['content'].encode('utf-8'))>MAX_FILE:raise ValueError('Invalid new file content')
                 else:
                     if set(item)!={'edits'}:raise ValueError('Expected exact edits')
-                    original=source_path(parent_root if n in inherited else root,n).read_text(encoding='utf-8')
-                    updated=apply_edits(original,item['edits'])
+                    original=base_path(n).read_text(encoding='utf-8')
+                    try:updated=apply_edits(original,item['edits'],max_edits=64 if deterministic else 12,max_new=MAX_FILE if deterministic else 24000)
+                    except ValueError as e:
+                        if deterministic and plan_parent and n in plan_parent['superseded']:raise ValueError('Baseline drifted and edit anchor does not match current live source exactly once: '+n) from e
+                        raise
                     if len(updated.encode('utf-8'))>MAX_FILE:raise ValueError('Patched file too large')
         elif patches:raise ValueError('Patches require patch mode')
         review=request.get('local_review',mode=='auto')
         if type(review)!=bool:raise ValueError('local_review must be boolean')
+        if deterministic and review:raise ValueError('Deterministic supervisor patch never uses the local model; local_review must be false')
         retry_of=request.get('retry_of')
         request={'goal':goal,'files':files+new_files,'new_files':new_files,'workspace':workspace,'mode':mode,'plan':plan,'acceptance':acceptance,'ranges':ranges,'local_review':review,'base_hashes':base_hashes,'parent_job_id':parent_id,'test_profile':resolved_profile['name'] if resolved_profile else None}
-        if mode=='patch':request['patches']=patches
+        if mode in PATCH_MODES:request['patches']=patches
         if retry_of:request['retry_of']=retry_of
         if key:request['client_request_id']=key
         id=uuid.uuid4().hex
@@ -308,23 +391,34 @@ class Jobs:
             if self_job:snapshot_self(root,candidate,self.config)
             elif profile:snapshot=await asyncio.to_thread(snapshot_workspace,root,candidate)
             # Bind edits to submission source; inherit only a verified parent candidate.
-            parent_root=root;inherited={};parent_hashes={}
-            if req.get('parent_job_id'):parent_root,inherited,parent_hashes=self.parent(req['parent_job_id'],root)
-            scope=list(dict.fromkeys([*inherited,*req['files']]))
+            deterministic=req.get('mode')==DETERMINISTIC_MODE
+            parent_root=root;inherited={};parent_hashes={};inherit_set=set();reconciliation={'superseded':[],'dropped':[]}
+            if req.get('parent_job_id'):
+                plan_parent=self.parent_plan(req['parent_job_id'],root,deterministic=deterministic,edit_files=[n for n in req['files'] if n not in req.get('new_files',[])])
+                parent_root=plan_parent['candidate'];inherited=plan_parent['files'];parent_hashes=plan_parent['hashes']
+                inherit_set=set(plan_parent['inherit']);reconciliation={'superseded':plan_parent['superseded'],'dropped':plan_parent['dropped']}
+                if reconciliation['superseded'] or reconciliation['dropped']:
+                    self.events_store.add(id,'parent_reconciled',parent_job_id=req['parent_job_id'],parent_status=plan_parent['status'],**reconciliation)
+            # Dropped inheritance stays out of scope so promotion can never
+            # overwrite newer live source with a stale candidate file.
+            scope=list(dict.fromkeys([*[n for n in inherited if n in inherit_set],*req['files']]))
             for name in scope:
                 p=source_path(root,name);old=p.read_bytes() if p.is_file() else b'';old_hash=digest(old) if p.is_file() else None
                 originals[name]=old;manifest[name]=old_hash
                 if name in req['files']:
-                    src=source_path(parent_root if name in inherited else root,name);actual=digest(src.read_bytes()) if src.is_file() else None
+                    src=source_path(parent_root,name) if name in inherit_set else p
+                    actual=digest(src.read_bytes()) if src.is_file() else None
                     if actual!=req['base_hashes'][name] or (actual is None and src.exists()):raise ValueError('Source changed since submission: '+name)
-                raw=source_path(parent_root,name).read_bytes() if name in inherited else old
-                if name in inherited and (digest(raw)!=parent_hashes[name] or old_hash!=inherited[name]):raise ValueError('Parent or live source changed while copying: '+name)
+                raw=source_path(parent_root,name).read_bytes() if name in inherit_set else old
+                if name in inherit_set and (digest(raw)!=parent_hashes[name] or old_hash!=inherited[name]):raise ValueError('Parent or live source changed while copying: '+name)
                 dest=source_path(candidate,name);dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
             (folder/'manifest.json').write_text(json.dumps({'root':str(root),'workspace':req.get('workspace','self'),'files':manifest,'parent_job_id':req.get('parent_job_id'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'snapshot':snapshot},indent=2),encoding='utf-8')
             history=await asyncio.to_thread(History,folder,self.config.get('development',{}).get('candidate_git',True))
-            await asyncio.to_thread(history.commit,root,[n for n in scope if manifest[n] is not None],'Baseline source')
+            await asyncio.to_thread(history.commit,root,[n for n in scope if manifest[n] is not None],'基準ソース')
             self.events_store.add(id,'git_checkpoint',**(await asyncio.to_thread(history.report)))
-            if inherited:await asyncio.to_thread(history.commit,candidate,list(inherited),'Inherit reviewed candidate '+req['parent_job_id'][:8])
+            if inherit_set:
+                inherit_message='レビュー済み候補を継承 '+req['parent_job_id'][:8] if plan_parent['status']=='needs_review' else '失敗候補を継承 '+req['parent_job_id'][:8]
+                await asyncio.to_thread(history.commit,candidate,[n for n in scope if n in inherit_set],inherit_message)
             self.checkpoint(id,folder,candidate,originals)
             goal=req['goal'];mode=req.get('mode','auto');degraded=[];rules=instructions['text']
             if mode=='auto':
@@ -340,12 +434,12 @@ class Jobs:
             for name in req['files']:
                 path=candidate/name;raw=path.read_bytes();original=raw.decode('utf-8');newline='\r\n' if b'\r\n' in raw else '\n';original=original.replace('\r\n','\n');text=original;feedback=''
                 self.events_store.add(id,'file_started',file=name,mode=mode)
-                if mode=='patch':
-                    entry=req['patches'][name];modified=entry['content'] if name in req['new_files'] else apply_edits(original,entry['edits'])
+                if mode in PATCH_MODES:
+                    entry=req['patches'][name];modified=entry['content'] if name in req['new_files'] else apply_edits(original,entry['edits'],max_edits=64 if deterministic else 12,max_new=MAX_FILE if deterministic else 24000)
                     path.write_bytes(modified.replace('\n',newline).encode('utf-8'))
                     check=verify_candidate(candidate,[name]);self.checkpoint(id,folder,candidate,originals)
                     if check['status']=='fail':raise ValueError('Supervisor patch syntax failed: '+name+' '+json.dumps(check,ensure_ascii=False))
-                    await asyncio.to_thread(history.commit,candidate,[name],'Supervisor patch: '+name)
+                    await asyncio.to_thread(history.commit,candidate,[name],'監督パッチ: '+name)
                     self.events_store.add(id,'git_checkpoint',**(await asyncio.to_thread(history.report)))
                     self.events_store.add(id,'file_finished',file=name,verification=check['status']);continue
                 # Direct mode uses supervisor-selected source ranges; auto mode uses bounded planner.
@@ -391,7 +485,7 @@ class Jobs:
                 diff=''.join(difflib.unified_diff(original.splitlines(True),text.splitlines(True),fromfile='/dev/null' if name in req['new_files'] else 'a/'+name,tofile='b/'+name))
                 if diff:changes.append({'file':name,'diff':diff})
                 self.checkpoint(id,folder,candidate,originals)
-                await asyncio.to_thread(history.commit,candidate,[name],'Implement: '+name)
+                await asyncio.to_thread(history.commit,candidate,[name],'実装: '+name)
                 self.events_store.add(id,'git_checkpoint',**(await asyncio.to_thread(history.report)))
                 self.events_store.add(id,'file_finished',file=name,verification=result['status'])
             verification=verify_candidate(candidate,scope)
@@ -424,7 +518,7 @@ class Jobs:
                         path.write_bytes(updated.replace('\n',newline).encode('utf-8'));check=verify_candidate(candidate,[name])
                         if check['status']=='fail':path.write_bytes(raw);raise ValueError('Repair syntax check failed')
                         repairs.append({'file':name,'status':'applied_to_candidate'})
-                        self.checkpoint(id,folder,candidate,originals);await asyncio.to_thread(history.commit,candidate,[name],'Repair regression: '+name)
+                        self.checkpoint(id,folder,candidate,originals);await asyncio.to_thread(history.commit,candidate,[name],'回帰試験の修復: '+name)
                         verification=verify_candidate(candidate,scope);verification['regressions']=await (run_test_profile(candidate,self.config,profile,timeout) if profile else run_regressions(candidate,self.config,timeout))
                     except (ValueError,TypeError,KeyError,RuntimeError) as e:repairs.append({'status':'failed','detail':str(e)[:500]})
                 verification['repairs']=repairs
@@ -440,7 +534,8 @@ class Jobs:
                 try:
                     review=await self.call(id,'review','独立レビュー。要求:'+goal+'\n受入条件:'+test_plan+'\n'+rules+'\n変更差分（抜粋）:\n'+diff[:12000]+'\n検証:'+json.dumps(verification,ensure_ascii=False)[:3000]+'\n未確認事項と問題を明示。');review_status='completed'
                 except (ValueError,RuntimeError) as e:review=self.events_store.clean(str(e));review_status='failed_external_review_required'
-            result={'plan':plan,'test_plan':test_plan,'files':[x['file'] for x in changes],'diff_chars':len(diff),'verification':verification,'review':review,'review_status':review_status,'degraded_steps':degraded,'candidate':str(candidate),'diff_preview':diff[:12000],'candidate_hashes':{n:digest((candidate/n).read_bytes()) for n in scope},'diff_hash':digest(diff.encode('utf-8')),'git':await asyncio.to_thread(history.report),'parent_job_id':req.get('parent_job_id'),'workspace':req.get('workspace','self'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instructions_missing':instructions['missing'],'snapshot':snapshot}
+            with closing(self.db()) as c:model_steps=c.execute('SELECT COUNT(*) FROM agent_steps WHERE job_id=?',(id,)).fetchone()[0]
+            result={'plan':plan,'test_plan':test_plan,'files':[x['file'] for x in changes],'diff_chars':len(diff),'verification':verification,'review':review,'review_status':review_status,'degraded_steps':degraded,'candidate':str(candidate),'diff_preview':diff[:12000],'candidate_hashes':{n:digest((candidate/n).read_bytes()) for n in scope},'diff_hash':digest(diff.encode('utf-8')),'git':await asyncio.to_thread(history.report),'parent_job_id':req.get('parent_job_id'),'deterministic':deterministic,'model_used':model_steps>0,'parent_reconciliation':reconciliation,'workspace':req.get('workspace','self'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instructions_missing':instructions['missing'],'snapshot':snapshot}
             status='needs_review' if verification['status']!='fail' else 'failed'
             self.update(id,status=status,stage='awaiting local review' if status=='needs_review' else 'verification failed',error=None if status=='needs_review' else verification.get('reason','Verification failed'),result=json.dumps(result,ensure_ascii=False));self.events_store.add(id,'job_finished',status=status,verification=verification['status'],review_status=review_status)
         except asyncio.CancelledError:

@@ -241,8 +241,56 @@ Local AI Studioは自己改修専用ではない。`development.workspaces` に�
   skippedとなり、その理由が結果に明示される。候補には対象プロジェクトの
   限定スナップショット（秘密ファイル・DB・.git・シンボリックリンク除外、
   5000ファイル/100MB上限）が使われる。
-- MCPの `git_status` / `git_log` / `git_diff` / `git_commit` は `workspace`
-  引数で登録済みワークスペースのリポジトリを指定できる。省略時は従来どおり
-  Local AI Studio自身のリポジトリ。
+- MCPの `git_status` / `git_log` / `git_diff` / `git_commit` / `git_fetch` /
+  `git_pull` は `workspace` 引数で登録済みワークスペースのリポジトリを指定
+  できる。省略時は従来どおりLocal AI Studio自身のリポジトリ。
+  `git_fetch` / `git_pull` は `development.allow_git_pull`（初期値false）の
+  明示許可が必要で、remote・ブランチ・オプション引数は受け付けない。
+  `git_pull` は fast-forward のみで、作業ツリーが完全にクリーンなときだけ
+  実行される。
 - 正式反映は従来どおり `release_guard` のローカル承認のみ。外部プロジェクトの
   候補反映ではLocal AI Studioの停止は不要（自己反映時のみ停止確認する）。
+
+## 11. 監督AI向け決定的パッチ（MCP経由の正確な編集）
+
+監督AIが正確な編集内容を指定し、ローカルモデルを介さず候補へそのまま
+適用する経路。MCPツール `submit_supervisor_patch`、または
+`submit_development_job` の `mode: "deterministic_patch"` で使う。
+GitHubへのpushを介さず、実機の候補として編集・検証まで進められる。
+
+有効化はローカル設定の明示許可制（初期値無効）。
+
+```json
+"development": {
+  "allow_deterministic_patch": true,
+  "supervisor_patch_max_files": 32
+}
+```
+
+- 引数: `goal`、`files`、`patches` が必須。`patches` はファイルごとに
+  既存ファイルは `{"edits": [{"old": "...", "new": "..."}]}`（`old` は
+  適用先内容に完全一致で1回だけ現れること）、新規ファイルは
+  `new_files` に挙げて `{"content": "..."}`。`workspace`、
+  `parent_job_id`、`client_request_id`、`test_profile`、`plan`、
+  `acceptance` は任意（`plan` / `acceptance` 省略時は自動補完）。
+- ローカルモデルは一切使わない。`local_review: true` は拒否される。
+  適用後は構文検査と、設定済みの回帰試験（自己ワークスペースの固定
+  回帰、外部ワークスペースの固定テストプロファイル）まで回し、
+  `needs_review` で止まる。結果の `model_used` は `false`。
+- ファイル数上限は `supervisor_patch_max_files`（初期値32、1〜64で
+  ローカル変更可能）。他のモードは従来どおり8ファイルまで。
+  1ファイルの編集は最大64件まで。
+- `parent_job_id` には `needs_review` 候補に加え、候補がディスクに
+  残っている `failed` ジョブも指定できる。候補が残っていない場合は
+  明示エラーになる。
+- 基準ずれの扱い: 親候補の基準から実ソースが変わっている場合、
+  編集対象ファイルは現在の実ソースへ編集を適用する（`old` が実ソースに
+  完全一致で1回だけ現れなければ明示エラーで停止）。編集対象でない
+  継承ファイルは継承を落とし、古い候補で新しい実ソースを巻き戻さない。
+  結果の `parent_reconciliation`（`superseded` / `dropped`）に記録される。
+- 安全原則は従来どおり。候補方式、正式反映は `release_guard` の
+  ローカル承認のみ、任意コマンド実行なし、秘密ファイル・DB・設定の
+  編集除外、権限系設定はローカルconfigのみ。
+- `get_development_health` の `deterministic_patch_enabled` と
+  `supervisor_patch_max_files` で有効状態を確認できる。
+- ワークフローのステージとしては未対応（単発ジョブのみ）。
