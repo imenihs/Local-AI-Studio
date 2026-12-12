@@ -15,7 +15,9 @@
 
 PROCESS = r'''def clean_env():
     # 認証情報を子プロセスへ渡さない。gitの対話プロンプトも無効化する。
-    keep = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME")
+    keep = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "USER", "LOGNAME",
+            "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "TEMP", "TMP",
+            "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMDRIVE")
     env = {k: os.environ[k] for k in keep if k in os.environ}
     env["GIT_TERMINAL_PROMPT"] = "0"
     env["PYTHONIOENCODING"] = "utf-8"
@@ -41,6 +43,20 @@ def pid_alive(pid):
     # プロセス存在確認。権限エラーは「存在する」とみなす（安全側）。
     if not isinstance(pid, int) or pid <= 0:
         return False
+    if os.name == "nt":
+        # Windowsにはシグナル0の生存確認が無いため、プロセスハンドルで見る。
+        import ctypes
+        kernel32 = ctypes.windll.kernel32
+        handle = kernel32.OpenProcess(0x1000, False, pid)  # QUERY_LIMITED
+        if not handle:
+            return False
+        try:
+            code = ctypes.c_ulong(0)
+            if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+                return True  # 確認できない場合は生存扱い（安全側）
+            return code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel32.CloseHandle(handle)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
