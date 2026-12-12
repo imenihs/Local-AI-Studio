@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 import httpx
 from fastapi.testclient import TestClient
-from studio07 import web_sources as w
+from studio import web_sources as w
 
 PUBLIC = '93.184.216.34'
 DNS = {'public.example': PUBLIC, 'internal.example': '10.0.0.5', 'localhost': '127.0.0.1', '127.0.0.1': '127.0.0.1'}

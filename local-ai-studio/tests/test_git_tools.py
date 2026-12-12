@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from studio07.git_tools import GitTools, TRAILER
+from studio.git_tools import GitTools, TRAILER
 
 KEY = 'k' * 20 + '-secret-key-value'
 

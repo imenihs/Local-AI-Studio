@@ -1,6 +1,6 @@
 """C方式（クライアントエージェント）基盤のテスト。
 
-サーバー側 studio07/agent_server.py と対象PC側 agent/client_agent.py を対象とし、
+サーバー側 studio/agent_server.py と対象PC側 agent/client_agent.py を対象とし、
 登録・認証・失効、lease二重実行防止、冪等性、キャンセル、再起動復旧、
 クライアント側のパス脱出・秘密ファイル・任意操作拒否、self-testを検証する。
 実サーバー・実ネットワークは使わない（transportは差し替え）。
@@ -20,7 +20,7 @@ import unittest
 import urllib.error
 from pathlib import Path
 
-from studio07.agent_server import AgentError, AgentServer
+from studio.agent_server import AgentError, AgentServer
 from agent import client_agent
 from agent.client_agent import (AgentState, AuthError, ClientAgent,
                                 FixedOperations, MAX_LOG_BYTES, OpError,

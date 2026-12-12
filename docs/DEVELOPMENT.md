@@ -16,10 +16,10 @@
 
 - 稼働版は **v0.7.3**。リポジトリの作業ツリーには未リリースの候補が入っている:
   外部プロジェクト汎用化（§9）、v0.9.0 候補のリベース（タイムアウト 90 秒一元化・
-  GPU 待機識別・失敗分類・`studio07/version.py`・`CHANGELOG.md`、§11）、
+  GPU 待機識別・失敗分類・`studio/version.py`・`CHANGELOG.md`、§11）、
   `git_fetch` / `git_pull`（§9）、監督 AI 決定的パッチ（§10）、
   リモート開発方式 A（SSH）/ C（エージェント）/ B（GitHub SHA 検証）の実装（§12）。
-- バージョン番号は再考前提。作業ツリーの `APP_VERSION`（`studio07/version.py`）や
+- バージョン番号は再考前提。作業ツリーの `APP_VERSION`（`studio/version.py`）や
   `CHANGELOG.md` の候補番号を正式版として扱わない。
 - 開発ブランチは `feat/external-workspace` 1 本で進める方針
   （[DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) §7）。
@@ -47,7 +47,7 @@ Local AI Studio は自己改修専用ではない。登録した他プロジェ�
 | `patch` | 認証済み監督 AI が完全一致の置換アンカー、または新規ファイル全文を指定し、候補版のみを更新する（v0.7.3 から）。ローカル LLM の JSON 生成が失敗する場合の救済経路。有効化は `development.allow_supervisor_patch`。 |
 | `deterministic_patch` | 監督 AI の正確な編集をローカルモデルを介さず候補へ適用し、構文検査と設定済み回帰試験まで回す（§10）。`patch` とは別経路で、有効化は `development.allow_deterministic_patch`。 |
 
-モジュール分割: `studio07/context.py` が容量決定、`studio07/inference.py` は通信、
+モジュール分割: `studio/context.py` が容量決定、`studio/inference.py` は通信、
 `jobs.py` は状態管理、`delegation.py` は役割・編集形式、`verification.py` は
 非実行の構文検査、`test_runner.py` は明示許可済みの試験、`vram.py` は実測、
 `integration.py` は API/MCP の受付、`project_instructions.py` は対象プロジェクトの
@@ -111,7 +111,7 @@ CLI の例（PowerShell、プロジェクトフォルダ内）:
 
 ```powershell
 .\.venv\Scripts\python.exe dev_cli.py submit "IDEの応答終了理由の処理を調査し、必要な修正案を作成" app.py --wait
-.\.venv\Scripts\python.exe dev_cli.py submit "小さなヘルパー関数を独立モジュールへ分離" app.py --new-file studio07/helper.py --wait
+.\.venv\Scripts\python.exe dev_cli.py submit "小さなヘルパー関数を独立モジュールへ分離" app.py --new-file studio/helper.py --wait
 .\.venv\Scripts\python.exe dev_cli.py status JOB_ID
 .\.venv\Scripts\python.exe dev_cli.py cancel JOB_ID
 # その他: health / list / submit-json request.json --wait / events ID / diff ID / workflow plan.json --wait
@@ -145,9 +145,9 @@ API キーは既存 `api-key.txt` または `LOCALAI_API_KEY`。外部サーバ�
 上記は `config.json` の該当部分の例。実際のパスに置換し、既存モデル設定は維持する。
 
 1 ジョブは既存＋新規を合計 8 ファイルまで（決定的パッチのみ §10 の上限）。
-対象は相対 POSIX 形式（`studio07/jobs.py` など）で、既存 200KB 以下のテキスト
+対象は相対 POSIX 形式（`studio/jobs.py` など）で、既存 200KB 以下のテキスト
 ソース、新規ファイルも明示指定する。対応拡張子は PHP・TypeScript・SQL・Makefile 等
-一般的なテキストソースを含む（`studio07/jobs.py` の `EXTS` / `SPECIAL_NAMES`）。
+一般的なテキストソースを含む（`studio/jobs.py` の `EXTS` / `SPECIAL_NAMES`）。
 大きなファイルでは Qwen に連続した編集範囲を選ばせ、Mellum の出力は範囲内で
 一意に一致する置換だけを採用する。複数箇所の大改造は小さなタスクに分ける。
 ファイル削除・任意コマンド・無制限の自律操作は提供しない。既存回帰試験、設定、
@@ -171,7 +171,7 @@ Web/IDE の従来推論も同じロックを使う。
   localai-supervisor/           # 独立ガード。AI本体と別
     release_guard.py
   local-ai-studio/              # 稼働版
-    app.py, studio07/, static/
+    app.py, studio/, static/
     config.json, chats.sqlite3, api-key.txt
     .localai-work/
       JOB_ID/
@@ -460,7 +460,7 @@ v0.7.3 の `patch` モード（§1）とは別の経路である。
 v0.7.3 には入っていない候補仕様。バージョン番号は再考前提。
 
 - Ollama ストリームの無通信タイムアウトは 90 秒に一元化する
-  （`studio07/inference.py` の `MODEL_IDLE_TIMEOUT_SECONDS`）。
+  （`studio/inference.py` の `MODEL_IDLE_TIMEOUT_SECONDS`）。
   現在のモデル状態と最終活動からの経過秒数を開発ジョブ詳細に表示する。
 - GPU 待ち（`waiting_gpu`）、モデル準備・入力処理、生成中、モデル無応答を区別する。
   GPU 待ちをモデル無応答と誤分類しない。

@@ -6,9 +6,9 @@ from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
-from studio07.inference import MODEL_IDLE_TIMEOUT_SECONDS, ModelIdleTimeout
-from studio07.jobs import Jobs
-from studio07.storage import open_db
+from studio.inference import MODEL_IDLE_TIMEOUT_SECONDS, ModelIdleTimeout
+from studio.jobs import Jobs
+from studio.storage import open_db
 
 
 class TestStallVisibility(unittest.TestCase):
@@ -50,7 +50,7 @@ class TestStallVisibility(unittest.TestCase):
             connection.commit()
 
     def get_job(self, job_id):
-        with patch("studio07.jobs.time.time", return_value=self.now):
+        with patch("studio.jobs.time.time", return_value=self.now):
             return self.jobs.get(job_id)
 
     def test_no_output_uses_current_plan_as_idle_baseline(self):

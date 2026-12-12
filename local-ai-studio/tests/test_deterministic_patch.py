@@ -13,7 +13,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from studio07.jobs import Jobs
+from studio.jobs import Jobs
 
 
 class DeterministicPatchTest(unittest.TestCase):

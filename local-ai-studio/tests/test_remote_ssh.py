@@ -17,13 +17,13 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from studio07 import ssh_executor
-from studio07.remote_agent import REMOTE_AGENT_SCRIPT
-from studio07.remote_ops import (AuditLog, ErrorKind, FilePayload, OpRequest,
+from studio import ssh_executor
+from studio.remote_agent import REMOTE_AGENT_SCRIPT
+from studio.remote_ops import (AuditLog, ErrorKind, FilePayload, OpRequest,
                                  OpResult, OpStatus, Operation, RemoteOpError,
                                  is_secret_path, mask_secrets,
                                  resolve_within_root, validate_relative_path)
-from studio07.ssh_executor import (SshExecutor, SshTargetConfig,
+from studio.ssh_executor import (SshExecutor, SshTargetConfig,
                                    TransportError, TransportResult,
                                    TransportTimeout, is_lan_host)
 

@@ -18,7 +18,7 @@
 - 不具合時は本番を停止して `rollback JOB_ID` で戻す。新規ファイルもロールバック可能。ただし OS クラッシュへの完全なトランザクション保証、DB マイグレーションの巻き戻し、自動ヘルスチェックによる無停止切替は未実装。
 - MCP から本番反映や任意シェル実行はできない。監督 AI による直接パッチ（patch モード）も候補版のみを更新し、本番ファイルへの直接書き込みではない。
 
-出典: `docs/DEVELOPMENT.md` §4、`docs/archive/RELEASE_073.md`、`local-ai-studio/studio07/jobs.py`（`run`、`parent`、`checkpoint`）、`local-ai-studio/studio07/integration.py`
+出典: `docs/DEVELOPMENT.md` §4、`docs/archive/RELEASE_073.md`、`local-ai-studio/studio/jobs.py`（`run`、`parent`、`checkpoint`）、`local-ai-studio/studio/integration.py`
 
 ## 2. ジョブ状態管理
 
@@ -28,7 +28,7 @@
 - 実モデルのイベントを SQLite へ記録し（各ジョブ 1,000 件・全体 20,000 件の直近イベントに制限）、UI・CLI・REST・MCP から状態・履歴・イベント・差分・候補ソースを取得できる。
 - 開発計画（workflow）は最大 12 工程を事前定義し、成功した候補を次の工程に継承する。失敗時は事前指定された direct / patch の代替経路を 1 回試行し、それも失敗したら `blocked` と原因を保持する。未指定の権限・ファイル・工程を自動追加しない。
 
-出典: `local-ai-studio/studio07/jobs.py`（`Jobs.__init__`、`list`、`retry`、`run_timed`）、`local-ai-studio/studio07/workflows.py`、`docs/archive/RELEASE_073.md`
+出典: `local-ai-studio/studio/jobs.py`（`Jobs.__init__`、`list`、`retry`、`run_timed`）、`local-ai-studio/studio/workflows.py`、`docs/archive/RELEASE_073.md`
 
 ## 3. 役割分担
 
@@ -41,7 +41,7 @@
 - 1 ジョブは既存＋新規を合計 8 ファイルまで（決定的パッチのみ §8 の上限）。対象は相対 POSIX 形式、既存 200KB 以下のテキストソース。ファイル削除・任意コマンド・無制限の自律操作は提供しない。既存回帰試験、設定、DB、API キー、隠しフォルダ、外部へのリンクは編集対象から除外する。
 - 検証は非実行構文検査（Python / JSON / TOML / XML・SVG）が基本で、他言語は `unavailable` として固定テストプロファイル等に委ねる。候補版の回帰試験実行は `development.allow_host_test_execution` と `LOCALAI_ENABLE_UNSANDBOXED_TESTS=1` の両方が必要で、自己ワークスペースは `python -m unittest discover -v` 固定、外部ワークスペースは固定テストプロファイルのみ（§7）。未実施の試験は skipped / partial と表示し、合格とは見なさない。
 
-出典: `docs/DEVELOPMENT.md` §1・§3・§5、`docs/archive/RELEASE_073.md`、`local-ai-studio/studio07/delegation.py`（`ROLES`、`apply_edits`）、`local-ai-studio/studio07/verification.py`、`local-ai-studio/studio07/test_runner.py`
+出典: `docs/DEVELOPMENT.md` §1・§3・§5、`docs/archive/RELEASE_073.md`、`local-ai-studio/studio/delegation.py`（`ROLES`、`apply_edits`）、`local-ai-studio/studio/verification.py`、`local-ai-studio/studio/test_runner.py`
 
 ## 4. MCP 公開範囲
 
@@ -51,7 +51,7 @@
 - 認証は Bearer。`/mcp` 専用の別キー（環境変数 `LOCALAI_MCP_API_KEY`）を設定でき、本番 API キーを外部 AI に渡さずに済む。外部接続には認証されたプライベート経路または対応する安全な MCP トンネルを使い、生の Ollama / API を公開しない。
 - ローカルの作業履歴をクラウドに自動送信する処理はない。ジョブ結果の確認は接続したクライアント側の責務であり、サーバーが外部 AI の会話を自動再開することはない。
 
-出典: `docs/DEVELOPMENT.md` §6・§7、`docs/archive/RELEASE_073.md`、`local-ai-studio/studio07/integration.py`（ツール定義と `/mcp` ハンドラ）
+出典: `docs/DEVELOPMENT.md` §6・§7、`docs/archive/RELEASE_073.md`、`local-ai-studio/studio/integration.py`（ツール定義と `/mcp` ハンドラ）
 
 ## 5. ワークスペース登録方式
 
@@ -60,11 +60,11 @@
 - ソース一覧・読み取りは `development.allow_source_read` をローカルで明示許可した場合のみ可能。一覧は最大 500 件、読み取りは最大 400 行・24,000 文字。隠しフォルダ、除外対象、シンボリックリンク経由の外部参照は対象外。
 - ローカルワークスペースは「この PC 上のローカルパス」である。別 PC 上のプロジェクトへの接続はリモート開発方式 A/C/B で扱い、実装中である（[DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) 参照）。
 
-出典: `docs/DEVELOPMENT.md` §3・§9、`local-ai-studio/studio07/jobs.py`（`workspace_root`、`workspace_files`、`read_source`）、`local-ai-studio/studio07/test_runner.py`、`local-ai-studio/config.json` の `development`
+出典: `docs/DEVELOPMENT.md` §3・§9、`local-ai-studio/studio/jobs.py`（`workspace_root`、`workspace_files`、`read_source`）、`local-ai-studio/studio/test_runner.py`、`local-ai-studio/config.json` の `development`
 
 ## 6. ソース構成
 
-- `studio07/` 内でコンテキスト計画、Ollama 転送、IDE 変換、旧互換アダプタ、SQLite 初期化、資料抽出、RAG 検索、Markdown 変換、開発ジョブ、ワークフロー、実測評価、イベント保存、検証、Git 履歴を分離している。`app.py` は既存 API・チャットのオーケストレーションを保持する。既存モジュール名との互換のため、ディレクトリ名は studio07 のままとした。全面リファクタリングはしていない。
+- `studio/` 内でコンテキスト計画、Ollama 転送、IDE 変換、旧互換アダプタ、SQLite 初期化、資料抽出、RAG 検索、Markdown 変換、開発ジョブ、ワークフロー、実測評価、イベント保存、検証、Git 履歴を分離している。`app.py` は既存 API・チャットのオーケストレーションを保持する。ディレクトリ名は v0.7 由来の `studio07` から `studio` へ改名した（2026-12-13）。互換シムは置かないため、改名前に作られた候補（旧パスを参照する manifest を持つもの）は改名後に正式反映しないこと。全面リファクタリングはしていない。
 
 出典: `docs/archive/RELEASE_073.md`、`docs/DEVELOPMENT.md` §1
 
@@ -75,7 +75,7 @@
 - テストは `development.test_profiles` の固定コマンド列（argv 形式、シェル不可）だけを実行でき、ジョブは `test_profile` 名で選択するだけ。実行には二重の明示許可が必要で、プロファイル未設定では skipped と理由を明示する。候補は対象プロジェクトの限定スナップショット（秘密ファイル・DB・.git・シンボリックリンク除外、5000 ファイル/100MB 上限）を使う。
 - git ツールは `workspace` 引数で登録済みワークスペースを指定できる。`git_fetch` / `git_pull` は `development.allow_git_pull`（初期値 false）の明示許可が必要で、remote・ブランチ・オプション引数を受け付けず、`git_pull` は fast-forward のみ・作業ツリー完全クリーン時のみ。
 
-出典: `docs/DEVELOPMENT.md` §9、`local-ai-studio/studio07/project_instructions.py`、`local-ai-studio/studio07/jobs.py`、`local-ai-studio/studio07/git_tools.py`、`local-ai-studio/tests/test_external_workspace.py`
+出典: `docs/DEVELOPMENT.md` §9、`local-ai-studio/studio/project_instructions.py`、`local-ai-studio/studio/jobs.py`、`local-ai-studio/studio/git_tools.py`、`local-ai-studio/tests/test_external_workspace.py`
 
 ## 8. 監督 AI 決定的パッチ（作業ツリー候補、未リリース）
 
@@ -84,15 +84,15 @@
 - `parent_job_id` は `needs_review` 候補に加え、候補が残っている `failed` ジョブも指定できる。基準ずれ時は編集対象を現在の実ソースへ適用（アンカー完全一致 1 回が条件、満たさなければ明示エラー）、編集対象でない継承は落として巻き戻さない。結果は `parent_reconciliation` に記録する。
 - ワークフローのステージとしては未対応（単発ジョブのみ）。
 
-出典: `docs/DEVELOPMENT.md` §10、`local-ai-studio/studio07/integration.py`、`local-ai-studio/tests/test_deterministic_patch.py`
+出典: `docs/DEVELOPMENT.md` §10、`local-ai-studio/studio/integration.py`、`local-ai-studio/tests/test_deterministic_patch.py`
 
 ## 9. タイムアウト・待機・失敗分類とバージョン管理（v0.9.0 候補、未リリース）
 
 - Ollama ストリームの無通信タイムアウトを 90 秒に一元化し、モデル状態（GPU 待ち／準備・入力処理／生成中／無応答）と最終活動からの経過を表示する。GPU 待ちをモデル無応答と誤分類しない。
 - 失敗原因を `model_idle_timeout` / `step_timeout` / `job_timeout` / `step_error` に分類し、原因と手動復旧の案内を日本語で表示する。自動再試行・再起動後の自動再開はしない。
-- バージョンは `studio07/version.py` の `APP_VERSION` を唯一の定義とし、変更履歴は `local-ai-studio/CHANGELOG.md` に候補・未リリースを明記して残す。バージョン番号自体は再考前提であり、候補番号を正式版として扱わない。
+- バージョンは `studio/version.py` の `APP_VERSION` を唯一の定義とし、変更履歴は `local-ai-studio/CHANGELOG.md` に候補・未リリースを明記して残す。バージョン番号自体は再考前提であり、候補番号を正式版として扱わない。
 
-出典: `docs/DEVELOPMENT.md` §11、`local-ai-studio/studio07/inference.py`（`MODEL_IDLE_TIMEOUT_SECONDS`）、`local-ai-studio/studio07/jobs.py`、`local-ai-studio/studio07/version.py`、`local-ai-studio/CHANGELOG.md`
+出典: `docs/DEVELOPMENT.md` §11、`local-ai-studio/studio/inference.py`（`MODEL_IDLE_TIMEOUT_SECONDS`）、`local-ai-studio/studio/jobs.py`、`local-ai-studio/studio/version.py`、`local-ai-studio/CHANGELOG.md`
 
 ## 10. 外部プロジェクト開発 A（SSH）・C（エージェント）と Web UI 設定（実装済み、2026-12-13）
 
@@ -105,7 +105,7 @@
 - Web UI `/remote` で対象PC・接続方式・ジョブ・検証結果・安全実行状態の確認と、SSHターゲット登録・エージェント登録/失効・GitHubソース登録ができる。config手編集は前提にしない（2026-12-13 ユーザ指示）。設定変更は許可ネットワーク（localhost + 192.168.10.0/24 + OpenVPN 10.8.0.0/24）からの直接アクセスのみ。送信元IPは直接接続で判定し X-Forwarded-For は信頼しない。許可範囲自体はローカルconfigでのみ変更でき、保存時はバックアップを作って原子的に書き込む。
 - 実機確認の項目は [VERIFICATION.md](VERIFICATION.md) で管理する。
 
-出典: `docs/DEVELOPMENT.md` §12、`local-ai-studio/studio07/remote_ops.py`、`ssh_executor.py`、`remote_agent.py`、`agent_server.py`、`remote_service.py`、`remote_settings.py`、`local-ai-studio/agent/client_agent.py`、`local-ai-studio/static/remote.html`、テスト `test_remote_ssh.py` / `test_agent.py` / `test_remote_service.py` / `test_remote_settings.py`
+出典: `docs/DEVELOPMENT.md` §12、`local-ai-studio/studio/remote_ops.py`、`ssh_executor.py`、`remote_agent.py`、`agent_server.py`、`remote_service.py`、`remote_settings.py`、`local-ai-studio/agent/client_agent.py`、`local-ai-studio/static/remote.html`、テスト `test_remote_ssh.py` / `test_agent.py` / `test_remote_service.py` / `test_remote_settings.py`
 
 ## 11. 運用の当たり前品質（2026-12-13 ユーザ指示）
 
@@ -113,7 +113,7 @@
 - ログには日時情報を必須とし追跡可能にする。起動のたびに前回ログを消さない。
 - バージョン表記は実態と一致させ、表示側にハードコードしない。`APP_VERSION` を唯一の定義とし UI はサーバ応答から表示する。
 
-出典: `start.bat`、`local-ai-studio/start.bat`、`local-ai-studio/tools/start-studio.ps1`、`start-ollama.ps1`、`local-ai-studio/studio07/version.py`
+出典: `start.bat`、`local-ai-studio/start.bat`、`local-ai-studio/tools/start-studio.ps1`、`start-ollama.ps1`、`local-ai-studio/studio/version.py`
 
 ## 旧文書の扱い
 

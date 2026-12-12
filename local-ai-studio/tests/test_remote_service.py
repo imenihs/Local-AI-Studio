@@ -1,6 +1,6 @@
 # 統合サービス（A/C/B入口）のテスト。初期値無効と明示拒否を確認する。
 import unittest
-from studio07.remote_service import RemoteService
+from studio.remote_service import RemoteService
 
 class RemoteServiceTest(unittest.TestCase):
     def test_status_defaults_disabled(self):

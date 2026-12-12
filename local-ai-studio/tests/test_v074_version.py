@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-from studio07.version import APP_VERSION
+from studio.version import APP_VERSION
 
 
 class TestApplicationVersion(unittest.TestCase):

@@ -12,7 +12,7 @@ import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from studio07.github_source import (
+from studio.github_source import (
     GitHubSource, GitHubSourceConfig, GitHubSourceError,
     validate_japanese_commit_message)
 
