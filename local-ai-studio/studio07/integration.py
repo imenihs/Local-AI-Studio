@@ -15,6 +15,8 @@ from . import web_sources
 from .textutil import fit_text
 from .git_tools import GitTools
 from .remote_service import RemoteService
+from .remote_settings import (RemoteSettingsStore, SettingsError,
+                              require_allowed_client, settings_summary)
 from .agent_server import AgentError
 from .context import ceiling
 from fastapi.responses import FileResponse
@@ -38,6 +40,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return git_by_workspace[workspace]
     workflows=Workflows(jobs)
     remote=RemoteService(base,config)
+    remote_settings=RemoteSettingsStore(base)
     jobs.workflows=workflows
     def store_measurement(result):
         with closing(db()) as c:
@@ -225,9 +228,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     job_schema=next(t['inputSchema'] for t in tools if t['name']=='submit_development_job')
     job_schema['properties'].update({'mode':{'type':'string','enum':['auto','direct','patch','deterministic_patch']},'plan':s,'acceptance':s,'ranges':{'type':'object','additionalProperties':{'type':'object','properties':{'start':{'type':'integer'},'end':{'type':'integer'}},'required':['start','end'],'additionalProperties':False}},'patches':{'type':'object','additionalProperties':{'type':'object','properties':{'content':s,'edits':{'type':'array','items':{'type':'object','properties':{'old':s,'new':s},'required':['old','new'],'additionalProperties':False}}},'additionalProperties':False}},'local_review':{'type':'boolean'},'parent_job_id':s,'client_request_id':s,'test_profile':s})
     tools.append({'name':'submit_supervisor_patch','description':'Deterministic supervisor patch: apply exact edits (patches: per-file edits old/new, or content for new_files) to an isolated candidate without using the local model, then run syntax checks and the configured regression tests and stop at needs_review. Never promotes live source. Requires development.allow_deterministic_patch in local config. File limit is development.supervisor_patch_max_files (default 32). parent_job_id may be a needs_review or a failed candidate still on disk; baseline drift is reconciled per file (edit anchors must match current live source exactly once, drifted unedited inheritance is dropped, never rolled back).','inputSchema':schema({'goal':s,'files':{'type':'array','items':s},'new_files':{'type':'array','items':s},'workspace':s,'plan':s,'acceptance':s,'patches':{'type':'object','additionalProperties':{'type':'object','properties':{'content':s,'edits':{'type':'array','items':{'type':'object','properties':{'old':s,'new':s},'required':['old','new'],'additionalProperties':False}}},'additionalProperties':False}},'parent_job_id':s,'client_request_id':s,'test_profile':s},['goal','files','patches'])})
-    # 外部プロジェクト開発方式 A(SSH)/C(エージェント)/B(GitHub)。権限設定はローカルconfigのみで変更不可。
+    # 外部プロジェクト開発方式 A(SSH)/C(エージェント)/B(GitHub)。権限設定はMCPからは変更不可。
+    # Web UI設定APIは許可ネットワーク（localhost/LAN/VPN）直接アクセスの場合だけ許可する。
     tools.extend([
-        {'name':'remote_status','description':'External project development status: SSH targets, agents, GitHub sources and whether each method is enabled in local config. Permissions cannot be changed via API.','inputSchema':schema({},[])},
+        {'name':'remote_status','description':'External project development status: SSH targets, agents, GitHub sources and whether each method is enabled in local config. Permissions cannot be changed via MCP; settings are editable only from the Web UI on an allowed network (localhost/LAN/VPN).','inputSchema':schema({},[])},
         {'name':'ssh_operation','description':'Run one fixed operation (probe/repo_state/read_instructions/list_files/read_files/create_worktree/apply_files/run_checks/collect_diff/remove_worktree/cancel_checks) on a registered SSH target. No arbitrary shell. Requires development.remote.allow_ssh and per-target allowed in local config.','inputSchema':schema({'target':s,'operation':s,'params':{'type':'object'},'job_id':s,'base_sha':s,'files':{'type':'array','items':{'type':'object'}}},['target','operation'])},
         {'name':'ssh_plan','description':'Dry-run plan for an SSH job: shows the fixed operation sequence and impact without sending anything.','inputSchema':schema({'target':s,'job_id':s,'files':{'type':'array','items':s},'profile':s,'base_sha':s},['target','job_id','files'])},
         {'name':'agent_submit_operation','description':'Queue one fixed operation for a registered client agent (outbound HTTPS polling). Requires development.remote.agent.enabled in local config.','inputSchema':schema({'agent_id':s,'operation':s,'args':{'type':'object'},'operation_id':s},['agent_id','operation'])},
@@ -263,15 +267,68 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         ('benchmark_vram','Explicit GPU benchmark; short or full-context stress test',{'model':s,'num_ctx':integer,'kind':{'type':'string','enum':['short','full']}},['model','num_ctx'])]:
         tools.append({'name':name,'description':description,'inputSchema':schema(props,required)})
     # --- 外部プロジェクト開発方式 A/C/B のREST面 ---
-    # 権限設定はローカルconfigのみ。ここでは状態確認と許可範囲内の操作だけを提供する。
+    # 状態確認と許可範囲内の操作に加え、設定管理は許可ネットワーク
+    # （localhost/LAN/VPN、config_allowed_networks）からの直接アクセスの
+    # 場合だけ許可する。送信元IPは直接接続で判定しX-Forwarded-Forは
+    # 信頼しない。外部公開ゲートウェイ経由では設定変更できない。
     @app.get('/remote')
     def remote_dashboard():return FileResponse(base/'static/remote.html')
     @app.get('/static/remote.css')
     def remote_css():return FileResponse(base/'static/remote.css',media_type='text/css')
     @app.get('/static/remote.js')
     def remote_js():return FileResponse(base/'static/remote.js',media_type='application/javascript')
+    @app.get('/static/remote-settings.js')
+    def remote_settings_js():return FileResponse(base/'static/remote-settings.js',media_type='application/javascript')
     @app.get('/api/v1/remote/status')
     def remote_status():return remote.status()
+    def _require_local_settings(request):
+        # 設定変更は許可ネットワークからの直接アクセスのみ。プロキシ経由も拒否。
+        allowed=((config.get('development') or {}).get('remote') or {}).get('config_allowed_networks')
+        try:require_allowed_client(request.client.host if request.client else None,request.headers,allowed)
+        except SettingsError as e:raise HTTPException(403,str(e))
+    @app.get('/api/v1/remote/settings')
+    def remote_settings_get(request:Request):
+        _require_local_settings(request)
+        return {'remote':remote_settings.current_remote(config),
+                'agents':remote.agent_list(),
+                'editable_via':'allowed_network_web_ui_only'}
+    @app.put('/api/v1/remote/settings')
+    def remote_settings_put(p:dict,request:Request):
+        _require_local_settings(request)
+        # 変更前確認: UIの確認ダイアログを経た場合だけ confirm=true が来る。
+        if p.get('confirm') is not True:
+            raise HTTPException(400,'設定変更には内容確認（confirm=true）が必要です')
+        try:
+            saved=remote_settings.save(p.get('remote'),preserve_allowed_networks=((config.get('development') or {}).get('remote') or {}).get('config_allowed_networks'))
+        except SettingsError as e:raise HTTPException(400,str(e))
+        # 保存後は再起動なしで反映する。config dictは他モジュールと共有
+        # しているため、中身を差し替えて全体へ伝える。
+        merged=remote_settings.load_merged_config()
+        config.clear();config.update(merged)
+        status=remote.reload(config)
+        remote_settings.audit('settings_saved',settings_summary(saved['remote']))
+        return {'saved_to':saved['saved_to'],'backup':saved['backup'],
+                'remote':saved['remote'],'status':status}
+    @app.post('/api/v1/remote/agents',status_code=201)
+    def remote_agent_register(p:dict,request:Request):
+        _require_local_settings(request)
+        if p.get('confirm') is not True:
+            raise HTTPException(400,'エージェント登録には内容確認（confirm=true）が必要です')
+        try:registered=remote.agent_register(p.get('name'))
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        # トークンは監査ログに残さない。平文はこの応答で一度だけ返す。
+        remote_settings.audit('agent_registered',
+            {'agent_id':registered['agent_id'],'name':registered['name']})
+        return registered
+    @app.post('/api/v1/remote/agents/{agent_id}/revoke')
+    def remote_agent_revoke(agent_id:str,p:dict,request:Request):
+        _require_local_settings(request)
+        if p.get('confirm') is not True:
+            raise HTTPException(400,'エージェント失効には内容確認（confirm=true）が必要です')
+        try:revoked=remote.agent_revoke(agent_id)
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        remote_settings.audit('agent_revoked',{'agent_id':agent_id})
+        return revoked
     @app.post('/api/v1/remote/ssh/plan')
     def remote_ssh_plan(p:dict):
         try:return remote.ssh_plan(p['target'],p['job_id'],p.get('files') or [],p.get('profile'),p.get('base_sha'))
