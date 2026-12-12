@@ -7,25 +7,30 @@ clone（既存作業ツリーはdirty）から、指定SHAの取得・独立work
 """
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from dataclasses import replace
 from pathlib import Path
 
 from studio.github_source import (
+
     GitHubSource, GitHubSourceConfig, GitHubSourceError,
     validate_japanese_commit_message)
+
+# Windowsにはpython3コマンドが無い場合があるため、現在のインタプリタ名を使う。
+PYTHON_EXE = Path(sys.executable).name
 
 BRANCH = 'work/github-source'
 # 固定プロファイルはargv列のみ。-Bで__pycache__を作らずworktreeを汚さない。
 PROFILES = {
-    'default': {'commands': [['python3', '-B', '-c',
+    'default': {'commands': [[PYTHON_EXE, '-B', '-c',
                               'import a; assert a.VALUE == 2; print("ok")']],
                 'timeout_seconds': 30},
-    'failing': {'commands': [['python3', '-B', '-c',
+    'failing': {'commands': [[PYTHON_EXE, '-B', '-c',
                               'import sys; print("ng"); sys.exit(3)']],
                 'timeout_seconds': 30},
-    'slow': {'commands': [['python3', '-B', '-c',
+    'slow': {'commands': [[PYTHON_EXE, '-B', '-c',
                            'import time; time.sleep(5)']],
              'timeout_seconds': 1},
 }
