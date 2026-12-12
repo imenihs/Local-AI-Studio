@@ -64,6 +64,11 @@ class JobSubmitMixin:
         if mode=='patch' and not cfg.get('allow_supervisor_patch',False):raise ValueError('Supervisor patch mode disabled locally')
         if deterministic and not self.deterministic_patch_enabled():raise ValueError('Deterministic supervisor patch disabled locally; enable development.allow_deterministic_patch in local config')
         files=[safe_name(x) for x in files];new_files=[safe_name(x) for x in new_files]
+        # project ワークスペース (プロジェクトルート) は start.bat / CLAUDE.md /
+        # docs 等のルート側ファイル用。本体配下は self 経由に限定し、回帰保護と
+        # スナップショット検証を迂回する経路を作らない。
+        if root==self.base.resolve().parent and any(n==self.base.name or n.startswith(self.base.name+'/') for n in files+new_files):
+            raise ValueError('App files must use the self workspace, not project: '+self.base.name+'/')
         if len({n.casefold() for n in files+new_files})!=len(files)+len(new_files):raise ValueError('Duplicate paths')
         parent_id=request.get('parent_job_id');parent_root=root;inherited={};plan_parent=None
         if parent_id is not None:

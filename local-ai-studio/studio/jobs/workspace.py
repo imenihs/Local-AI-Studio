@@ -100,7 +100,7 @@ class JobWorkspaceMixin:
         if not self.config.get('development',{}).get('allow_source_read',False):raise ValueError('Source listing/reading disabled; enable locally')
         names=[]
         for dirname,dirs,files in os.walk(root,followlinks=False):
-            dirs[:]=sorted(d for d in dirs if not d.startswith('.') and d.lower() not in DENY and not (Path(dirname)/d).is_symlink() and (Path(dirname)/d).resolve().is_relative_to(root))
+            dirs[:]=sorted(d for d in dirs if not d.startswith('.') and d.lower() not in DENY and not (Path(dirname)/d).is_symlink() and (Path(dirname)/d).resolve().is_relative_to(root) and not (root==self.base.resolve().parent and Path(dirname)==root and d==self.base.name))
             for name in sorted(files):
                 path=Path(dirname)/name;relative=path.relative_to(root).as_posix()
                 try:
