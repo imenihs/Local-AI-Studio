@@ -67,7 +67,8 @@
       "design": 180
     },
     "workspaces": {
-      "self": "."
+      "self": ".",
+      "project": ".."
     },
     "test_profiles": {},
     "remote": {
