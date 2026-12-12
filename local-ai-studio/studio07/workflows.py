@@ -13,7 +13,7 @@ from contextlib import closing
 from .jobs import safe_name
 
 TERMINAL = {'completed', 'blocked', 'cancelled', 'interrupted'}
-REQUEST_FIELDS = {'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review'}
+REQUEST_FIELDS = {'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','test_profile'}
 
 class Workflows:
     def __init__(self, jobs):

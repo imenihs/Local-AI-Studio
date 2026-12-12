@@ -206,3 +206,43 @@ Web UI「GPU計測」またはREST APIで `nvidia-smi` のGPU全体使用量・�
 ## 9. 試験と残課題
 
 `python -m unittest discover -v`：旧v0.6.2の19件＋v0.7.1の11件。模擬LLM/模擬GPUの試験であり、実GPU、Windowsのプロセス停止、Continue/Codex/ChatGPTのMCP実接続、ブラウザ操作は未検証。JavaScript構文検査とZIP検査は実施。実機のモデル応答・速度・コンテキスト・JSON形式への指示追従性は、まず小規模なジョブで評価すること。
+
+
+## 10. 他プロジェクトの開発（外部ワークスペース）
+
+Local AI Studioは自己改修専用ではない。`development.workspaces` に登録した
+他プロジェクトも、同じ候補方式でコーディング・テスト・実行の対象になる。
+
+```json
+"development": {
+  "workspaces": {"self": ".", "my-project": "D:/development/my-project"},
+  "test_profiles": {
+    "my-project": {"default": {
+      "commands": [["php", "-l", "src/Foo.php"], ["vendor/bin/phpunit"]],
+      "timeout_seconds": 300
+    }}
+  }
+}
+```
+
+- ジョブは `workspace` 名で対象を指定する。相対パスはアプリのフォルダ基準。
+- 対象プロジェクトの `CLAUDE.md` / `AGENTS.md` / `Agents.md`（ルートと編集対象の
+  親ディレクトリ）を読み、計画・実装・レビューのプロンプトへ注入する。
+  SHA-256はmanifestと結果に記録される。見つからない場合はその旨を明示する。
+  Local AI Studio専用の文書を対象プロジェクトへ生成しない。指示ファイルは
+  安全原則（候補方式・承認なし正式反映禁止・任意コマンド禁止）を上書きできない。
+- 編集対象はPHP・TypeScript・SQL・Makefile等、一般的なテキストソースに対応。
+  秘密ファイル等の除外は従来どおり。
+- テストは `development.test_profiles` にローカル設定した固定コマンド列
+  （argv形式、シェル不可）だけを実行できる。ジョブは `test_profile` 名で
+  選択するだけ（省略時は `default`）。実行には従来どおり
+  `allow_host_test_execution` と `LOCALAI_ENABLE_UNSANDBOXED_TESTS=1` の
+  二重の明示許可が必要。プロファイル未設定のワークスペースではテストは
+  skippedとなり、その理由が結果に明示される。候補には対象プロジェクトの
+  限定スナップショット（秘密ファイル・DB・.git・シンボリックリンク除外、
+  5000ファイル/100MB上限）が使われる。
+- MCPの `git_status` / `git_log` / `git_diff` / `git_commit` は `workspace`
+  引数で登録済みワークスペースのリポジトリを指定できる。省略時は従来どおり
+  Local AI Studio自身のリポジトリ。
+- 正式反映は従来どおり `release_guard` のローカル承認のみ。外部プロジェクトの
+  候補反映ではLocal AI Studioの停止は不要（自己反映時のみ停止確認する）。
