@@ -486,15 +486,31 @@ v0.7.3 の `patch` モード（§1）とは別の経路である。
   指定コミット SHA を取得して独立 worktree で実行・検証する。SHA 一致検証が要。
 
 いずれも任意シェル禁止・固定操作のみ・既存作業ツリー不変・権限はローカル設定のみ、
-という原則を守る。実機検証が済むまで「使える」とは扱わない。
+という原則を守る。設定変更は Web UI `/remote` からもできるが、
+許可ネットワーク（localhost / LAN / VPN）直接アクセスの場合だけに限る（下記）。実機検証が済むまで「使える」とは扱わない。
 
 ### 使い方（実装済み・実機検証は未了）
 
-有効化はローカルconfigの `development.remote` のみ。初期値はすべて無効で、
-MCP/REST/Web UIからは変更できない。
+有効化はローカルconfigの `development.remote` のみ。初期値はすべて無効。
+MCPからは変更できない。Web UI `/remote` の設定セクションから変更できるが、
+**許可ネットワークからの直接アクセスの場合だけ**許可する。初期値は
+localhost + LAN `192.168.1.0/24` + OpenVPN `10.8.0.0/24` で、許可範囲は
+ローカルconfigの `development.remote.config_allowed_networks` でのみ変更できる
+（Web UIからは変更できない。公開ネットワークは指定できない）。
+送信元IPは直接接続のもので判定し、`X-Forwarded-For` は信頼しない。
+外部公開ゲートウェイ経由（プロキシ経由・転送ヘッダー付き）や公開
+インターネットからは設定の表示・変更とも拒否される。
+既存の Bearer 認証も併せて必要で、保存前には内容確認を行い、変更は
+`runtime/remote-settings-audit.jsonl` へ記録される（鍵パス・トークンは記録しない）。
+保存先はローカル `config.json`（`config.local.json` が `development.remote` を
+上書きしている場合はそちら）で、既存設定を壊さないようマージし、
+バックアップ（`config.json.bak-日時`）を作ってから原子的に書き込む。
+保存後は再起動なしで反映される。SSH秘密鍵はパスだけを扱い中身は読まない。
+エージェントの登録・失効も同画面からでき、平文トークンは発行時に一度だけ表示される。
 
 ```json
 "remote": {
+  "config_allowed_networks": ["localhost", "192.168.1.0/24", "10.8.0.0/24"],
   "allow_ssh": false,
   "ssh_targets": {"my-project": {"host": "192.168.1.10", "user": "dev",
     "key_file": "C:/keys/id_ed25519", "project_root": "/home/dev/my-project",
@@ -509,7 +525,8 @@ MCP/REST/Web UIからは変更できない。
 - A: MCP `remote_status` で状態確認、`ssh_plan` でdry-run計画（何も送信しない）、
   `ssh_operation` で固定操作を1件実行する。基準SHAは `repo_state` で固定し、
   不一致の差分適用は拒否される。監査ログは `runtime/remote-audit.jsonl`。
-- C: エージェント登録・失効はローカル操作のみ。登録後に
+- C: エージェント登録・失効は Web UI `/remote` の設定セクション
+  （許可ネットワーク限定）から行う。登録後に
   `local-ai-studio/agent/client_agent.py` を対象PCの専用フォルダへ配置し、
   設定ファイル（接続先・agent_id・トークン・作業ルート許可リスト）を置く。
   MCP `agent_submit_operation` で固定操作を投入し、`agent_list_jobs` /
@@ -520,8 +537,8 @@ MCP/REST/Web UIからは変更できない。
   プロファイルを実行する。結果はSHAとジョブIDに紐付き、未実施は合格にならない。
   merge・正式反映・デプロイは別途承認。
 - Web UI: `/remote` で対象・接続方式・ジョブ・検証結果・安全実行状態を確認し、
-  許可範囲内の操作（dry-run、固定操作、ジョブ投入・キャンセル、SHA検証）ができる。
-  権限設定の変更はできない。
+  許可範囲内の操作（dry-run、固定操作、ジョブ投入・キャンセル、SHA検証）と、
+  許可ネットワーク限定の設定管理（SSH/エージェント/GitHubの有効化・登録・失効）ができる。
 
 安全機構: 固定操作のみ（任意シェル禁止）、パス脱出・秘密ファイル・
 シンボリックリンク拒否、基準SHA固定、既存作業ツリー不変（独立worktree）、
