@@ -20,25 +20,30 @@ if not errorlevel 1 (
   exit /b 0
 )
 
-if not exist ".venv\Scripts\python.exe" (
-  echo [ERROR] .venv not found. Run setup.bat in the project root first.
-  pause
-  exit /b 1
-)
-if not exist "%OLLAMA_DIR%\bin\ollama.exe" (
-  echo [ERROR] %OLLAMA_DIR%\bin\ollama.exe not found. Run setup.bat in the project root first.
-  pause
-  exit /b 1
-)
+if exist ".venv\Scripts\python.exe" goto :venv_ok
+echo [ERROR] .venv not found. Run setup.bat in the project root first.
+goto :fail
+:venv_ok
+if exist "%OLLAMA_DIR%\bin\ollama.exe" goto :ollama_ok
+echo [ERROR] %OLLAMA_DIR%\bin\ollama.exe not found. Run setup.bat in the project root first.
+goto :fail
+:ollama_ok
 
 rem Starts each Ollama in config.json "ollama_servers" (Qwen has its own q8_0-KV server).
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\start-ollama.ps1"
-if errorlevel 1 (
-  pause
-  exit /b 1
-)
+if errorlevel 1 goto :fail
 
-:run_app
-rem uvicorn must run with a single worker (see README).
-".venv\Scripts\python.exe" -m uvicorn app:app --host 127.0.0.1 --port 8765 --workers 1
-pause
+rem uvicorn runs hidden via tools\start-studio.ps1; logs go to ..\runtime\logs.
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\start-studio.ps1"
+if errorlevel 1 goto :fail
+exit /b 0
+
+:fail
+rem Hidden launch (from the root start.bat): no console to pause in, so open
+rem the log folder instead. Direct launch: keep the window open with pause.
+if defined LOCALAI_HIDDEN_LAUNCH (
+  if exist "%~dp0..\runtime\logs" start "" explorer.exe "%~dp0..\runtime\logs"
+) else (
+  pause
+)
+exit /b 1

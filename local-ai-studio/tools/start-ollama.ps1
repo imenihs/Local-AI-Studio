@@ -2,10 +2,12 @@
 # model store). A server with "kv_cache_type" runs with flash attention and that KV cache type;
 # the others keep the default f16 cache. Servers already answering are left alone.
 # See studio07/ollama_servers.py for why Qwen has its own server. Stop with tools\stop.ps1.
+# Servers run hidden; output goes to ..\runtime\logs\ollama-<port>.log (and -error.log).
 $ErrorActionPreference = 'Stop'
 $studio = Split-Path -Parent $PSScriptRoot
 $root = [IO.Path]::GetFullPath((Join-Path $studio '..\ollama'))
 $exe = Join-Path $root 'bin\ollama.exe'
+$logs = [IO.Path]::GetFullPath((Join-Path $studio '..\runtime\logs'))
 # config.json merged with config.local.json (local_config.py).
 $json = & (Join-Path $studio '.venv\Scripts\python.exe') -B (Join-Path $studio 'local_config.py') ollama_servers
 if ($LASTEXITCODE -ne 0) { Write-Host '[ERROR] Cannot read ollama_servers from the config.'; exit 1 }
@@ -32,9 +34,20 @@ foreach ($server in $servers) {
         $kv = 'f16'
     }
     Write-Host "Starting project-local Ollama on $hostPort (KV cache $kv)..."
-    Start-Process -FilePath $exe -ArgumentList 'serve' -WindowStyle Minimized
+    New-Item -ItemType Directory -Path $logs -Force | Out-Null
+    $stdoutLog = Join-Path $logs "ollama-$($uri.Port).log"
+    $stderrLog = Join-Path $logs "ollama-$($uri.Port)-error.log"
+    $process = Start-Process -FilePath $exe -ArgumentList 'serve' -WindowStyle Hidden -PassThru `
+        -RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
     $ready = $false
-    for ($i = 0; $i -lt 30 -and -not $ready; $i++) { Start-Sleep -Seconds 1; $ready = Test-Ollama $url }
-    if (-not $ready) { Write-Host "[ERROR] Ollama on $hostPort did not respond within 30 seconds."; exit 1 }
+    for ($i = 0; $i -lt 30 -and -not $ready; $i++) {
+        if ($process.HasExited) { break }
+        Start-Sleep -Seconds 1; $ready = Test-Ollama $url
+    }
+    if (-not $ready) {
+        if (-not $process.HasExited) { Stop-Process -InputObject $process -Force -ErrorAction SilentlyContinue }
+        Write-Host "[ERROR] Ollama on $hostPort did not respond within 30 seconds. Check the logs: $stdoutLog / $stderrLog"
+        exit 1
+    }
 }
 exit 0
