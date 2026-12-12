@@ -23,6 +23,9 @@ from studio.test_runner import (resolve_test_profile, run_test_profile,
                                   snapshot_workspace)
 from studio.verification import verify_text
 
+# Windowsにはpython3コマンドが無い場合があるため、現在のインタプリタ名を使う。
+PYTHON_EXE = Path(sys.executable).name
+
 
 class ExternalWorkspaceTest(unittest.TestCase):
     def setUp(self):
@@ -141,7 +144,7 @@ class ExternalWorkspaceTest(unittest.TestCase):
     def test_external_job_runs_fixed_test_profile(self):
         self.config['development']['allow_host_test_execution'] = True
         self.config['development']['test_profiles'] = {'project': {'default': {
-            'commands': [['python3', '-c',
+            'commands': [[PYTHON_EXE, '-c',
                           "assert 'return 2' in open('src/Foo.php').read()"]],
             'timeout_seconds': 60}}}
         (self.project / '.env').write_text('SECRET=1\n')
@@ -161,7 +164,7 @@ class ExternalWorkspaceTest(unittest.TestCase):
     def test_run_test_profile_requires_opt_in(self):
         profile = resolve_test_profile(
             {'development': {'test_profiles': {'p': {'default': {
-                'commands': [['python3', '-c', 'pass']]}}}}}, 'p')
+                'commands': [[PYTHON_EXE, '-c', 'pass']]}}}}}, 'p')
         result = asyncio.run(run_test_profile(self.project, {}, profile))
         self.assertEqual(result['status'], 'skipped')
         self.assertIn('opt-in', result['detail'])

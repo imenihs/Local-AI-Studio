@@ -126,11 +126,14 @@ CHECK_CONTROL = r'''    def _validate_profile(self, name, dest):
 
     @staticmethod
     def _signal_group(pid, sig):
-        try:
-            os.killpg(os.getpgid(pid), sig)
-            return True
-        except (ProcessLookupError, PermissionError, OSError):
-            pass
+        # Windowsにはkillpg/getpgidが無く、SIGKILLも無い。
+        # その場合は単体プロセスへのos.kill(SIGTERM=強制終了)へ落とす。
+        if hasattr(os, "killpg") and hasattr(os, "getpgid"):
+            try:
+                os.killpg(os.getpgid(pid), sig)
+                return True
+            except (ProcessLookupError, PermissionError, OSError):
+                pass
         try:
             os.kill(pid, sig)
             return True
@@ -155,7 +158,7 @@ CHECK_CONTROL = r'''    def _validate_profile(self, name, dest):
             time.sleep(0.05)
         if not pid_alive(pid):
             return True
-        cls._signal_group(pid, signal.SIGKILL)
+        cls._signal_group(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
         deadline = time.monotonic() + kill_grace
         while time.monotonic() < deadline:
             if not pid_alive(pid):
@@ -172,7 +175,7 @@ CHECK_CONTROL = r'''    def _validate_profile(self, name, dest):
             return out
         except subprocess.TimeoutExpired:
             pass
-        self._signal_group(proc.pid, signal.SIGKILL)
+        self._signal_group(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
         try:
             out, _ = proc.communicate(timeout=KILL_GRACE_SECONDS)
             return out

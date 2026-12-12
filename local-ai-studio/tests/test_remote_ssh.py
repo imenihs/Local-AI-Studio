@@ -24,8 +24,12 @@ from studio.remote_ops import (AuditLog, ErrorKind, FilePayload, OpRequest,
                                  is_secret_path, mask_secrets,
                                  resolve_within_root, validate_relative_path)
 from studio.ssh_executor import (SshExecutor, SshTargetConfig,
+
                                    TransportError, TransportResult,
                                    TransportTimeout, is_lan_host)
+
+# Windowsにはpython3コマンドが無い場合があるため、現在のインタプリタ名を使う。
+PYTHON_EXE = Path(sys.executable).name
 
 SHA = 'a' * 40
 OTHER_SHA = 'b' * 40
@@ -239,7 +243,7 @@ class SshExecutorTest(unittest.TestCase):
         argv = transport.calls[0]['argv']
         self.assertEqual(argv[0], 'ssh')
         self.assertEqual(argv[-3:], ['localai-dev@192.168.1.50',
-                                     'python3', '-'])
+                                     'python3', '-'])  # SSH先(Linux)側のコマンド
         self.assertIn('BatchMode=yes', argv)
         self.assertIn('StrictHostKeyChecking=yes', argv)
         self.assertIn('ClearAllForwardings=yes', argv)
@@ -582,14 +586,14 @@ class RemoteAgentEndToEndTest(unittest.TestCase):
             worktree_root=str(self.base / 'worktrees'), allowed=True,
             test_profiles={
                 'py-compile': {
-                    'commands': [['python3', '-m', 'py_compile', 'a.py']],
+                    'commands': [[PYTHON_EXE, '-m', 'py_compile', 'a.py']],
                     'timeout_seconds': 60},
                 'sleep': {
-                    'commands': [['python3', '-c',
+                    'commands': [[PYTHON_EXE, '-c',
                                   'import time; time.sleep(30)']],
                     'timeout_seconds': 60},
                 'term-ignore': {
-                    'commands': [['python3', '-c',
+                    'commands': [[PYTHON_EXE, '-c',
                                   'import pathlib, signal, time; '
                                   'signal.signal(signal.SIGTERM, '
                                   'signal.SIG_IGN); '
@@ -723,6 +727,18 @@ class RemoteAgentEndToEndTest(unittest.TestCase):
 
     def assert_pid_dead(self, pid):
         def dead():
+            if os.name == 'nt':  # Windowsにはシグナル0の生存確認が無い
+                import ctypes
+                kernel32 = ctypes.windll.kernel32
+                handle = kernel32.OpenProcess(0x1000, False, pid)
+                if not handle:
+                    return True
+                try:
+                    code = ctypes.c_ulong(0)
+                    kernel32.GetExitCodeProcess(handle, ctypes.byref(code))
+                    return code.value != 259  # STILL_ACTIVE
+                finally:
+                    kernel32.CloseHandle(handle)
             try:
                 os.kill(pid, 0)
             except ProcessLookupError:
