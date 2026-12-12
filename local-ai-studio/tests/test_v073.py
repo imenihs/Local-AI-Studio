@@ -141,6 +141,14 @@ class TestIntegrated(unittest.TestCase):
         p=self.patch_request();p['patches']['other.py']={'content':'x=1'};self.assertEqual(self.c.post('/api/v1/dev/jobs',json=p).status_code,400)
         self.m.CONFIG['development']['allow_supervisor_patch']=False;self.assertEqual(self.c.post('/api/v1/dev/jobs',json=self.patch_request()).status_code,400)
         self.c.headers['Authorization']='Bearer wrong';self.assertEqual(self.c.get('/api/v1/dev/jobs').status_code,401);self.assertEqual(self.c.get('/api/v1/dev/health').status_code,401)
+    def test_health_reports_host_test_execution(self):
+        from unittest import mock
+        dev=self.m.CONFIG['development']
+        with mock.patch.dict('os.environ',{'LOCALAI_ENABLE_UNSANDBOXED_TESTS':'1'}):
+            dev['allow_host_test_execution']=False;self.assertFalse(self.c.get('/api/v1/dev/health').json()['host_test_execution_enabled'])
+            dev['allow_host_test_execution']=True;self.assertTrue(self.c.get('/api/v1/dev/health').json()['host_test_execution_enabled'])
+        with mock.patch.dict('os.environ',{'LOCALAI_ENABLE_UNSANDBOXED_TESTS':''}):
+            self.assertFalse(self.c.get('/api/v1/dev/health').json()['host_test_execution_enabled'])
 
 class TestPolicyAndRecovery(unittest.TestCase):
     def test_verified_context_selection(self):

@@ -9,7 +9,7 @@ from .telemetry import Events, Trace, current
 from .history import History
 
 EXTS={'.py','.js','.html','.css','.md','.json','.txt','.bat','.ps1','.c','.h','.cpp','.cs','.yaml','.yml'}
-DENY={'.git','.venv','venv','node_modules','__pycache__','.localai-work','api-key.txt','config.json','config.local.json','chats.sqlite3','ollama','data','secrets','credentials','.env','uploads','attachments'}
+DENY={'.git','.venv','venv','node_modules','__pycache__','.localai-work','api-key.txt','config.json','config.local.json','start.local.bat','chats.sqlite3','ollama','data','secrets','credentials','.env','uploads','attachments'}
 MAX_FILE=200_000
 
 def safe_name(name):

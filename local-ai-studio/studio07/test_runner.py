@@ -2,8 +2,12 @@
 import asyncio, json, os, shutil, sys, tempfile
 from pathlib import Path
 
+def host_execution_enabled(config):
+    """Both local opt-ins: the config flag and LOCALAI_ENABLE_UNSANDBOXED_TESTS=1 at server start."""
+    return bool(config.get('development',{}).get('allow_host_test_execution',False)) and os.getenv('LOCALAI_ENABLE_UNSANDBOXED_TESTS')=='1'
+
 async def run_regressions(candidate,config,timeout=180):
-    if not config.get('development',{}).get('allow_host_test_execution',False) or os.getenv('LOCALAI_ENABLE_UNSANDBOXED_TESTS')!='1':
+    if not host_execution_enabled(config):
         return {'status':'skipped','detail':'Host execution requires explicit local opt-in; run in a disposable VM for untrusted changes.'}
     # Isolated database and config; no credentials in the copied environment.
     env={k:v for k,v in os.environ.items() if k.upper() in ('PATH','SYSTEMROOT','WINDIR','COMSPEC','PATHEXT','TEMP','TMP','LANG','LC_ALL','USERPROFILE','HOME','APPDATA','LOCALAPPDATA','SYSTEMDRIVE','HOMEDRIVE','HOMEPATH')}

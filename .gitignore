@@ -9,6 +9,7 @@ __pycache__/
 # Secrets and user data
 api-key.txt
 config.local.json
+start.local.bat
 docs/LOCAL.md
 *.sqlite3
 *.sqlite3-journal

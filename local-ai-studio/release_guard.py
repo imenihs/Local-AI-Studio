@@ -9,7 +9,7 @@ def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest() if path.is
 def safe_path(root,name):
     if not isinstance(name,str) or not name or any(c in name for c in ('\\',':','\x00')):raise ValueError('Invalid path')
     p=PurePosixPath(name)
-    if p.is_absolute() or any(x in ('..','.') or x.startswith('.') or x.rstrip(' .')!=x or x.lower() in ('config.json','config.local.json','api-key.txt','chats.sqlite3','ollama','venv','secrets','credentials') for x in p.parts):raise ValueError('Protected path: '+name)
+    if p.is_absolute() or any(x in ('..','.') or x.startswith('.') or x.rstrip(' .')!=x or x.lower() in ('config.json','config.local.json','start.local.bat','api-key.txt','chats.sqlite3','ollama','venv','secrets','credentials') for x in p.parts):raise ValueError('Protected path: '+name)
     dest=root/p.as_posix()
     if not dest.resolve().is_relative_to(root.resolve()) or any(x.is_symlink() for x in [dest,*dest.parents] if x!=root and x.is_relative_to(root)):raise ValueError('Invalid source path')
     return dest

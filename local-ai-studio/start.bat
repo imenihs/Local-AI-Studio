@@ -11,6 +11,8 @@ set "OLLAMA_HOST=127.0.0.1:11434"
 set "MCP_KEY_FILE=%~dp0..\runtime\mcp-gateway\studio-upstream-key.txt"
 if exist "%MCP_KEY_FILE%" set /p "LOCALAI_MCP_API_KEY="<"%MCP_KEY_FILE%"
 set "PYTHONDONTWRITEBYTECODE=1"
+rem Optional per-PC settings (not in git), e.g. set "LOCALAI_ENABLE_UNSANDBOXED_TESTS=1".
+if exist "%~dp0start.local.bat" call "%~dp0start.local.bat"
 
 curl.exe --silent --fail --output nul http://127.0.0.1:8765/dev
 if not errorlevel 1 (

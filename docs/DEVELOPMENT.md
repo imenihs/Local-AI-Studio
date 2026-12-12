@@ -128,12 +128,16 @@ PowerShell（プロジェクトフォルダ内、JOB_IDを置換）:
 
 初期状態では生成コードを実行しない。構文検査を通過しただけでは全体PASSにしない。回帰試験をローカルで無人実行させる場合、**候補コードは自宅PCのユーザー権限で実行される。作業フォルダの分離はセキュリティサンドボックスではない。** 悪意あるコード、外部由来の未確認コード、秘密情報のある環境では専用VMや隔離環境を使用する。実行許可をリモートAPIから変更することはできない。
 
-信頼できる開発環境でのみ、config.jsonの `development.allow_host_test_execution` を `true` にして、サーバー起動前に以下を設定する。
+信頼できる開発環境でのみ、次の2つを両方行う（どちらか一方では実行しない）。
 
-```powershell
-$env:LOCALAI_ENABLE_UNSANDBOXED_TESTS='1'
-.\start.bat
+1. `local-ai-studio/config.local.json` の `development.allow_host_test_execution` を `true` にする。
+2. `local-ai-studio/start.local.bat`（git 管理外。start.bat が起動時に読み込む）に次の1行を書く。
+
+```bat
+set "LOCALAI_ENABLE_UNSANDBOXED_TESTS=1"
 ```
+
+再起動後、`get_development_health`（`/api/v1/dev/health`）の `host_test_execution_enabled` が `true` になる。`host_test_execution_requires_opt_in` は「明示的な許可が必要な機能」という固定の表示で、常に `true`。
 
 実行コマンドは `python -m unittest discover -v` 固定。自己改修の候補版で実行する。タイムアウト・取消時は子プロセスを停止する（Windowsの子孫停止はベストエフォート）。固定コマンドでもPythonテスト自体が任意コードを実行できるので、設定を安易にONにしないこと。通常の自動検証は構文検査のみ。C/C#のビルド・テストは既存のIDEに任せる。
 

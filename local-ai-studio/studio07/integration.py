@@ -9,6 +9,7 @@ from .workflows import Workflows
 from .vram import measure,load_probe,model_identity
 from .vram_policy import select_verified_context
 from .verification import verify_text
+from .test_runner import host_execution_enabled
 from . import web_sources
 from .textutil import fit_text
 from .git_tools import GitTools
@@ -170,7 +171,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def ide_diagnostics():return jobs.events_store.ide_history()
     @app.get('/api/v1/dev/health')
     def health():
-        return {'version':'0.7.3','development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':config.get('development',{}).get('allow_source_read',False),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':config.get('development',{}).get('allow_supervisor_patch',False),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch'],'host_test_execution_requires_opt_in':True,'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'web_tools':['read_web_page','summarize_web_page']}
+        return {'version':'0.7.3','development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':config.get('development',{}).get('allow_source_read',False),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':config.get('development',{}).get('allow_supervisor_patch',False),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'web_tools':['read_web_page','summarize_web_page']}
     @app.post('/api/v1/dev/workflows',status_code=202)
     async def submit_workflow(p:dict):
         try:return workflows.submit(p)
