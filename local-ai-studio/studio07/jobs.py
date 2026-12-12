@@ -20,6 +20,11 @@ def safe_name(name):
     if any(re.search(r'(secret|credential|api[-_]?key|password|token|^config[.-])',x,re.I) for x in p.parts):raise ValueError('Sensitive file name excluded')
     return p.as_posix()
 
+def is_regression_test(name):
+    """Protected regression tests: test_*.py in tests/ or the app root, not modules like studio07/test_runner.py."""
+    p=PurePosixPath(name)
+    return p.name.startswith('test_') and (len(p.parts)==1 or p.parts[0]=='tests')
+
 def source_path(root,name):
     p=root/safe_name(name)
     if not p.resolve().is_relative_to(root.resolve()) or any(x.is_symlink() for x in [p,*p.parents] if x!=root and x.is_relative_to(root)):raise ValueError('Symlink or external path excluded')
@@ -193,7 +198,7 @@ class Jobs:
         for name in files:
             p=source_path(parent_root if name in inherited else root,name)
             if not p.is_file() or p.stat().st_size>MAX_FILE:raise ValueError('File missing or too large: '+name)
-            if root==self.base.resolve() and Path(name).name.startswith('test_') and (name not in inherited or inherited[name] is not None) and not cfg.get('allow_existing_test_edits',False):raise ValueError('Existing regression tests protected: '+name)
+            if root==self.base.resolve() and is_regression_test(name) and (name not in inherited or inherited[name] is not None) and not cfg.get('allow_existing_test_edits',False):raise ValueError('Existing regression tests protected: '+name)
             base_hashes[name]=digest(p.read_bytes())
         plan=request.get('plan');acceptance=request.get('acceptance');ranges=request.get('ranges',{});patches=request.get('patches',{})
         if mode!='auto' and (not isinstance(plan,str) or not 1<=len(plan)<=8000 or not isinstance(acceptance,str) or not 1<=len(acceptance)<=8000):raise ValueError('Direct/patch mode requires explicit plan and acceptance')
@@ -393,7 +398,7 @@ class Jobs:
                             outline.append(n+f' ({len(lines)} lines)\n'+'\n'.join(defs)[:1600])
                         choice=parse_object(await self.call(id,'planning',f'要求:{goal}\nテスト失敗ログ（参考情報）:\n{log}\n許可対象:\n'+ '\n'.join(outline)[:7500]+'\n修正対象1個と行範囲をJSON {"file":"相対パス","start":1,"end":20,"reason":"原因"} のみで出力。既存回帰試験を弱めない。',structured=True))
                         name=choice.get('file');start=choice.get('start');end=choice.get('end')
-                        if name not in req['files'] or Path(name).name.startswith('test_'):raise ValueError('Repair outside implementation scope')
+                        if name not in req['files'] or is_regression_test(name):raise ValueError('Repair outside implementation scope')
                         path=source_path(candidate,name);raw=path.read_bytes();text=raw.decode('utf-8').replace('\r\n','\n');lines=text.splitlines(keepends=True)
                         if type(start)!=int or type(end)!=int or not 1<=start<=end<=len(lines):raise ValueError('Invalid repair range')
                         segment=''.join(lines[start-1:end])

@@ -141,6 +141,13 @@ class TestIntegrated(unittest.TestCase):
         p=self.patch_request();p['patches']['other.py']={'content':'x=1'};self.assertEqual(self.c.post('/api/v1/dev/jobs',json=p).status_code,400)
         self.m.CONFIG['development']['allow_supervisor_patch']=False;self.assertEqual(self.c.post('/api/v1/dev/jobs',json=self.patch_request()).status_code,400)
         self.c.headers['Authorization']='Bearer wrong';self.assertEqual(self.c.get('/api/v1/dev/jobs').status_code,401);self.assertEqual(self.c.get('/api/v1/dev/health').status_code,401)
+    def test_only_real_regression_tests_are_protected(self):
+        for name in ('tools/test_helper.py','tests/test_x.py','test_root.py'):
+            (self.base/name).parent.mkdir(exist_ok=True);(self.base/name).write_text('def value():\n    return 1\n',encoding='utf-8')
+        self.m.CONFIG['development']['allow_existing_test_edits']=False
+        for name in ('tests/test_x.py','test_root.py'):
+            r=self.c.post('/api/v1/dev/jobs',json=self.direct(files=[name]));self.assertEqual(r.status_code,400,name);self.assertIn('protected',r.text)
+        id=self.post('jobs',self.direct(files=['tools/test_helper.py']))['id'];self.assertEqual(self.wait('jobs/'+id)['status'],'needs_review')
     def test_health_reports_host_test_execution(self):
         from unittest import mock
         dev=self.m.CONFIG['development']
