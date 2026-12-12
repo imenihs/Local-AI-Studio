@@ -6,6 +6,7 @@ SQLite への保存（dev_jobs 等のテーブル作成・更新）と、状態�
 受付検証は submit.py、実行は runner.py が担当し、ここは保存と読み出しだけ。
 """
 import asyncio, json, re, time
+from pathlib import Path
 from contextlib import closing
 from ..inference import MODEL_IDLE_TIMEOUT_SECONDS
 from ..telemetry import Events
@@ -70,6 +71,14 @@ class JobStoreMixin:
                         result['current_model_idle_seconds']=round(idle_seconds,1)
                         if idle_seconds>=MODEL_IDLE_TIMEOUT_SECONDS:result['current_model_state']='model_idle_timeout'
             if result['status']=='queued':result['queue_ahead']=c.execute("SELECT count(*) FROM dev_jobs WHERE status IN ('queued','running') AND created<?",(result['created'],)).fetchone()[0]
+            # 正式反映済みかは promotion.json で判定し、画面のボタン状態に使う。
+            result['promotion']=None
+            journal=Path(self.base)/'.localai-work'/id/'promotion.json'
+            if journal.is_file():
+                try:
+                    data=json.loads(journal.read_text(encoding='utf-8'))
+                    result['promotion']={'status':data.get('status'),'changed':data.get('changed',[])}
+                except (OSError,ValueError):result['promotion']={'status':'unknown','changed':[]}
             result['next_action']=self.next_action(result)
             # パッチ本文は照会応答へ返さない。大きな本文や秘密を含み得る内容を
             # 状態確認のたびに外部へ流さないための秘匿であり、実体はDBに残る。
@@ -86,7 +95,7 @@ class JobStoreMixin:
         if result.get('failure_kind')=='model_idle_timeout':return f'Ollamaストリームが{MODEL_IDLE_TIMEOUT_SECONDS}秒間無通信。モデルとサーバの状態を確認してから手動再試行。'
         if result.get('failure_kind')=='step_timeout':return '役割別の処理期限を超過。対象ステップと最終モデル活動を確認してから手動再試行。'
         if result.get('failure_kind')=='job_timeout':return 'ジョブ全体の実行時間上限を超過。最終候補とイベントを確認してから手動再試行。'
-        if status=='needs_review':return 'Inspect full diff and verification. Extend via parent_job_id or approve locally with release_guard.'
+        if status=='needs_review':return '変更差分タブで差分を確認し、問題なければ「正式反映」ボタンで承認できます（許可ネットワークからの直接アクセスのみ）。候補を継承する場合は parent_job_id を指定してください。'
         if status=='interrupted':return 'Inspect candidate/checkpoint; retry with explicit request after restart. No silent resume.'
         if status=='cancelled':return 'Inspect partial diff; submit a fresh bounded job if needed.'
         if 'timeout' in error.lower() or 'budget' in error.lower():return 'Inspect timed-out role and events; use direct mode with supervisor plan/ranges or patch mode rather than repeat the same job.'

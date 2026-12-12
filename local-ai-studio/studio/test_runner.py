@@ -18,7 +18,12 @@ def host_execution_enabled(config):
 # 変更ファイルに関係するテストだけを選ぶ。文書のみなら回帰は not_applicable。
 # 対応が特定できないコード変更は安全側で全件 (full) にフォールバックする。
 _DOC_EXTS={'.md','.rst','.txt','.csv'}
-def select_related_tests(candidate,changed_files):
+# 起動系スクリプト (.bat/.ps1/.sh) はモジュール名で辿れないため、起動・停止・
+# プロセスツリー・ログ実行を扱うテストを関係テストとして選ぶ。
+_SCRIPT_EXTS={'.bat','.cmd','.ps1','.sh'}
+_SCRIPT_TEST_HINTS=('start.bat','stop.bat','reboot','process_tree','run_logged','start-mcp','start-studio','start-ollama')
+VERIFICATION_LEVELS=('none','related','full')
+def select_related_tests(candidate,changed_files,explicit=False):
     candidate=Path(candidate);changed=[str(x).replace('\\','/') for x in (changed_files or [])]
     if changed and all(Path(x).suffix.lower() in _DOC_EXTS for x in changed):
         return {'test_scope':'skipped','selected_tests':[],'selection_reason':'文書のみの変更のため回帰テストは対象外 (not_applicable、合格ではない): '+', '.join(changed)}
@@ -32,9 +37,10 @@ def select_related_tests(candidate,changed_files):
             hits=[path.stem]
         else:
             module='.'.join(path.with_suffix('').parts) if path.suffix=='.py' else None
+            script=path.suffix.lower() in _SCRIPT_EXTS
             for t in tests:
                 text=t.read_text(encoding='utf-8',errors='replace')
-                if t.stem=='test_'+path.stem or (module and module in text) or path.name in text:
+                if t.stem=='test_'+path.stem or (module and module in text) or path.name in text or (script and any(h in text for h in _SCRIPT_TEST_HINTS)):
                     hits.append(t.stem)
                 elif module:
                     # import 関係: from studio.x import / import studio.x.y
@@ -50,17 +56,29 @@ def select_related_tests(candidate,changed_files):
             for h in hits:selected[h]=name
         else:unmapped.append(name)
     if unmapped or not selected:
+        # 呼び出し側が related を明示した場合は全件へ勝手に広げない。
+        # 特定できなかった変更は理由に明記し、未実行を合格と偽らない。
+        if explicit:
+            return {'test_scope':'related','selected_tests':sorted(selected),'selection_reason':'related明示指定のため全件実行へ広げない。関係テストを特定できなかった変更 (未検証): '+', '.join(unmapped or changed)}
         return {'test_scope':'full','selected_tests':[],'selection_reason':'関係テストを特定できない変更があるため全件実行: '+', '.join(unmapped or changed)}
     return {'test_scope':'related','selected_tests':sorted(selected),'selection_reason':'変更ファイルに関係するテストのみ実行: '+', '.join(f'{t}←{selected[t]}' for t in sorted(selected))}
 
-async def run_regressions(candidate,config,timeout=180,changed_files=None,full_regression=False):
-    selection={'test_scope':'full','selected_tests':[],'selection_reason':'全件実行 (full_regression指定または既定の全件経路)'}
-    if changed_files is not None and not full_regression:
-        selection=select_related_tests(candidate,changed_files)
-        if selection['test_scope']=='skipped':
-            return {'status':'not_applicable','test_count':0,**selection,'detail':selection['selection_reason']}
+async def run_regressions(candidate,config,timeout=180,changed_files=None,full_regression=False,verification_level=None):
+    # 検証範囲は呼び出し側 (監督AI) が指定できる。none=構文のみ、
+    # related=関係テストのみ、full=全件。full_regression=true は互換のため full。
+    if verification_level is not None and verification_level not in VERIFICATION_LEVELS:
+        raise ValueError('verification_level must be one of: '+', '.join(VERIFICATION_LEVELS))
+    level='full' if full_regression else verification_level
+    if level=='none':
+        reason='verification_level=none 明示指定のため回帰テスト未実行 (合格ではない)。構文チェックのみ実施'
+        return {'status':'not_applicable','test_count':0,'test_scope':'none','selected_tests':[],'selection_reason':reason,'verification_level':'none','detail':reason}
+    selection={'test_scope':'full','selected_tests':[],'selection_reason':'全件実行 (full指定または既定の全件経路)'}
+    if level=='related' or (level is None and changed_files is not None):
+        selection=select_related_tests(candidate,changed_files,explicit=level=='related')
+        if selection['test_scope'] in ('skipped','related') and not selection['selected_tests']:
+            return {'status':'not_applicable','test_count':0,**selection,'verification_level':level or 'related','detail':selection['selection_reason']}
     if not host_execution_enabled(config):
-        return {'status':'skipped',**selection,'detail':'Host execution requires explicit local opt-in; run in a disposable VM for untrusted changes.'}
+        return {'status':'skipped',**selection,'verification_level':level or ('related' if selection['test_scope']!='full' else 'full'),'detail':'Host execution requires explicit local opt-in; run in a disposable VM for untrusted changes.'}
     # Isolated database and config; no credentials in the copied environment.
     # 子プロセス環境は必要最小限のホワイトリスト。APIキー等が環境経由で
     # テストコード（＝候補コード）へ渡る経路を塞ぐ。
@@ -99,7 +117,7 @@ async def run_regressions(candidate,config,timeout=180,changed_files=None,full_r
     m=re.findall(r'Ran (\d+) tests? in',log)
     count=int(m[-1]) if m else None
     if state=='pass' and (count is None or count<(30 if selection['test_scope']=='full' else 1)):state='fail'
-    return {'status':state,'returncode':proc.returncode,'test_count':count,'log_tail':log,'output_truncated':size>12000,'scope':'candidate Python unittest suite; host execution explicitly enabled',**selection}
+    return {'status':state,'returncode':proc.returncode,'test_count':count,'log_tail':log,'output_truncated':size>12000,'scope':'candidate Python unittest suite; host execution explicitly enabled','verification_level':level or ('related' if selection['test_scope']!='full' else 'full'),**selection}
 
 
 # 自プロジェクトのスナップショットは既知のソースだけを写す許可リスト方式。

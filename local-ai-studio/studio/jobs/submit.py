@@ -35,7 +35,7 @@ class JobSubmitMixin:
         cfg=self.config.get('development',{})
         if not cfg.get('enabled',False):raise ValueError('Development disabled; enable locally in config.json')
         if not isinstance(request,dict):raise ValueError('Expected object')
-        if set(request)-{'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','parent_job_id','client_request_id','retry_of','test_profile','full_regression'}:raise ValueError('Unknown development request field')
+        if set(request)-{'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','parent_job_id','client_request_id','retry_of','test_profile','full_regression','verification_level'}:raise ValueError('Unknown development request field')
         if len(json.dumps(request,ensure_ascii=False).encode('utf-8'))>1_500_000:raise ValueError('Development request too large')
         # 冪等キー: 同一キー・同一内容の再送は既存ジョブを返し、二重実行を防ぐ。
         # 同一キーで内容が違う場合は、取り違えとして明示的に拒否する。
@@ -90,7 +90,7 @@ class JobSubmitMixin:
         if deterministic:
             # Exact edits are the plan; no local model is consulted.
             if plan is None:plan=goal
-            if acceptance is None:acceptance='Deterministic supervisor patch applied exactly as specified; syntax checks and related regression tests must pass (full suite only when full_regression=true).'
+            if acceptance is None:acceptance='Deterministic supervisor patch applied exactly as specified; syntax checks and regression tests at the requested verification_level (none=syntax only, related=related tests, full=full suite) must pass. Unrun regressions are not a pass.'
         if mode!='auto' and (not isinstance(plan,str) or not 1<=len(plan)<=8000 or not isinstance(acceptance,str) or not 1<=len(acceptance)<=8000):raise ValueError('Direct/patch mode requires explicit plan and acceptance')
         if not isinstance(ranges,dict) or any(n not in files or not isinstance(r,dict) or set(r)!={'start','end'} or type(r['start'])!=int or type(r['end'])!=int or not 1<=r['start']<=r['end'] for n,r in ranges.items()):raise ValueError('Invalid ranges')
         if mode=='direct':
@@ -117,13 +117,19 @@ class JobSubmitMixin:
         elif patches:raise ValueError('Patches require patch mode')
         full_regression=request.get('full_regression',False)
         if type(full_regression)!=bool:raise ValueError('full_regression must be boolean')
+        # 検証範囲は呼び出し側が指定する。未指定は決定的パッチ=related、
+        # それ以外=従来どおり full。full_regression=true は互換のため full。
+        verification_level=request.get('verification_level')
+        if verification_level is not None and verification_level not in ('none','related','full'):raise ValueError('verification_level must be one of: none, related, full')
+        if full_regression:verification_level='full'
+        elif verification_level is None:verification_level='related' if deterministic else 'full'
         review=request.get('local_review',mode=='auto')
         if type(review)!=bool:raise ValueError('local_review must be boolean')
         # 決定論パッチはモデルを使わないことが前提のため、レビュー有効化は
         # 矛盾として拒否する。黙って無視すると実行内容の誤解につながる。
         if deterministic and review:raise ValueError('Deterministic supervisor patch never uses the local model; local_review must be false')
         retry_of=request.get('retry_of')
-        request={'goal':goal,'files':files+new_files,'new_files':new_files,'workspace':workspace,'mode':mode,'plan':plan,'acceptance':acceptance,'ranges':ranges,'local_review':review,'base_hashes':base_hashes,'parent_job_id':parent_id,'test_profile':resolved_profile['name'] if resolved_profile else None,'full_regression':full_regression}
+        request={'goal':goal,'files':files+new_files,'new_files':new_files,'workspace':workspace,'mode':mode,'plan':plan,'acceptance':acceptance,'ranges':ranges,'local_review':review,'base_hashes':base_hashes,'parent_job_id':parent_id,'test_profile':resolved_profile['name'] if resolved_profile else None,'full_regression':full_regression,'verification_level':verification_level}
         if mode in PATCH_MODES:request['patches']=patches
         if retry_of:request['retry_of']=retry_of
         if key:request['client_request_id']=key

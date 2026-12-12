@@ -1,11 +1,13 @@
 """Standalone offline release guard. Copy outside the application before self-editing.
-Only local, interactive commands; never exposed via HTTP/MCP. Python standard library.
+Local approval only: interactive CLI, or the Web UI on an allowed network
+(localhost/LAN/VPN, no proxy) which calls approve(confirmed=True) after the
+human reviewed the diff. Never exposed via MCP. Python standard library.
 """
 import argparse, hashlib, json, shutil, sqlite3, time, uuid, socket, os, subprocess, re
 from pathlib import Path, PurePosixPath
 
 # 役割: 候補(自己改修・外部プロジェクト改修)を正式反映する最後の門番。本体とは別に置き、
-# ローカルの対話コマンドからだけ使う。HTTP/MCPからは到達できず、リモートのAIが自分の変更を
+# ローカルの対話コマンド、または許可ネットワーク上のWeb UI承認からだけ使う。MCPからは到達できず、リモートのAIが自分の変更を
 # 自分で承認・反映することはできない。承認は人が差分を見てAPPROVEと打つ行為に結び付ける。
 # ハッシュは「承認した中身」と「反映する中身」が同一であることの証明に使う。
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
@@ -68,7 +70,7 @@ def atomic_copy(src,dst):
 
 # ローカル承認。差分全文を表示し、差分ハッシュと候補ハッシュがジョブ記録と一致する場合のみ、
 # 人のAPPROVE入力を受け付ける。承認記録はそのハッシュ群に結び付け、後のすり替えを検出する。
-def approve(base,id):
+def approve(base,id,confirmed=False):
     result=completed(base,id);folder,root,files,candidate=load(base,id)
     if result['verification']['status']=='fail':raise RuntimeError('Verification failed')
     print('Diff:',folder/'changes.diff');print('Verification:',json.dumps(result['verification'],ensure_ascii=False))
@@ -79,17 +81,20 @@ def approve(base,id):
     # 承認対象を内容ハッシュで固定する。承認後に候補が変われば反映時に不一致で止まる。
     hashes={n:digest(safe_path(candidate,n)) for n in files}
     if any(v is None for v in hashes.values()) or hashes!=result.get('candidate_hashes'):raise RuntimeError('Candidate changed since job')
-    if input('After reviewing changes and required tests, type APPROVE: ')!='APPROVE':raise RuntimeError('Not approved')
+    # confirmed=True は許可ネットワーク上のWeb UIで人が差分確認後に承認した場合のみ。
+    if not confirmed and input('After reviewing changes and required tests, type APPROVE: ')!='APPROVE':raise RuntimeError('Not approved')
     if hashes!={n:digest(safe_path(candidate,n)) for n in files}:raise RuntimeError('Candidate changed during review')
     (folder/'approved-result.json').write_text(json.dumps({'job_id':id,'candidate_hashes':hashes},indent=2),encoding='utf-8')
 
 # 正式反映。承認済みハッシュと現行ファイル・候補の両方を照合し、想定外の変更があれば止める。
 # 自分自身への反映だけ本体停止を要求し、外部プロジェクトへの反映は稼働中でも許す。
-def promote(base,id):
+def promote(base,id,require_stopped=True):
     folder,root,files,candidate=load(base,id)
     # Only self-promotion needs the app stopped; an external project's
     # candidate can be promoted while Local AI Studio keeps running.
-    if root==base.resolve() or base.resolve().is_relative_to(root):stopped()
+    # Web UI経由は本体稼働中でも反映できる (require_stopped=False)。
+    # 稼働中プロセスは旧コードのまま動き続けるため、反映後は再起動が必要。
+    if require_stopped and (root==base.resolve() or base.resolve().is_relative_to(root)):stopped()
     completed(base,id);approval=json.loads((folder/'approved-result.json').read_text(encoding='utf-8'))
     if approval.get('job_id')!=id:raise RuntimeError('Approval mismatch')
     # 反映前に現行・候補・承認記録の三者照合を済ませ、途中まで書いてから気付く事態を避ける。

@@ -23,6 +23,7 @@ from .remote_service import RemoteService
 from .remote_settings import (RemoteSettingsStore, SettingsError,
                               require_allowed_client, settings_summary)
 from .agent_server import AgentError
+from .promotion import promote_candidate
 from .context import ceiling
 from fastapi.responses import FileResponse
 
@@ -54,6 +55,13 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     workflows=Workflows(jobs)
     remote=RemoteService(base,config)
     remote_settings=RemoteSettingsStore(base)
+    # ローカル承認系 (設定変更・候補の正式反映) の共通ゲート。
+    # 許可ネットワーク (localhost/LAN/VPN) からの直接アクセスのみで、
+    # プロキシ経由は送信元がlocalhostに見えても拒否する。
+    def _require_allowed_network(request):
+        allowed=((config.get('development') or {}).get('remote') or {}).get('config_allowed_networks')
+        try:require_allowed_client(request.client.host if request.client else None,request.headers,allowed)
+        except SettingsError as e:raise HTTPException(403,str(e))
     jobs.workflows=workflows
     # VRAM計測履歴は直近1000件だけ保持する。無制限に溜めるとDBが肥大し、
     # 古い計測を根拠にコンテキスト上限を誤判定する材料にもなるため。
@@ -251,6 +259,20 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         try:return jobs.diff(id,offset,limit)
         except KeyError:raise HTTPException(404,'Unknown job')
         except ValueError as e:raise HTTPException(400,str(e))
+    @app.post('/api/v1/dev/jobs/{id}/promote')
+    # 候補の正式反映。ローカル承認のみ: 許可ネットワークからの直接
+    # アクセスで、差分確認 (diff_hash一致) と確認 (confirm=true) を
+    # 経た場合だけ release_guard 経由で反映する。MCPからは到達できない。
+    async def promote_job(id:str,p:dict,request:Request):
+        _require_allowed_network(request)
+        if p.get('confirm') is not True:
+            raise HTTPException(400,'正式反映には差分確認後の確認（confirm=true）が必要です')
+        try:
+            result=await asyncio.to_thread(promote_candidate,base,id,p.get('diff_hash'))
+        except KeyError:raise HTTPException(404,'Unknown job')
+        except (ValueError,RuntimeError,OSError) as e:raise HTTPException(400,str(e)[:1000])
+        jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False))
+        return result
     @app.delete('/api/v1/dev/jobs/{id}')
     async def cancel(id:str):
         try:return jobs.cancel(id)
@@ -264,8 +286,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     tools=[{'name':'delegate_'+role,'description':'Local specialist: '+role+'. Public http(s) URLs in the prompt (max 3) are fetched on the local PC and given to the model as page text; fetch results are reported in web_sources, and pages that failed are marked as unreadable rather than guessed.','inputSchema':schema({'prompt':s},['prompt'])} for role in ('planning','code','design','review','test_design')]
     tools += [ {'name':'get_vram_status','description':'Measure local GPU and loaded models','inputSchema':schema({},[])}, {'name':'verify_code','description':'Non-executing Python/JSON syntax check','inputSchema':schema({'name':s,'text':s},['name','text'])}, {'name':'submit_development_job','description':'Queue bounded isolated edits. auto: local plan/test; direct: supervisor plan, acceptance, exact ranges; patch: supervisor exact edits; deterministic_patch: supervisor exact edits applied without the local model (see submit_supervisor_patch). Never promotes live source.','inputSchema':schema({'goal':s,'files':{'type':'array','items':s},'new_files':{'type':'array','items':s},'workspace':s},['goal','files'])}, {'name':'get_development_job','description':'Get status and limited diff preview','inputSchema':schema({'id':s},['id'])}, {'name':'cancel_development_job','description':'Cancel a local development job','inputSchema':schema({'id':s},['id'])} ]
     job_schema=next(t['inputSchema'] for t in tools if t['name']=='submit_development_job')
-    job_schema['properties'].update({'mode':{'type':'string','enum':['auto','direct','patch','deterministic_patch']},'plan':s,'acceptance':s,'ranges':{'type':'object','additionalProperties':{'type':'object','properties':{'start':{'type':'integer'},'end':{'type':'integer'}},'required':['start','end'],'additionalProperties':False}},'patches':{'type':'object','additionalProperties':{'type':'object','properties':{'content':s,'edits':{'type':'array','items':{'type':'object','properties':{'old':s,'new':s},'required':['old','new'],'additionalProperties':False}}},'additionalProperties':False}},'local_review':{'type':'boolean'},'parent_job_id':s,'client_request_id':s,'test_profile':s})
-    tools.append({'name':'submit_supervisor_patch','description':'Deterministic supervisor patch: apply exact edits (patches: per-file edits old/new, or content for new_files) to an isolated candidate without using the local model, then run syntax checks and only the regression tests related to the changed files (document-only changes skip regressions as not_applicable; unmapped code changes fall back to the full suite) and stop at needs_review. Set full_regression=true to run the full suite explicitly. Never promotes live source. Requires development.allow_deterministic_patch in local config. File limit is development.supervisor_patch_max_files (default 32). parent_job_id may be a needs_review or a failed candidate still on disk; baseline drift is reconciled per file (edit anchors must match current live source exactly once, drifted unedited inheritance is dropped, never rolled back).','inputSchema':schema({'goal':s,'files':{'type':'array','items':s},'new_files':{'type':'array','items':s},'workspace':s,'plan':s,'acceptance':s,'patches':{'type':'object','additionalProperties':{'type':'object','properties':{'content':s,'edits':{'type':'array','items':{'type':'object','properties':{'old':s,'new':s},'required':['old','new'],'additionalProperties':False}}},'additionalProperties':False}},'parent_job_id':s,'client_request_id':s,'test_profile':s,'full_regression':{'type':'boolean'}},['goal','files','patches'])})
+    job_schema['properties'].update({'mode':{'type':'string','enum':['auto','direct','patch','deterministic_patch']},'plan':s,'acceptance':s,'ranges':{'type':'object','additionalProperties':{'type':'object','properties':{'start':{'type':'integer'},'end':{'type':'integer'}},'required':['start','end'],'additionalProperties':False}},'patches':{'type':'object','additionalProperties':{'type':'object','properties':{'content':s,'edits':{'type':'array','items':{'type':'object','properties':{'old':s,'new':s},'required':['old','new'],'additionalProperties':False}}},'additionalProperties':False}},'local_review':{'type':'boolean'},'parent_job_id':s,'client_request_id':s,'test_profile':s,'full_regression':{'type':'boolean'},'verification_level':{'type':'string','enum':['none','related','full']}})
+    tools.append({'name':'submit_supervisor_patch','description':'Deterministic supervisor patch: apply exact edits (patches: per-file edits old/new, or content for new_files) to an isolated candidate without using the local model, then run syntax checks and regression tests at verification_level: none=syntax only (regressions not run, never reported as pass), related (default)=only tests related to the changed files including startup scripts, full=full suite. Explicit related/none is respected without falling back to full; unmapped files are recorded as unverified. full_regression=true is kept for compatibility and means full. Stops at needs_review. Never promotes live source. Requires development.allow_deterministic_patch in local config. File limit is development.supervisor_patch_max_files (default 32). parent_job_id may be a needs_review or a failed candidate still on disk; baseline drift is reconciled per file (edit anchors must match current live source exactly once, drifted unedited inheritance is dropped, never rolled back).','inputSchema':schema({'goal':s,'files':{'type':'array','items':s},'new_files':{'type':'array','items':s},'workspace':s,'plan':s,'acceptance':s,'patches':{'type':'object','additionalProperties':{'type':'object','properties':{'content':s,'edits':{'type':'array','items':{'type':'object','properties':{'old':s,'new':s},'required':['old','new'],'additionalProperties':False}}},'additionalProperties':False}},'parent_job_id':s,'client_request_id':s,'test_profile':s,'full_regression':{'type':'boolean'},'verification_level':{'type':'string','enum':['none','related','full']}},['goal','files','patches'])})
     # 外部プロジェクト開発方式 A(SSH)/C(エージェント)/B(GitHub)。権限設定はMCPからは変更不可。
     # Web UI設定APIは許可ネットワーク（localhost/LAN/VPN）直接アクセスの場合だけ許可する。
     tools.extend([
@@ -323,10 +345,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 受け付け、プロキシ経由や外部公開ゲートウェイ経由は拒否する。
     # X-Forwarded-For は偽装可能なため信頼しない（詳細はremote_settings側）。
     def _require_local_settings(request):
-        # 設定変更は許可ネットワークからの直接アクセスのみ。プロキシ経由も拒否。
-        allowed=((config.get('development') or {}).get('remote') or {}).get('config_allowed_networks')
-        try:require_allowed_client(request.client.host if request.client else None,request.headers,allowed)
-        except SettingsError as e:raise HTTPException(403,str(e))
+        _require_allowed_network(request)
     @app.get('/api/v1/remote/settings')
     def remote_settings_get(request:Request):
         _require_local_settings(request)

@@ -90,6 +90,20 @@ class DeterministicPatchTest(unittest.TestCase):
         self.assertIn('VALUE = 1', (self.project / 'a.py').read_text(encoding='utf-8'))
         self.assertFalse((self.project / 'c.py').exists())
 
+    def test_verification_level_none_and_invalid(self):
+        row = self.run_job(self.patch(
+            {'a.py': {'edits': [{'old': 'VALUE = 1', 'new': 'VALUE = 2'}]}},
+            files=['a.py'], verification_level='none'))
+        self.assertEqual(row['status'], 'needs_review', row)
+        reg = row['result']['verification']['regressions']
+        self.assertEqual(reg['test_scope'], 'none')
+        self.assertEqual(reg['status'], 'not_applicable')
+        self.assertEqual(row['request']['verification_level'], 'none')
+        with self.assertRaisesRegex(ValueError, 'verification_level'):
+            self.jobs.submit(self.patch(
+                {'a.py': {'edits': [{'old': 'VALUE = 1', 'new': 'VALUE = 2'}]}},
+                files=['a.py'], verification_level='everything'))
+
     def test_local_review_rejected(self):
         with self.assertRaisesRegex(ValueError, 'never uses the local model'):
             self.jobs.submit(self.patch(
