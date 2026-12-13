@@ -498,6 +498,15 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except Exception as e:raise HTTPException(400,str(e)[:1000])
         remote_settings.audit('agent_revoked',{'agent_id':agent_id},client=_audit_client(request))
         return revoked
+    @app.post('/api/v1/remote/agents/{agent_id}/rename')
+    def remote_agent_rename(agent_id:str,p:dict,request:Request):
+        _require_local_settings(request)
+        if p.get('confirm') is not True:
+            raise HTTPException(400,'エージェント名変更には内容確認（confirm=true）が必要です')
+        try:renamed=remote.agent_rename(agent_id,p.get('name'))
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        remote_settings.audit('agent_renamed',{'agent_id':agent_id,'name':renamed['name']},client=_audit_client(request))
+        return renamed
     @app.post('/api/v1/remote/ssh/plan')
     def remote_ssh_plan(p:dict):
         try:return remote.ssh_plan(p['target'],p['job_id'],p.get('files') or [],p.get('profile'),p.get('base_sha'))

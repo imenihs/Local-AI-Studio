@@ -47,6 +47,7 @@ $('ide').onclick=async()=>{
 };
 
 $('devJobs').onclick=()=>{location.href=appPath('/dev')};
+$('remoteSettings').onclick=()=>{location.href=appPath('/remote')};
 $('gpuInfo').onclick=async()=>{try{let x=await api('/api/v1/vram'),out=document.createElement('pre');out.style.cssText='white-space:pre-wrap;max-height:50vh;overflow:auto';out.textContent=JSON.stringify(x,null,2);let [a,m]=field('モデル','select',''),[b,c]=field('計測コンテキスト','select','');for(let k of ['qwen','gemma','mellum'])opt(m,k,k);for(let k of [4096,8192,16384,24576,32768])opt(c,k,k);let run=document.createElement('button');run.type='button';run.textContent='短時間の実測プローブ';run.onclick=async()=>{run.disabled=true;try{out.textContent='測定中…';out.textContent=JSON.stringify(await api('/api/v1/vram/benchmark',{method:'POST',body:JSON.stringify({model:m.value,num_ctx:Number(c.value)})}),null,2)}catch(e){out.textContent=e.message}finally{run.disabled=false}};show('GPU測定（全コンテキスト保証ではない）',[a,b,run,out],async()=>{})}catch(e){alert(e.message)}};
 
 init();setInterval(()=>{if(signedIn)check()},15000);

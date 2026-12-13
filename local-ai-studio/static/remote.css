@@ -19,3 +19,29 @@ th, td { border: 1px solid #ccc; padding: 0.25rem 0.6rem; text-align: left; }
 fieldset { border: 1px solid #ccc; margin: 0.6rem 0; }
 legend { padding: 0 0.4rem; color: #555; }
 #settings-save { font-weight: bold; padding: 0.4rem 1.2rem; }
+
+/* ウィザード型レイアウト: 方式ごとの手順・進み具合・未保存表示。 */
+.back a { color: #555; }
+.flows { display: flex; gap: 1rem; flex-wrap: wrap; }
+.flow { border: 1px solid #bbb; border-radius: 6px; padding: 0.6rem 1rem; min-width: 16rem; flex: 1; }
+.flow h3 { margin: 0.2rem 0; }
+.flow-desc { color: #555; margin: 0.2rem 0; font-size: 0.9em; }
+.steps { list-style: none; padding: 0; margin: 0.4rem 0; }
+.steps li { margin: 0.25rem 0; }
+.badge { display: inline-block; min-width: 2.6em; text-align: center; border-radius: 4px;
+  padding: 0 0.4em; font-size: 0.85em; background: #eee; color: #666; }
+.badge.done { background: #dff3e4; color: #0a7a2f; font-weight: bold; }
+.step { border: 1px solid #ddd; border-radius: 6px; padding: 0.6rem 1rem; margin: 0.8rem 0; }
+.step h3 { margin: 0.2rem 0 0.4rem; }
+.step-no { display: inline-block; width: 1.5em; height: 1.5em; line-height: 1.5em;
+  text-align: center; border-radius: 50%; background: #333; color: #fff; }
+.fields label { display: block; margin: 0.5rem 0; }
+.fields input:not([type="checkbox"]) { display: block; width: min(34rem, 95%); margin: 0.2rem 0 0; }
+label.check { display: block; margin: 0.5rem 0; }
+.hint { display: block; color: #666; font-size: 0.85em; }
+input.invalid { outline: 2px solid #b00020; }
+.dirty { position: sticky; top: 0; z-index: 10; background: #fff3cd;
+  border: 1px solid #d9a400; border-radius: 6px; padding: 0.5rem 1rem; margin: 0.8rem 0; }
+.settings-save-btn { font-weight: bold; padding: 0.4rem 1.2rem; }
+details { margin: 0.8rem 0; }
+summary { cursor: pointer; color: #555; }

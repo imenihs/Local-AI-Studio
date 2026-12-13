@@ -201,6 +201,10 @@ class RemoteService:
     def agent_revoke(self, agent_id):
         return self.agent_server_for_admin().revoke_agent(agent_id)
 
+    def agent_rename(self, agent_id, name):
+        # 名前変更は登録・失効と同じ管理入口（呼び出し側でゲート保証）。
+        return self.agent_server_for_admin().rename_agent(agent_id, name)
+
     def agent_list(self):
         return self.agent_server_for_admin().list_agents()
 

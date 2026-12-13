@@ -65,6 +65,26 @@ class RegistryMixin:
             raise AgentError('rejected', 'agent authentication failed')
         return agent_id
 
+    def rename_agent(self, agent_id, name):
+        """登録名だけを変更する。トークン・失効状態・ジョブには触れない。
+
+        名前は表示用の呼び名であり、認証は agent_id とトークンで決まるため、
+        変更しても対象PC側の設定変更は不要。
+        """
+        name = str(name or '').strip()
+        if not name:
+            raise AgentError('rejected', 'agent name is required')
+        if len(name) > 128:
+            raise AgentError('rejected', 'agent name is too long')
+        with self._lock:
+            row = self._agent_row(agent_id)
+            if row is None:
+                raise AgentError('not_found', 'unknown agent: ' + str(agent_id))
+            self._db.execute(
+                'UPDATE agents SET name=? WHERE agent_id=?', (name, agent_id))
+            self._db.commit()
+        return {'agent_id': agent_id, 'name': name}
+
     def revoke_agent(self, agent_id):
         """個別失効。未実行ジョブはキャンセルし、実行中にはキャンセル要求を立てる。"""
         now = self._now()

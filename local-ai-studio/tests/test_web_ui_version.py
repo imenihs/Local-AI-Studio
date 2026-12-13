@@ -47,6 +47,38 @@ class WebUiVersionTest(unittest.TestCase):
                     path.read_text(encoding="utf-8", errors="ignore"),
                     r"\bv[0-9]+\.[0-9]+\.[0-9]+\b", str(path))
 
+    def test_remote_settings_link_gated_by_role(self):
+        # /remote への入口ボタンは初期状態で非表示で、admin/operator の
+        # ユーザログイン時のみ表示されること（URL直接入力を強いない）。
+        self.assertIn('<button id="remoteSettings" hidden>他PC設定</button>',
+                      self.html)
+        self.assertIn("api('/api/auth/me')", self.js)
+        self.assertIn("me.kind==='user'||me.kind==='gateway_user'", self.js)
+        self.assertIn("me.role==='admin'||me.role==='operator'", self.js)
+        self.assertIn("$('remoteSettings').onclick=()=>{location.href=appPath('/remote')}",
+                      self.js)
+
+    def test_remote_wizard_flow_and_edit(self):
+        # /remote は方式ごとの手順（登録→有効化→接続確認）で進められ、
+        # 登録済み設定を編集でき、エラー時に次の一手が出ること。
+        html = (ROOT / "static" / "remote.html").read_text(encoding="utf-8")
+        js = (ROOT / "static" / "remote.js").read_text(encoding="utf-8")
+        settings = (ROOT / "static" / "remote-settings.js").read_text(
+            encoding="utf-8")
+        for step in ("ssh-1", "ssh-2", "ssh-3", "agent-1", "agent-2",
+                     "agent-3", "gh-1", "gh-2", "gh-3"):
+            self.assertIn(f'data-step="{step}"', html)
+        self.assertIn('id="ssh-probe"', html)
+        self.assertIn('id="agent-probe"', html)
+        self.assertIn('id="dirty-banner"', html)
+        # 編集入口: SSH/GitHub はフォームへ戻し、エージェントは名前変更API。
+        self.assertIn("data-ssh-edit", settings)
+        self.assertIn("data-gh-edit", settings)
+        self.assertIn("/rename", settings)
+        # エラー時の次アクション表示。
+        self.assertIn("function nextAction", js)
+        self.assertIn("次にやること", js)
+
     def test_status_returns_version(self):
         # /api/status が APP_VERSION を返すこと (成功時・失敗時とも)
         self.assertEqual(self.app.count("'version':APP_VERSION"), 2)

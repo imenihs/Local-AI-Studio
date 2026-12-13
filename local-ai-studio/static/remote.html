@@ -8,173 +8,281 @@
 </head>
 <body>
 <header>
+  <p class="back"><a href="./">← チャット画面へ戻る</a></p>
   <h1>外部プロジェクト開発</h1>
-  <p class="sub">A: SSH ／ C: クライアントエージェント ／ B: GitHub直接編集の検証連携</p>
-  <p class="note">権限設定の変更は、許可ネットワーク（localhost / LAN / VPN）からの直接アクセス、または admin ロールでログインした場合にこの画面からできます。未実施の検査は合格として表示しません。</p>
+  <p class="sub">他PCのプロジェクトを開発するための設定画面です。使う方式を1つ選んで、上から順に進めてください。</p>
+  <p class="note">設定の変更ができるのは、許可ネットワーク（localhost / LAN / VPN）からの直接アクセス、
+  または admin ロールでログインした場合です。operator は他PC操作のみ、chat はこの画面を使えません。
+  未実施の検査は合格として表示しません。SSH秘密鍵はパスだけを扱い、中身は読みません。</p>
 </header>
 
+<div id="dirty-banner" class="dirty" hidden>
+  未保存の変更があります。「設定を保存」を押すまで反映されません。
+  <button type="button" class="settings-save-btn">設定を保存</button>
+</div>
+
 <section id="status">
-  <h2>状態</h2>
+  <h2>まずここ: 進み具合</h2>
+  <p id="settings-body">設定を読み込み中…</p>
+  <div class="flows">
+    <div class="flow">
+      <h3><a href="#flow-ssh">A: SSH</a></h3>
+      <p class="flow-desc">このPCから対象PCへSSH接続して開発します。対象PCに常駐は不要です。</p>
+      <ol class="steps">
+        <li data-step="ssh-1"><span class="badge">未</span> ターゲット登録</li>
+        <li data-step="ssh-2"><span class="badge">未</span> 有効化して保存</li>
+        <li data-step="ssh-3"><span class="badge">手動</span> 接続確認（probe）</li>
+      </ol>
+    </div>
+    <div class="flow">
+      <h3><a href="#flow-agent">C: クライアントエージェント</a></h3>
+      <p class="flow-desc">対象PCの常駐エージェントが外向きに接続します。SSHが使えないPC向けです。</p>
+      <ol class="steps">
+        <li data-step="agent-1"><span class="badge">未</span> 有効化して保存</li>
+        <li data-step="agent-2"><span class="badge">未</span> エージェント登録（配置バンドル生成）</li>
+        <li data-step="agent-3"><span class="badge">手動</span> 対象PCへ配置して接続確認</li>
+      </ol>
+    </div>
+    <div class="flow">
+      <h3><a href="#flow-github">B: GitHub</a></h3>
+      <p class="flow-desc">GitHubの指定SHAを取得・検証し、固定作業ブランチ1本でPRまで進めます。</p>
+      <ol class="steps">
+        <li data-step="gh-1"><span class="badge">未</span> ソース登録</li>
+        <li data-step="gh-2"><span class="badge">未</span> 有効化して保存</li>
+        <li data-step="gh-3"><span class="badge">手動</span> 取得して検証・出口実行</li>
+      </ol>
+    </div>
+  </div>
   <div id="status-cards" class="cards">読み込み中…</div>
   <button id="refresh">再読み込み</button>
 </section>
 
-<section>
+<section id="flow-ssh">
   <h2>A: SSH（固定操作のみ・任意シェル不可）</h2>
-  <label>ターゲット <select id="ssh-target"></select></label>
-  <label>操作
-    <select id="ssh-operation">
-      <option>probe</option><option>repo_state</option><option>read_instructions</option>
-      <option>list_files</option><option>read_files</option><option>create_worktree</option>
-      <option>apply_files</option><option>run_checks</option><option>collect_diff</option>
-      <option>remove_worktree</option><option>cancel_checks</option>
-      <option>cleanup_expired_worktrees</option>
-    </select>
-  </label>
-  <p class="note">cleanup_expired_worktrees は保持期限（ターゲット個別指定、無ければ全体設定、既定7日）を
-  過ぎた変更なし・実行中でないworktreeだけを破棄します。dirty・locked・未登録・ジョブIDで指定した
-  現在ジョブは理由付きで残ります。create_worktree 時にも自動で実行され、結果が返ります。
-  保持日数はパラメータでは指定できません。</p>
-  <label>ジョブID <input id="ssh-job" placeholder="job-001"></label>
-  <label>基準SHA <input id="ssh-sha" placeholder="40桁SHA"></label>
-  <label>パラメータ(JSON) <input id="ssh-params" value="{}"></label>
-  <button id="ssh-plan">dry-run計画</button>
-  <button id="ssh-run">実行</button>
-  <pre id="ssh-result" class="result"></pre>
-</section>
 
-<section>
-  <h2>C: クライアントエージェント</h2>
-  <div id="agents"></div>
-  <label>エージェントID <input id="agent-id"></label>
-  <label>操作
-    <select id="agent-operation">
-      <option>probe</option><option>repo_state</option><option>read_instructions</option>
-      <option>list_files</option><option>read_files</option><option>create_worktree</option>
-      <option>apply_files</option><option>run_checks</option><option>collect_diff</option>
-      <option>remove_worktree</option><option>cancel_checks</option>
-    </select>
-  </label>
-  <label>引数(JSON) <input id="agent-args" value="{}"></label>
-  <button id="agent-submit">ジョブ投入</button>
-  <button id="agent-jobs-refresh">ジョブ一覧</button>
-  <div id="agent-jobs"></div>
-  <pre id="agent-result" class="result"></pre>
-</section>
+  <div class="step" id="ssh-step1">
+    <h3><span class="step-no">1</span> ターゲット登録</h3>
+    <p>接続先PCの情報を入力して「一覧へ追加」を押してください。
+    ~/.ssh/config に書いてある場合は、その HostName / User / Port / IdentityFile をそのまま転記すれば大丈夫です。</p>
+    <div id="ssh-target-list"></div>
+    <div class="fields">
+      <label>名前（呼び名）
+        <input id="set-ssh-name" placeholder="例: my-project">
+        <small class="hint">この画面とMCPで使う名前です。英数字と - _ が使えます。</small></label>
+      <label>ホスト（IPアドレスかホスト名）
+        <input id="set-ssh-host" placeholder="例: 192.168.1.10">
+        <small class="hint">LAN内のIPが確実です。名前解決でLAN外へ向く場合は接続を拒否します。</small></label>
+      <label>ポート
+        <input id="set-ssh-port" type="number" value="22" min="1" max="65535">
+        <small class="hint">通常は22。~/.ssh/config の Port が443等ならその値に合わせてください。</small></label>
+      <label>ユーザー
+        <input id="set-ssh-user" placeholder="例: user"></label>
+      <label>鍵ファイルパス（このPC上の秘密鍵）
+        <input id="set-ssh-key" placeholder="例: C:/Users/user/.ssh/id_rsa">
+        <small class="hint">パスだけを保存し、鍵の中身は読みません。貼り付けも不要です。~/.ssh/config の IdentityFile と同じパスを指定してください。</small></label>
+      <label>プロジェクトルート（対象PC上の絶対パス）
+        <input id="set-ssh-root" placeholder="例: /srv/project">
+        <small class="hint">開発対象リポジトリのルートです。worktreeはこの配下の隔離領域に作られます。</small></label>
+      <label>worktree保持日数（任意）
+        <input id="set-ssh-retention" type="number" min="1" max="3650" placeholder="空欄なら全体設定（既定7日）"></label>
+      <label class="check"><input type="checkbox" id="set-ssh-allowed" checked> このターゲットを許可</label>
+      <label>テストプロファイル(JSON)
+        <input id="set-ssh-profiles" value='{"default":{"commands":[["php","-l","index.php"]]}}'>
+        <small class="hint">検証で実行する固定コマンド列です。任意シェルは実行できません。例はPHPの構文チェック1件です。</small></label>
+    </div>
+    <button id="set-ssh-add">ターゲットを一覧へ追加</button>
+    <p class="note">追加しただけではまだ保存されていません。次の手順2で有効化して保存してください。</p>
+  </div>
 
-<section>
-  <h2>B: GitHub（指定SHAの取得・検証と出口実行）</h2>
-  <p class="note">作業ブランチはプロジェクトごとに1本固定（例 feat/work）で、機能ごとに増やしません。
-  マージ後に削除し、次回は同名で作り直します。書き込み（ブランチ作成・PR・マージ・削除）は
-  ソース設定の「GitHub書き込みを許可」が有効な場合だけ、確認ダイアログを経て実行します。
-  PR・マージは検証合格（SHA＋ジョブID）と束縛し、競合は自動解決しません。
-  認証は git のSSH鍵／資格情報ヘルパーと gh CLI 自身のログインに委ね、PATは保存しません。</p>
-  <label>ソース <select id="github-source"></select></label>
-  <label>コミットSHA <input id="github-sha" placeholder="40桁SHA（検証・PR・マージ・削除の先端）"></label>
-  <label>ジョブID <input id="github-job" placeholder="job-001"></label>
-  <label>テストプロファイル <input id="github-profile" value="default"></label>
-  <button id="github-verify">取得して検証</button>
-  <button id="github-exit-status">出口状態を確認</button>
-  <fieldset>
-    <legend>出口実行（固定作業ブランチ1本）</legend>
-    <label>基底SHA <input id="github-base-sha" placeholder="40桁SHA（ブランチ作成の起点）"></label>
-    <button id="github-branch-create">固定作業ブランチを作成</button>
-    <label>PRタイトル <input id="github-pr-title" placeholder="変更内容を1行で"></label>
-    <label>PR本文 <input id="github-pr-body" placeholder="任意。検証記録は自動で添付されます"></label>
-    <button id="github-pr-create">PRを作成</button>
-    <label>PR番号 <input id="github-pr-number" type="number" min="1"></label>
-    <label>マージ方式
-      <select id="github-merge-method">
-        <option value="merge">merge</option>
-        <option value="squash">squash</option>
-        <option value="rebase">rebase</option>
+  <div class="step" id="ssh-step2">
+    <h3><span class="step-no">2</span> 有効化して保存</h3>
+    <label class="check"><input type="checkbox" id="set-allow-ssh"> SSH方式を有効化</label>
+    <button type="button" class="settings-save-btn">設定を保存</button>
+    <p class="note">保存前に内容確認ダイアログが出ます。変更は監査ログに記録されます。</p>
+  </div>
+
+  <div class="step" id="ssh-step3">
+    <h3><span class="step-no">3</span> 接続確認</h3>
+    <p>保存できたら、対象を選んで接続確認（probe）を実行してください。
+    成功すればSSH方式の準備は完了です。失敗した場合は結果の下に次にやることを表示します。</p>
+    <label>ターゲット <select id="ssh-target"></select></label>
+    <button id="ssh-probe">接続確認（probe）</button>
+    <pre id="ssh-result" class="result"></pre>
+  </div>
+
+  <details>
+    <summary>高度な操作（固定操作の手動実行・dry-run計画）</summary>
+    <p class="note">通常は開発ジョブやMCPから実行します。ここは切り分け用です。
+    cleanup_expired_worktrees は保持期限（ターゲット個別指定、無ければ全体設定、既定7日）を
+    過ぎた変更なし・実行中でないworktreeだけを破棄します。dirty・locked・未登録・ジョブIDで指定した
+    現在ジョブは理由付きで残ります。create_worktree 時にも自動で実行され、結果が返ります。
+    保持日数はパラメータでは指定できません。</p>
+    <label>操作
+      <select id="ssh-operation">
+        <option>probe</option><option>repo_state</option><option>read_instructions</option>
+        <option>list_files</option><option>read_files</option><option>create_worktree</option>
+        <option>apply_files</option><option>run_checks</option><option>collect_diff</option>
+        <option>remove_worktree</option><option>cancel_checks</option>
+        <option>cleanup_expired_worktrees</option>
       </select>
     </label>
-    <button id="github-pr-merge">PRをマージ</button>
-    <button id="github-branch-delete">固定作業ブランチを削除（マージ後）</button>
-    <p class="note">マージ後は表示されるマージ後SHAを「取得して検証」で再検証してから、
-    ブランチを削除してください。対象PCへの反映は別途承認です。</p>
-  </fieldset>
-  <pre id="github-result" class="result"></pre>
+    <label>ジョブID <input id="ssh-job" placeholder="例: job-001"></label>
+    <label>基準SHA <input id="ssh-sha" placeholder="40桁SHA"></label>
+    <label>パラメータ(JSON) <input id="ssh-params" value="{}"></label>
+    <button id="ssh-plan">dry-run計画</button>
+    <button id="ssh-run">実行</button>
+  </details>
+</section>
+
+<section id="flow-agent">
+  <h2>C: クライアントエージェント</h2>
+
+  <div class="step" id="agent-step1">
+    <h3><span class="step-no">1</span> 有効化して保存</h3>
+    <label class="check"><input type="checkbox" id="set-agent-enabled"> エージェント方式を有効化</label>
+    <label>lease秒 <input id="set-agent-lease" type="number" value="120" min="10" max="3600">
+      <small class="hint">ジョブの貸出期限です。通常は既定の120秒で構いません。</small></label>
+    <button type="button" class="settings-save-btn">設定を保存</button>
+  </div>
+
+  <div class="step" id="agent-step2">
+    <h3><span class="step-no">2</span> エージェント登録（配置バンドル生成）</h3>
+    <p>登録名を入れて登録すると、対象PCへ渡す配置バンドル（zip）がダウンロードされます。
+    トークンはバンドル内の設定にだけ入り、画面には表示されません。</p>
+    <div id="settings-agents"></div>
+    <div class="fields">
+      <label>登録名
+        <input id="set-agent-name" placeholder="例: my-pc"></label>
+      <label class="check"><input type="checkbox" id="set-agent-bundle" checked>
+        配置バンドル（zip）をダウンロードする（推奨）</label>
+      <label>サーバーURL（対象PCから届く https）
+        <input id="set-agent-server-url" placeholder="例: https://example.com/local-ai-studio">
+        <small class="hint">対象PCのブラウザで開けるこの画面のURLを指定してください。</small></label>
+      <label>対象PCの作業ルート(JSON: 名前→絶対パス)
+        <input id="set-agent-workspaces" value='{"project":"C:/path/to/project"}'>
+        <small class="hint">例: {"project":"/srv/project"} のように、対象PC上のプロジェクトルートを指定します。</small></label>
+      <label>テストプロファイル(JSON、任意。固定argvのみ)
+        <input id="set-agent-profiles" value="{}"></label>
+    </div>
+    <button id="set-agent-register">エージェント登録（トークン発行）</button>
+    <pre id="agent-token" class="result"></pre>
+  </div>
+
+  <div class="step" id="agent-step3">
+    <h3><span class="step-no">3</span> 対象PCへ配置して接続確認</h3>
+    <ol>
+      <li>ダウンロードしたzipを対象PCへコピーして展開します。</li>
+      <li>展開先のREADMEの手順で install を実行します（管理者権限不要。Windowsはタスクスケジューラ、Linuxはsystemd userへ常駐登録されます）。</li>
+      <li>start で起動し、status で稼働を確認します。</li>
+      <li>下の一覧で状態が「有効」になっていることを確認し、接続確認（probeジョブ）を実行します。</li>
+    </ol>
+    <div id="agents"></div>
+    <label>エージェント <select id="agent-probe-target"></select></label>
+    <button id="agent-probe">接続確認（probeジョブ）</button>
+    <button id="agent-jobs-refresh">ジョブ一覧を更新</button>
+    <div id="agent-jobs"></div>
+    <pre id="agent-result" class="result"></pre>
+  </div>
+
+  <details>
+    <summary>高度な操作（固定操作ジョブの手動投入）</summary>
+    <label>エージェントID <input id="agent-id"></label>
+    <label>操作
+      <select id="agent-operation">
+        <option>probe</option><option>repo_state</option><option>read_instructions</option>
+        <option>list_files</option><option>read_files</option><option>create_worktree</option>
+        <option>apply_files</option><option>run_checks</option><option>collect_diff</option>
+        <option>remove_worktree</option><option>cancel_checks</option>
+      </select>
+    </label>
+    <label>引数(JSON) <input id="agent-args" value="{}"></label>
+    <button id="agent-submit">ジョブ投入</button>
+  </details>
+</section>
+
+<section id="flow-github">
+  <h2>B: GitHub（指定SHAの取得・検証と出口実行）</h2>
+  <p class="note">作業ブランチはプロジェクトごとに1本固定（例 feat/work）で、機能ごとに増やしません。
+  マージ後に削除し、次回は同名で作り直します。認証は git のSSH鍵／資格情報ヘルパーと
+  gh CLI 自身のログインに委ね、PATは保存しません。</p>
+
+  <div class="step" id="gh-step1">
+    <h3><span class="step-no">1</span> ソース登録</h3>
+    <div id="github-source-list"></div>
+    <div class="fields">
+      <label>名前（呼び名）
+        <input id="set-gh-name" placeholder="例: my-project"></label>
+      <label>リポジトリルート（このPC上のクローン）
+        <input id="set-gh-repo" placeholder="例: D:/repos/my-project"></label>
+      <label>worktreeルート
+        <input id="set-gh-worktree" placeholder="例: D:/repos/worktrees">
+        <small class="hint">検証用の独立worktreeを作る場所です。リポジトリの外を指定してください。</small></label>
+      <label>固定作業ブランチ（プロジェクトに1本）
+        <input id="set-gh-branch" placeholder="例: feat/work"></label>
+      <label>基底ブランチ <input id="set-gh-base-branch" value="main"></label>
+      <label>remote <input id="set-gh-remote" value="origin"></label>
+      <label>GitHubリポジトリ（owner/repo。空ならremoteから導出）
+        <input id="set-gh-repo-slug" placeholder="例: owner/repository"></label>
+      <label class="check"><input type="checkbox" id="set-gh-write">
+        GitHub書き込みを許可（ブランチ作成・PR・マージ・削除。実行ごとに確認あり）</label>
+      <label>テストプロファイル(JSON) <input id="set-gh-profiles" value="{}"></label>
+    </div>
+    <button id="set-gh-add">ソースを一覧へ追加</button>
+    <p class="note">追加しただけではまだ保存されていません。次の手順2で有効化して保存してください。</p>
+  </div>
+
+  <div class="step" id="gh-step2">
+    <h3><span class="step-no">2</span> 有効化して保存</h3>
+    <label class="check"><input type="checkbox" id="set-allow-github"> GitHub方式を有効化</label>
+    <button type="button" class="settings-save-btn">設定を保存</button>
+    <p class="note">書き込みを使う場合は、このPCで git の認証と <code>gh auth login</code> が済んでいる必要があります。</p>
+  </div>
+
+  <div class="step" id="gh-step3">
+    <h3><span class="step-no">3</span> 取得して検証・出口実行</h3>
+    <p>順番は「検証 → ブランチ作成 → 編集push（監督AI側）→ 再検証 → PR → マージ → マージ後SHAを再検証 → ブランチ削除」です。
+    PR・マージは検証合格（SHA＋ジョブID）と束縛し、競合は自動解決しません。</p>
+    <div class="fields">
+      <label>ソース <select id="github-source"></select></label>
+      <label>コミットSHA <input id="github-sha" placeholder="40桁SHA（検証・PR・マージ・削除の先端）"></label>
+      <label>ジョブID <input id="github-job" placeholder="例: job-001"></label>
+      <label>テストプロファイル <input id="github-profile" value="default"></label>
+    </div>
+    <button id="github-verify">取得して検証</button>
+    <button id="github-exit-status">出口状態を確認</button>
+    <fieldset>
+      <legend>出口実行（固定作業ブランチ1本）</legend>
+      <label>基底SHA <input id="github-base-sha" placeholder="40桁SHA（ブランチ作成の起点）"></label>
+      <button id="github-branch-create">固定作業ブランチを作成</button>
+      <label>PRタイトル <input id="github-pr-title" placeholder="変更内容を1行で"></label>
+      <label>PR本文 <input id="github-pr-body" placeholder="任意。検証記録は自動で添付されます"></label>
+      <button id="github-pr-create">PRを作成</button>
+      <label>PR番号 <input id="github-pr-number" type="number" min="1"></label>
+      <label>マージ方式
+        <select id="github-merge-method">
+          <option value="merge">merge</option>
+          <option value="squash">squash</option>
+          <option value="rebase">rebase</option>
+        </select>
+      </label>
+      <button id="github-pr-merge">PRをマージ</button>
+      <button id="github-branch-delete">固定作業ブランチを削除（マージ後）</button>
+      <p class="note">マージ後は表示されるマージ後SHAを「取得して検証」で再検証してから、
+      ブランチを削除してください。対象PCへの反映は別途承認です。</p>
+    </fieldset>
+    <pre id="github-result" class="result"></pre>
+  </div>
 </section>
 
 <section id="settings">
-  <h2>設定（許可ネットワークからのみ変更可）</h2>
-  <p class="note">設定変更は許可ネットワーク（localhost / LAN 192.168.1.0/24 / VPN 10.8.0.0/24）からだけできます。
-  外部公開経由では変更できません。保存前に内容確認を行い、変更は監査ログに記録されます。
-  SSH秘密鍵はパスだけを扱い、中身は読みません。</p>
-  <div id="settings-body">読み込み中…</div>
-
-  <h3>A: SSH</h3>
-  <label><input type="checkbox" id="set-allow-ssh"> SSH方式を有効化</label>
-  <div id="ssh-target-list"></div>
-  <fieldset>
-    <legend>SSHターゲット登録・更新</legend>
-    <label>名前 <input id="set-ssh-name" placeholder="my-project"></label>
-    <label>ホスト <input id="set-ssh-host" placeholder="192.168.1.10"></label>
-    <label>ポート <input id="set-ssh-port" type="number" value="22" min="1" max="65535"></label>
-    <label>ユーザー <input id="set-ssh-user" placeholder="dev"></label>
-    <label>鍵ファイルパス <input id="set-ssh-key" placeholder="C:/keys/id_ed25519"></label>
-    <label>プロジェクトルート <input id="set-ssh-root" placeholder="/home/dev/my-project"></label>
-    <label>worktree保持日数（個別指定。空欄なら全体設定、既定7日）
-      <input id="set-ssh-retention" type="number" min="1" max="3650" placeholder="全体設定"></label>
-    <label><input type="checkbox" id="set-ssh-allowed" checked> このターゲットを許可</label>
-    <label>テストプロファイル(JSON)
-      <input id="set-ssh-profiles" value='{"default":{"commands":[["php","-l","index.php"]]}}'></label>
-    <button id="set-ssh-add">ターゲットを一覧へ追加</button>
-  </fieldset>
-
-  <h3>C: クライアントエージェント</h3>
-  <label><input type="checkbox" id="set-agent-enabled"> エージェント方式を有効化</label>
-  <label>lease秒 <input id="set-agent-lease" type="number" value="120" min="10" max="3600"></label>
-  <div id="settings-agents"></div>
-  <label>登録名 <input id="set-agent-name" placeholder="my-pc"></label>
-  <fieldset>
-    <legend>配置バンドル（対象PCへ渡す一式を登録と同時に生成）</legend>
-    <label><input type="checkbox" id="set-agent-bundle" checked>
-      配置バンドル（zip）をダウンロードする（トークンはバンドル内設定にだけ入ります）</label>
-    <label>サーバーURL（対象PCから届く https）
-      <input id="set-agent-server-url" placeholder="https://example.com"></label>
-    <label>対象PCの作業ルート(JSON: 名前→絶対パス)
-      <input id="set-agent-workspaces" value='{"project":"C:/path/to/project"}'></label>
-    <label>テストプロファイル(JSON、任意。固定argvのみ)
-      <input id="set-agent-profiles" value="{}"></label>
-    <p class="note">バンドルには client_agent.pyz・設定・Windows/Linux の
-    install/start/stop/status/uninstall スクリプト・README・チェックサムが
-    入ります。対象PCで展開して install を実行してください（管理者権限不要）。</p>
-  </fieldset>
-  <button id="set-agent-register">エージェント登録（トークン発行）</button>
-  <pre id="agent-token" class="result"></pre>
-
-  <h3>B: GitHub</h3>
-  <label><input type="checkbox" id="set-allow-github"> GitHub方式を有効化</label>
-  <div id="github-source-list"></div>
-  <fieldset>
-    <legend>GitHubソース登録・更新</legend>
-    <label>名前 <input id="set-gh-name" placeholder="my-project"></label>
-    <label>リポジトリルート <input id="set-gh-repo" placeholder="D:/repos/my-project"></label>
-    <label>worktreeルート <input id="set-gh-worktree" placeholder="D:/repos/worktrees"></label>
-    <label>固定作業ブランチ（プロジェクトに1本。例 feat/work）
-      <input id="set-gh-branch" placeholder="feat/work"></label>
-    <label>基底ブランチ <input id="set-gh-base-branch" value="main"></label>
-    <label>remote <input id="set-gh-remote" value="origin"></label>
-    <label>GitHubリポジトリ（owner/repo。空ならremoteから導出）
-      <input id="set-gh-repo-slug" placeholder="owner/repo"></label>
-    <label><input type="checkbox" id="set-gh-write">
-      GitHub書き込みを許可（ブランチ作成・PR・マージ・削除。実行ごとに確認あり）</label>
-    <label>テストプロファイル(JSON) <input id="set-gh-profiles" value="{}"></label>
-    <button id="set-gh-add">ソースを一覧へ追加</button>
-  </fieldset>
-
-  <h3>保持期間</h3>
+  <h2>共通設定（保持期間）</h2>
   <label>監査ログ保持日数（日次分割、既定14日）
     <input id="set-audit-retention" type="number" value="14" min="1" max="3650"></label>
   <label>worktree保持日数（全体設定。SSH／GitHub共通、既定7日。期限切れで変更の残っていないものだけ自動削除。SSHターゲット・GitHubソースの個別指定があればそちらが優先）
     <input id="set-worktree-retention" type="number" value="7" min="1" max="3650"></label>
   <p class="note">エージェント（C方式）側のworktree保持日数は対象PCの設定ファイル
   （worktree_retention_days）で指定します。</p>
-
-  <button id="settings-save">設定を保存</button>
+  <button id="settings-save" class="settings-save-btn">設定を保存</button>
   <pre id="settings-result" class="result"></pre>
 </section>
 

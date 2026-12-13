@@ -57,24 +57,97 @@ const post = (path, data) => api(path, {
   body: JSON.stringify(data),
 });
 
+// エラー時に「次にやること」を添える。サーバーの文言だけでは次の一手が
+// 分からないため、代表的な失敗を手順へ対応付ける（判定は表示専用で、
+// 権限・成否の最終判定はサーバー側のまま）。
+function nextAction(message) {
+  const m = String(message || "");
+  const rules = [
+    [/401|Unauthorized|APIキー/, "トップ画面（/）でログインし直すか、APIキー設定を確認してください。"],
+    [/403|Forbidden|許可ネットワーク|admin/, "設定変更は許可ネットワーク（localhost/LAN/VPN）直接アクセスか、adminロールでのログインが必要です。トップ画面でadminログインしてから開き直してください。"],
+    [/無効です|有効化/, "該当方式の「有効化」チェックを入れて「設定を保存」を押してから、もう一度実行してください。"],
+    [/未登録|登録されていません|not found|見つかりません/i, "手順1で登録して「一覧へ追加」→手順2で保存まで済んでいるか確認してください。"],
+    [/host key|known_hosts|ホスト鍵/i, "対象PCのホスト鍵が未登録か変わっています。このPCのターミナルで一度 ssh 接続して鍵を確認・登録してから再実行してください。"],
+    [/Permission denied|認証|鍵ファイル|key_file|identity/i, "ユーザー名と鍵ファイルパス（~/.ssh/config の User / IdentityFile と同じか）、対象PC側に公開鍵が登録されているかを確認してください。"],
+    [/timed out|timeout|接続できません|Connection refused|unreachable|名前解決/i, "ホスト（IP）とポートが正しいか、対象PCが起動してSSHが待ち受けているか、LAN/VPNに接続できているかを確認してください。"],
+    [/JSON|SyntaxError/i, "JSON欄の書式（引用符・カンマ・波括弧）を確認してください。入力例をそのまま書き換えるのが確実です。"],
+    [/SHA|40桁/, "コミットSHAは40桁のフルSHAで入力してください（短縮形は使えません）。"],
+    [/競合|CONFLICTING|DIRTY|mergeable/i, "競合は自動解決しません。GitHub上で競合を解消し、新しい先端SHAを再検証してから進めてください。"],
+    [/gh |gh CLI|auth login/i, "このPCで gh auth login が済んでいるか、git の認証（SSH鍵／資格情報ヘルパー）が通るかを確認してください。"],
+    [/検証.*(不合格|記録|合格)|not_run/, "先に「取得して検証」で対象SHA＋ジョブIDの合格記録を作ってください。未実施・不合格のままPR・マージはできません。"],
+  ];
+  for (const [pattern, hint] of rules) {
+    if (pattern.test(m)) return hint;
+  }
+  return "入力値と手順の進み具合（上部のバッジ）を確認し、直してから再実行してください。";
+}
+function showError(id, error) {
+  const message = String(error && error.message ? error.message : error);
+  show(id, message + "\n\n次にやること: " + nextAction(message));
+}
+
+// 進み具合バッジ。登録・有効化は状態から自動判定し、接続確認だけは
+// この画面で成功した時点で「済」にする（サーバーに履歴は残らないため）。
+let lastStatus = null;
+let sshProbed = false;
+let agentProbed = false;
+function updateStepBadges() {
+  const s = lastStatus || {};
+  const r = (typeof currentRemote !== "undefined" && currentRemote) || {};
+  const done = {
+    "ssh-1": (s.ssh_targets || Object.keys(r.ssh_targets || {})).length > 0,
+    "ssh-2": !!s.ssh_enabled,
+    "ssh-3": sshProbed,
+    "agent-1": !!s.agent_enabled,
+    "agent-2": (s.agents || []).some((a) => !a.revoked_at),
+    "agent-3": agentProbed,
+    "gh-1": (s.github_sources || Object.keys(r.github_sources || {})).length > 0,
+    "gh-2": !!s.github_enabled,
+    "gh-3": false,
+  };
+  document.querySelectorAll("[data-step]").forEach((li) => {
+    const badge = li.querySelector(".badge");
+    if (!badge) return;
+    const isDone = !!done[li.dataset.step];
+    badge.textContent = isDone ? "済" : (li.dataset.step.endsWith("-3") ? "手動" : "未");
+    badge.className = "badge " + (isDone ? "done" : "todo");
+  });
+}
+
 function card(title, enabled, detail) {
   return `<div class="card"><strong>${title}</strong><br>` +
-    `<span class="${enabled ? "on" : "off"}">${enabled ? "有効" : "無効（ローカルconfigで有効化）"}</span>` +
+    `<span class="${enabled ? "on" : "off"}">${enabled ? "有効" : "無効"}</span>` +
     `<br>${detail}</div>`;
 }
 
 async function loadStatus() {
   const s = await api("/api/v1/remote/status");
+  lastStatus = s;
+  const next = (enabled, registered, flow) => !registered
+    ? `次: <a href="#${flow}">手順1で登録</a>`
+    : !enabled ? `次: <a href="#${flow}">手順2で有効化して保存</a>`
+    : `次: <a href="#${flow}">手順3で接続確認</a>`;
   $("status-cards").innerHTML =
-    card("A: SSH", s.ssh_enabled, "ターゲット: " + (s.ssh_targets.join(", ") || "未登録")) +
-    card("C: エージェント", s.agent_enabled, "登録: " + s.agents.length + "台") +
-    card("B: GitHub", s.github_enabled, "ソース: " + (s.github_sources.join(", ") || "未登録")) +
+    card("A: SSH", s.ssh_enabled, "ターゲット: " + (s.ssh_targets.join(", ") || "未登録") +
+      "<br>" + next(s.ssh_enabled, s.ssh_targets.length, "flow-ssh")) +
+    card("C: エージェント", s.agent_enabled, "登録: " + s.agents.length + "台" +
+      "<br>" + (s.agent_enabled
+        ? (s.agents.some((a) => !a.revoked_at)
+          ? '次: <a href="#flow-agent">手順3で配置・接続確認</a>'
+          : '次: <a href="#flow-agent">手順2で登録</a>')
+        : '次: <a href="#flow-agent">手順1で有効化して保存</a>')) +
+    card("B: GitHub", s.github_enabled, "ソース: " + (s.github_sources.join(", ") || "未登録") +
+      "<br>" + next(s.github_enabled, s.github_sources.length, "flow-github")) +
     card("ホスト試験実行", s.host_test_execution_enabled, "二重opt-in");
   const fill = (id, names) => {
     $(id).innerHTML = names.map((n) => `<option>${n}</option>`).join("");
   };
   fill("ssh-target", s.ssh_targets);
   fill("github-source", s.github_sources);
+  $("agent-probe-target").innerHTML = s.agents
+    .filter((a) => a.agent_id && !a.revoked_at)
+    .map((a) => `<option value="${a.agent_id}">${a.name || a.agent_id}</option>`).join("");
+  updateStepBadges();
   $("agents").innerHTML = s.agents.length
     ? "<table><tr><th>ID</th><th>名前</th><th>状態</th></tr>" +
       s.agents.map((a) => `<tr><td>${a.agent_id || ""}</td><td>${a.name || ""}</td>` +
@@ -84,6 +157,10 @@ async function loadStatus() {
 
 async function loadAgentJobs() {
   const { jobs } = await api("/api/v1/remote/agent/jobs?limit=50");
+  if (jobs.some((j) => j.operation === "probe" && j.status === "done")) {
+    agentProbed = true;
+    updateStepBadges();
+  }
   const cls = (j) => j.status === "done" ? "pass"
     : (j.status === "failed" || j.status === "cancelled") ? "fail" : "notrun";
   $("agent-jobs").innerHTML = jobs.length
@@ -100,14 +177,55 @@ async function loadAgentJobs() {
   });
 }
 
-$("refresh").onclick = () => loadStatus().catch((e) => show("ssh-result", String(e)));
+$("refresh").onclick = () => loadStatus().catch((e) => showError("ssh-result", e));
+// 手順3の接続確認。probe の成否を言葉で示し、失敗時は次の一手を添える。
+$("ssh-probe").onclick = async () => {
+  const target = $("ssh-target").value;
+  if (!target) {
+    showError("ssh-result", new Error("ターゲットが未登録です"));
+    return;
+  }
+  show("ssh-result", "接続確認中…");
+  try {
+    const r = await post("/api/v1/remote/ssh/operation", {
+      target, operation: "probe", job_id: null, base_sha: null, params: {},
+    });
+    if (r.status === "succeeded") {
+      sshProbed = true;
+      updateStepBadges();
+      show("ssh-result", "接続OK: " + target +
+        " へSSH接続できました。SSH方式の準備は完了です。\n\n" +
+        JSON.stringify(r, null, 2));
+    } else {
+      show("ssh-result", "接続確認は成功していません（status: " + r.status + "）\n\n" +
+        JSON.stringify(r, null, 2) +
+        "\n\n次にやること: " + nextAction(JSON.stringify(r)));
+    }
+  } catch (e) { showError("ssh-result", e); }
+};
+$("agent-probe").onclick = async () => {
+  const agentId = $("agent-probe-target").value;
+  if (!agentId) {
+    showError("agent-result", new Error("エージェントが未登録です"));
+    return;
+  }
+  try {
+    const r = await post("/api/v1/remote/agent/jobs", {
+      agent_id: agentId, operation: "probe", args: {},
+    });
+    show("agent-result", "probeジョブを投入しました。下のジョブ一覧で done になれば接続OKです。" +
+      "数十秒待って「ジョブ一覧を更新」を押してください。\n\n" +
+      JSON.stringify(r, null, 2));
+    loadAgentJobs();
+  } catch (e) { showError("agent-result", e); }
+};
 $("ssh-plan").onclick = async () => {
   try {
     show("ssh-result", await post("/api/v1/remote/ssh/plan", {
       target: $("ssh-target").value, job_id: $("ssh-job").value,
       files: [], base_sha: $("ssh-sha").value || null,
     }));
-  } catch (e) { show("ssh-result", String(e)); }
+  } catch (e) { showError("ssh-result", e); }
 };
 $("ssh-run").onclick = async () => {
   try {
@@ -116,7 +234,7 @@ $("ssh-run").onclick = async () => {
       job_id: $("ssh-job").value || null, base_sha: $("ssh-sha").value || null,
       params: JSON.parse($("ssh-params").value || "{}"),
     }));
-  } catch (e) { show("ssh-result", String(e)); }
+  } catch (e) { showError("ssh-result", e); }
 };
 $("agent-submit").onclick = async () => {
   try {
@@ -125,16 +243,26 @@ $("agent-submit").onclick = async () => {
       args: JSON.parse($("agent-args").value || "{}"),
     }));
     loadAgentJobs();
-  } catch (e) { show("agent-result", String(e)); }
+  } catch (e) { showError("agent-result", e); }
 };
-$("agent-jobs-refresh").onclick = () => loadAgentJobs().catch((e) => show("agent-result", String(e)));
+$("agent-jobs-refresh").onclick = () => loadAgentJobs().catch((e) => showError("agent-result", e));
+const isSha = (v) => /^[0-9a-fA-F]{40}$/.test((v || "").trim());
+function ghGuard({ sha = false, baseSha = false, job = false } = {}) {
+  if (!$("github-source").value) return "ソースが未登録です";
+  if (sha && !isSha($("github-sha").value)) return "コミットSHAは40桁で入力してください";
+  if (baseSha && !isSha($("github-base-sha").value)) return "基底SHAは40桁で入力してください";
+  if (job && !$("github-job").value.trim()) return "ジョブIDを入力してください（検証記録の束縛に使います）";
+  return "";
+}
 $("github-verify").onclick = async () => {
+  const problem = ghGuard({ sha: true, job: true });
+  if (problem) { showError("github-result", new Error(problem)); return; }
   try {
     show("github-result", await post("/api/v1/remote/github/verify", {
       source: $("github-source").value, sha: $("github-sha").value,
       job_id: $("github-job").value, profile: $("github-profile").value || "default",
     }));
-  } catch (e) { show("github-result", String(e)); }
+  } catch (e) { showError("github-result", e); }
 };
 
 // B方式の出口実行。書き込み系は確認ダイアログを経て confirm=true で送る。
@@ -145,11 +273,13 @@ const ghCommon = () => ({
   job_id: $("github-job").value,
   profile: $("github-profile").value || "default",
 });
-async function ghExit(path, data, confirmText) {
+async function ghExit(path, data, confirmText, guard = {}) {
+  const problem = ghGuard(guard);
+  if (problem) { showError("github-result", new Error(problem)); return; }
   if (confirmText && !confirm(confirmText)) return;
   try {
     show("github-result", await post(path, data));
-  } catch (e) { show("github-result", String(e)); }
+  } catch (e) { showError("github-result", e); }
 }
 $("github-exit-status").onclick = () => ghExit(
   "/api/v1/remote/github/exit-status",
@@ -160,19 +290,22 @@ $("github-branch-create").onclick = () => ghExit(
   "/api/v1/remote/github/branch/create",
   { source: $("github-source").value, base_sha: $("github-base-sha").value,
     job_id: $("github-job").value, confirm: true },
-  "固定作業ブランチを基底SHAから作成しますか？\n同名ブランチがある場合は上書きせず停止します。");
+  "固定作業ブランチを基底SHAから作成しますか？\n同名ブランチがある場合は上書きせず停止します。",
+  { baseSha: true, job: true });
 $("github-pr-create").onclick = () => ghExit(
   "/api/v1/remote/github/pull-request/create",
   { ...ghCommon(), sha: $("github-sha").value,
     title: $("github-pr-title").value, body: $("github-pr-body").value,
     confirm: true },
-  "検証合格SHAでPRを作成しますか？\n検証記録（SHA＋ジョブID）が本文へ添付されます。");
+  "検証合格SHAでPRを作成しますか？\n検証記録（SHA＋ジョブID）が本文へ添付されます。",
+  { sha: true, job: true });
 $("github-pr-merge").onclick = () => ghExit(
   "/api/v1/remote/github/pull-request/merge",
   { ...ghCommon(), pr_number: Number($("github-pr-number").value),
     sha: $("github-sha").value, method: $("github-merge-method").value,
     confirm: true },
-  "PRをマージしますか？\n競合がある場合は自動解決せず停止します。マージ後はマージ後SHAの再検証が必要です。");
+  "PRをマージしますか？\n競合がある場合は自動解決せず停止します。マージ後はマージ後SHAの再検証が必要です。",
+  { sha: true, job: true });
 $("github-branch-delete").onclick = () => ghExit(
   "/api/v1/remote/github/branch/delete",
   { source: $("github-source").value, sha: $("github-sha").value || null,

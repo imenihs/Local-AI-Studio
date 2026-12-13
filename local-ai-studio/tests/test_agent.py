@@ -76,6 +76,17 @@ class AgentServerTest(unittest.TestCase):
         with self.assertRaises(AgentError):
             self.server.next_job(self.agent_id)
 
+    def test_rename_agent_keeps_token_and_state(self):
+        # 名前変更は表示名だけ。トークン認証・失効状態には影響しない。
+        renamed = self.server.rename_agent(self.agent_id, 'my-pc')
+        self.assertEqual(renamed['name'], 'my-pc')
+        self.assertEqual(self.server.list_agents()[0]['name'], 'my-pc')
+        self.assertTrue(self.server.authenticate(self.agent_id, self.token))
+        with self.assertRaises(AgentError):
+            self.server.rename_agent(self.agent_id, '  ')
+        with self.assertRaises(AgentError):
+            self.server.rename_agent('agent-unknown', 'x')
+
     def test_unknown_operation_rejected(self):
         with self.assertRaises(AgentError):
             self.server.submit_job(self.agent_id, 'shell', {'command': 'ls'})

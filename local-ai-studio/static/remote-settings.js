@@ -5,6 +5,34 @@
 
 let currentRemote = null;
 
+// 未保存変更の表示。「一覧へ追加」しただけでは保存されないため、
+// 保存が済むまで上部バナーで明示する。
+let settingsDirty = false;
+function setDirty(dirty) {
+  settingsDirty = dirty;
+  $("dirty-banner").hidden = !dirty;
+}
+// 設定フォームの入力変更はすべて未保存扱いにする。
+document.addEventListener("change", (e) => {
+  if (e.target.id && e.target.id.startsWith("set-")) setDirty(true);
+});
+
+// 必須項目の不足をまとめて示し、最初の不足欄へフォーカスする。
+function requireFields(fields) {
+  const missing = [];
+  for (const [id, label] of fields) {
+    const el = $(id);
+    const empty = !el.value.trim();
+    el.classList.toggle("invalid", empty);
+    if (empty) missing.push(label);
+  }
+  if (missing.length) {
+    const first = fields.find(([id]) => !$(id).value.trim());
+    if (first) $(first[0]).focus();
+    throw new Error("未入力: " + missing.join("、"));
+  }
+}
+
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -30,7 +58,8 @@ function renderSettings() {
           : `${esc(r.worktree_retention_days || 7)}日（全体）`;
         return `<tr><td>${esc(n)}</td><td>${esc(t.user)}@${esc(t.host)}:${esc(t.port || 22)}</td>` +
           `<td>${t.allowed ? "許可" : "未許可"}</td><td>${retention}</td>` +
-          `<td><button data-ssh-del="${esc(n)}">削除</button></td></tr>`;
+          `<td><button data-ssh-edit="${esc(n)}">編集</button>` +
+          `<button data-ssh-del="${esc(n)}">削除</button></td></tr>`;
       }).join("") + "</table>"
     : "<p>SSHターゲット未登録</p>";
   const ghNames = Object.keys(r.github_sources || {});
@@ -41,17 +70,67 @@ function renderSettings() {
         return `<tr><td>${esc(n)}</td><td>${esc(g.branch)}</td>` +
           `<td>${esc(g.base_branch || "main")}</td>` +
           `<td>${g.allow_github_write ? "許可" : "未許可"}</td>` +
-          `<td><button data-gh-del="${esc(n)}">削除</button></td></tr>`;
+          `<td><button data-gh-edit="${esc(n)}">編集</button>` +
+          `<button data-gh-del="${esc(n)}">削除</button></td></tr>`;
       }).join("") + "</table>"
     : "<p>GitHubソース未登録</p>";
   document.querySelectorAll("[data-ssh-del]").forEach((b) => {
-    b.onclick = () => { delete currentRemote.ssh_targets[b.dataset.sshDel]; renderSettings(); };
+    b.onclick = () => {
+      if (!confirm(`SSHターゲット「${b.dataset.sshDel}」を削除しますか？（保存で反映）`)) return;
+      delete currentRemote.ssh_targets[b.dataset.sshDel];
+      setDirty(true);
+      renderSettings();
+    };
   });
   document.querySelectorAll("[data-gh-del]").forEach((b) => {
-    b.onclick = () => { delete currentRemote.github_sources[b.dataset.ghDel]; renderSettings(); };
+    b.onclick = () => {
+      if (!confirm(`GitHubソース「${b.dataset.ghDel}」を削除しますか？（保存で反映）`)) return;
+      delete currentRemote.github_sources[b.dataset.ghDel];
+      setDirty(true);
+      renderSettings();
+    };
+  });
+  // 編集: 登録済みの値をフォームへ戻し、書き換えて「一覧へ追加」で上書きする。
+  // 名前を変えた場合は別名として追加されるため、旧名は削除で消す。
+  document.querySelectorAll("[data-ssh-edit]").forEach((b) => {
+    b.onclick = () => {
+      const n = b.dataset.sshEdit, t = currentRemote.ssh_targets[n] || {};
+      $("set-ssh-name").value = n;
+      $("set-ssh-host").value = t.host || "";
+      $("set-ssh-port").value = t.port || 22;
+      $("set-ssh-user").value = t.user || "";
+      $("set-ssh-key").value = t.key_file || "";
+      $("set-ssh-root").value = t.project_root || "";
+      $("set-ssh-retention").value = t.worktree_retention_days ?? "";
+      $("set-ssh-allowed").checked = !!t.allowed;
+      $("set-ssh-profiles").value = JSON.stringify(t.test_profiles || {});
+      $("set-ssh-add").textContent = `ターゲット「${n}」を更新（一覧へ反映）`;
+      $("ssh-step1").scrollIntoView({ behavior: "smooth" });
+      show("settings-result",
+        `「${n}」を編集中です。書き換えて更新ボタン→手順2で保存してください。`);
+    };
+  });
+  document.querySelectorAll("[data-gh-edit]").forEach((b) => {
+    b.onclick = () => {
+      const n = b.dataset.ghEdit, g = currentRemote.github_sources[n] || {};
+      $("set-gh-name").value = n;
+      $("set-gh-repo").value = g.repository_root || "";
+      $("set-gh-worktree").value = g.worktree_root || "";
+      $("set-gh-branch").value = g.branch || "";
+      $("set-gh-base-branch").value = g.base_branch || "main";
+      $("set-gh-remote").value = g.remote || "origin";
+      $("set-gh-repo-slug").value = g.github_repo || "";
+      $("set-gh-write").checked = !!g.allow_github_write;
+      $("set-gh-profiles").value = JSON.stringify(g.test_profiles || {});
+      $("set-gh-add").textContent = `ソース「${n}」を更新（一覧へ反映）`;
+      $("gh-step1").scrollIntoView({ behavior: "smooth" });
+      show("settings-result",
+        `「${n}」を編集中です。書き換えて更新ボタン→手順2で保存してください。`);
+    };
   });
   $("settings-body").textContent =
     "現在の設定を読み込み済み。変更は「設定を保存」で反映されます。";
+  updateStepBadges();
 }
 
 function renderSettingsAgents(agents) {
@@ -59,9 +138,24 @@ function renderSettingsAgents(agents) {
     ? "<table><tr><th>ID</th><th>名前</th><th>状態</th><th></th></tr>" +
       agents.map((a) => `<tr><td>${esc(a.agent_id)}</td><td>${esc(a.name)}</td>` +
         `<td>${a.revoked_at ? "失効済み" : "有効"}</td>` +
-        `<td>${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}">失効</button>`}</td></tr>`
+        `<td><button data-agent-edit="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}">名前を変更</button>` +
+        `${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}">失効</button>`}</td></tr>`
       ).join("") + "</table>"
     : "<p>登録エージェントなし</p>";
+  // 名前は表示用の呼び名。変更しても対象PC側の設定・トークンはそのまま使える。
+  document.querySelectorAll("[data-agent-edit]").forEach((b) => {
+    b.onclick = async () => {
+      const name = prompt("新しい登録名", b.dataset.agentName || "");
+      if (name === null || !name.trim() || name.trim() === b.dataset.agentName) return;
+      try {
+        show("settings-result", await post(
+          "/api/v1/remote/agents/" + b.dataset.agentEdit + "/rename",
+          { name: name.trim(), confirm: true }));
+        loadSettings();
+        loadStatus().catch(() => {});
+      } catch (e) { showError("settings-result", e); }
+    };
+  });
   document.querySelectorAll("[data-revoke]").forEach((b) => {
     b.onclick = async () => {
       if (!confirm(`エージェント ${b.dataset.revoke} を失効しますか？`)) return;
@@ -69,7 +163,7 @@ function renderSettingsAgents(agents) {
         show("settings-result", await post(
           "/api/v1/remote/agents/" + b.dataset.revoke + "/revoke", { confirm: true }));
         loadSettings();
-      } catch (e) { show("settings-result", String(e)); }
+      } catch (e) { showError("settings-result", e); }
     };
   });
 }
@@ -80,17 +174,22 @@ async function loadSettings() {
     currentRemote = data.remote;
     renderSettings();
     renderSettingsAgents(data.agents || []);
+    setDirty(false);
   } catch (e) {
-    // 外部公開経由では設定APIは403になる。その旨を明示して操作させない。
+    // 権限が無い場合は設定APIが403になる。次にやることを明示する。
     $("settings-body").textContent =
-      "設定は許可ネットワーク（localhost/LAN/VPN）からのみ表示・変更できます（" + String(e) + "）";
+      "設定を表示できません（" + String(e) + "）。次にやること: " +
+      nextAction(String(e));
   }
 }
 
 $("set-ssh-add").onclick = () => {
   try {
+    if (!currentRemote) throw new Error("設定が読み込めていません。再読み込みしてください");
+    requireFields([["set-ssh-name", "名前"], ["set-ssh-host", "ホスト"],
+      ["set-ssh-user", "ユーザー"], ["set-ssh-key", "鍵ファイルパス"],
+      ["set-ssh-root", "プロジェクトルート"]]);
     const name = $("set-ssh-name").value.trim();
-    if (!name) throw new Error("名前を入力してください");
     const target = {
       host: $("set-ssh-host").value.trim(),
       port: Number($("set-ssh-port").value || 22),
@@ -105,15 +204,20 @@ $("set-ssh-add").onclick = () => {
     const retention = $("set-ssh-retention").value.trim();
     if (retention !== "") target.worktree_retention_days = Number(retention);
     currentRemote.ssh_targets[name] = target;
+    setDirty(true);
     renderSettings();
-    show("settings-result", `ターゲット ${name} を一覧へ追加しました（保存はまだです）`);
-  } catch (e) { show("settings-result", String(e)); }
+    $("set-ssh-add").textContent = "ターゲットを一覧へ追加";
+    show("settings-result",
+      `ターゲット ${name} を一覧へ反映しました。次にやること: 手順2で「SSH方式を有効化」にチェックを入れて「設定を保存」を押してください。`);
+  } catch (e) { showError("settings-result", e); }
 };
 
 $("set-gh-add").onclick = () => {
   try {
+    if (!currentRemote) throw new Error("設定が読み込めていません。再読み込みしてください");
+    requireFields([["set-gh-name", "名前"], ["set-gh-repo", "リポジトリルート"],
+      ["set-gh-worktree", "worktreeルート"], ["set-gh-branch", "固定作業ブランチ"]]);
     const name = $("set-gh-name").value.trim();
-    if (!name) throw new Error("名前を入力してください");
     currentRemote.github_sources[name] = {
       repository_root: $("set-gh-repo").value.trim(),
       worktree_root: $("set-gh-worktree").value.trim(),
@@ -126,9 +230,12 @@ $("set-gh-add").onclick = () => {
       enabled: true,
       test_profiles: JSON.parse($("set-gh-profiles").value || "{}"),
     };
+    setDirty(true);
     renderSettings();
-    show("settings-result", `ソース ${name} を一覧へ追加しました（保存はまだです）`);
-  } catch (e) { show("settings-result", String(e)); }
+    $("set-gh-add").textContent = "ソースを一覧へ追加";
+    show("settings-result",
+      `ソース ${name} を一覧へ反映しました。次にやること: 手順2で「GitHub方式を有効化」にチェックを入れて「設定を保存」を押してください。`);
+  } catch (e) { showError("settings-result", e); }
 };
 
 // サーバーURLの初期値はこの画面のオリジン（対象PCから届くURLへ編集可能）。
@@ -138,7 +245,7 @@ if (!$("set-agent-server-url").value) {
 
 $("set-agent-register").onclick = async () => {
   const name = $("set-agent-name").value.trim();
-  if (!name) { show("settings-result", "登録名を入力してください"); return; }
+  if (!name) { showError("settings-result", new Error("登録名が未入力です")); return; }
   const wantBundle = $("set-agent-bundle").checked;
   let bundle = null;
   if (wantBundle) {
@@ -149,11 +256,11 @@ $("set-agent-register").onclick = async () => {
         test_profiles: JSON.parse($("set-agent-profiles").value || "{}"),
       };
     } catch (e) {
-      show("settings-result", "作業ルート/テストプロファイルのJSONが不正です: " + String(e));
+      showError("settings-result", new Error("作業ルート/テストプロファイルのJSONが不正です: " + String(e)));
       return;
     }
     if (!bundle.server_url) {
-      show("settings-result", "サーバーURLを入力してください"); return;
+      showError("settings-result", new Error("サーバーURLが未入力です")); return;
     }
   }
   if (!confirm(`エージェント「${name}」を登録し、トークンを発行しますか？` +
@@ -184,11 +291,12 @@ $("set-agent-register").onclick = async () => {
         "※トークンはこの一度だけ表示されます。対象PCのエージェント設定へ控えてください。");
     }
     loadSettings();
-  } catch (e) { show("settings-result", String(e)); }
+    loadStatus().catch(() => {});
+  } catch (e) { showError("settings-result", e); }
 };
 
-$("settings-save").onclick = async () => {
-  if (!currentRemote) { show("settings-result", "設定が読み込めていません"); return; }
+async function saveSettings() {
+  if (!currentRemote) { showError("settings-result", new Error("設定が読み込めていません")); return; }
   currentRemote.allow_ssh = $("set-allow-ssh").checked;
   currentRemote.agent = {
     ...(currentRemote.agent || {}),
@@ -212,11 +320,16 @@ $("settings-save").onclick = async () => {
       body: JSON.stringify({ remote: currentRemote, confirm: true }),
     });
     show("settings-result",
-      `保存しました（${r.saved_to}、バックアップ: ${r.backup || "なし"}）`);
+      `保存しました（${r.saved_to}、バックアップ: ${r.backup || "なし"}）。` +
+      "次にやること: 各方式の手順3で接続確認を実行してください。");
     currentRemote = r.remote;
     renderSettings();
+    setDirty(false);
     loadStatus().catch(() => {});
-  } catch (e) { show("settings-result", String(e)); }
-};
+  } catch (e) { showError("settings-result", e); }
+}
+document.querySelectorAll(".settings-save-btn").forEach((b) => {
+  b.onclick = saveSettings;
+});
 
 loadSettings();

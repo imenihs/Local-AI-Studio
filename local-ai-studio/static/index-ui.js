@@ -27,9 +27,18 @@ $('rules').onclick=async()=>{let p=await api('/api/settings/rules');let [a,r]=fi
 $('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name);p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;await loadProjects()})};
 $('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}let ids=await api('/api/chats/'+current+'/links');let choices=allChats.filter(x=>x.project_id===projectId&&x.id!==current);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+current+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}))};
 $('cancelModal').onclick=()=>$('modal').close();
+// /remote（他PC設定）への入口は admin/operator のユーザログイン時のみ表示する。
+// 判定は /api/auth/me の kind/role で行い、APIキー・中継キーセッションでは出さない。
+// ここは入口の出し分けだけで、権限の最終判定はサーバ側（ロール・共通ゲート）が行う。
+async function refreshRemoteLink(){
+    try{
+        const me=await api('/api/auth/me');
+        $('remoteSettings').hidden=!((me.kind==='user'||me.kind==='gateway_user')&&(me.role==='admin'||me.role==='operator'));
+    }catch{$('remoteSettings').hidden=true}
+}
 // 初期化。401 ならログイン入力を開き、それ以外の失敗はステータス表示に留める。
 async function init(){
-    try{await loadProjects();signedIn=true;await check()}
+    try{await loadProjects();signedIn=true;await refreshRemoteLink();await check()}
     catch(e){
         $('status').textContent=e.status===401?'認証が必要':e.message;
         if(e.status===401)$('login').click();
@@ -114,7 +123,7 @@ $('login').onclick=()=>{
             const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password:passInput.value})});
             if(!response.ok)throw await responseError(response);
             if(!remoteWeb){key='';localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot)}
-            signedIn=true;passInput.value='';resetChat();await loadProjects();await check();
+            signedIn=true;passInput.value='';resetChat();await loadProjects();await refreshRemoteLink();await check();
             return;
         }
         const raw=input.value.trim();
@@ -131,6 +140,6 @@ $('login').onclick=()=>{
             catch(err){key=previous;throw err}
             localStorage.setItem(keySlot,key);sessionStorage.removeItem(keySlot);
         }
-        signedIn=true;input.value='';resetChat();await loadProjects();await check();
+        signedIn=true;input.value='';resetChat();await loadProjects();await refreshRemoteLink();await check();
     });
 };
