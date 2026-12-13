@@ -36,15 +36,20 @@ SESSION_AGE = 30 * 24 * 60 * 60
 # 転送ヘッダも許可リストに限り、内部向けヘッダの持ち込み・漏出を防ぐ。
 # index-*.css|js は '/' に内包されていた画面の殻の分離先（app.py の
 # protect 許可リストと同じ列挙に保つこと）。
-PUBLIC_PAGES = {'/', '/dev', '/assets/tex-svg.js',
+PUBLIC_PAGES = {'/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/assets/index.css', '/assets/index-highlight.css',
                 '/assets/index-core.js', '/assets/index-history.js',
                 '/assets/index-run.js', '/assets/index-ui.js',
-                '/assets/index-render.js', '/assets/index-handlers.js'}
+                '/assets/index-render.js', '/assets/index-handlers.js',
+                '/static/remote.css', '/static/remote.js',
+                '/static/remote-settings.js'}
 # auth はユーザログインの me/password 用。ユーザ管理(/api/auth/users)は中継を
 # 通っても Studio 側のローカル管理ゲート（許可NW直接+Origin）で落ちる。
+# remote は /remote 画面用。ユーザセッションはロール判定（chat不可、
+# operatorは他PC操作のみ、adminは設定変更も可）を通り、設定変更・正式反映・
+# git操作の最終判定は Studio 側の共通ゲート（adminセッション必須）が行う。
 WEB_RESOURCES = {'auth', 'chat', 'chats', 'continue-config', 'projects', 'render', 'settings', 'status'}
-WEB_V1_RESOURCES = {'dev', 'vram'}
+WEB_V1_RESOURCES = {'dev', 'remote', 'vram'}
 REQUEST_HEADERS = ('accept', 'content-type', 'mcp-protocol-version', 'origin')
 RESPONSE_HEADERS = (
     'allow', 'cache-control', 'content-disposition', 'content-encoding', 'content-length',
@@ -157,6 +162,13 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
         headers = {name: request.headers[name] for name in REQUEST_HEADERS if name in request.headers}
         if key is not None:
             headers['authorization'] = 'Bearer ' + key
+            # 中継経由であることを署名付きで申告する。ユーザ申告が無い
+            # キーセッションでも付け、Studio 側で localhost 直接アクセスと
+            # 区別できるようにする（設定変更等は admin ユーザセッション必須）。
+            from studio.user_auth import sign_gateway_header
+            gateway_stamp = str(int(time.time()))
+            headers['x-localai-gateway-ts'] = gateway_stamp
+            headers['x-localai-gateway-sig'] = sign_gateway_header(key, gateway_stamp)
         if user:
             # ユーザログインの中継であることを Studio へ署名付きで申告する。
             # Studio は API キー全権限にせず、このユーザのロールで判定する。

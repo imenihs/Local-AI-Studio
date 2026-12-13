@@ -4,11 +4,13 @@
 要望に応え、Web UI から設定できるようにする。ただし安全性は落とさない:
 
 - 設定変更 API は許可ネットワーク（初期値: localhost + LAN
-  192.168.1.0/24 + OpenVPN 10.8.0.0/24）からの直接アクセスのみ許可する。
-  許可範囲はローカルconfigの development.remote.config_allowed_networks
-  でのみ変更でき、Web UIからは変更できない。公開インターネットからは
-  拒否する。送信元IPは直接接続のもので判定し、X-Forwarded-For は
-  信頼しない（プロキシ経由を示すヘッダー付きも拒否する）。
+  192.168.1.0/24 + OpenVPN 10.8.0.0/24）からの直接アクセス、または
+  admin ユーザセッション（プロキシ経由含む）の場合だけ許可する
+  （admin 判定は integration.py の共通ゲート）。許可範囲はローカルconfigの
+  development.remote.config_allowed_networks でのみ変更でき、Web UIからは
+  変更できない。送信元IPは直接接続のもので判定し、X-Forwarded-For は
+  信頼しない（プロキシ経由を示すヘッダー付きは許可ネットワークとして
+  数えない）。
 - 既存の Bearer 認証ミドルウェアもそのまま通る（許可ネットワーク限定は追加の壁）。
 - 変更前に UI で内容確認（confirm=true 必須）、変更後は監査ログへ記録する。
   監査ログには有効化フラグと登録名だけを書き、鍵パス・トークン等の
@@ -137,12 +139,13 @@ def require_allowed_client(client_host, headers=None, allowed_networks=None):
     lowered = {str(k).lower() for k in headers}
     if lowered & set(_FORWARDED_HEADERS):
         raise SettingsError(
-            '設定変更は許可ネットワークからの直接アクセスでのみ許可されます'
-            '（プロキシ経由では変更できません）')
+            '設定変更は許可ネットワークからの直接アクセス、または'
+            'adminロールでログインした場合のみ許可されます'
+            '（プロキシ経由の未ログイン・operator/chatでは変更できません）')
     if not is_allowed_client(client_host, allowed_networks):
         raise SettingsError(
             '設定変更は許可ネットワーク（localhost / LAN / VPN）からの'
-            '直接アクセスでのみ許可されます')
+            '直接アクセス、またはadminロールでログインした場合のみ許可されます')
 
 
 def require_loopback(client_host, headers=None):
@@ -523,7 +526,7 @@ class RemoteSettingsStore:
             # 設定が壊れていても監査記録自体は止めない（既定14日）。
             return DEFAULT_AUDIT_RETENTION_DAYS
 
-    def audit(self, action, summary):
+    def audit(self, action, summary, client='allowed_network'):
         """設定変更を監査ログへ記録する（秘密情報は summary に入れない）。
 
         日次ファイル（remote-settings-audit-YYYY-MM-DD.jsonl）へ追記し、
@@ -532,7 +535,7 @@ class RemoteSettingsStore:
         """
         path = self.base.parent / 'runtime' / 'remote-settings-audit.jsonl'
         entry = {'ts': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
-                 'action': action, 'client': 'allowed_network', 'summary': summary}
+                 'action': action, 'client': client, 'summary': summary}
         with self._lock:
             append_daily_jsonl(path, entry, self._audit_retention())
         return entry

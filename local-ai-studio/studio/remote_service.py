@@ -2,8 +2,8 @@
 
 安全上の原則:
 - 有効化と権限設定はローカルconfigのみ。MCPからは変更できない。
-  Web UIからの設定変更は許可ネットワーク（localhost/LAN/VPN）直接アクセスの場合だけ許可する
-  （remote_settings.py 参照。外部公開経由では変更できない）。
+  Web UIからの設定変更は許可ネットワーク（localhost/LAN/VPN）直接アクセス、
+  または admin ユーザセッション（プロキシ経由含む）の場合だけ許可する。
 - 初期値はすべて無効。設定がなければ操作は明示的に拒否される。
 - 任意シェルは提供せず、固定操作だけを公開する。
 - 未実施・失敗を成功として返さない。
@@ -51,7 +51,7 @@ class RemoteService:
                 'worktree_retention_days', DEFAULT_WORKTREE_RETENTION_DAYS),
             'host_test_execution_enabled': host_execution_enabled(self.config),
             'permissions_editable_via_api': False,
-            'settings_editable_via': 'allowed_network_web_ui_only',
+            'settings_editable_via': 'allowed_network_or_admin_session_web_ui',
         }
 
     def _agents(self):
@@ -139,7 +139,7 @@ class RemoteService:
     def agent_server_for_admin(self):
         """登録・失効用の入口。有効化前でも準備できるよう enabled を問わない。
 
-        呼び出し側（Web UI設定API）で許可ネットワーク限定を保証すること。
+        呼び出し側（Web UI設定API）で許可ネットワーク／adminセッション限定を保証すること。
         ジョブ投入などの実行系は従来どおり enabled が必須。
         """
         if self._agent_server is None:

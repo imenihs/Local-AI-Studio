@@ -4,13 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>外部プロジェクト開発 — Local AI Studio</title>
-<link rel="stylesheet" href="/static/remote.css">
+<link rel="stylesheet" href="static/remote.css">
 </head>
 <body>
 <header>
   <h1>外部プロジェクト開発</h1>
   <p class="sub">A: SSH ／ C: クライアントエージェント ／ B: GitHub直接編集の検証連携</p>
-  <p class="note">権限設定の変更は許可ネットワーク（localhost / LAN / VPN）からのこの画面でのみできます。外部公開経由では変更できません。未実施の検査は合格として表示しません。</p>
+  <p class="note">権限設定の変更は、許可ネットワーク（localhost / LAN / VPN）からの直接アクセス、または admin ロールでログインした場合にこの画面からできます。未実施の検査は合格として表示しません。</p>
 </header>
 
 <section id="status">
@@ -157,7 +157,7 @@
   <pre id="settings-result" class="result"></pre>
 </section>
 
-<script src="/static/remote.js"></script>
-<script src="/static/remote-settings.js"></script>
+<script src="static/remote.js"></script>
+<script src="static/remote-settings.js"></script>
 </body>
 </html>

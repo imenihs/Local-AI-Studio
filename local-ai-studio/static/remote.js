@@ -1,5 +1,6 @@
 // 外部プロジェクト開発画面。状態確認と許可範囲内の操作を行う。
-// 設定変更は remote-settings.js 側で、localhost直接アクセスの場合だけ可能。
+// 設定変更は remote-settings.js 側で、許可ネットワーク直接アクセス、
+// または admin ロールでログインした場合だけ可能（サーバー側で判定）。
 "use strict";
 
 const $ = (id) => document.getElementById(id);
@@ -7,19 +8,24 @@ const show = (id, value) => {
   $(id).textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
 };
 
-// ブラウザ認証: '/' や '/dev' と同じ localai_key を使う。/remote は
-// 許可ネットワーク（localhost/LAN/VPN）からの直接アクセス専用なので、
-// ホスト名で絞らず保存済みキーを付ける。キーが無い・失効している場合は
-// 401 を受けて一度だけ入力を求め、sessionStorage に保持して再試行する。
-let apiKey = sessionStorage.getItem("localai_key") ||
-  localStorage.getItem("localai_key") || "";
+// 公開パス配下（中継経由）でも動くよう、API は画面の場所を基準にする。
+const appBase = new URL(".", location.href).pathname;
+const appPath = (path) => appBase + path.replace(/^\//, "");
+const remoteWeb = appBase !== "/";
+// ブラウザ認証: 直接アクセスでは '/' や '/dev' と同じ localai_key を使う。
+// 中継経由（remoteWeb）では Bearer キーを送らず、ユーザログイン
+// セッションに任せる（設定変更は admin ロールの場合だけサーバーが許可）。
+// 直接アクセスでキーが無い・失効している場合は 401 を受けて一度だけ
+// 入力を求め、sessionStorage に保持して再試行する。
+let apiKey = remoteWeb ? "" : (sessionStorage.getItem("localai_key") ||
+  localStorage.getItem("localai_key") || "");
 let keyPrompt = null;
 
 function askKey() {
   // 状態取得と設定取得が同時に401になっても入力は1回だけにする。
   if (!keyPrompt) {
     keyPrompt = Promise.resolve().then(() => {
-      const entered = (prompt(
+      const entered = remoteWeb ? "" : (prompt(
         "Local AI Studio の APIキー（api-key.txt の値）を入力してください。ユーザログイン済みの場合はキャンセルして、トップ画面（/）でログインしてください") || "").trim();
       if (entered) {
         apiKey = entered;
@@ -34,7 +40,7 @@ function askKey() {
 async function api(path, options = {}, retried = false) {
   const headers = { ...(options.headers || {}),
     ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}) };
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(appPath(path), { ...options, headers });
   if (res.status === 401 && !retried && await askKey()) {
     return api(path, options, true);
   }

@@ -105,7 +105,7 @@ class JobStoreMixin:
         if result.get('failure_kind')=='model_idle_timeout':return f'Ollamaストリームが{MODEL_IDLE_TIMEOUT_SECONDS}秒間無通信。モデルとサーバの状態を確認してから手動再試行。'
         if result.get('failure_kind')=='step_timeout':return '役割別の処理期限を超過。対象ステップと最終モデル活動を確認してから手動再試行。'
         if result.get('failure_kind')=='job_timeout':return 'ジョブ全体の実行時間上限を超過。最終候補とイベントを確認してから手動再試行。'
-        if status=='needs_review':return '変更差分タブで差分を確認し、問題なければ「正式反映」ボタンで承認できます（許可ネットワークからの直接アクセスのみ）。候補を継承する場合は parent_job_id を指定してください。'
+        if status=='needs_review':return '変更差分タブで差分を確認し、問題なければ「正式反映」ボタンで承認できます（許可ネットワーク直接アクセス、またはadminログイン時）。候補を継承する場合は parent_job_id を指定してください。'
         if status=='interrupted':return 'Inspect candidate/checkpoint; retry with explicit request after restart. No silent resume.'
         if status=='cancelled':return 'Inspect partial diff; submit a fresh bounded job if needed.'
         if 'timeout' in error.lower() or 'budget' in error.lower():return 'Inspect timed-out role and events; use direct mode with supervisor plan/ranges or patch mode rather than repeat the same job.'

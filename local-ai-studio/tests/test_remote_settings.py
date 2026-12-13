@@ -153,7 +153,7 @@ class StoreTest(unittest.TestCase):
         self.assertTrue(status['ssh_enabled'])
         self.assertEqual(status['ssh_targets'], ['my-project'])
         self.assertEqual(status['settings_editable_via'],
-                         'allowed_network_web_ui_only')
+                         'allowed_network_or_admin_session_web_ui')
 
     def test_local_override_target(self):
         # config.local.json が remote を上書きしている場合はそちらへ書く。

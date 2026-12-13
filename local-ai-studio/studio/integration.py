@@ -2,8 +2,8 @@
 # FastAPIへのREST登録と、ステートレスなMCPアダプタ（tools/list・
 # tools/call）を担う接続層。業務ロジックは Jobs / Workflows / GitTools /
 # RemoteService 等へ委譲し、ここでは入出力変換と入口確認に徹する。
-# 権限設定そのものはMCPからは変更できず、ローカル設定と許可ネットワーク上の
-# Web UIだけが変更経路になる。
+# 権限設定そのものはMCPからは変更できず、ローカル設定と、許可ネットワーク
+# 直接アクセスまたは admin ユーザセッションの Web UI だけが変更経路になる。
 import asyncio, json, time
 from pathlib import Path, PurePosixPath
 from contextlib import closing
@@ -26,6 +26,7 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
 from .agent_server import AgentError
 from .promotion import promote_candidate
 from .studio_control import StudioControl
+from .user_auth import is_admin_session
 from .context import ceiling
 from fastapi.responses import FileResponse
 
@@ -58,13 +59,31 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     control=StudioControl(base,config,jobs,workflows,gpu_lock)
     remote=RemoteService(base,config)
     remote_settings=RemoteSettingsStore(base)
-    # ローカル承認系 (設定変更・候補の正式反映) の共通ゲート。
-    # 許可ネットワーク (localhost/LAN/VPN) からの直接アクセスのみで、
-    # プロキシ経由は送信元がlocalhostに見えても拒否する。
+    # ローカル承認系 (設定変更・候補の正式反映・Web UI git操作) の共通ゲート。
+    # 許可するのは次のどちらか:
+    #   1. admin ロールのユーザセッション (直接ログイン、または中継経由の
+    #      署名付きユーザ申告)。プロキシ経由でも可。これがユーザログインの
+    #      目的で、operator/chat セッションはここでは通らない。
+    #   2. 許可ネットワーク (localhost/LAN/VPN) からの直接アクセス。
+    #      未ログイン/APIキー/operator・chat の直接アクセスは従来どおり。
+    # 中継経由の主体 (gateway_user の operator/chat、ユーザログインでない
+    # gateway_key) は送信元が localhost に見えても 2. には数えず拒否する。
+    # 主体は app.py のミドルウェアが認証済みのものだけを入れるため、
+    # ここでヘッダや Cookie を再解釈しない (偽装面を増やさない)。
     def _require_allowed_network(request):
+        principal=getattr(request.state,'principal',None) or {}
+        if is_admin_session(principal):return
+        if principal.get('kind') in ('gateway_user','gateway_key'):
+            raise HTTPException(403,'設定変更・正式反映・git操作は、許可ネットワークからの直接アクセス、またはadminロールでログインした場合のみ許可されます（プロキシ経由のoperator/chat・キーセッションでは変更できません）')
         allowed=((config.get('development') or {}).get('remote') or {}).get('config_allowed_networks')
         try:require_allowed_client(request.client.host if request.client else None,request.headers,allowed)
         except SettingsError as e:raise HTTPException(403,str(e))
+    # 監査ログ用の主体表記。admin セッション経由の変更はユーザ名を残し、
+    # 許可ネットワーク直接アクセスは従来どおり allowed_network とする。
+    def _audit_client(request):
+        principal=getattr(request.state,'principal',None) or {}
+        if is_admin_session(principal):return 'admin:'+str(principal.get('username'))
+        return 'allowed_network'
     jobs.workflows=workflows
     # VRAM計測履歴は直近1000件だけ保持する。無制限に溜めるとDBが肥大し、
     # 古い計測を根拠にコンテキスト上限を誤判定する材料にもなるため。
@@ -297,8 +316,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except KeyError:raise HTTPException(404,'Unknown job')
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs/{id}/promote')
-    # 候補の正式反映。ローカル承認のみ: 許可ネットワークからの直接
-    # アクセスで、差分確認 (diff_hash一致) と確認 (confirm=true) を
+    # 候補の正式反映。許可ネットワーク直接アクセス、または admin
+    # ユーザセッション (プロキシ経由含む) で、差分確認 (diff_hash一致) と確認 (confirm=true) を
     # 経た場合だけ release_guard 経由で反映する。MCPからは到達できない。
     async def promote_job(id:str,p:dict,request:Request):
         _require_allowed_network(request)
@@ -311,7 +330,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False))
         return result
     # Web UI git操作。固定操作のみ (状態/差分/ログ/コミット/revert) で、
-    # 許可ネットワークからの直接アクセスだけ許可する。任意コマンドは受けない。
+    # 許可ネットワーク直接アクセス、または admin ユーザセッションだけ許可する。任意コマンドは受けない。
     @app.get('/api/v1/dev/git/status')
     def git_ui_status(request:Request,workspace:str|None=None,limit:int=20):
         _require_allowed_network(request)
@@ -350,9 +369,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     job_schema['properties'].update({'mode':{'type':'string','enum':['auto','direct','patch','deterministic_patch']},'plan':s,'acceptance':s,'ranges':{'type':'object','additionalProperties':{'type':'object','properties':{'start':{'type':'integer'},'end':{'type':'integer'}},'required':['start','end'],'additionalProperties':False}},'patches':{'type':'object','additionalProperties':{'type':'object','properties':{'content':s,'edits':{'type':'array','items':{'type':'object','properties':{'old':s,'new':s},'required':['old','new'],'additionalProperties':False}}},'additionalProperties':False}},'local_review':{'type':'boolean'},'parent_job_id':s,'client_request_id':s,'test_profile':s,'full_regression':{'type':'boolean'},'verification_level':{'type':'string','enum':['none','related','full']},'auto_promote':{'type':'boolean'}})
     tools.append({'name':'submit_supervisor_patch','description':'Deterministic supervisor patch: apply exact edits (patches: per-file edits old/new, or content for new_files) to an isolated candidate without using the local model, then run syntax checks and regression tests at verification_level: none=syntax only (regressions not run, never reported as pass), related (default)=only tests related to the changed files including startup scripts, full=full suite. Explicit related/none is respected without falling back to full; unmapped files are recorded as unverified. full_regression=true is kept for compatibility and means full. Stops at needs_review unless auto_promote=true with verification_level none or related, which promotes without approval and git-commits the changed files (commit message records job id and verification level; commit failure rolls the promotion back). auto_promote with full is rejected and full stays approval-waiting. Requires development.allow_auto_promote in local config. Workspace self is the app directory (local-ai-studio/); workspace project is the project root (start.bat/stop.bat/reboot.bat, CLAUDE.md, docs/) and app files under local-ai-studio/ must use self. Requires development.allow_deterministic_patch in local config. File limit is development.supervisor_patch_max_files (default 32). parent_job_id may be a needs_review or a failed candidate still on disk; baseline drift is reconciled per file (edit anchors must match current live source exactly once, drifted unedited inheritance is dropped, never rolled back).','inputSchema':schema({'goal':s,'files':{'type':'array','items':s},'new_files':{'type':'array','items':s},'workspace':s,'plan':s,'acceptance':s,'patches':{'type':'object','additionalProperties':{'type':'object','properties':{'content':s,'edits':{'type':'array','items':{'type':'object','properties':{'old':s,'new':s},'required':['old','new'],'additionalProperties':False}}},'additionalProperties':False}},'parent_job_id':s,'client_request_id':s,'test_profile':s,'full_regression':{'type':'boolean'},'verification_level':{'type':'string','enum':['none','related','full']},'auto_promote':{'type':'boolean'}},['goal','files','patches'])})
     # 外部プロジェクト開発方式 A(SSH)/C(エージェント)/B(GitHub)。権限設定はMCPからは変更不可。
-    # Web UI設定APIは許可ネットワーク（localhost/LAN/VPN）直接アクセスの場合だけ許可する。
+    # Web UI設定APIは許可ネットワーク直接アクセス、または admin ユーザセッションの場合だけ許可する。
     tools.extend([
-        {'name':'remote_status','description':'External project development status: SSH targets, agents, GitHub sources and whether each method is enabled in local config. Permissions cannot be changed via MCP; settings are editable only from the Web UI on an allowed network (localhost/LAN/VPN).','inputSchema':schema({},[])},
+        {'name':'remote_status','description':'External project development status: SSH targets, agents, GitHub sources and whether each method is enabled in local config. Permissions cannot be changed via MCP; settings are editable only from the Web UI on an allowed network (localhost/LAN/VPN) or with an admin user session (including via the relay).','inputSchema':schema({},[])},
         {'name':'ssh_operation','description':'Run one fixed operation (probe/repo_state/read_instructions/list_files/read_files/create_worktree/apply_files/run_checks/collect_diff/remove_worktree/cancel_checks) on a registered SSH target. No arbitrary shell. Requires development.remote.allow_ssh and per-target allowed in local config.','inputSchema':schema({'target':s,'operation':s,'params':{'type':'object'},'job_id':s,'base_sha':s,'files':{'type':'array','items':{'type':'object'}}},['target','operation'])},
         {'name':'ssh_plan','description':'Dry-run plan for an SSH job: shows the fixed operation sequence and impact without sending anything.','inputSchema':schema({'target':s,'job_id':s,'files':{'type':'array','items':s},'profile':s,'base_sha':s},['target','job_id','files'])},
         {'name':'agent_submit_operation','description':'Queue one fixed operation for a registered client agent (outbound HTTPS polling). Requires development.remote.agent.enabled in local config.','inputSchema':schema({'agent_id':s,'operation':s,'args':{'type':'object'},'operation_id':s},['agent_id','operation'])},
@@ -400,9 +419,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         tools.append({'name':name,'description':description,'inputSchema':schema(props,required)})
     # --- 外部プロジェクト開発方式 A/C/B のREST面 ---
     # 状態確認と許可範囲内の操作に加え、設定管理は許可ネットワーク
-    # （localhost/LAN/VPN、config_allowed_networks）からの直接アクセスの
-    # 場合だけ許可する。送信元IPは直接接続で判定しX-Forwarded-Forは
-    # 信頼しない。外部公開ゲートウェイ経由では設定変更できない。
+    # （localhost/LAN/VPN、config_allowed_networks）直接アクセス、または
+    # admin ユーザセッション（中継経由の署名付きユーザ申告含む）の場合だけ
+    # 許可する。送信元IPは直接接続で判定しX-Forwarded-Forは信頼しない。
     @app.get('/remote')
     def remote_dashboard():return FileResponse(base/'static/remote.html')
     @app.get('/static/remote.css')
@@ -413,8 +432,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def remote_settings_js():return FileResponse(base/'static/remote-settings.js',media_type='application/javascript')
     @app.get('/api/v1/remote/status')
     def remote_status():return remote.status()
-    # 設定変更系RESTの共通ゲート。許可ネットワークからの直接接続のみを
-    # 受け付け、プロキシ経由や外部公開ゲートウェイ経由は拒否する。
+    # 設定変更系RESTの共通ゲート。許可ネットワーク直接接続、または
+    # admin ユーザセッションのみを受け付ける。プロキシ経由の
+    # operator/chat・キーセッションは拒否する（_require_allowed_network）。
     # X-Forwarded-For は偽装可能なため信頼しない（詳細はremote_settings側）。
     def _require_local_settings(request):
         _require_allowed_network(request)
@@ -423,7 +443,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         _require_local_settings(request)
         return {'remote':remote_settings.current_remote(config),
                 'agents':remote.agent_list(),
-                'editable_via':'allowed_network_web_ui_only'}
+                'editable_via':'allowed_network_or_admin_session_web_ui'}
     @app.put('/api/v1/remote/settings')
     # 設定保存は確認済み（confirm=true）の場合のみ。保存後は共有configを
     # その場で差し替えて再起動なしに反映し、監査ログへ要約だけを残す。
@@ -441,7 +461,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         merged=remote_settings.load_merged_config()
         config.clear();config.update(merged)
         status=remote.reload(config)
-        remote_settings.audit('settings_saved',settings_summary(saved['remote']))
+        remote_settings.audit('settings_saved',settings_summary(saved['remote']),client=_audit_client(request))
         return {'saved_to':saved['saved_to'],'backup':saved['backup'],
                 'remote':saved['remote'],'status':status}
     @app.post('/api/v1/remote/agents',status_code=201)
@@ -455,7 +475,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except Exception as e:raise HTTPException(400,str(e)[:1000])
         # トークンは監査ログに残さない。平文はこの応答で一度だけ返す。
         remote_settings.audit('agent_registered',
-            {'agent_id':registered['agent_id'],'name':registered['name']})
+            {'agent_id':registered['agent_id'],'name':registered['name']},client=_audit_client(request))
         return registered
     @app.post('/api/v1/remote/agents/{agent_id}/revoke')
     def remote_agent_revoke(agent_id:str,p:dict,request:Request):
@@ -464,7 +484,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             raise HTTPException(400,'エージェント失効には内容確認（confirm=true）が必要です')
         try:revoked=remote.agent_revoke(agent_id)
         except Exception as e:raise HTTPException(400,str(e)[:1000])
-        remote_settings.audit('agent_revoked',{'agent_id':agent_id})
+        remote_settings.audit('agent_revoked',{'agent_id':agent_id},client=_audit_client(request))
         return revoked
     @app.post('/api/v1/remote/ssh/plan')
     def remote_ssh_plan(p:dict):

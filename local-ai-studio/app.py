@@ -89,10 +89,10 @@ S.user_store = user_auth.UserStore(db)
 # 無認証で出すのは画面の殻だけ。index-*.css|js は '/' に内包されていた
 # CSS/JS の分離先で、公開範囲は分割前と変わらない（mcp_gateway の
 # PUBLIC_PAGES と同じ列挙に保つこと）。/remote とその静的ファイルも
-# 殻だけを公開し、API は Bearer キー必須のままにする（ブラウザの
-# ページ遷移では Authorization ヘッダを付けられないため。設定変更は
-# 許可ネットワーク判定が別途かかる。外部公開ゲートウェイには
-# /remote を載せない＝直接アクセス専用）。
+# 殻だけを公開し、API は認証必須のままにする（ブラウザのページ遷移では
+# Authorization ヘッダを付けられないため）。設定変更・正式反映・git 操作は
+# 許可ネットワーク直接アクセス、または admin ユーザセッション（中継経由の
+# 署名付きユーザ申告を含む）の場合だけ許可する（integration.py）。
 PUBLIC_PAGES = ('/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/assets/index.css',
                 '/assets/index-highlight.css',
@@ -172,6 +172,19 @@ async def protect(request: Request, call_next):
                 return finish(JSONResponse(
                     {'error': 'Forbidden', 'role': role,
                      'required': user_auth.required_category(path)}, 403))
+            return finish(await call_next(request))
+        if request.headers.get(user_auth.GATEWAY_SIG_HEADER, ''):
+            # 中継経由だがユーザログインではないキーセッション。送信元は
+            # localhost に見えるため、直接アクセスと区別して記録する。
+            # 設定変更・正式反映・git 操作は admin ユーザセッションでは
+            # ないのでプロキシ経由としては拒否される（integration.py）。
+            if not user_auth.verify_gateway_header(
+                    S.API_KEY,
+                    request.headers.get(user_auth.GATEWAY_TS_HEADER, ''),
+                    request.headers.get(user_auth.GATEWAY_SIG_HEADER, '')):
+                return finish(JSONResponse({'error': 'Unauthorized'}, 401))
+            request.state.principal = {'kind': 'gateway_key',
+                                       'username': None, 'role': 'admin'}
             return finish(await call_next(request))
         # 従来互換: APIキー保有者は全権限（admin相当）。
         request.state.principal = {'kind': 'api_key', 'username': None,
