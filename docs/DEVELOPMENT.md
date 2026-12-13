@@ -393,6 +393,9 @@ Ollama の自動オフロードを維持し、実測を根拠としない GPU �
 - 対象プロジェクトの `CLAUDE.md` / `AGENTS.md` / `Agents.md`（ルートと編集対象の
   親ディレクトリ）を読み、計画・実装・レビューのプロンプトへ注入する。
   SHA-256 は manifest と結果に記録される。見つからない場合はその旨を明示する。
+  肯定/否定・必須/禁止・数値・形式の決定的な矛盾は機械検出し、ジョブと
+  delegateはモデル呼び出し前に停止する。同義語や文脈依存の意味的矛盾は
+  検出保証の対象外で、`none_detected` は矛盾なしを意味しない。
   Local AI Studio 専用の文書を対象プロジェクトへ生成しない。指示ファイルは
   安全原則（候補方式・承認なし正式反映禁止・任意コマンド禁止）を上書きできない。
 - 編集対象は PHP・TypeScript・SQL・Makefile 等、一般的なテキストソースに対応。
@@ -527,7 +530,10 @@ localhost + LAN `192.168.1.0/24` + OpenVPN `10.8.0.0/24` で、許可範囲は
 worktree作成時に自動削除される。エージェント（C）側は対象PC設定の
 `worktree_retention_days`（既定7日）で、作成時刻から期限を過ぎ、検査実行中で
 なく変更の残っていないものだけが起動時・作成時に自動削除される。
-SSH（A）側worktreeの自動削除は未実装。
+SSH（A）側も固定操作 `cleanup_expired_worktrees` とworktree作成時の自動実行で
+同じ保持規則を適用する（SSHターゲット個別 `worktree_retention_days` が全体設定
+より優先。dirty/locked/未登録/実行中/現在ジョブは除外し、削除失敗・判定不能は
+失敗として明示する）。
 
 ```json
 "remote": {
@@ -549,12 +555,26 @@ SSH（A）側worktreeの自動削除は未実装。
   `ssh_operation` で固定操作を1件実行する。基準SHAは `repo_state` で固定し、
   不一致の差分適用は拒否される。監査ログは `runtime/remote-audit-YYYY-MM-DD.jsonl`（日次分割、保持既定14日）。
 - C: エージェント登録・失効は Web UI `/remote` の設定セクション
-  （許可ネットワーク直接アクセス、または admin ログイン時）から行う。登録後に
-  `local-ai-studio/agent/client_agent.py` を対象PCの専用フォルダへ配置し、
-  設定ファイル（接続先・agent_id・トークン・作業ルート許可リスト）を置く。
-  MCP `agent_submit_operation` で固定操作を投入し、`agent_list_jobs` /
-  `agent_cancel_job` で確認・キャンセルする。対象PC側は外向きHTTPSのみで、
-  受信ポートは開けない。署名なし自動更新はしない。
+  （許可ネットワーク直接アクセス、または admin ログイン時）から行う。登録と同時に
+  配置バンドル（`client_agent.pyz`、設定、Windows/Linux用install/start/stop/status
+  スクリプト、README、チェックサム）を生成でき、トークンは設定ファイル以外へ
+  出さない。対象PCではユーザ権限の常駐登録（Windowsタスクスケジューラ／
+  Linux systemd user）を使い、二重起動防止と日時付きログを持つ。検査プロセスは
+  Windows Job Objectでツリーごと停止する。MCP `agent_submit_operation` で固定操作を
+  投入し、`agent_list_jobs` / `agent_cancel_job` で確認・キャンセルする。
+  対象PC側は外向きHTTPSのみで、受信ポートは開けない。署名なし自動更新はしない。
+- ジョブ本体への組み込み: 開発ジョブに任意の `remote`
+  （`method: ssh|agent`、登録済み対象、固定テストプロファイル、必須 `base_sha`）を
+  指定すると、候補生成後にサーバ側固定列
+  `probe→repo_state→read_instructions→create_worktree→apply_files→run_checks→collect_diff→remove_worktree`
+  を実行し、結果をジョブへ束縛する。任意操作列・任意コマンドは受け付けない。
+  リモート不合格・未実施はジョブ失敗となり、`auto_promote` とは併用できない。
+  GitHub方式は未コミット候補を適用できないため、push後の `github_verify_sha` を使う。
+- データ所有者分離: チャット/プロジェクト/タスクはユーザ不変IDで所有者を記録し、
+  非adminは自分のデータだけにアクセスできる。他人のIDは404で存在を漏らさない。
+  所有者なし既存データはadmin/共有資格だけが見え、引き継ぎはローカル管理CLI
+  （`assign-owner` / `assign-unowned`）の明示操作のみ。ユーザ管理自体は従来どおり
+  ローカル管理のみで、adminセッションのプロキシ経由では変更できない。
 - B: 作業ブランチはプロジェクトごとに1本固定（ソース設定 `branch`、例
   `feat/work`）で、機能ごとに増やさない。編集は監督AIのGitHub連携等で行い、
   PATは保存しない。MCP `github_verify_sha` で指定SHAを取得し、独立worktreeで

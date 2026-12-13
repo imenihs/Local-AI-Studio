@@ -56,7 +56,15 @@ SHELLS = {"sh", "bash", "zsh", "fish", "cmd", "cmd.exe", "powershell",
           "powershell.exe", "pwsh", "pwsh.exe"}
 OPERATIONS = {"probe", "repo_state", "read_instructions", "list_files",
               "read_files", "create_worktree", "apply_files", "run_checks",
-              "collect_diff", "remove_worktree", "cancel_checks"}
+              "collect_diff", "remove_worktree", "cancel_checks",
+              "cleanup_expired_worktrees"}
+# worktree保持日数。設定（ローカルconfig由来）でのみ決まり、リクエスト
+# からは指定できない。設定に無い旧forced-command構成では既定7日。
+DEFAULT_WORKTREE_RETENTION_DAYS = 7
+MAX_RETENTION_DAYS = 3650
+# 最終更新時刻の走査上限。これを超えるworktreeは判定できないもの
+# として消さない（安全側）。
+CLEANUP_SCAN_LIMIT = 20000
 SECRET_PATTERNS = [
     (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
      "<redacted-private-key>"),

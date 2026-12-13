@@ -22,8 +22,8 @@
 | --- | --- | --- | --- | --- |
 | 1 | 他プロジェクトにもCLAUDE.md/AGENTS.mdを読んで開発 | 実装済み | `studio/project_instructions.py`、jobs経路とdelegate_*経路へ注入、test_external_workspace・test_delegate_workspace | なし |
 | 2 | A(SSH)→C(エージェント)→B(GitHub)、作業ブランチはプロジェクト固定1本 | 実装済み | ssh_executor / agent_server / github_source（exit_ops含む）、test_github_exit | 実GitHub・実ghでの実機確認（VERIFICATION B3〜B5） |
-| 3 | 安全実行機構、入口と出口、見切り発車禁止 | 実装済み | remote_ops固定操作・dry-run・監査ログ、DEVELOPMENT_PROCESS §7 | ジョブ本体への固定操作列組み込み |
-| 4 | 異常条件対応が一人前の条件、当たり前品質 | 実装済み | A/C異常監査で16項目実装、テスト43件追加 | worktree自動破棄、DNSリバインディング検出、冪等再開、Windows停止 |
+| 3 | 安全実行機構、入口と出口、見切り発車禁止 | 実装済み | remote_ops固定操作・dry-run・監査ログ、ジョブ本体の固定操作列（SSH/エージェント） | なし（実機確認はVERIFICATION） |
+| 4 | 異常条件対応が一人前の条件、当たり前品質 | 実装済み | A/C異常監査、worktree自動破棄（A/B/C）、DNS検出、冪等再開、Windows Job Object | なし（実機確認はVERIFICATION） |
 | 5 | Web UIで見えて管理、config手編集禁止、許可NW localhost+192.168.1.0/24+10.8.0.0/24 | 実装済み | `/remote`設定画面、remote_settings.py、DEFAULT_ALLOWED_NETWORKS、テスト17件 | なし |
 | 6 | 日本語コメント（既存ソース全体） | **未完了** | 新規ファイルは対応済み。既存は並行作業中で、app.py・jobs.py・git_tools.py・project_instructions.py・test_runner.py・workflows.pyは日本語コメントほぼ0 | 既存全ファイルへの追加完了と件数確認 |
 | 7 | 1ファイル1000行上限、機能分割、階層整理、Web UIも同様 | **未完了** | app.py 1138行で上限超過。client_agent.py 997行・github_source.py 975行は上限近傍。Web UIはremote系分割済み、index.html 532行にJS内包 | app.py分割。index.htmlのJS/CSS分離検討 |
@@ -38,9 +38,9 @@
 | 16 | バージョン表記一致（UI含む） | 実装済み | version.py APP_VERSION=0.9.0、index.htmlは/api/statusから取得、check()コメント化バグ修正 | なし |
 | 17 | 候補管理・回帰・失敗原因特定、バージョン番号再考 | 実装済み | v0.9.0候補リベース、回帰288件、失敗原因特定済み | バージョン番号再考、安定候補保全と採用判断 |
 | 18 | delegate_*ワークスペース引数 | 実装済み | delegate_*へworkspace/files引数、指示書注入とSHA記録、取得失敗・矛盾時は停止（test_delegate_workspace） | なし |
-| 19 | エージェントクライアントの形（専用フォルダ、標準ライブラリ、外向きのみ） | 実装済み | agent/client_agent.py単一ファイル・標準ライブラリのみ・外向きHTTPS polling | 対象PC配置・設定作成の自動化。Windows常駐化 |
+| 19 | エージェントクライアントの形（専用フォルダ、標準ライブラリ、外向きのみ） | 実装済み | 機能分割した標準ライブラリのみのzipapp（client_agent.pyz）・外向きHTTPS polling・配置バンドル・常駐登録 | なし（実機確認はVERIFICATION） |
 | 20 | SSHとエージェントを有効にしたい | 実装済み | Web UI `/remote` で有効化・ターゲット登録・エージェント登録ができる。config初期値は無効 | なし（有効化と接続の確認は [VERIFICATION.md](VERIFICATION.md)） |
-| 21 | Web UIユーザ別ログインと権限設定（他PC制御の管理権限を与えるか、ただのAIチャットにするか） | 実装済み（残課題あり） | `studio/user_auth.py`、ロール admin/operator/chat、テスト9件 | データ所有者分離、ユーザ管理UI、監査連携（下記） |
+| 21 | Web UIユーザ別ログインと権限設定（他PC制御の管理権限を与えるか、ただのAIチャットにするか） | 実装済み（残課題あり） | `studio/user_auth.py`、ロール admin/operator/chat、チャット/プロジェクト/タスク所有者分離 | ユーザ管理UI、監査連携（下記） |
 
 ### 今回新たに見つかった漏れ（前回照合との差分）
 
@@ -101,11 +101,9 @@ PR作成・マージは gh CLI（gh 自身のログイン。トークン環境�
 
 監査で対応済み・今回実装した項目は [DESIGN_RECORD.md](DESIGN_RECORD.md) §10 へ移動した。残りは次のとおり。
 
-- worktree保持期限・期限切れ自動破棄: B（GitHub検証用、最終更新基準）とC（エージェント、作成時刻基準）は既定7日・dirty/実行中除外で実装済み。A（SSH、対象PC側）は未実装。
-- A: ホスト名が名前解決でLAN外IPへ向くケース（DNSリバインディング相当）は未検出。解決結果の検証は接続先固定（`HostKeyAlias` 等）とセットで設計する。
-- A: ジョブ単位の冪等性（同一job_idの再実行で create/apply を安全に再開）は未実装。再実行は明示拒否になるため事故にはならないが、再開は手動判断。
-- C: Windowsでのプロセスツリー停止（ジョブオブジェクト）と常駐化は未実装。
-- C: 対象PCへの client_agent.py 配置・設定ファイル作成の自動化は未実装（現状は手作業）。
+- worktree保持期限・期限切れ自動破棄はA/B/Cとも実装済み。Aは固定操作 `cleanup_expired_worktrees` とcreate時自動実行で、既定7日（SSHターゲット個別→全体設定→既定）、dirty/locked/未登録/実行中/現在ジョブを除外し、削除失敗・判定不能は失敗として明示する。
+- A: DNSリバインディング検出とジョブ冪等再開は実装済み。
+- C: Windows Job Objectによるプロセスツリー停止、タスクスケジューラ常駐登録、配置バンドル生成は実装済み。残りはWindows/Linux実機確認のみ（VERIFICATION C1/C4）。
 
 
 ### Web UI ユーザ別ログインと権限設定（2026-12-13 設計・実装）
@@ -158,9 +156,10 @@ Cookie は HttpOnly + SameSite=Strict、書き込み系は Origin 照合併用�
 
 残課題:
 
-- **データ所有者分離が未実装**: チャット/プロジェクトに所有者が無く、
-  chat ロールでも既存の全チャットが見える。現状は機能制限であって
-  データ分離ではない。共用する場合はこの前提で渡すこと。
+- **データ所有者分離は実装済み**: ユーザ不変IDでチャット/プロジェクト/
+  タスク所有者を記録し、非adminは自分のデータだけにアクセスできる。
+  所有者なし既存データはadmin/共有資格だけが見え、引き継ぎはローカル
+  管理CLIの明示操作のみ。IDE接続キーはユーザ特定不能な共有資格のまま。
 - ユーザ管理の Web UI 画面が無い（API と CLI のみ）。`/remote` 設定画面への
   組み込みは未実施。
 - ログイン成功/失敗・ユーザ変更の監査ログ連携が未実装（監査ログ基盤は
@@ -171,12 +170,12 @@ Cookie は HttpOnly + SameSite=Strict、書き込み系は Origin 照合併用�
 
 ### 汎用化・運用の残課題
 
-- 指示ファイル同士の矛盾検出がプロンプト指示レベルであること（機械的検出への格上げは未検討）。
+- 指示ファイル矛盾の機械的検出は実装済み（肯定/否定・必須/禁止・数値・形式の決定的ルール）。同義語や文脈依存の意味的矛盾は未検出として残り、`none_detected` は矛盾なしの保証ではない。
 - app.py の分割（1000行上限超過。回帰を起こさない範囲で機能ごとに分ける）。
 - バージョン番号の再考（候補番号を正式版として扱わない。安定候補の保全と採用判断を含む）。
-- ジョブ（jobs.py）本体への固定操作列の組み込み（現状は MCP/REST/Web UI から固定操作を直接呼ぶ形）。
+- ジョブ本体への固定操作列は実装済み（任意 `remote` 指定でSSH/エージェントの標準列を実行し、結果をジョブへ束縛。GitHub方式はpush済みSHA検証の既存経路を使う）。
 - 既存ソース全体への日本語コメント追加の完了（app.py・jobs.py等が未対応）。
-- 監査ログのローテーション・保持上限は実装済み（日次分割・既定14日、旧形式は保持）。SSH（A）側worktreeの自動破棄のみ未実装（B/Cは既定7日で実装済み）。
+- 監査ログのローテーション・保持上限と、A/B/Cのworktree自動破棄は実装済み。
 - v07_design.md削除のリポジトリ反映。
 
 ## 運用

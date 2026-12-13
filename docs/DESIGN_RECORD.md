@@ -98,17 +98,24 @@
 ## 10. 外部プロジェクト開発 A（SSH）・C（エージェント）と Web UI 設定（実装済み、2026-12-13）
 
 - 本来の意図は自己改修専用ではなく、指定した他プロジェクトにも `CLAUDE.md` / `AGENTS.md` を読んでそのプロジェクトに合ったコーディング・テスト・実行をすること（2026-12-13 ユーザ指示）。構築順は A（SSH）→ C（エージェント）→ B（GitHub）。B は同日のユーザ判断で一旦保留（main でガンガン開発しない、出口設計が難しい。詳細は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) §6）。
-- A/C 共通: 固定操作11種のみ、任意シェル禁止、既存作業ツリー不変の独立 worktree、基準SHA固定と不一致時の適用拒否、固定テストプロファイルのみ実行、結果は succeeded / failed / refused / not_executed / timeout / cancelled を区別し未実施を成功扱いしない、dry-run計画、監査ログ（秘密は記録しない）。
+- A/C 共通: 固定操作のみ（SSHは期限切れworktree掃除を含む12種）、任意シェル禁止、既存作業ツリー不変の独立 worktree、基準SHA固定と不一致時の適用拒否、固定テストプロファイルのみ実行、結果は succeeded / failed / refused / not_executed / timeout / cancelled を区別し未実施を成功扱いしない、dry-run計画、監査ログ（秘密は記録しない）。開発ジョブ本体へもSSH/エージェントの固定操作列を組み込み、結果をジョブへ束縛する。
 - A: 鍵認証のみ・LAN内限定・厳密ホスト鍵。鍵ファイル不在・権限過大・known_hosts不在は接続前に拒否。apply部分失敗はロールバック、検査プロセスは SIGTERM→SIGKILL で停止確認、cancel は実行中検査のロックを迂回できる。
 - C: 外向きHTTPS pollingのみ、受信ポートなし。Agent単位トークン（ハッシュ保存・個別失効）、leaseで二重実行防止（再貸出試行上限あり）、操作ID冪等性、heartbeat途絶検出、再起動後は実行中だった操作を再実行せず unknown 報告、失効後もlease済みジョブの結果記録だけ受け付けて終端化、トークン失効時はpollingを明示停止。
 - 監査ログ書込失敗時は実行せず拒否する（fail-closed）。
-- C のクライアントは単一ファイル維持（2026-12-13 判断）: `agent/client_agent.py`（標準ライブラリのみ）を対象PCの専用フォルダへそのまま配置する。機能分割（ポリシー／固定操作／状態記録／polling／CLI）は可能だが、(1) 対象PC側で実行物をそのまま読んで監査・差分確認できること、(2) ビルド成果物（zipapp等）とソースの鮮度ずれという新しい事故要因を持ち込まないこと、(3) コマンド実行・ファイル書込の安全境界（`FixedOperations`）と許可/拒否ポリシーを1ファイルで一望できることが、分割の保守性向上より勝る。ファイル内は §1〜§7 のセクション見出しで機能境界を明示する。実質1000行を超える機能追加時、または署名付き配布・ビルド工程が整った時点で、配置手間が増えない zipapp（単一 `.pyz` 配置、成果物の自己診断とハッシュ確認付き）への分割を再検討する。
+- C のクライアントは、1000行を超えた時点で既存判断どおりzipappへ移行した（2026-12-13）。ソースは機能分割し、配布物は標準ライブラリのみの `client_agent.pyz` 1ファイル。登録と同時に配置バンドル（設定・install/start/stop/statusスクリプト・README・チェックサム）を生成し、トークンは設定ファイル以外へ出さない。WindowsはJob Objectでプロセスツリーを止め、タスクスケジューラへユーザ権限で常駐登録する。
 - Web UI `/remote` で対象PC・接続方式・ジョブ・検証結果・安全実行状態の確認と、SSHターゲット登録・エージェント登録/失効・GitHubソース登録ができる。config手編集は前提にしない（2026-12-13 ユーザ指示）。設定変更は許可ネットワーク（localhost + 192.168.1.0/24 + OpenVPN 10.8.0.0/24）からの直接アクセスのみ。送信元IPは直接接続で判定し X-Forwarded-For は信頼しない。許可範囲自体はローカルconfigでのみ変更でき、保存時はバックアップを作って原子的に書き込む。
 - 実機確認の項目は [VERIFICATION.md](VERIFICATION.md) で管理する。
 
-出典: `docs/DEVELOPMENT.md` §12、`local-ai-studio/studio/remote_ops.py`、`ssh_executor.py`、`remote_agent.py`、`agent_server.py`、`remote_service.py`、`remote_settings.py`、`local-ai-studio/agent/client_agent.py`、`local-ai-studio/static/remote.html`、テスト `test_remote_ssh.py` / `test_agent.py` / `test_remote_service.py` / `test_remote_settings.py`
+出典: `docs/DEVELOPMENT.md` §12、`local-ai-studio/studio/remote_ops/`、`ssh_executor/`、`remote_agent/`、`agent_server/`、`remote_service.py`、`remote_settings.py`、`agent_bundle.py`、`local-ai-studio/agent/`、`local-ai-studio/static/remote.html`、テスト `test_remote_ssh.py` / `test_ssh_worktree_cleanup.py` / `test_agent.py` / `test_agent_resident_bundle.py` / `test_remote_job_verification.py`
 
-## 11. 運用の当たり前品質（2026-12-13 ユーザ指示）
+## 11. 指示矛盾検出とデータ所有者分離（実装済み、2026-12-13）
+
+- 指示ファイルの肯定/否定・必須/禁止・数値・形式の決定的な矛盾を機械検出し、ジョブ/delegate/リモート検証はモデル呼び出し・適用前に停止する。同義語や文脈依存の意味的矛盾は検出保証の対象外として明示する。
+- チャット/プロジェクト/タスクはユーザ不変IDで所有者を記録し、非adminは自分のデータだけにアクセスできる。他人のIDは404、所有者なし既存データはadmin/共有資格のみ。引き継ぎはローカル管理CLIの明示操作のみで、ユーザ管理のadminプロキシ経由可否は従来どおりローカルのみ。
+
+出典: `local-ai-studio/studio/instruction_conflicts.py`、`project_instructions.py`、`ownership.py`、`user_auth.py`、テスト `test_instruction_conflicts.py` / `test_ownership.py`
+
+## 12. 運用の当たり前品質（2026-12-13 ユーザ指示）
 
 - `start.bat` 実行時にウインドウを開かない（Ollama・uvicorn・MCPゲートウェイとも非表示起動、ログは `runtime/logs`、エラー時だけ原因とログ場所が分かる）。
 - ログには日時情報を必須とし追跡可能にする。起動のたびに前回ログを消さない。

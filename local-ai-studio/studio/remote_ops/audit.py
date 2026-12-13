@@ -79,11 +79,31 @@ class AuditLog:
                            target=target, target_sha=request.base_sha)
 
     def finished(self, request, result, target=None):
+        detail = result.error_message
+        # worktree自動破棄は「何を消したか」を監査に残す（ジョブIDは
+        # 検証済み識別子のみで、ファイル本文や秘密は含まない）。
+        cleanup = None
+        data = getattr(result, 'data', None)
+        if isinstance(data, dict):
+            if request.operation is Operation.CLEANUP_EXPIRED_WORKTREES:
+                cleanup = data
+            elif isinstance(data.get('worktree_cleanup'), dict):
+                cleanup = data['worktree_cleanup']
+        if cleanup is not None:
+            summary = ('worktree_cleanup status=%s removed=%s skipped=%d '
+                       'retention_days=%s' % (
+                           cleanup.get('status', result.status.value
+                                       if isinstance(result.status, OpStatus)
+                                       else result.status),
+                           cleanup.get('removed', []),
+                           len(cleanup.get('skipped', [])),
+                           cleanup.get('retention_days')))
+            detail = (detail + '; ' + summary) if detail else summary
         return self.record('finished', request.operation, request.job_id,
                            status=result.status, duration_ms=result.duration_ms,
                            target_sha=result.target_sha or request.base_sha,
                            target=target,
-                           detail=result.error_message)
+                           detail=detail)
 
     def refused(self, request, message, target=None):
         return self.record('refused', request.operation, request.job_id,

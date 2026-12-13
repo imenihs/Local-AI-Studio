@@ -21,7 +21,7 @@ import urllib.error
 from pathlib import Path
 
 from studio.agent_server import AgentError, AgentServer
-from agent import client_agent
+from agent import client_agent, fixed_operations
 from agent.client_agent import (AgentState, AuthError, ClientAgent,
                                 FixedOperations, MAX_LOG_BYTES, OpError,
                                 StateCorruptError, load_config, self_test)
@@ -574,7 +574,8 @@ class ClientOperationsTest(unittest.TestCase):
         self.assertTrue(created['ok'], created)
         worktree = self.base / 'worktrees' / 'proj' / 'job-rollback'
         base_hash = hashlib.sha256(b'print(1)\n').hexdigest()
-        original_write = client_agent._atomic_write
+        # 機能分割後は fixed_operations 側の参照を差し替える。
+        original_write = fixed_operations._atomic_write
 
         def failing_write(path, data, mode=None):
             # 3件目で失敗させ、1・2件目の部分適用が残らないことを見る。
@@ -582,7 +583,7 @@ class ClientOperationsTest(unittest.TestCase):
                 raise OSError('simulated write failure')
             return original_write(path, data, mode=mode)
 
-        client_agent._atomic_write = failing_write
+        fixed_operations._atomic_write = failing_write
         try:
             result = self.ops.execute('apply_files', {
                 'worktree_id': 'job-rollback',
@@ -594,7 +595,7 @@ class ClientOperationsTest(unittest.TestCase):
                     {'path': 'd.py', 'content': 'print(4)\n',
                      'must_not_exist': True}]})
         finally:
-            client_agent._atomic_write = original_write
+            fixed_operations._atomic_write = original_write
         self.assertFalse(result['ok'], result)
         # 既存ファイルは適用前内容へ復元、新規ファイル/フォルダは削除。
         self.assertEqual((worktree / 'a.py').read_text(encoding='utf-8'),
@@ -719,7 +720,12 @@ class ClientOperationsTest(unittest.TestCase):
                 alive = False
                 break
             stat = Path('/proc/%d/stat' % child_pid)
-            if stat.is_file() and stat.read_text().split()[2] == 'Z':
+            try:
+                state = stat.read_text().split()[2]
+            except (OSError, IndexError):
+                alive = False  # /proc が消えた＝終了済み
+                break
+            if state == 'Z':
                 alive = False  # ゾンビは実行中ではない
                 break
             time.sleep(0.05)

@@ -1,12 +1,16 @@
 # -*- coding: utf-8 -*-
-"""使用状況確認と本体再起動（MCP studio_status / studio_restart）。
+"""使用状況確認と再起動（MCP studio_status / studio_restart）。
 
 前提:
-- MCPはゲートウェイ経由で呼ばれるため、再起動対象は本体（uvicorn）
-  のみで、ゲートウェイ自体は維持する。ゲートウェイの再起動は対象外。
+- 再起動対象は scope で選ぶ。app（既定）= 本体（uvicorn）のみで
+  ゲートウェイとOllamaは維持。gateway = MCPゲートウェイのみで
+  本体は維持（実行中ジョブは止まらないが、MCP接続自体が切れる）。
+  all = 本体とゲートウェイの両方。Ollamaはどの scope でも触らない。
 - 再起動は固定操作のみ。任意コマンド・任意引数は受け付けない。
   応答を返してから、切り離したヘルパー（tools/restart_studio.py）が
-  ポート解放を待って start-studio 相当を起動し、疎通確認まで行う。
+  ポート解放を待って start-studio / start-mcp-gateway 相当を起動し、
+  疎通確認まで行う。gateway を含む場合は応答がクライアントへ
+  届く前に接続が切れないよう、ヘルパー側でも猶予を置く。
 - ローカル設定 development.allow_mcp_restart が有効な場合のみ許可する。
   配布configの既定は false で、実機固有の有効化は config.local.json 側。
 """
@@ -104,8 +108,10 @@ class StudioControl:
             'mcp_restart_enabled': self.restart_enabled(),
             'restart_allowed': not reasons,
             'restart_blocked_reasons': reasons,
-            'restart_scope': '本体（uvicorn）のみ。MCPゲートウェイとOllamaは維持し、'
-                             'ゲートウェイ自体の再起動は対象外',
+            'restart_scope': 'scope で選択（既定 app）: app=本体のみ、'
+                             'gateway=MCPゲートウェイのみ、all=両方。'
+                             'Ollamaはどの scope でも維持',
+            'restart_scopes': ['app', 'gateway', 'all'],
         }
 
     # --- 再起動 ---
@@ -118,11 +124,17 @@ class StudioControl:
         with (log_dir / 'mcp-restart.log').open('a', encoding='utf-8') as f:
             f.write(line + '\n')
 
-    def _spawn_helper(self):
+    def gateway_port(self):
+        port = (self.config.get('remote') or {}).get('gateway_port', 18766)
+        return port if isinstance(port, int) and 1 <= port <= 65535 else 18766
+
+    def _spawn_helper(self, scope='app'):
         helper = self.base / 'tools' / 'restart_studio.py'
         command = [sys.executable, '-B', str(helper),
                    '--studio', str(self.base),
-                   '--old-pid', str(os.getpid())]
+                   '--old-pid', str(os.getpid()),
+                   '--scope', scope,
+                   '--gateway-port', str(self.gateway_port())]
         kwargs = {'cwd': str(self.base), 'stdin': subprocess.DEVNULL,
                   'stdout': subprocess.DEVNULL, 'stderr': subprocess.DEVNULL,
                   'close_fds': True}
@@ -134,23 +146,32 @@ class StudioControl:
             kwargs['start_new_session'] = True
         return subprocess.Popen(command, **kwargs).pid
 
-    async def _restart_after_response(self):
+    async def _restart_after_response(self, scope='app'):
         # 応答がゲートウェイへ届く時間を確保してから終了する。
         await asyncio.sleep(self._delay)
         try:
-            self._spawn()
+            self._spawn(scope)
         except Exception:
-            # ヘルパーを起動できない場合は本体を落とさない。
+            # ヘルパーを起動できない場合は何も落とさない。
             # 落としたまま復帰できない状態を避けるため。
             self._restart_scheduled = False
             try:
-                self._audit({'event': 'restart_helper_spawn_failed'})
+                self._audit({'event': 'restart_helper_spawn_failed',
+                             'scope': scope})
             except Exception:
                 pass
             return
+        if scope == 'gateway':
+            # 本体は維持する。予約フラグを戻して次回も受け付ける。
+            self._restart_scheduled = False
+            return
         self._exit(0)
 
-    def request_restart(self, force=False, reason=None):
+    SCOPES = ('app', 'gateway', 'all')
+
+    def request_restart(self, force=False, reason=None, scope='app'):
+        if scope not in self.SCOPES:
+            raise ValueError("scope must be one of 'app', 'gateway', 'all'")
         if not isinstance(force, bool):
             raise ValueError('force must be a boolean')
         if reason is not None and (not isinstance(reason, str)
@@ -163,33 +184,61 @@ class StudioControl:
             raise ValueError('Restart already scheduled')
         job_ids, workflow_ids = self._active()
         active = len(job_ids) + len(workflow_ids)
-        if active and not force:
+        # gateway のみなら本体は維持され実行中ジョブは止まらない。
+        # 中断ガードは本体を含む scope の場合だけ効かせる。
+        interrupts = scope in ('app', 'all')
+        if interrupts and active and not force:
             raise ValueError(
                 f'実行中のジョブ/開発計画が{active}件あるため再起動を拒否した。'
                 '完了を待つか、force=true と reason を指定すること')
-        if active and force and not (reason or '').strip():
+        if interrupts and active and force and not (reason or '').strip():
             raise ValueError('force=true で実行中ジョブを中断する場合は '
                              'reason が必須')
-        self._audit({'event': 'restart_requested', 'force': force,
+        self._audit({'event': 'restart_requested', 'scope': scope,
+                     'force': force,
                      'reason': reason, 'active_jobs': job_ids,
                      'active_workflows': workflow_ids,
                      'version': APP_VERSION})
         self._restart_scheduled = True
         try:
             asyncio.get_running_loop().create_task(
-                self._restart_after_response())
+                self._restart_after_response(scope))
         except RuntimeError:
             self._restart_scheduled = False
             raise ValueError('Restart requires a running event loop')
-        return {
-            'restart_scheduled': True,
-            'scope': '本体（uvicorn）のみ再起動。MCPゲートウェイとOllamaは維持',
-            'force': force,
-            'interrupted_jobs': job_ids if force else [],
-            'interrupted_workflows': workflow_ids if force else [],
-            'verify': '数秒〜1分後に studio_status または '
+        scope_text = {
+            'app': '本体（uvicorn）のみ再起動。MCPゲートウェイとOllamaは維持',
+            'gateway': 'MCPゲートウェイのみ再起動。本体とOllamaは維持'
+                       '（実行中ジョブは止まらないがMCP接続は切れる）',
+            'all': '本体とMCPゲートウェイを再起動。Ollamaは維持'
+                   '（MCP接続は切れる）',
+        }[scope]
+        if scope == 'app':
+            verify = ('数秒〜1分後に studio_status または '
                       'get_development_health を呼び、started_at が更新され '
                       'version が返ることを確認する。応答しない場合は '
                       'runtime/logs/studio-YYYY-MM-DD.log と '
-                      'runtime/logs/mcp-restart.log を確認する',
+                      'runtime/logs/mcp-restart.log を確認する')
+        else:
+            # ゲートウェイが落ちるとこの応答以降の接続は切れる。
+            # 復帰確認は再接続してから行う必要がある。
+            verify = ('この応答の後、MCP接続は切断される。数十秒待って'
+                      '再接続し、studio_status または '
+                      'get_development_health が返ることを確認する'
+                      + ('（started_at が更新されていること）'
+                         if scope == 'all' else
+                         '（本体の started_at は変わらない）')
+                      + '。応答しない場合は runtime/logs/mcp-restart.log と '
+                        'runtime/mcp-gateway/logs/gateway-YYYY-MM-DD.log '
+                        'を確認する')
+        return {
+            'restart_scheduled': True,
+            'scope': scope,
+            'scope_description': scope_text,
+            'force': force,
+            'interrupted_jobs': job_ids if (force and interrupts) else [],
+            'interrupted_workflows': (workflow_ids
+                                      if (force and interrupts) else []),
+            'connection_will_drop': scope in ('gateway', 'all'),
+            'verify': verify,
         }

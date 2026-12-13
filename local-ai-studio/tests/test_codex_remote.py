@@ -18,7 +18,7 @@ import time
 import unittest
 from pathlib import Path
 
-from agent import client_agent
+from agent import client_agent, fixed_operations
 from agent.client_agent import FixedOperations, OpError
 from studio.remote_agent import REMOTE_AGENT_SCRIPT
 from studio.remote_ops import AuditLog
@@ -164,14 +164,15 @@ class ClientAgentCodexTest(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o755)
         # ロールバックでも mode と内容が戻る。
         hash2 = hashlib.sha256(b'print(2)\n').hexdigest()
-        original_write = client_agent._atomic_write
+        # 機能分割後は fixed_operations 側の参照を差し替える。
+        original_write = fixed_operations._atomic_write
 
         def failing_write(path, data, mode=None):
             if Path(path).name == 'd.py':
                 raise OSError('simulated write failure')
             return original_write(path, data, mode=mode)
 
-        client_agent._atomic_write = failing_write
+        fixed_operations._atomic_write = failing_write
         try:
             result = self.ops.execute('apply_files', {
                 'worktree_id': 'job-mode',
@@ -180,7 +181,7 @@ class ClientAgentCodexTest(unittest.TestCase):
                           {'path': 'd.py', 'content': 'print(4)\n',
                            'must_not_exist': True}]})
         finally:
-            client_agent._atomic_write = original_write
+            fixed_operations._atomic_write = original_write
         self.assertFalse(result['ok'], result)
         self.assertEqual(target.read_text(encoding='utf-8'), 'print(2)\n')
         self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o755)

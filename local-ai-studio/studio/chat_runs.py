@@ -22,10 +22,14 @@ def _line(kind, **kw):
 
 # 1回分の生成。イベント行を順序どおり保持し、Conditionで購読者へ新着を通知する。
 class ChatRun:
-    def __init__(self, chat_id, text):
+    def __init__(self, chat_id, text, owner_id=None, starter_id=None):
         self.id = uuid.uuid4().hex
         self.chat_id = chat_id
         self.text = text
+        # 所有者分離: 購読・キャンセルできるのは開始者か所有チャットの
+        # 所有者（と admin／共有資格）だけ。判定は ownership.Scope 側。
+        self.owner_id = owner_id
+        self.starter_id = starter_id
         self.created = time.time()
         self.finished = None
         self.events = []
@@ -55,10 +59,11 @@ class ChatRuns:
         return self.runs.get(run_id)
 
     # 生成をHTTP応答から切り離して背景タスク化するのが要点。タブを閉じてもタスクは止まらない。
-    def start(self, chat_id, text, lines):
+    def start(self, chat_id, text, lines, owner_id=None, starter_id=None):
         """Run the async iterator of event lines in the background and return the run."""
         self._prune()
-        run = ChatRun(chat_id, text)
+        run = ChatRun(chat_id, text, owner_id=owner_id,
+                      starter_id=starter_id)
         self.runs[run.id] = run
         run.task = asyncio.create_task(self._pump(run, lines))
         return run

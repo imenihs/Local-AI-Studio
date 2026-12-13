@@ -13,8 +13,15 @@ from ..telemetry import Events
 
 
 class JobStoreMixin:
-    def __init__(self,db,base,config,ask):
+    def __init__(self,db,base,config,ask,remote_service=None):
         self.db=db;self.base=base;self.config=config;self.ask=ask;self.active={};self.run_gate=asyncio.Lock();self.events_store=Events(db,config,base)
+        # リモート固定操作列の実行口。統合側からは設定保存と共有する
+        # RemoteService 実体を注入し、テストでは差し替えられる。
+        # 未注入時は config から構築する（構築自体に接続副作用はない）。
+        if remote_service is None:
+            from ..remote_service import RemoteService
+            remote_service=RemoteService(base,config)
+        self.remote_service=remote_service
         with closing(db()) as c:
             c.executescript('''CREATE TABLE IF NOT EXISTS dev_jobs(id TEXT PRIMARY KEY,status TEXT NOT NULL,stage TEXT,request TEXT NOT NULL,result TEXT,error TEXT,created REAL,updated REAL); CREATE TABLE IF NOT EXISTS agent_steps(id INTEGER PRIMARY KEY,job_id TEXT,role TEXT,status TEXT,elapsed REAL,created REAL); CREATE TABLE IF NOT EXISTS verification_results(id INTEGER PRIMARY KEY,job_id TEXT,result TEXT,created REAL); CREATE TABLE IF NOT EXISTS vram_measurements(id INTEGER PRIMARY KEY,measurement TEXT,created REAL);''')
             # 再起動時に queued/running のまま残ったジョブは、勝手に再開せず
@@ -106,6 +113,7 @@ class JobStoreMixin:
         if result.get('failure_kind')=='step_timeout':return '役割別の処理期限を超過。対象ステップと最終モデル活動を確認してから手動再試行。'
         if result.get('failure_kind')=='job_timeout':return 'ジョブ全体の実行時間上限を超過。最終候補とイベントを確認してから手動再試行。'
         if status=='needs_review':return '変更差分タブで差分を確認し、問題なければ「正式反映」ボタンで承認できます（許可ネットワーク直接アクセス、またはadminログイン時）。候補を継承する場合は parent_job_id を指定してください。'
+        if 'remote verification' in error.lower():return 'リモート検証が合格していないため候補は未承認。検証タブのリモート結果（段階・保持worktree）を確認し、原因を直してから再試行してください。'
         if status=='interrupted':return 'Inspect candidate/checkpoint; retry with explicit request after restart. No silent resume.'
         if status=='cancelled':return 'Inspect partial diff; submit a fresh bounded job if needed.'
         if 'timeout' in error.lower() or 'budget' in error.lower():return 'Inspect timed-out role and events; use direct mode with supervisor plan/ranges or patch mode rather than repeat the same job.'

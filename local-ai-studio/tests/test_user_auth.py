@@ -207,6 +207,126 @@ class StudioAppAuthTest(unittest.TestCase):
         self.assertEqual(ops.get('/api/v1/remote/settings').status_code, 403)
         self.assertEqual(ops.get('/api/auth/users').status_code, 403)
 
+    def test_admin_session_via_proxy_can_change_settings_promote_and_git(self):
+        # admin ユーザセッションがあれば、プロキシ経由（公開IP＋転送
+        # ヘッダー）でも設定変更・正式反映・git操作のゲートを通る。
+        # operator はプロキシ経由では不可のまま、許可NW直接は従来どおり。
+        admin = self.client()
+        admin.headers.update({'Authorization': 'Bearer ' + self.m.API_KEY})
+        for username, role in (('root', 'admin'), ('ops', 'operator')):
+            r = admin.post('/api/auth/users', json={
+                'username': username, 'password': username + '-password',
+                'role': role, 'confirm': True})
+            self.assertEqual(r.status_code, 201, r.text)
+        proxy = {'X-Forwarded-For': '203.0.113.9'}
+
+        root = self.client(host='203.0.113.9')
+        self.assertEqual(root.post('/api/auth/login', json={
+            'username': 'root', 'password': 'root-password'}).status_code, 200)
+        self.assertEqual(root.get(
+            '/api/v1/remote/settings', headers=proxy).status_code, 200)
+        r = root.put('/api/v1/remote/settings', headers=proxy, json={
+            'remote': {'allow_ssh': False}, 'confirm': True})
+        self.assertEqual(r.status_code, 200, r.text)
+        # git操作・正式反映はゲートを通る（対象が無いので403以外になる）。
+        self.assertNotEqual(root.get(
+            '/api/v1/dev/git/status', headers=proxy).status_code, 403)
+        self.assertNotEqual(root.post(
+            '/api/v1/dev/jobs/no-such-job/promote', headers=proxy,
+            json={'confirm': True}).status_code, 403)
+        # ユーザ管理だけは従来どおりローカル管理のみ（admin経由でも不可）。
+        self.assertEqual(root.get(
+            '/api/auth/users', headers=proxy).status_code, 403)
+
+        ops = self.client(host='203.0.113.9')
+        self.assertEqual(ops.post('/api/auth/login', json={
+            'username': 'ops', 'password': 'ops-password'}).status_code, 200)
+        self.assertEqual(ops.get(
+            '/api/v1/remote/settings', headers=proxy).status_code, 403)
+        self.assertEqual(ops.get(
+            '/api/v1/dev/git/status', headers=proxy).status_code, 403)
+        self.assertEqual(ops.post(
+            '/api/v1/dev/jobs/no-such-job/promote', headers=proxy,
+            json={'confirm': True}).status_code, 403)
+        # operator の許可ネットワーク直接アクセスは従来どおり通る。
+        ops_lan = self.client(host='192.168.1.20')
+        self.assertEqual(ops_lan.post('/api/auth/login', json={
+            'username': 'ops', 'password': 'ops-password'}).status_code, 200)
+        self.assertNotEqual(ops_lan.get(
+            '/api/v1/dev/git/status').status_code, 403)
+        self.assertNotEqual(ops_lan.post(
+            '/api/v1/dev/jobs/no-such-job/promote',
+            json={'confirm': True}).status_code, 403)
+
+        # 未ログイン（APIキー）＋プロキシ経由は従来どおり拒否する。
+        key_proxy = self.client()
+        key_proxy.headers.update({'Authorization': 'Bearer ' + self.m.API_KEY,
+                                  **proxy})
+        self.assertEqual(key_proxy.get(
+            '/api/v1/remote/settings').status_code, 403)
+        self.assertEqual(key_proxy.get(
+            '/api/v1/dev/git/status').status_code, 403)
+
+    def test_gateway_relayed_principals_gate(self):
+        # 中継経由は送信元が localhost に見える。署名付きユーザ申告の
+        # admin だけが設定変更等を通り、operator とキーセッション
+        # （中継マーカーのみ）は localhost でも拒否される。
+        admin = self.client()
+        admin.headers.update({'Authorization': 'Bearer ' + self.m.API_KEY})
+        for username, role in (('root', 'admin'), ('ops', 'operator')):
+            self.assertEqual(admin.post('/api/auth/users', json={
+                'username': username, 'password': username + '-password',
+                'role': role, 'confirm': True}).status_code, 201)
+
+        def relayed(username=None):
+            stamp = str(int(time.time()))
+            headers = {'Authorization': 'Bearer ' + self.m.API_KEY,
+                       user_auth.GATEWAY_TS_HEADER: stamp,
+                       user_auth.GATEWAY_SIG_HEADER:
+                           user_auth.sign_gateway_header(self.m.API_KEY, stamp)}
+            if username:
+                headers.update({
+                    user_auth.USER_HEADER: username,
+                    user_auth.USER_TS_HEADER: stamp,
+                    user_auth.USER_SIG_HEADER: user_auth.sign_user_header(
+                        self.m.API_KEY, username, stamp)})
+            c = self.client()
+            c.headers.update(headers)
+            return c
+
+        self.assertEqual(relayed('root').get(
+            '/api/v1/remote/settings').status_code, 200)
+        self.assertNotEqual(relayed('root').get(
+            '/api/v1/dev/git/status').status_code, 403)
+        self.assertEqual(relayed('ops').get(
+            '/api/v1/dev/git/status').status_code, 403)
+        self.assertEqual(relayed('ops').post(
+            '/api/v1/dev/jobs/no-such-job/promote',
+            json={'confirm': True}).status_code, 403)
+        # ユーザログインでないキーセッションの中継も拒否する。
+        self.assertEqual(relayed().get(
+            '/api/v1/remote/settings').status_code, 403)
+        self.assertEqual(relayed().get(
+            '/api/v1/dev/git/status').status_code, 403)
+        # 偽造マーカーは認証失敗にする。
+        forged = self.client()
+        forged.headers.update({
+            'Authorization': 'Bearer ' + self.m.API_KEY,
+            user_auth.GATEWAY_TS_HEADER: str(int(time.time())),
+            user_auth.GATEWAY_SIG_HEADER: '0' * 64})
+        self.assertEqual(forged.get('/api/chats').status_code, 401)
+        # is_admin_session の単体判定（APIキーは admin 相当でも含めない）。
+        self.assertTrue(user_auth.is_admin_session(
+            {'kind': 'user', 'role': 'admin'}))
+        self.assertTrue(user_auth.is_admin_session(
+            {'kind': 'gateway_user', 'role': 'admin'}))
+        for principal in ({'kind': 'gateway_user', 'role': 'operator'},
+                          {'kind': 'user', 'role': 'chat'},
+                          {'kind': 'api_key', 'role': 'admin'},
+                          {'kind': 'gateway_key', 'role': 'admin'},
+                          None, {}):
+            self.assertFalse(user_auth.is_admin_session(principal), principal)
+
     def test_user_management_is_local_only(self):
         # 許可ネットワーク外（公開IP）からは API キーでもユーザ管理できない
         outside = self.client(host='203.0.113.9')
@@ -271,6 +391,57 @@ class GatewayUserLoginTest(unittest.TestCase):
         # ログインコード（全権限セッションになる）は chat ユーザに発行しない
         self.assertEqual(self.c.get(
             self.prefix + '/session/code', headers=self.origin).status_code, 401)
+
+    def test_remote_screen_and_settings_relayed_by_role(self):
+        # /remote 画面と設定APIは中継を通る。admin は設定APIまで届き、
+        # operator は他PC操作（status）のみ、chat は remote 自体が403。
+        # キーセッションは中継マーカー付きで届く（Studio 側で設定変更は
+        # admin ユーザセッションでないため拒否される）。
+        self.store.create_user('ops', 'ops-password', 'operator')
+        self.assertEqual(self.c.get(
+            self.prefix + '/remote', headers=self.origin).status_code, 200)
+        self.assertEqual(self.upstream[-1].url.path, '/remote')
+
+        self.assertEqual(self.login('alice', 'alice-password').status_code, 204)
+        before = len(self.upstream)
+        self.assertEqual(self.c.get(
+            self.prefix + '/api/v1/remote/status',
+            headers=self.origin).status_code, 403)
+        self.assertEqual(len(self.upstream), before)
+
+        self.assertEqual(self.login('ops', 'ops-password').status_code, 204)
+        self.assertEqual(self.c.get(
+            self.prefix + '/api/v1/remote/status',
+            headers=self.origin).status_code, 200)
+        before = len(self.upstream)
+        self.assertEqual(self.c.get(
+            self.prefix + '/api/v1/remote/settings',
+            headers=self.origin).status_code, 403)
+        self.assertEqual(len(self.upstream), before)
+
+        self.assertEqual(self.login('root', 'root-password').status_code, 204)
+        self.assertEqual(self.c.get(
+            self.prefix + '/api/v1/remote/settings',
+            headers=self.origin).status_code, 200)
+        sent = self.upstream[-1]
+        self.assertEqual(sent.headers['x-localai-user'], 'root')
+        self.assertTrue(user_auth.verify_gateway_header(
+            'studio-main', sent.headers['x-localai-gateway-ts'],
+            sent.headers['x-localai-gateway-sig']))
+
+        # キーセッション: ユーザ申告は無く、中継マーカーだけが付く。
+        r = self.c.post(self.prefix + '/session',
+                        headers={**self.origin,
+                                 'Authorization': 'Bearer web-ui-key'})
+        self.assertEqual(r.status_code, 204)
+        self.assertEqual(self.c.get(
+            self.prefix + '/api/v1/remote/settings',
+            headers=self.origin).status_code, 200)
+        sent = self.upstream[-1]
+        self.assertNotIn('x-localai-user', sent.headers)
+        self.assertTrue(user_auth.verify_gateway_header(
+            'studio-main', sent.headers['x-localai-gateway-ts'],
+            sent.headers['x-localai-gateway-sig']))
 
     def test_admin_user_and_key_session_still_work(self):
         self.assertEqual(self.login('root', 'root-password').status_code, 204)

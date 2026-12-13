@@ -16,11 +16,12 @@ import time
 import uuid
 from contextlib import closing
 from .jobs import safe_name
+from .jobs.remote_verify import normalize_remote_spec
 
 # 終端状態の集合。blocked は「失敗して人間の判断待ち」であり、
 # 自動で先へ進まないことを状態名の時点で表す。
 TERMINAL = {'completed', 'blocked', 'cancelled', 'interrupted'}
-REQUEST_FIELDS = {'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','test_profile'}
+REQUEST_FIELDS = {'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','test_profile','remote'}
 
 class Workflows:
     def __init__(self, jobs):
@@ -74,6 +75,12 @@ class Workflows:
             main={k:v for k,v in stage.items() if k!='fallback'}
             self._validate_job(main)
             ws=main.get('workspace','self');self.jobs.workspace_root(ws)
+            # リモート固定操作列は段階ごとに任意指定できる。形と対象・
+            # プロファイルの登録はワークフロー投入時点で検証し、段階
+            # 実行時まで前提不足を持ち越さない。fallbackでは変更できない。
+            if main.get('remote') is not None:
+                self.jobs.remote_service.validate_remote_job(
+                    normalize_remote_spec(main['remote']))
             if workspace is None:workspace=ws
             if ws!=workspace:raise ValueError('A workflow must use one workspace')
             # フォールバックはモード・計画・範囲・パッチの差し替えだけを許し、

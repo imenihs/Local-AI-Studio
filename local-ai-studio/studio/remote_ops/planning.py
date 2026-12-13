@@ -19,7 +19,8 @@ _IMPACT = {
     Operation.LIST_FILES: ('read', '許可されたソース一覧を取得する'),
     Operation.READ_FILES: ('read', '明示ファイルを読み取る'),
     Operation.CREATE_WORKTREE: ('write-isolated',
-                                '基準SHAから独立worktreeを作成する（既存作業ツリー不変）'),
+                                '基準SHAから独立worktreeを作成する（既存作業ツリー不変。'
+                                '作成前に保持期限切れworktreeを自動破棄し、結果を返す）'),
     Operation.APPLY_FILES: ('write-isolated',
                             '候補ファイルをworktree内にのみ適用する'),
     Operation.RUN_CHECKS: ('execute-isolated',
@@ -27,6 +28,10 @@ _IMPACT = {
     Operation.COLLECT_DIFF: ('read', 'worktreeの差分を回収する'),
     Operation.REMOVE_WORKTREE: ('write-isolated', 'worktreeを破棄する'),
     Operation.CANCEL_CHECKS: ('execute-isolated', '実行中の検査を停止する'),
+    Operation.CLEANUP_EXPIRED_WORKTREES: (
+        'write-isolated',
+        '保持期限（ローカルconfig。既定7日）を過ぎた変更なし・実行中でない'
+        'worktreeだけを破棄する。dirty・locked・未登録・現在ジョブは残す'),
 }
 
 

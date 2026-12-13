@@ -95,7 +95,8 @@ class RemoteOpsTest(unittest.TestCase):
         self.assertEqual({op.value for op in Operation}, {
             'probe', 'repo_state', 'read_instructions', 'list_files',
             'read_files', 'create_worktree', 'apply_files', 'run_checks',
-            'collect_diff', 'remove_worktree', 'cancel_checks'})
+            'collect_diff', 'remove_worktree', 'cancel_checks',
+            'cleanup_expired_worktrees'})
         with self.assertRaises(RemoteOpError):
             OpRequest('rm_rf')
         with self.assertRaises(RemoteOpError):

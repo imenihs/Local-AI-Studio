@@ -9,8 +9,10 @@ import asyncio, json, re, sqlite3, time, uuid
 from contextlib import closing
 from ..delegation import apply_edits
 from ..test_runner import resolve_test_profile
+from ..remote_ops.protocol import MAX_FILES_PER_OP
 from .paths import (DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
                     is_regression_test, safe_name, source_path)
+from .remote_verify import normalize_remote_spec
 
 
 class JobSubmitMixin:
@@ -61,7 +63,7 @@ class JobSubmitMixin:
         cfg=self.config.get('development',{})
         if not cfg.get('enabled',False):raise ValueError('Development disabled; enable locally in config.json')
         if not isinstance(request,dict):raise ValueError('Expected object')
-        if set(request)-{'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','parent_job_id','client_request_id','retry_of','test_profile','full_regression','verification_level','auto_promote'}:raise ValueError('Unknown development request field')
+        if set(request)-{'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','parent_job_id','client_request_id','retry_of','test_profile','full_regression','verification_level','auto_promote','remote'}:raise ValueError('Unknown development request field')
         if len(json.dumps(request,ensure_ascii=False).encode('utf-8'))>1_500_000:raise ValueError('Development request too large')
         # 冪等キー: 同一キー・同一内容の再送は既存ジョブを返し、二重実行を防ぐ。
         # 同一キーで内容が違う場合は、取り違えとして明示的に拒否する。
@@ -166,9 +168,21 @@ class JobSubmitMixin:
         # 決定論パッチはモデルを使わないことが前提のため、レビュー有効化は
         # 矛盾として拒否する。黙って無視すると実行内容の誤解につながる。
         if deterministic and review:raise ValueError('Deterministic supervisor patch never uses the local model; local_review must be false')
+        # リモート固定操作列（任意指定）。指定が無い既存ジョブは完全互換。
+        # 任意コマンド・任意操作列は受け付けず、対象・固定プロファイル・
+        # 基準SHAだけを指定できる。無効・未登録・プロファイル未登録は
+        # 投入時点で明示エラーにし、編集後に知る形にしない。
+        remote_spec=normalize_remote_spec(request.get('remote'))
+        if remote_spec is not None:
+            # リモート検証つき候補を黙って正式反映しない。検証結果を
+            # 見たローカル承認で反映する運用に固定する。
+            if auto_promote:raise ValueError('remote verification cannot be combined with auto_promote; the candidate stops at needs_review for local approval')
+            if len(inherit_set|set(files)|set(new_files))>MAX_FILES_PER_OP:raise ValueError(f'remote verification supports at most {MAX_FILES_PER_OP} files including inherited candidate files')
+            self.remote_service.validate_remote_job(remote_spec)
         retry_of=request.get('retry_of')
         request={'goal':goal,'files':files+new_files,'new_files':new_files,'workspace':workspace,'mode':mode,'plan':plan,'acceptance':acceptance,'ranges':ranges,'local_review':review,'base_hashes':base_hashes,'parent_job_id':parent_id,'test_profile':resolved_profile['name'] if resolved_profile else None,'full_regression':full_regression,'verification_level':verification_level,'auto_promote':auto_promote}
         if mode in PATCH_MODES:request['patches']=patches
+        if remote_spec is not None:request['remote']=remote_spec
         if retry_of:request['retry_of']=retry_of
         if key:request['client_request_id']=key
         id=uuid.uuid4().hex
@@ -187,5 +201,5 @@ class JobSubmitMixin:
                 duplicate=self._duplicate_result(key,fingerprint)
                 if duplicate:return duplicate
             raise
-        self.events_store.add(id,'queued',mode=mode,files=files+new_files,parent_job_id=parent_id,retry_of=request.get('retry_of'))
+        self.events_store.add(id,'queued',mode=mode,files=files+new_files,parent_job_id=parent_id,retry_of=request.get('retry_of'),remote=({k:remote_spec[k] for k in ('method','target','profile','base_sha')} if remote_spec else None))
         task=asyncio.create_task(self.run_timed(id,root,request));self.active[id]=task;task.add_done_callback(lambda _:self.active.pop(id,None));return {'id':id,'status':'queued'}

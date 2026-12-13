@@ -17,7 +17,7 @@ MAX_AUDIT_ENTRIES = 1000      # メモリ内監査エントリの上限（古い
 
 
 class Operation(str, Enum):
-    """The fixed operation set (design 4.2, A-OP1..A-OP11)."""
+    """The fixed operation set (design 4.2, A-OP1..A-OP12)."""
 
     PROBE = 'probe'
     REPO_STATE = 'repo_state'
@@ -30,6 +30,10 @@ class Operation(str, Enum):
     COLLECT_DIFF = 'collect_diff'
     REMOVE_WORKTREE = 'remove_worktree'
     CANCEL_CHECKS = 'cancel_checks'
+    # 保持期限切れworktreeの自動破棄。保持日数はローカルconfig
+    # （全体設定またはSSHターゲット個別設定）だけで決まり、呼び出し側は
+    # 指定できない。job_idを渡した場合はそのジョブを現在ジョブとして除外する。
+    CLEANUP_EXPIRED_WORKTREES = 'cleanup_expired_worktrees'
 
 
 # Operations that only read the target; everything else writes or executes,

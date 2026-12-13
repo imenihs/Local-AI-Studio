@@ -17,7 +17,7 @@ function show(title,fields,save){
 function field(title,tag,value){let label=document.createElement('label');label.textContent=title;let el=document.createElement(tag);el.value=value||'';label.append(el);return [label,el]}
 function opt(select,value,text){let o=document.createElement('option');o.value=value;o.textContent=text;select.append(o)}
 // プロジェクト一覧と選択状態の同期。消えたプロジェクトが選択中なら未分類へ戻す。
-async function loadProjects(){projects=await api('/api/projects');$('project').replaceChildren();opt($('project'),'','未分類');for(let p of projects)opt($('project'),p.id,p.name);if(!projects.some(p=>p.id===projectId))projectId='';$('project').value=projectId;await refresh()}
+async function loadProjects(){projects=await api('/api/projects');$('project').replaceChildren();opt($('project'),'','未分類');for(let p of projects)opt($('project'),p.id,p.name+(p.owner_is_self?'':'［所有者: '+(p.owner_username||'なし')+'］'));if(!projects.some(p=>p.id===projectId))projectId='';$('project').value=projectId;await refresh()}
 function resetChat(){historyRequest++;loadingHistory=false;older=newer=null;current=null;attached=[];drawChips();clearMessages();historyControls()}
 $('project').onchange=async()=>{if(uploading){$('project').value=projectId;return}const next=$('project').value;await detachRun();projectId=next;resetChat();await refresh()};
 function projectDialog(p){if(busy)return;let [a,n]=field('プロジェクト名','input',p?.name),[b,r]=field('プロジェクトルール','textarea',p?.rules);n.required=true;show(p?'プロジェクト編集':'新規プロジェクト',[a,b],async()=>{let x=await api('/api/projects'+(p?'/'+p.id:''),{method:p?'PUT':'POST',body:JSON.stringify({name:n.value,rules:r.value})});projectId=p?p.id:x.id;resetChat();await loadProjects()})}

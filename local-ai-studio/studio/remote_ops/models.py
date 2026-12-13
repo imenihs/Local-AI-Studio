@@ -131,8 +131,23 @@ class OpRequest:
             self.params['paths'] = []
         if op is Operation.RUN_CHECKS:
             validate_profile_name(self.params.get('profile'))
+        if op is Operation.CLEANUP_EXPIRED_WORKTREES:
+            # 保持日数はローカルconfigだけで決める。paramsやfilesで
+            # 削除範囲を広げたり対象を指定したりできないよう、引数は
+            # 現在ジョブ除外用のjob_idだけに限る。
+            if self.params:
+                raise RemoteOpError(
+                    'cleanup_expired_worktrees takes no params; retention '
+                    'days come from local config only', ErrorKind.REFUSED)
+            if self.files:
+                raise RemoteOpError(
+                    'cleanup_expired_worktrees takes no files',
+                    ErrorKind.REFUSED)
         # No free-form command text may ride along in any operation.
-        for key in ('command', 'argv', 'shell', 'env'):
+        # 保持日数も同様に、どの操作でも呼び出し側から指定させない
+        # （create_worktree時の自動破棄の範囲を広げさせないため）。
+        for key in ('command', 'argv', 'shell', 'env',
+                    'retention_days', 'worktree_retention_days'):
             if key in self.params:
                 raise RemoteOpError('Free-form %r is not allowed in fixed '
                                     'operations' % key, ErrorKind.REFUSED)

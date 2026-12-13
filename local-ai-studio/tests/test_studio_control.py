@@ -6,10 +6,12 @@ Windows実機での通し（応答後に本体だけ入れ替わること、バ�
 docs/VERIFICATION.md 側で管理する。
 """
 import asyncio
+import importlib.util
 import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from studio.studio_control import StudioControl
 
@@ -38,7 +40,7 @@ def make_control(tmp, enabled=True, jobs=None, workflows=None):
     spawned, exited = [], []
     control = StudioControl(
         base, config, jobs or FakeJobs(), workflows or FakeWorkflows(),
-        spawn=lambda: spawned.append(True) or 1234,
+        spawn=lambda scope='app': spawned.append(scope) or 1234,
         exit_process=lambda code: exited.append(code),
         delay_seconds=0)
     return control, spawned, exited
@@ -100,7 +102,7 @@ class StudioRestartTest(unittest.TestCase):
                 control, force=True, reason='設定反映のため'))
             self.assertTrue(result['restart_scheduled'])
             self.assertEqual(result['interrupted_jobs'], ['a'])
-            self.assertEqual(spawned, [True])
+            self.assertEqual(spawned, ['app'])
             self.assertEqual(exited, [0])
             log = (Path(tmp) / 'runtime' / 'logs' / 'mcp-restart.log')
             record = json.loads(log.read_text(encoding='utf-8').strip())
@@ -111,11 +113,119 @@ class StudioRestartTest(unittest.TestCase):
             control, spawned, exited = make_control(tmp)
             result = asyncio.run(self._request(control))
             self.assertIn('studio_status', result['verify'])
-            self.assertEqual(spawned, [True])
+            self.assertEqual(spawned, ['app'])
             self.assertEqual(exited, [0])
             # 二重予約は拒否する。
             with self.assertRaises(ValueError):
                 asyncio.run(self._request(control))
+
+    def test_invalid_scope_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            control, spawned, exited = make_control(tmp)
+            with self.assertRaises(ValueError):
+                asyncio.run(self._request(control, scope='ollama'))
+            self.assertEqual(spawned, [])
+            self.assertEqual(exited, [])
+
+    def test_gateway_scope_keeps_app_and_jobs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # 実行中ジョブがあっても gateway のみなら中断しない。
+            control, spawned, exited = make_control(
+                tmp, jobs=FakeJobs(active={'a': object()}))
+            result = asyncio.run(self._request(control, scope='gateway'))
+            self.assertEqual(result['scope'], 'gateway')
+            self.assertTrue(result['connection_will_drop'])
+            self.assertEqual(result['interrupted_jobs'], [])
+            self.assertIn('再接続', result['verify'])
+            self.assertEqual(spawned, ['gateway'])
+            # 本体は終了しない。
+            self.assertEqual(exited, [])
+            # 予約フラグが戻り、次回も受け付ける。
+            result = asyncio.run(self._request(control, scope='gateway'))
+            self.assertTrue(result['restart_scheduled'])
+            self.assertEqual(spawned, ['gateway', 'gateway'])
+            log = (Path(tmp) / 'runtime' / 'logs' / 'mcp-restart.log')
+            records = [json.loads(line) for line in
+                       log.read_text(encoding='utf-8').splitlines()]
+            self.assertEqual([r['scope'] for r in records],
+                             ['gateway', 'gateway'])
+
+    def test_gateway_scope_still_gated_by_local_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            control, spawned, _ = make_control(tmp, enabled=False)
+            with self.assertRaises(ValueError):
+                asyncio.run(self._request(control, scope='gateway'))
+            self.assertEqual(spawned, [])
+
+    def test_all_scope_exits_app_and_drops_connection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            control, spawned, exited = make_control(tmp)
+            result = asyncio.run(self._request(control, scope='all'))
+            self.assertEqual(result['scope'], 'all')
+            self.assertTrue(result['connection_will_drop'])
+            self.assertEqual(spawned, ['all'])
+            self.assertEqual(exited, [0])
+
+    def test_all_scope_refused_while_active_without_force(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            control, spawned, _ = make_control(
+                tmp, jobs=FakeJobs(active={'a': object()}))
+            with self.assertRaises(ValueError):
+                asyncio.run(self._request(control, scope='all'))
+            self.assertEqual(spawned, [])
+
+
+def load_restart_helper():
+    spec = importlib.util.spec_from_file_location(
+        'restart_studio', ROOT / 'tools' / 'restart_studio.py')
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class RestartHelperScopeTest(unittest.TestCase):
+    def run_helper(self, scope, app_ok=True, gateway_ok=True):
+        helper = load_restart_helper()
+        with tempfile.TemporaryDirectory() as tmp:
+            studio = Path(tmp) / 'local-ai-studio'
+            studio.mkdir()
+            (studio / 'app.py').write_text('# app\n', encoding='utf-8')
+            with mock.patch.object(helper, 'restart_app',
+                                   return_value=app_ok) as app, \
+                    mock.patch.object(
+                        helper, 'restart_gateway',
+                        return_value=(gateway_ok, 'detail')) as gateway:
+                code = helper.main(['--studio', str(studio),
+                                    '--old-pid', '1234',
+                                    '--scope', scope,
+                                    '--gateway-port', '18766',
+                                    '--delay', '0'])
+            log = (Path(tmp) / 'runtime' / 'logs' / 'mcp-restart.log')
+            records = ([json.loads(line) for line in
+                        log.read_text(encoding='utf-8').splitlines()]
+                       if log.is_file() else [])
+            return code, app, gateway, records
+
+    def test_gateway_scope_only_restarts_gateway(self):
+        code, app, gateway, records = self.run_helper('gateway')
+        self.assertEqual(code, 0)
+        app.assert_not_called()
+        gateway.assert_called_once()
+        self.assertEqual(records[-1]['event'], 'gateway_restart_completed')
+        self.assertEqual(records[-1]['scope'], 'gateway')
+
+    def test_all_scope_restarts_both_even_if_app_fails(self):
+        code, app, gateway, records = self.run_helper('all', app_ok=False)
+        self.assertEqual(code, 1)
+        app.assert_called_once()
+        gateway.assert_called_once()
+        self.assertEqual(records[-1]['event'], 'gateway_restart_completed')
+
+    def test_gateway_failure_is_reported(self):
+        code, _app, _gateway, records = self.run_helper(
+            'gateway', gateway_ok=False)
+        self.assertEqual(code, 1)
+        self.assertEqual(records[-1]['event'], 'gateway_restart_failed')
 
 
 class StartupMessageTest(unittest.TestCase):

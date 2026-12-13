@@ -311,6 +311,14 @@ class SshExecutor:
                                       job_id=validate_job_id(job_id),
                                       base_sha=self._base_sha))
 
+    def cleanup_expired_worktrees(self, job_id=None):
+        # 明示的な固定操作。保持日数は設定（個別→全体→既定7日）で
+        # 決まり、ここでは指定できない。job_idは現在ジョブとして
+        # 除外したい場合だけ渡す。
+        return self.execute(OpRequest(
+            Operation.CLEANUP_EXPIRED_WORKTREES,
+            job_id=validate_job_id(job_id) if job_id is not None else None))
+
     def cancel_checks(self, job_id):
         return self.execute(OpRequest(Operation.CANCEL_CHECKS,
                                       job_id=validate_job_id(job_id),

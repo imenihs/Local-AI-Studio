@@ -34,6 +34,13 @@ ENTRYPOINT = r'''def main():
         for key in ("command", "argv", "shell", "env"):
             if key in (req.get("params") or {}):
                 raise Refused("Free-form %r is not allowed" % key)
+        # 保持日数は設定側だけで決める。リクエストで削除範囲を
+        # 広げさせないため、どの操作でも指定を拒否する。
+        for key in ("retention_days", "worktree_retention_days"):
+            if key in (req.get("params") or {}):
+                raise Refused(
+                    "Retention days come from local config only; "
+                    "%r is not accepted" % key)
         agent = Agent(config)
         out = getattr(agent, "op_" + op)(req)
     except Refused as e:

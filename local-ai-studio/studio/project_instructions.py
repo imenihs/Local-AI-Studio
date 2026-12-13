@@ -14,6 +14,9 @@ changed locally only), and nothing is written into the target project.
 import hashlib
 from pathlib import Path, PurePosixPath
 
+from .instruction_conflicts import (detect_instruction_conflicts,
+                                    format_conflicts)
+
 INSTRUCTION_NAMES = ('CLAUDE.md', 'AGENTS.md', 'Agents.md')
 MAX_FILE_BYTES = 64_000
 MAX_TOTAL_CHARS = 48_000
@@ -41,6 +44,9 @@ def collect_instructions(root, files, max_total_chars=MAX_TOTAL_CHARS):
     found = []
     seen = set()
     sections = []
+    # 矛盾検出用の本文。注入予算で切る前の範囲で判定し、結果には
+    # 本文を残さずファイル・行・短い根拠だけを返す。
+    detect_entries = []
     budget = max_total_chars
     for directory in _directories(root, files):
         for name in INSTRUCTION_NAMES:
@@ -67,6 +73,7 @@ def collect_instructions(root, files, max_total_chars=MAX_TOTAL_CHARS):
             digest = hashlib.sha256(raw).hexdigest()
             truncated = len(raw) > MAX_FILE_BYTES
             text = raw[:MAX_FILE_BYTES].decode('utf-8', 'replace')
+            detect_entries.append({'path': relative, 'text': text})
             if len(text) > budget:
                 text = text[:max(0, budget)]
                 truncated = True
@@ -94,7 +101,23 @@ def collect_instructions(root, files, max_total_chars=MAX_TOTAL_CHARS):
     if errors:
         body += '\n（読み取れなかった指示ファイル: ' + ', '.join(
             f"{f['path']}: {f['error']}" for f in errors) + '）'
-    return {'files': found, 'missing': not readable, 'text': header + '\n' + body}
+    # 機械的に検出できる矛盾だけを拾う。未検出は「矛盾なし」の保証
+    # ではなく、意味的矛盾は従来どおりモデルへの明示指示に委ねる。
+    conflicts = detect_instruction_conflicts(detect_entries)
+    if conflicts:
+        conflict_check = 'detected'
+        body += ('\n（指示ファイル間に機械的に検出できる矛盾がある: '
+                 + format_conflicts(conflicts) + '）')
+    elif not readable:
+        conflict_check = 'missing'
+    elif errors or any(f.get('truncated') for f in readable):
+        # 全文を読めていない範囲の矛盾は未検出として残る。
+        conflict_check = 'partial'
+    else:
+        conflict_check = 'none_detected'
+    return {'files': found, 'missing': not readable,
+            'conflicts': conflicts, 'conflict_check': conflict_check,
+            'text': header + '\n' + body}
 
 
 def require_instructions(collected, workspace=None):
@@ -111,11 +134,16 @@ def require_instructions(collected, workspace=None):
       （CLAUDE.md と AGENTS.md のどちらを優先すべきか機械的に決められ
       ないため、矛盾の可能性として止める。内容が同一なら矛盾なし。
       親子ディレクトリ間の相違は階層的な上書きとして許容する）
+    - 同一／親子ディレクトリ間で機械的に検出できる明示的矛盾
+      （肯定・否定、必須・禁止、数値上限、形式指定の相違）
 
     意味的な矛盾そのものは機械判定できないため、注入文側でも
     「矛盾する場合は勝手に解釈せず明示すること」をモデルへ指示する。
     """
     problems = []
+    if collected.get('conflicts'):
+        problems.append('指示ファイル間に矛盾を検出: '
+                        + format_conflicts(collected['conflicts']))
     if collected.get('missing'):
         problems.append('CLAUDE.md / AGENTS.md / Agents.md が見つからない')
     by_directory = {}

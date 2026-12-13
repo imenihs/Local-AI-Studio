@@ -134,21 +134,22 @@ async def protect(request: Request, call_next):
 
     if path in PUBLIC_PAGES or (request.method, path) in AUTH_PUBLIC:
         request.state.principal = {'kind': 'public', 'username': None,
-                                   'role': None}
+                                   'user_id': None, 'role': None}
         return finish(await call_next(request))
     agent_route = (request.method == 'POST'
                    and AGENT_ROUTE.fullmatch(path) is not None)
     if agent_route:
         # 認証はハンドラ側のエージェント固有トークンに委ねる（従来どおり）。
         request.state.principal = {'kind': 'agent', 'username': None,
-                                   'role': None}
+                                   'user_id': None, 'role': None}
         return finish(await call_next(request))
     authorization = request.headers.get('authorization', '')
     mcp_key = os.environ.get('LOCALAI_MCP_API_KEY', '')
     if (path == '/mcp' and mcp_key
             and hmac.compare_digest(authorization, 'Bearer ' + mcp_key)):
+        # 共有資格は admin 相当（全データ可、新規作成は所有者なし）。
         request.state.principal = {'kind': 'mcp_key', 'username': None,
-                                   'role': 'admin'}
+                                   'user_id': None, 'role': 'admin'}
         return finish(await call_next(request))
     if authorization:
         # 明示された Bearer 資格が違う場合はセッションへ落とさず拒否する。
@@ -163,11 +164,15 @@ async def protect(request: Request, call_next):
                     request.headers.get(user_auth.USER_TS_HEADER, ''),
                     request.headers.get(user_auth.USER_SIG_HEADER, '')):
                 return finish(JSONResponse({'error': 'Unauthorized'}, 401))
-            role = S.user_store.get_role(forwarded_user)
-            if role is None:
+            forwarded = S.user_store.get_principal_user(forwarded_user)
+            if forwarded is None:
                 return finish(JSONResponse({'error': 'Unauthorized'}, 401))
+            role = forwarded['role']
+            # user_id は所有者判定用の不変 ID（同名再作成と区別するため）。
             request.state.principal = {'kind': 'gateway_user',
-                                       'username': forwarded_user, 'role': role}
+                                       'username': forwarded_user,
+                                       'user_id': forwarded['user_id'],
+                                       'role': role}
             if not user_auth.role_allows(role, path):
                 return finish(JSONResponse(
                     {'error': 'Forbidden', 'role': role,
@@ -184,11 +189,12 @@ async def protect(request: Request, call_next):
                     request.headers.get(user_auth.GATEWAY_SIG_HEADER, '')):
                 return finish(JSONResponse({'error': 'Unauthorized'}, 401))
             request.state.principal = {'kind': 'gateway_key',
-                                       'username': None, 'role': 'admin'}
+                                       'username': None, 'user_id': None,
+                                       'role': 'admin'}
             return finish(await call_next(request))
         # 従来互換: APIキー保有者は全権限（admin相当）。
         request.state.principal = {'kind': 'api_key', 'username': None,
-                                   'role': 'admin'}
+                                   'user_id': None, 'role': 'admin'}
         return finish(await call_next(request))
     # ユーザセッションCookie。ロールで機能カテゴリを判定し、書き込み系は
     # Origin照合（CSRF対策、SameSite=Strict と二重）も行う。
@@ -197,6 +203,7 @@ async def protect(request: Request, call_next):
     if user is None:
         return finish(JSONResponse({'error': 'Unauthorized'}, 401))
     request.state.principal = {'kind': 'user', 'username': user['username'],
+                               'user_id': user['user_id'],
                                'role': user['role']}
     if not user_auth.role_allows(user['role'], path):
         return finish(JSONResponse(
@@ -229,7 +236,7 @@ policy_for, request_policy = S.policy_for, S.request_policy
 context_ceiling, cloud_stream, cloud_config = S.context_ceiling, S.cloud_stream, S.cloud_config
 run_engine, event = S.run_engine, S.event
 ask_specialist, benchmark_probe = S.ask_specialist, S.benchmark_probe
-validate_mode, get_chat = S.validate_mode, S.get_chat
+validate_mode, get_chat, get_project = S.validate_mode, S.get_chat, S.get_project
 build_context, retrieve = S.build_context, S.retrieve
 summary_due, summarize_locked = S.summary_due, S.summarize_locked
 available, selected, image_inputs = S.available, S.selected, S.image_inputs
@@ -246,7 +253,7 @@ SERVERS, CHAT_RUNS = S.SERVERS, S.CHAT_RUNS
 _FORWARDED = {
     'infer', 'checked', 'complete', 'policy_for', 'request_policy',
     'context_ceiling', 'cloud_stream', 'cloud_config', 'run_engine', 'event',
-    'ask_specialist', 'benchmark_probe', 'validate_mode', 'get_chat',
+    'ask_specialist', 'benchmark_probe', 'validate_mode', 'get_chat', 'get_project',
     'build_context', 'retrieve', 'summary_due', 'summarize_locked',
     'available', 'selected', 'image_inputs', 'render_markdown',
     'output_tokens', 'completion', 'ide_settings', 'ide_payload',

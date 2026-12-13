@@ -200,6 +200,11 @@ def _validate_ssh_target(name, data):
                 'known_hosts_path'):
         if data.get(key) is not None:
             out[key] = getattr(cfg, key)
+    # worktree保持日数の個別指定がある場合だけ残す。無ければ全体設定
+    # （remote.worktree_retention_days、既定7日）が効く。不正値は
+    # SshTargetConfig.from_dict の検証で既に弾かれている。
+    if data.get('worktree_retention_days') is not None:
+        out['worktree_retention_days'] = cfg.worktree_retention_days
     return out
 
 

@@ -21,11 +21,15 @@ function renderSettings() {
   $("set-worktree-retention").value = r.worktree_retention_days || 7;
   const sshNames = Object.keys(r.ssh_targets || {});
   $("ssh-target-list").innerHTML = sshNames.length
-    ? "<table><tr><th>名前</th><th>接続先</th><th>許可</th><th></th></tr>" +
+    ? "<table><tr><th>名前</th><th>接続先</th><th>許可</th><th>worktree保持</th><th></th></tr>" +
       sshNames.map((n) => {
         const t = r.ssh_targets[n];
+        // 個別指定が無ければ全体設定（既定7日）が効くことを明示する。
+        const retention = t.worktree_retention_days != null
+          ? `${esc(t.worktree_retention_days)}日（個別）`
+          : `${esc(r.worktree_retention_days || 7)}日（全体）`;
         return `<tr><td>${esc(n)}</td><td>${esc(t.user)}@${esc(t.host)}:${esc(t.port || 22)}</td>` +
-          `<td>${t.allowed ? "許可" : "未許可"}</td>` +
+          `<td>${t.allowed ? "許可" : "未許可"}</td><td>${retention}</td>` +
           `<td><button data-ssh-del="${esc(n)}">削除</button></td></tr>`;
       }).join("") + "</table>"
     : "<p>SSHターゲット未登録</p>";
@@ -87,7 +91,7 @@ $("set-ssh-add").onclick = () => {
   try {
     const name = $("set-ssh-name").value.trim();
     if (!name) throw new Error("名前を入力してください");
-    currentRemote.ssh_targets[name] = {
+    const target = {
       host: $("set-ssh-host").value.trim(),
       port: Number($("set-ssh-port").value || 22),
       user: $("set-ssh-user").value.trim(),
@@ -96,6 +100,11 @@ $("set-ssh-add").onclick = () => {
       allowed: $("set-ssh-allowed").checked,
       test_profiles: JSON.parse($("set-ssh-profiles").value || "{}"),
     };
+    // 保持日数は空欄なら個別指定なし（全体設定が効く）。不正値は
+    // サーバー側検証で明示エラーになり、部分保存はされない。
+    const retention = $("set-ssh-retention").value.trim();
+    if (retention !== "") target.worktree_retention_days = Number(retention);
+    currentRemote.ssh_targets[name] = target;
     renderSettings();
     show("settings-result", `ターゲット ${name} を一覧へ追加しました（保存はまだです）`);
   } catch (e) { show("settings-result", String(e)); }
@@ -122,16 +131,58 @@ $("set-gh-add").onclick = () => {
   } catch (e) { show("settings-result", String(e)); }
 };
 
+// サーバーURLの初期値はこの画面のオリジン（対象PCから届くURLへ編集可能）。
+if (!$("set-agent-server-url").value) {
+  $("set-agent-server-url").value = location.origin;
+}
+
 $("set-agent-register").onclick = async () => {
   const name = $("set-agent-name").value.trim();
   if (!name) { show("settings-result", "登録名を入力してください"); return; }
-  if (!confirm(`エージェント「${name}」を登録し、トークンを発行しますか？`)) return;
+  const wantBundle = $("set-agent-bundle").checked;
+  let bundle = null;
+  if (wantBundle) {
+    try {
+      bundle = {
+        server_url: $("set-agent-server-url").value.trim(),
+        workspaces: JSON.parse($("set-agent-workspaces").value || "{}"),
+        test_profiles: JSON.parse($("set-agent-profiles").value || "{}"),
+      };
+    } catch (e) {
+      show("settings-result", "作業ルート/テストプロファイルのJSONが不正です: " + String(e));
+      return;
+    }
+    if (!bundle.server_url) {
+      show("settings-result", "サーバーURLを入力してください"); return;
+    }
+  }
+  if (!confirm(`エージェント「${name}」を登録し、トークンを発行しますか？` +
+      (wantBundle ? "\n配置バンドルも同時に生成してダウンロードします。" : ""))) return;
   try {
-    const r = await post("/api/v1/remote/agents", { name, confirm: true });
-    // 平文トークンはこの一度だけ表示する。再表示はできない。
-    show("agent-token",
-      `agent_id: ${r.agent_id}\ntoken: ${r.token}\n` +
-      "※トークンはこの一度だけ表示されます。対象PCのエージェント設定へ控えてください。");
+    const r = await post("/api/v1/remote/agents",
+      bundle ? { name, confirm: true, bundle } : { name, confirm: true });
+    if (r.bundle_base64) {
+      // トークンはバンドル内設定にだけ入る。画面へは平文を出さない。
+      const bytes = Uint8Array.from(atob(r.bundle_base64),
+        (c) => c.charCodeAt(0));
+      const url = URL.createObjectURL(
+        new Blob([bytes], { type: "application/zip" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = r.bundle_filename || "local-ai-studio-agent.zip";
+      a.click();
+      URL.revokeObjectURL(url);
+      show("agent-token",
+        `agent_id: ${r.agent_id}\n` +
+        `配置バンドル ${a.download} をダウンロードしました。\n` +
+        "対象PCで展開し、README の手順で install を実行してください。" +
+        "トークンはバンドル内 agent-config.json にだけ入っています。");
+    } else {
+      // 平文トークンはこの一度だけ表示する。再表示はできない。
+      show("agent-token",
+        `agent_id: ${r.agent_id}\ntoken: ${r.token}\n` +
+        "※トークンはこの一度だけ表示されます。対象PCのエージェント設定へ控えてください。");
+    }
     loadSettings();
   } catch (e) { show("settings-result", String(e)); }
 };

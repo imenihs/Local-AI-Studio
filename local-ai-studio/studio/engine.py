@@ -3,6 +3,11 @@
 
 文脈計画は studio.context、実送信は studio.inference に委譲し、
 ここは「どのモデルに何を送り、異常をどう扱うか」の配線が主役。
+
+所有者分離: HTTP 入口で確定した Scope を scope 引数で受け取り、文脈構築・
+添付・要約・保存の全段で同じ判定を通す。背景生成の完了時にも所有者を
+再確認し、生成中に引き継がれた／削除されたチャットへは保存しない
+（所有者は開始時点のまま維持され、勝手に付け替えない）。
 """
 import asyncio
 import json
@@ -153,7 +158,7 @@ def install(S):
     # チャット生成の本体。Web 取得→文脈構築→モード振り分け（auto 分類／detail・review・code の専門分担）→最終回答→保存。
     # 異常時は error イベントで通知し、CancelledError だけは握りつぶさず伝播させる（停止操作を効かせるため）。
     # 保存は回答完成後。生成上限到達時は未完了である旨を付けて残す。
-    async def run_engine(p, external=None, persist=True, generation_cap=None, web_progress=False):
+    async def run_engine(p, external=None, persist=True, generation_cap=None, web_progress=False, scope=None):
             # Web UI chat only: read public pages whose URLs the user wrote, so the model answers from them.
             # Fetched before taking the inference lock so a slow site does not block other requests.
             web=[]
@@ -166,23 +171,31 @@ def install(S):
             async with S.lock:
                 answer='';mode=p.mode;finish='stop'
                 try:
+                    # 入口の再確認。chat_id を受ける全経路（Web UI／
+                    # OpenAI互換／タスク／IDEチームモード）がここを通る。
+                    chat_owner=None
+                    if p.chat_id:
+                        with closing(S.db()) as c:
+                            chat_owner=S.get_chat(c,p.chat_id,scope)['owner_id']
+                    elif persist:
+                        raise ValueError('persist=true requires chat_id')
                     policy=S.request_policy(p)
                     if mode=='cloud':
                         if not policy.allow_cloud:raise ValueError('Cloud transfer requires localai.allow_cloud=true')
                         S.cloud_config()
                         if p.attachment_ids:raise ValueError('Cloud attachments are not supported; explicitly paste permitted text')
-                    if persist and S.summary_due(p.chat_id):
+                    if persist and S.summary_due(p.chat_id,scope):
                         try:
                             yield S.event('stage',model='qwen',text='未要約の過去会話を整理中')
-                            await S.summarize_locked(p.chat_id)
+                            await S.summarize_locked(p.chat_id,scope=scope)
                         except Exception as e:yield S.event('warning',text='過去会話の要約に失敗: '+str(e))
-                    context=await asyncio.to_thread(S.build_context,p,external,generation_cap,web) if mode!='cloud' or policy.include_project_context else []
-                    pictures=S.image_inputs(p) if mode!='cloud' else []
+                    context=await asyncio.to_thread(S.build_context,p,external,generation_cap,web,scope) if mode!='cloud' or policy.include_project_context else []
+                    pictures=S.image_inputs(p,scope) if mode!='cloud' else []
                     if pictures:
                         if mode=='mellum':raise ValueError('Mellumは画像非対応。QwenまたはGemmaを選択してください')
                         context[-1]['images']=pictures
                         with closing(S.db()) as c:
-                            rows,ids=S.selected(c,p)
+                            rows,ids=S.selected(c,p,scope)
                             context[-1]['content']+='\n添付画像（順番）: '+', '.join(r['name'] for r in rows if r['id'] in ids and r['kind']=='image')
                         if mode=='auto':mode='normal'
                     async with httpx.AsyncClient(timeout=httpx.Timeout(900,connect=10)) as h:
@@ -231,16 +244,21 @@ def install(S):
                     if finish=='length':yield S.event('warning',text='生成上限に到達しました。回答は途中までです。')
                     if persist:
                       with closing(S.db()) as c:
+                        c.execute('BEGIN IMMEDIATE')
+                        # 背景生成の完了時再確認。所有者が変わっていたら
+                        # 他人のチャットへ回答を書き込まずエラーにする。
+                        current=S.get_chat(c,p.chat_id,scope)
+                        if current['owner_id']!=chat_owner:raise ValueError('所有者が変更されたため回答を保存しません')
                         mid=c.execute('INSERT INTO messages(chat_id,role,content) VALUES (?,?,?)',(p.chat_id,'user',p.text)).lastrowid
-                        rows,ids=S.selected(c,p)
+                        rows,ids=S.selected(c,p,scope)
                         c.executemany('INSERT INTO message_files VALUES (?,?,?,?)',[(mid,r['id'],r['name'],r['kind']) for r in rows if r['id'] in ids])
                         reply_id=c.execute('INSERT INTO messages(chat_id,role,content) VALUES (?,?,?)',(p.chat_id,'assistant',answer+('\n\n【生成上限に到達：回答未完了】' if finish=='length' else ''))).lastrowid
                         c.execute("UPDATE chats SET title=CASE WHEN title='新規チャット' THEN ? ELSE title END,updated=CURRENT_TIMESTAMP WHERE id=?",(normalize_chat_title(p.text,36),p.chat_id));c.commit()
                     if persist:
                         try:
-                            if S.summary_due(p.chat_id):
+                            if S.summary_due(p.chat_id,scope):
                                 yield S.event('stage',model='qwen',text='長期記憶を更新中')
-                                await S.summarize_locked(p.chat_id)
+                                await S.summarize_locked(p.chat_id,scope=scope)
                         except Exception as e:
                             yield S.event('warning',text='要約更新失敗（会話は保存済み）: '+str(e))
                     message_ids={'user_id':mid,'assistant_id':reply_id} if web_progress and persist else {}

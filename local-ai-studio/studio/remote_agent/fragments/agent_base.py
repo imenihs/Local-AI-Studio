@@ -20,6 +20,11 @@ AGENT_BASE = r'''class Agent:
         self.root = Path(config["remote_root"]).resolve()
         self.worktree_root = Path(config["worktree_root"]).resolve()
         self.profiles = config.get("test_profiles") or {}
+        # 保持日数は生のまま持ち、掃除の実行時に検証する。不正な設定で
+        # 無関係な操作まで止めず、掃除だけを明示失敗にするためである。
+        # 設定に無い場合（旧forced-command構成）は既定7日。
+        self.worktree_retention_days = config.get(
+            "worktree_retention_days", DEFAULT_WORKTREE_RETENTION_DAYS)
 
     def git(self, root, *args, timeout=60):
         # hooks無効化: リポジトリ側フック（任意コード）を踏まないため。

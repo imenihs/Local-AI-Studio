@@ -14,6 +14,7 @@
 - workspace.py: ワークスペース解決、ソース読み取り、親候補引き継ぎ判定。
 - submit.py:    受付検証（権限・冪等キー・パッチ事前検証）と再試行、投入。
 - runner.py:    実行本体（候補作成→編集→検証→レビュー）と期限・予算管理。
+- remote_verify.py: 候補生成後のリモート固定操作列（A/C共通）と合格判定。
 
 本モジュールは従来の公開API（Jobs / safe_name 等）と import パス
 （studio.jobs）をそのまま保つ再exportの入口として残す。

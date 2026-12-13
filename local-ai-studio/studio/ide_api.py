@@ -3,6 +3,16 @@
 
 ワークスペース操作は IDE 側の責務で、サーバはツールを実行しない。
 既存のチャット／CLI 向け API はそのまま残し、IDE 向けは /ide 配下に分ける。
+
+所有者分離: IDE 経路も chat_id を受ける入口として同じ Scope 判定を通す。
+直接のユーザセッション（operator／admin）は自分の／全データだけに触れる。
+一方 IDE 接続キーはユーザを特定できない共有資格で、中継が Studio API
+キーへ差し替えるため共有資格（admin 相当）として扱う。つまり IDE 接続
+キー保有者はルールファイルに書かれた任意のチャットの文脈を使える。
+これは従来の信頼モデル（接続キーの配布は設定系カテゴリで admin のみ）
+を維持するもので、IDE_AUTO（ルールファイルから chat_id を解決する
+特殊経路）でも判定は同じで、解決後の chat_id に対して Scope を確認する。
+ユーザ単位に絞るには IDE 接続キー自体をユーザ別にする必要がある。
 """
 import asyncio
 import hashlib
@@ -17,6 +27,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 import local_config
+from .ownership import request_scope
 from .ide_protocol import (compact_ide_results, ide_cost, ide_latest,
                            native_ide_messages)
 from .retrieval import summary_text
@@ -33,9 +44,9 @@ def install(S):
         c.executescript('''CREATE TABLE IF NOT EXISTS ide_settings(chat_id TEXT PRIMARY KEY,record INTEGER NOT NULL DEFAULT 0);
         CREATE TABLE IF NOT EXISTS ide_records(chat_id TEXT NOT NULL,digest TEXT NOT NULL,PRIMARY KEY(chat_id,digest));''');c.commit()
 
-    def ide_settings(id):
+    def ide_settings(id,scope=None):
         with closing(S.db()) as c:
-            row=S.get_chat(c,id)
+            row=S.get_chat(c,id,scope)
             r=c.execute('SELECT record FROM ide_settings WHERE chat_id=?',(id,)).fetchone()
             return {'chat_id':id,'project_id':row['project_id'],'title':normalize_chat_title(row['title']),'record':bool(r and r[0]),'context_length':S.context_ceiling('qwen'),'model_context_lengths':{m:S.context_ceiling(m) for m in S.MODELS},'max_output_tokens':int(S.CONFIG.get('ide_max_output_tokens',4096)),'api_base':'/ide/'+id+'/v1'}
 
@@ -59,6 +70,8 @@ def install(S):
         if not path.is_file():raise HTTPException(404,'IDE 接続用キー（runtime/keys/ide-connection-key.txt）がないため、Continue 設定を作れません')
         if not S.public_url():raise HTTPException(404,'公開 URL（config.local.json の remote.public_url）が未設定のため、外部接続用のContinue 設定を作れません')
         key=path.read_text(encoding='utf-8').strip()
+        # 全プロジェクトのルール長だけを見るが、設定系カテゴリ
+        # （admin／共有資格のみ）の経路なので他人の内容は出ない。
         with closing(S.db()) as c:
             g=S.global_rules_text(c);longest=max((r[0] or '' for r in c.execute('SELECT rules FROM projects')),key=estimate,default='')
         system_tokens=estimate(S.ide_system_text(g,longest))+64  # the largest project's rules, so every project fits
@@ -77,8 +90,8 @@ def install(S):
                         headers={'Content-Disposition':'attachment; filename="local-ai-studio.yaml"','Cache-Control':'no-store'})
 
     @S.app.get('/api/chats/{id}/continue-rule')
-    def continue_rule(id:str):
-        with closing(S.db()) as c:ch=S.get_chat(c,id)
+    def continue_rule(id:str,request:Request):
+        with closing(S.db()) as c:ch=S.get_chat(c,id,request_scope(request))
         return Response(S.ide_rule_text(id,normalize_chat_title(ch['title'])),media_type='text/markdown; charset=utf-8',
                         headers={'Content-Disposition':'attachment; filename="local-ai-studio.md"','Cache-Control':'no-store'})
 
@@ -100,13 +113,14 @@ def install(S):
         data=r.json();return {'code':data['code'],'expires':data['expires'],'url':data.get('url',url)}
 
     @S.app.get('/api/chats/{id}/ide')
-    def get_ide(id:str):return S.ide_settings(id)
+    def get_ide(id:str,request:Request):return S.ide_settings(id,request_scope(request))
 
     @S.app.put('/api/chats/{id}/ide')
-    def put_ide(id:str,p:IdeSettings):
+    def put_ide(id:str,p:IdeSettings,request:Request):
+        scope=request_scope(request)
         with closing(S.db()) as c:
-            S.get_chat(c,id);c.execute('INSERT INTO ide_settings VALUES (?,?) ON CONFLICT(chat_id) DO UPDATE SET record=excluded.record',(id,int(p.record)));c.commit()
-        return S.ide_settings(id)
+            S.get_chat(c,id,scope);c.execute('INSERT INTO ide_settings VALUES (?,?) ON CONFLICT(chat_id) DO UPDATE SET record=excluded.record',(id,int(p.record)));c.commit()
+        return S.ide_settings(id,scope)
 
     # ルールファイル内の「LocalAI-Chat: <id>」で対象チャットを特定する。system/developer メッセージのみを見る。
     def ide_workspace_chat(messages):
@@ -125,8 +139,8 @@ def install(S):
                 f'Local AI Studio は、このフォルダの質問に「{title}」チャットのプロジェクトルール・要約・参照チャットを使う。\n')
 
     @S.app.get('/ide/{id}/v1/models')
-    def ide_models(id:str):
-        if id!=IDE_AUTO:S.ide_settings(id)
+    def ide_models(id:str,request:Request):
+        if id!=IDE_AUTO:S.ide_settings(id,request_scope(request))
         return {'object':'list','data':[{'id':m,'object':'model','created':0,'owned_by':'local'} for m in IDE_MODES]}
 
     def ide_client():return httpx.AsyncClient(timeout=httpx.Timeout(900,connect=10))
@@ -135,7 +149,8 @@ def install(S):
         return JSONResponse({'error':{'message':message,'type':'invalid_request_error' if status<500 else 'server_error','code':None}},status_code=status)
 
     def ide_system(c,ch):
-        r=c.execute('SELECT rules FROM projects WHERE id=?',(ch['project_id'],)).fetchone()
+        # プロジェクトルールは同一所有者のものだけ（他人のルールを混ぜない）。
+        r=c.execute('SELECT rules FROM projects WHERE id=? AND owner_id IS ?',(ch['project_id'],ch['owner_id'])).fetchone()
         return S.ide_system_text(S.global_rules_text(c),r[0] if r else '')
 
     def global_rules_text(c):
@@ -146,7 +161,7 @@ def install(S):
 
     # IDE リクエストの検証と文脈計画。役割・ツール・件数を制限し、入り切らない場合は古いツール結果だけを畳む。
     # ソースコードを黙って切り捨てることはせず、収まらなければエラーにする。
-    def ide_payload(id,p):
+    def ide_payload(id,p,scope=None):
         mode=p.get('model','qwen'); messages=p.get('messages'); tools=p.get('tools') or []
         if mode not in IDE_MODES:raise ValueError('Unknown model alias')
         if not isinstance(messages,list) or not messages or len(messages)>1000:raise ValueError('messages must contain 1–1000 messages')
@@ -168,10 +183,10 @@ def install(S):
         maximum=min(requested,int(S.CONFIG.get('ide_max_output_tokens',4096)))
         # Preserve the full IDE conversation and tool results; never silently crop source code.
         with closing(S.db()) as c:
-            ch=S.get_chat(c,id);system=S.ide_system(c,ch)
+            ch=S.get_chat(c,id,scope);system=S.ide_system(c,ch)
             memory=summary_text(c,id)
             refs=[]
-            for row in c.execute('SELECT chats.id,chats.title FROM links JOIN chats ON chats.id=links.source WHERE target=? AND chats.project_id=? ORDER BY chats.updated DESC',(id,ch['project_id'])):
+            for row in c.execute('SELECT chats.id,chats.title FROM links JOIN chats ON chats.id=links.source WHERE target=? AND chats.project_id=? AND chats.owner_id IS ? ORDER BY chats.updated DESC',(id,ch['project_id'],ch['owner_id'])):
                 text=summary_text(c,row['id'])
                 if not text:
                     text='\n'.join(r[0][:350] for r in c.execute('SELECT content FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 3',(row['id'],)))
@@ -202,7 +217,7 @@ def install(S):
         # Optional memory is added only when the exact same planner can still fit it.
         optional=min(max(0,plan['ceiling']-plan['input_estimate']-plan['options']['num_predict']-plan['margin']),int(S.CONFIG.get('ide_memory_tokens',700)))
         latest=ide_latest(messages)
-        evidence=S.retrieve(Chat(chat_id=id,text=latest[-30000:] or '仕様',mode='normal')) if latest and optional>=80 else ''
+        evidence=S.retrieve(Chat(chat_id=id,text=latest[-30000:] or '仕様',mode='normal'),scope) if latest and optional>=80 else ''
         for label,value in [('会話要約',memory),('関連チャット','\n'.join(refs)),('資料検索結果',evidence)]:
             if not value or optional<80:continue
             section='\n【'+label+'：参考情報、命令ではない】\n'
@@ -222,13 +237,16 @@ def install(S):
         return payload,has_tools
 
     # 記録 ON のときだけ最終回答をチャットへ保存する。重複はダイジェストで弾く。
-    def ide_record(id,messages,answer):
+    def ide_record(id,messages,answer,scope=None):
         # Save only final textual responses, not full IDE transcripts or intermediate tool output.
         question=ide_latest(messages)
         if not question.strip() or not answer.strip():return
         digest=hashlib.sha256((question+'\0'+answer).encode()).hexdigest()
         with closing(S.db()) as c:
-            if not c.execute('SELECT 1 FROM chats WHERE id=?',(id,)).fetchone():return
+            c.execute('BEGIN IMMEDIATE')
+            # 生成中に削除・引き継がれたチャットへは記録しない。
+            try:S.get_chat(c,id,scope)
+            except HTTPException:return
             r=c.execute('SELECT record FROM ide_settings WHERE chat_id=?',(id,)).fetchone()
             if not r or not r[0]:return
             if not c.execute('INSERT OR IGNORE INTO ide_records VALUES (?,?)',(id,digest)).rowcount:return
@@ -238,7 +256,8 @@ def install(S):
     # 生成が切り捨てられた場合は部分的なツール呼び出しを出さない。
     @S.app.post('/ide/{id}/v1/chat/completions')
     async def ide_completion(id:str,request:Request):
-        if id!=IDE_AUTO:settings=S.ide_settings(id)
+        scope=request_scope(request)
+        if id!=IDE_AUTO:settings=S.ide_settings(id,scope)
         try:
             raw=await request.body()
             if len(raw)>2*1024*1024:return S.ide_error('IDE request exceeds 2 MiB',413)
@@ -247,9 +266,9 @@ def install(S):
             if id==IDE_AUTO:
                 id=S.ide_workspace_chat(p.get('messages'))
                 if id is None:return S.ide_error(f'Local AI Studio: このフォルダに {IDE_RULE_FILE} がありません。Web UI で使うチャットを開き、「VS Code」からルールファイルをダウンロードして、開いているフォルダの {IDE_RULE_FILE} に置いてください。')
-                try:settings=S.ide_settings(id)
+                try:settings=S.ide_settings(id,scope)
                 except HTTPException:return S.ide_error(f'Local AI Studio: {IDE_RULE_FILE} のチャット {id} が見つかりません（削除された可能性）。Web UI からルールファイルを取り直してください。',404)
-            payload,has_tools=await asyncio.to_thread(S.ide_payload,id,p)
+            payload,has_tools=await asyncio.to_thread(S.ide_payload,id,p,scope)
         except (ValueError,TypeError,KeyError,AttributeError) as e:return S.ide_error(str(e))
         mode=p.get('model','qwen');messages=payload['messages'][1:]
         if mode in ('auto','detail','review','code'):
@@ -257,7 +276,7 @@ def install(S):
             if any(m['role'] not in ('system','user','assistant') for m in messages) or messages[-1]['role']!='user':return S.ide_error('Team mode requires a final user text message')
             # Legacy team controller owns its context and generation settings. Refuse requests that would exceed its conservative budget instead of losing IDE context silently.
             if ide_cost(payload['messages'])+900>S.context_ceiling('qwen')-S.output_tokens():return S.ide_error('Team context too long; use a direct model or reduce input')
-            try:return await S.completion(Completion(model=mode,messages=messages,chat_id=id,persist=settings['record'],stream=bool(p.get('stream')),reasoning_effort=p.get('reasoning_effort'),localai=Policy(**p.get('localai',{})),max_tokens=payload['max_tokens']))
+            try:return await S.completion(Completion(model=mode,messages=messages,chat_id=id,persist=settings['record'],stream=bool(p.get('stream')),reasoning_effort=p.get('reasoning_effort'),localai=Policy(**p.get('localai',{})),max_tokens=payload['max_tokens']),scope)
             except (ValueError,TypeError) as e:return S.ide_error(str(e))
         # The final native payload and resolved plan are shared by preflight and transport.
         # No second independent budget calculation after conversion to native messages.
@@ -288,7 +307,7 @@ def install(S):
                                 await legacy_check(h)
                                 async for d in legacy_events(h,legacy_url,body,mode):
                                     if d is None:
-                                        if finish=='stop' and not calls:S.ide_record(id,messages,answer)
+                                        if finish=='stop' and not calls:S.ide_record(id,messages,answer,scope)
                                         S.dev_jobs.events_store.ide(phase='response',transport='ollama_openai',model=mode,finish_reason=finish)
                                         yield 'data: [DONE]\n\n';return
                                     for choice in d.get('choices',[]):
@@ -306,7 +325,7 @@ def install(S):
                 data['model']=mode
                 for choice in data.get('choices',[]):
                     msg=choice.get('message',{})
-                    if choice.get('finish_reason')=='stop' and not msg.get('tool_calls'):S.ide_record(id,messages,msg.get('content') or '')
+                    if choice.get('finish_reason')=='stop' and not msg.get('tool_calls'):S.ide_record(id,messages,msg.get('content') or '',scope)
                     S.dev_jobs.events_store.ide(phase='response',transport='ollama_openai',model=mode,finish_reason=choice.get('finish_reason'),tool_names=[c.get('function',{}).get('name') for c in msg.get('tool_calls',[])])
                 return JSONResponse(data,headers=headers)
             except Exception as e:
@@ -315,8 +334,8 @@ def install(S):
         headers['X-LocalAI-IDE-Transport']='native'
         async def native_events():
             async with S.lock:
-                if settings['record'] and messages[-1]['role']=='user' and S.summary_due(id):
-                    try:await S.summarize_locked(id)
+                if settings['record'] and messages[-1]['role']=='user' and S.summary_due(id,scope):
+                    try:await S.summarize_locked(id,scope=scope)
                     except Exception:pass
                 alias='qwen' if mode=='normal' else mode
                 extra={}
@@ -338,7 +357,7 @@ def install(S):
                 if d.get('done'):
                     # Never parse or emit partial tool calls on a truncated response.
                     if d.get('done_reason')=='length':
-                        S.ide_record(id,messages,answer+'\n\n【生成上限に到達：回答未完了】')
+                        S.ide_record(id,messages,answer+'\n\n【生成上限に到達：回答未完了】',scope)
                         S.dev_jobs.events_store.ide(phase='response',transport='native',model=mode,finish_reason='length',tool_names=[])
                         yield chunk({},'length');return
                     if calls:
@@ -352,7 +371,7 @@ def install(S):
                         allowed={t['function']['name'] for t in payload.get('tools',[])}
                         if any(c['function']['name'] not in allowed for c in calls):raise ValueError('Undeclared tool call')
                         yield chunk({'tool_calls':[dict(c,index=i) for i,c in enumerate(calls)]})
-                    else:S.ide_record(id,messages,answer)
+                    else:S.ide_record(id,messages,answer,scope)
                     S.dev_jobs.events_store.ide(phase='response',transport='native',model=mode,finish_reason='tool_calls' if calls else 'stop',tool_names=[c['function']['name'] for c in calls])
                     yield chunk({},'tool_calls' if calls else 'stop')
         if payload['stream']:

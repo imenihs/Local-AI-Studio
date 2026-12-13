@@ -178,9 +178,47 @@ WORKTREE_OPS = r'''    # --- isolated worktree operations ----------------------
         dest = self.worktree_path(req.get("job_id"))
         lock_file = self._acquire_job_lock(req["job_id"])
         try:
-            return self._create_worktree_locked(req, dest, base_sha)
+            # 自動契機: 作成前に保持期限切れworktreeを掃除する。今作る
+            # ジョブ自体は現在ジョブとして除外する。掃除の部分失敗で
+            # 作成自体は止めない（期限切れでない・dirty・実行中のものは
+            # どちらにせよ残り、無関係な旧worktreeの削除失敗で新しい
+            # 作業を塞ぐ方が害が大きいため）。ただし黙って握りつぶさず、
+            # 結果は data.worktree_cleanup に必ず明示する。作成自体が
+            # 失敗した場合も、掃除で何が起きたかをエラー文へ付ける。
+            cleanup = self._auto_cleanup_summary(req["job_id"])
+            try:
+                out = self._create_worktree_locked(req, dest, base_sha)
+            except Refused as e:
+                raise Refused(
+                    "%s [worktree_cleanup: status=%s removed=%s "
+                    "skipped=%d retention_days=%s]"
+                    % (e, cleanup["status"], cleanup["removed"],
+                       len(cleanup["skipped"]),
+                       cleanup["retention_days"]), e.kind)
+            out["data"]["worktree_cleanup"] = cleanup
+            return out
         finally:
             self._release_job_lock(lock_file)
+
+    def _auto_cleanup_summary(self, job_id):
+        # 自動掃除の結果を要約dictにする。掃除自体の想定外例外も
+        # failed として明示し、作成を止めずに報告へ残す。
+        try:
+            out = self._cleanup_expired_worktrees(
+                current_job_id=job_id)
+        except Exception as e:
+            return {"status": "failed", "removed": [], "skipped": [],
+                    "retention_days": self.worktree_retention_days
+                    if type(self.worktree_retention_days) is int
+                    else None,
+                    "error_message": "Worktree cleanup raised %s: %s"
+                    % (type(e).__name__, mask(str(e))[:400])}
+        data = out.get("data") or {}
+        return {"status": out.get("status"),
+                "removed": data.get("removed", []),
+                "skipped": data.get("skipped", []),
+                "retention_days": data.get("retention_days"),
+                "error_message": out.get("error_message")}
 
     def _create_worktree_locked(self, req, dest, base_sha):
         job_id = req["job_id"]

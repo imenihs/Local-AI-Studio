@@ -15,6 +15,8 @@ from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 
 from ..remote_ops import validate_profile_name
+from ..retention import (DEFAULT_WORKTREE_RETENTION_DAYS,
+                         validate_retention_days)
 
 _HOST = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$')
 _USER = re.compile(r'^[A-Za-z_][A-Za-z0-9_-]{0,63}$')
@@ -126,6 +128,11 @@ class SshTargetConfig:
     known_hosts_path: str = None     # default: ssh's own known_hosts
     agent_mode: str = 'stdin'
     test_profiles: dict = field(default_factory=dict)
+    # worktree保持日数。ターゲット個別指定が無ければ全体設定
+    # （development.remote.worktree_retention_days）、それも無ければ
+    # 既定7日を RemoteService がここへ解決して渡す。呼び出し側の
+    # 操作引数では変更できない（固定操作のparamsで指定不可）。
+    worktree_retention_days: int = DEFAULT_WORKTREE_RETENTION_DAYS
 
     def __post_init__(self):
         # 設定値の検証は構築時に全部行い、不正な接続先では実行させない。
@@ -170,12 +177,17 @@ class SshTargetConfig:
         if self.agent_mode not in ('stdin', 'forced_command'):
             raise ValueError("agent_mode must be 'stdin' or 'forced_command'")
         self.test_profiles = validate_test_profiles(self.test_profiles)
+        # 不正な保持日数では実行に進ませない（黙って既定値へ倒すと、
+        # 設定したつもりの保持期間と実際の削除範囲が食い違うため）。
+        self.worktree_retention_days = validate_retention_days(
+            self.worktree_retention_days, 'worktree_retention_days')
 
     def agent_config(self):
         """Config handed to the remote agent (no credentials, ever)."""
         return {'remote_root': self.remote_root,
                 'worktree_root': self.worktree_root,
-                'test_profiles': self.test_profiles}
+                'test_profiles': self.test_profiles,
+                'worktree_retention_days': self.worktree_retention_days}
 
     @classmethod
     def from_dict(cls, name, data):
@@ -186,7 +198,7 @@ class SshTargetConfig:
                  'project_root', 'remote_root', 'worktree_root', 'allowed',
                  'allow_public_host', 'connect_timeout_seconds',
                  'operation_timeout_seconds', 'known_hosts_path',
-                 'agent_mode', 'test_profiles'}
+                 'agent_mode', 'test_profiles', 'worktree_retention_days'}
         unknown = set(data) - known
         if unknown:
             raise ValueError('Unknown SSH target config keys: %s'
@@ -204,4 +216,7 @@ class SshTargetConfig:
                        'operation_timeout_seconds', 600),
                    known_hosts_path=data.get('known_hosts_path'),
                    agent_mode=data.get('agent_mode', 'stdin'),
-                   test_profiles=data.get('test_profiles') or {})
+                   test_profiles=data.get('test_profiles') or {},
+                   worktree_retention_days=data.get(
+                       'worktree_retention_days',
+                       DEFAULT_WORKTREE_RETENTION_DAYS))

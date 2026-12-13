@@ -32,10 +32,23 @@ development.remote.config_allowed_networks）からの直接アクセスの場�
 API で行える。CLI（python -m studio.user_auth）も同じ DB を直接触る
 ローカル管理経路として用意する。自己登録は無い。
 
+一方、remote 設定変更・候補の正式反映・Web UI git 操作は、admin ロールの
+ユーザセッション（直接ログイン、または中継経由の署名付きユーザ申告）が
+あればプロキシ経由でも許可する（integration.py の共通ゲート）。
+operator/chat セッションと、ユーザログインでない中継キーセッションは
+プロキシ経由では不可で、従来どおり許可ネットワーク直接アクセスのみ。
+
 パスワードは scrypt ハッシュのみ保存し平文は保存・記録しない。セッション
-トークンも SHA-256 ハッシュのみ保存する。チャット等のデータ所有者分離は
-未実装で、chat ロールでも既存の全チャットが見える（機能制限であって
-データ分離ではない。docs/DESIGN_IN_PROGRESS.md の残課題参照）。
+トークンも SHA-256 ハッシュのみ保存する。
+
+データ所有者分離（studio/ownership.py）: チャット／プロジェクト／タスクは
+所有者の不変 user_id（ユーザ作成時に発行する UUID）を持ち、非adminユーザは
+自分のデータだけ見える。ユーザを削除して同名で再作成しても user_id が
+変わるため旧データへはアクセスできない。admin と共有資格（APIキー／
+MCPキー／中継キーセッション／IDE接続キー）は従来どおり全データを見られ、
+共有資格で作ったデータと移行前の既存データは所有者なし（admin／共有資格
+のみ閲覧可）になる。所有者なしデータの引き継ぎはローカル管理 CLI の
+assign-owner / assign-unowned だけが行い、自動では割り当てない。
 """
 import argparse
 import base64
@@ -46,6 +59,7 @@ import re
 import secrets
 import sqlite3
 import time
+import uuid
 from contextlib import closing
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -67,6 +81,12 @@ SESSION_COOKIE = 'localai_user_session'
 USER_HEADER = 'x-localai-user'
 USER_TS_HEADER = 'x-localai-user-ts'
 USER_SIG_HEADER = 'x-localai-user-sig'
+# 中継が「ユーザログインでないキーセッションとして中継した」ことを示す
+# 署名付きマーカー。これが無いと中継経由のキーセッションは送信元
+# localhost の直接アクセスに見え、設定変更等の許可ネットワーク判定を
+# すり抜けてしまうため、ユーザ申告が無い中継にも必ず付ける。
+GATEWAY_TS_HEADER = 'x-localai-gateway-ts'
+GATEWAY_SIG_HEADER = 'x-localai-gateway-sig'
 USER_SIG_WINDOW = 120  # 秒。中継→Studio は同一PC内の即時転送が前提。
 # scrypt パラメータ。検証時は保存値を使うが、改竄された極端な値で
 # 計算資源を食い潰されないよう上限を設ける。
@@ -191,6 +211,38 @@ def verify_user_header(api_key, username, timestamp, signature, now=None):
     return hmac.compare_digest(str(signature or ''), expected)
 
 
+def sign_gateway_header(api_key, timestamp):
+    """中継→Studio の中継マーカー署名。ユーザ申告とは別の文面で署名する。"""
+    message = f'gateway-relay.{int(timestamp)}'.encode('utf-8')
+    return hmac.new(api_key.encode('utf-8'), message, hashlib.sha256).hexdigest()
+
+
+def verify_gateway_header(api_key, timestamp, signature, now=None):
+    """署名付き中継マーカーを検証する。期限切れ・形式不正は不一致。"""
+    try:
+        ts = int(timestamp)
+    except (TypeError, ValueError):
+        return False
+    if abs((now if now is not None else time.time()) - ts) > USER_SIG_WINDOW:
+        return False
+    expected = sign_gateway_header(api_key, ts)
+    return hmac.compare_digest(str(signature or ''), expected)
+
+
+def is_admin_session(principal):
+    """admin ロールのユーザセッションかどうか。
+
+    直接ログイン（kind=user）と中継経由の署名付きユーザ申告
+    （kind=gateway_user）の両方を含む。APIキー・中継キーセッションは
+    role が admin 相当でもユーザログインではないため含めない。
+    設定変更・正式反映・git 操作をプロキシ経由でも許可する根拠は
+    この判定だけに寄せる。
+    """
+    return (isinstance(principal, dict)
+            and principal.get('kind') in ('user', 'gateway_user')
+            and principal.get('role') == 'admin')
+
+
 class LoginLimiter:
     """ログイン失敗の回数制限（ユーザ名+送信元単位、全体上限付き）。
 
@@ -231,18 +283,46 @@ class UserStore:
                 'CREATE TABLE IF NOT EXISTS auth_users('
                 ' username TEXT PRIMARY KEY, password_hash TEXT NOT NULL,'
                 ' role TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0,'
-                ' created REAL NOT NULL, updated REAL NOT NULL);'
+                ' created REAL NOT NULL, updated REAL NOT NULL,'
+                ' user_id TEXT);'
                 'CREATE TABLE IF NOT EXISTS auth_sessions('
                 ' token_hash TEXT PRIMARY KEY, username TEXT NOT NULL,'
                 ' created REAL NOT NULL, expires REAL NOT NULL);'
                 'CREATE INDEX IF NOT EXISTS auth_sessions_username'
                 ' ON auth_sessions(username);')
             c.commit()
+            # 既存ユーザへの不変 user_id の付与（冪等な移行）。Studio 本体と
+            # 中継プロセスが同じ DB を開くため、書き込みロックを取ってから
+            # 不足分だけを埋める。既に付いた ID は二度と変えない。
+            columns = [r['name'] for r in
+                       c.execute('PRAGMA table_info(auth_users)')]
+            if 'user_id' not in columns:
+                try:
+                    c.execute('ALTER TABLE auth_users ADD COLUMN user_id TEXT')
+                    c.commit()
+                except sqlite3.OperationalError:
+                    c.rollback()  # 同時起動した別プロセスが先に追加した場合
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                rows = c.execute(
+                    'SELECT username FROM auth_users'
+                    " WHERE user_id IS NULL OR user_id=''").fetchall()
+                for row in rows:
+                    c.execute('UPDATE auth_users SET user_id=?'
+                              ' WHERE username=?',
+                              (uuid.uuid4().hex, row['username']))
+                c.execute('CREATE UNIQUE INDEX IF NOT EXISTS'
+                          ' auth_users_user_id ON auth_users(user_id)')
+                c.commit()
+            except BaseException:
+                c.rollback()
+                raise
 
     @staticmethod
     def _public(row):
-        return {'username': row['username'], 'role': row['role'],
-                'disabled': bool(row['disabled']),
+        # user_id は所有者判定に使う不変 ID。同名再作成では変わる。
+        return {'username': row['username'], 'user_id': row['user_id'],
+                'role': row['role'], 'disabled': bool(row['disabled']),
                 'created': row['created'], 'updated': row['updated']}
 
     @staticmethod
@@ -266,8 +346,11 @@ class UserStore:
             if c.execute('SELECT 1 FROM auth_users WHERE username=?',
                          (username,)).fetchone():
                 raise UserAuthError(f'ユーザ {username} は既に存在します')
-            c.execute('INSERT INTO auth_users VALUES (?,?,?,0,?,?)',
-                      (username, hash_password(password), role, now, now))
+            c.execute(
+                'INSERT INTO auth_users(username,password_hash,role,disabled,'
+                'created,updated,user_id) VALUES (?,?,?,0,?,?,?)',
+                (username, hash_password(password), role, now, now,
+                 uuid.uuid4().hex))
             c.commit()
         return self.get_user(username)
 
@@ -285,8 +368,13 @@ class UserStore:
 
     def get_role(self, username):
         """有効ユーザのロール。存在しない・無効化済みは None（中継の判定用）。"""
+        user = self.get_principal_user(username)
+        return user['role'] if user else None
+
+    def get_principal_user(self, username):
+        """有効ユーザの公開情報（user_id 含む）。中継申告の主体解決用。"""
         user = self.get_user(username)
-        return user['role'] if user and not user['disabled'] else None
+        return user if user and not user['disabled'] else None
 
     def verify_credentials(self, username, password):
         """資格照合。成功時は公開ユーザ情報、失敗時は None（理由は区別しない）。"""
@@ -493,7 +581,8 @@ def install(S):
     def me(request: Request):
         who = principal(request)
         role = who.get('role') or 'admin'
-        return {'username': who.get('username'), 'role': role,
+        return {'username': who.get('username'),
+                'user_id': who.get('user_id'), 'role': role,
                 'kind': who.get('kind'),
                 'categories': sorted(ROLE_CATEGORIES.get(role, ()))}
 
@@ -574,6 +663,22 @@ def _cli(argv=None):
     for name in ('disable', 'enable', 'delete', 'reset-password'):
         cmd = sub.add_parser(name)
         cmd.add_argument('username')
+    # データ所有者の引き継ぎ（ローカル管理のみ。自動割り当てはしない）。
+    assign = sub.add_parser(
+        'assign-owner',
+        help='指定チャット/プロジェクトをユーザへ引き継ぐ'
+             '（プロジェクト指定時は中のチャットも一緒に移る）')
+    assign.add_argument('username')
+    assign.add_argument('--chat', action='append', default=[],
+                        help='チャットID（複数指定可）')
+    assign.add_argument('--project', action='append', default=[],
+                        help='プロジェクトID（複数指定可）')
+    unowned = sub.add_parser(
+        'assign-unowned',
+        help='所有者なし（移行前の既存データ等）だけをユーザへ割り当てる')
+    unowned.add_argument('username')
+    unowned.add_argument('--chats', action='store_true')
+    unowned.add_argument('--projects', action='store_true')
     args = parser.parse_args(argv)
 
     def factory():
@@ -582,6 +687,10 @@ def _cli(argv=None):
         return conn
 
     store = UserStore(factory)
+    # 所有者列（chats/projects.owner_id）が無い旧 DB でも引き継げるよう、
+    # チャット DB の冪等な移行を先に通す。
+    from .storage import initialize_chat_db
+    initialize_chat_db(factory)
     try:
         if args.command == 'add':
             password = getpass.getpass('パスワード: ')
@@ -599,6 +708,20 @@ def _cli(argv=None):
             print(store.update_user(args.username, disabled=False))
         elif args.command == 'delete':
             print(store.delete_user(args.username))
+        elif args.command in ('assign-owner', 'assign-unowned'):
+            from .ownership import (OwnershipError, assign_owner,
+                                    assign_unowned)
+            try:
+                if args.command == 'assign-owner':
+                    print(assign_owner(factory, args.username,
+                                       chat_ids=args.chat,
+                                       project_ids=args.project))
+                else:
+                    print(assign_unowned(factory, args.username,
+                                         chats=args.chats,
+                                         projects=args.projects))
+            except OwnershipError as e:
+                parser.error(str(e))
         elif args.command == 'reset-password':
             password = getpass.getpass('新しいパスワード: ')
             if password != getpass.getpass('新しいパスワード（確認）: '):

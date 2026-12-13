@@ -5,11 +5,13 @@ import math
 from contextlib import closing
 from .textutil import terms
 # 資料を重なり付きの小片に割り、語の一致度で順位付けする。明示選択された資料は加点する。
-# 検索範囲は自チャットと同一プロジェクト内のリンク先に限り、他プロジェクトの内容を混ぜない。
-def retrieve(p,db,selected,get_chat):
+# 検索範囲は自チャットと同一プロジェクト・同一所有者のリンク先に限り、
+# 他プロジェクト・他人の内容を混ぜない。owner_scope は所有者分離の
+# 判定用で、HTTP 入口から引き継がれた Scope を渡す。
+def retrieve(p,db,selected,get_chat,owner_scope=None):
     query=terms(p.text); candidates=[]
     with closing(db()) as c:
-        rows,ids=selected(c,p)
+        rows,ids=selected(c,p,owner_scope)
         for r in rows:
             if r['kind'] not in ('text','pdf'):continue
             text=c.execute('SELECT extracted FROM attachments WHERE id=?',(r['id'],)).fetchone()[0]
@@ -20,7 +22,7 @@ def retrieve(p,db,selected,get_chat):
                 if score>0 or explicit:candidates.append((score+(2 if explicit else 0),r['name'],i,part))
         if p.chat_id:
             # Search only own chat and explicitly linked chats in the same project.
-            ch=get_chat(c,p.chat_id);linked=[r[0] for r in c.execute('SELECT chats.id FROM links JOIN chats ON chats.id=links.source WHERE target=? AND chats.project_id=?',(p.chat_id,ch['project_id']))]
+            ch=get_chat(c,p.chat_id,owner_scope);linked=[r[0] for r in c.execute('SELECT chats.id FROM links JOIN chats ON chats.id=links.source WHERE target=? AND chats.project_id=? AND chats.owner_id IS ?',(p.chat_id,ch['project_id'],ch['owner_id']))]
             for cid in [p.chat_id]+linked:
                 for row in c.execute('SELECT id,content FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 400',(cid,)):
                     part=row['content'];

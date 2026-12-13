@@ -28,8 +28,13 @@
       <option>list_files</option><option>read_files</option><option>create_worktree</option>
       <option>apply_files</option><option>run_checks</option><option>collect_diff</option>
       <option>remove_worktree</option><option>cancel_checks</option>
+      <option>cleanup_expired_worktrees</option>
     </select>
   </label>
+  <p class="note">cleanup_expired_worktrees は保持期限（ターゲット個別指定、無ければ全体設定、既定7日）を
+  過ぎた変更なし・実行中でないworktreeだけを破棄します。dirty・locked・未登録・ジョブIDで指定した
+  現在ジョブは理由付きで残ります。create_worktree 時にも自動で実行され、結果が返ります。
+  保持日数はパラメータでは指定できません。</p>
   <label>ジョブID <input id="ssh-job" placeholder="job-001"></label>
   <label>基準SHA <input id="ssh-sha" placeholder="40桁SHA"></label>
   <label>パラメータ(JSON) <input id="ssh-params" value="{}"></label>
@@ -111,6 +116,8 @@
     <label>ユーザー <input id="set-ssh-user" placeholder="dev"></label>
     <label>鍵ファイルパス <input id="set-ssh-key" placeholder="C:/keys/id_ed25519"></label>
     <label>プロジェクトルート <input id="set-ssh-root" placeholder="/home/dev/my-project"></label>
+    <label>worktree保持日数（個別指定。空欄なら全体設定、既定7日）
+      <input id="set-ssh-retention" type="number" min="1" max="3650" placeholder="全体設定"></label>
     <label><input type="checkbox" id="set-ssh-allowed" checked> このターゲットを許可</label>
     <label>テストプロファイル(JSON)
       <input id="set-ssh-profiles" value='{"default":{"commands":[["php","-l","index.php"]]}}'></label>
@@ -122,6 +129,20 @@
   <label>lease秒 <input id="set-agent-lease" type="number" value="120" min="10" max="3600"></label>
   <div id="settings-agents"></div>
   <label>登録名 <input id="set-agent-name" placeholder="my-pc"></label>
+  <fieldset>
+    <legend>配置バンドル（対象PCへ渡す一式を登録と同時に生成）</legend>
+    <label><input type="checkbox" id="set-agent-bundle" checked>
+      配置バンドル（zip）をダウンロードする（トークンはバンドル内設定にだけ入ります）</label>
+    <label>サーバーURL（対象PCから届く https）
+      <input id="set-agent-server-url" placeholder="https://example.com"></label>
+    <label>対象PCの作業ルート(JSON: 名前→絶対パス)
+      <input id="set-agent-workspaces" value='{"project":"C:/path/to/project"}'></label>
+    <label>テストプロファイル(JSON、任意。固定argvのみ)
+      <input id="set-agent-profiles" value="{}"></label>
+    <p class="note">バンドルには client_agent.pyz・設定・Windows/Linux の
+    install/start/stop/status/uninstall スクリプト・README・チェックサムが
+    入ります。対象PCで展開して install を実行してください（管理者権限不要）。</p>
+  </fieldset>
   <button id="set-agent-register">エージェント登録（トークン発行）</button>
   <pre id="agent-token" class="result"></pre>
 
@@ -148,7 +169,7 @@
   <h3>保持期間</h3>
   <label>監査ログ保持日数（日次分割、既定14日）
     <input id="set-audit-retention" type="number" value="14" min="1" max="3650"></label>
-  <label>worktree保持日数（GitHub検証用、既定7日。期限切れで変更の残っていないものだけ自動削除）
+  <label>worktree保持日数（全体設定。SSH／GitHub共通、既定7日。期限切れで変更の残っていないものだけ自動削除。SSHターゲット・GitHubソースの個別指定があればそちらが優先）
     <input id="set-worktree-retention" type="number" value="7" min="1" max="3650"></label>
   <p class="note">エージェント（C方式）側のworktree保持日数は対象PCの設定ファイル
   （worktree_retention_days）で指定します。</p>

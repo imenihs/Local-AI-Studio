@@ -38,7 +38,7 @@ class WorkspaceChat(AppCopyCase):
         cid = self.chat()
         seen = []
 
-        def fake_payload(chat_id, p):
+        def fake_payload(chat_id, p, scope=None):
             seen.append(chat_id)
             raise ValueError('stopped in test')
         self.m.ide_payload = fake_payload

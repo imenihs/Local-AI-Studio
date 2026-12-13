@@ -3,15 +3,22 @@
 
 生成そのものは engine.run_engine が担い、ここは保存済みデータの CRUD と
 バックグラウンド生成（chat_runs）への接続だけを行う。
+
+所有者分離（studio/ownership.py）: 全ハンドラが request の principal から
+Scope を作り、get_chat / get_project の関所を通す。非adminユーザには自分
+のデータだけが見え、他人の ID を指定しても存在しない場合と同じ 404 に
+なる。admin と共有資格（APIキー等）は全件（所有者なし含む）に触れる。
 """
 import uuid
 from contextlib import closing
 
 import httpx
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, StreamingResponse
 
 from .chat_runs import ChatRuns
+from .ownership import (decorate_owner, normalize_scope,
+                        request_scope)
 from .runtime import MODES, URL
 from .schemas import Chat, ChatUpdate, Links, Project, Rules
 from .storage import normalize_chat_title
@@ -50,155 +57,371 @@ def install(S):
             ('index-render.js', 'application/javascript'),
             ('index-handlers.js', 'application/javascript')):
         S.app.get('/assets/'+_asset)(_make_serve(_asset, _media))
+    # 入口の共通検証。存在しない／他人のチャットは区別せず 404 で落とし、
+    # 存在の有無を漏らさない。scope 省略は HTTP を経由しない内部呼び出し
+    # 専用で、HTTP ハンドラは必ず request_scope() を渡す。
+    def get_chat(c, id, scope=None):
+        scope = normalize_scope(scope)
+        row = c.execute('SELECT * FROM chats WHERE id=?', (id,)).fetchone()
+        if not row or not scope.can_access(row['owner_id']):
+            raise HTTPException(404, 'Chat not found')
+        return row
+
+    def get_project(c, id, scope=None):
+        scope = normalize_scope(scope)
+        row = c.execute('SELECT * FROM projects WHERE id=?', (id,)).fetchone()
+        if not row or not scope.can_access(row['owner_id']):
+            raise HTTPException(404, 'Project not found')
+        return row
+
+    def validate_mode(mode):
+        if mode not in MODES:
+            raise HTTPException(400, 'Invalid mode')
+
     @S.app.get('/api/chats')
-    def chats():
-        with closing(S.db()) as c:return [dict(r) for r in c.execute('SELECT * FROM chats ORDER BY updated DESC')]
+    def chats(request: Request):
+        scope = request_scope(request)
+        clause, args = scope.sql_filter('chats.owner_id')
+        with closing(S.db()) as c:
+            rows = c.execute(
+                'SELECT chats.*, u.username AS owner_username FROM chats'
+                ' LEFT JOIN auth_users u ON u.user_id=chats.owner_id'
+                f' WHERE {clause} ORDER BY chats.updated DESC', args)
+            return [decorate_owner(r, scope) for r in rows]
+
     @S.app.post('/api/chats')
-    def create(p:dict=None):
-        id=str(uuid.uuid4())
+    def create(request: Request, p: dict = None):
+        scope = request_scope(request)
+        chat_id = str(uuid.uuid4())
         with closing(S.db()) as c:
-            project=(p or {}).get('project_id')
-            if project and not c.execute('SELECT 1 FROM projects WHERE id=?',(project,)).fetchone():raise HTTPException(404,'Project not found')
-            c.execute('INSERT INTO chats(id,title,project_id) VALUES (?,?,?)',(id,'新規チャット',project));c.commit()
-        return {'id':id}
+            # 確認と挿入の間にプロジェクトが引き継がれないよう直列化する。
+            c.execute('BEGIN IMMEDIATE')
+            project = (p or {}).get('project_id')
+            if project:
+                # 他人のプロジェクトへの割当は存在しない扱い（404）。
+                S.get_project(c, project, scope)
+            c.execute(
+                'INSERT INTO chats(id,title,project_id,owner_id)'
+                ' VALUES (?,?,?,?)',
+                (chat_id, '新規チャット', project, scope.new_owner_id))
+            c.commit()
+        return {'id': chat_id}
+
     @S.app.get('/api/chats/{id}')
-    def history(id:str):
+    def history(id: str, request: Request):
+        scope = request_scope(request)
         with closing(S.db()) as c:
-            S.get_chat(c,id)
-            result=[]
-            for r in c.execute('SELECT id,role,content FROM messages WHERE chat_id=? ORDER BY id',(id,)):
-                item=dict(r);item['attachments']=[dict(x) for x in c.execute('SELECT attachment_id AS id,name,kind FROM message_files WHERE message_id=?',(r['id'],))];result.append(item)
+            S.get_chat(c, id, scope)
+            result = []
+            for r in c.execute(
+                    'SELECT id,role,content FROM messages'
+                    ' WHERE chat_id=? ORDER BY id', (id,)):
+                item = dict(r)
+                item['attachments'] = [dict(x) for x in c.execute(
+                    'SELECT attachment_id AS id,name,kind FROM message_files'
+                    ' WHERE message_id=?', (r['id'],))]
+                result.append(item)
             return result
 
-    # 履歴は 20 件ずつページングして返す（全件返却による肥大化防止）。before/after 同時指定は方向が定まらないため 400。
+    # 履歴は 20 件ずつページングして返す（全件返却による肥大化防止）。
+    # before/after 同時指定は方向が定まらないため 400。
     @S.app.get('/api/chats/{id}/messages')
-    def history_page(id:str,before:int|None=None,after:int|None=None):
+    def history_page(id: str, request: Request,
+                     before: int | None = None, after: int | None = None):
+        scope = request_scope(request)
         if before is not None and after is not None:
-            raise HTTPException(400,'履歴の取得方向を一つ指定してください')
-        base=' FROM messages WHERE chat_id=?'
-        clause,order,args='', 'DESC',(id,)
-        if before is not None:clause,args=' AND id<?',(id,before)
-        if after is not None:clause,order,args=' AND id>?','ASC',(id,after)
+            raise HTTPException(400, '履歴の取得方向を一つ指定してください')
+        base = ' FROM messages WHERE chat_id=?'
+        clause, order, args = '', 'DESC', (id,)
+        if before is not None:
+            clause, args = ' AND id<?', (id, before)
+        if after is not None:
+            clause, order, args = ' AND id>?', 'ASC', (id, after)
         with closing(S.db()) as c:
             c.execute('BEGIN')
-            S.get_chat(c,id)
-            rows=c.execute('SELECT id,role,content'+base+clause+' ORDER BY id '+order+' LIMIT 20',args).fetchall()
-            items=[dict(row) for row in (reversed(rows) if order=='DESC' else rows)]
-            older=newer=None
+            S.get_chat(c, id, scope)
+            rows = c.execute(
+                'SELECT id,role,content' + base + clause
+                + ' ORDER BY id ' + order + ' LIMIT 20', args).fetchall()
+            items = [dict(row) for row in
+                     (reversed(rows) if order == 'DESC' else rows)]
+            older = newer = None
             if items:
-                first,last=items[0]['id'],items[-1]['id']
-                if c.execute('SELECT 1'+base+' AND id<? LIMIT 1',(id,first)).fetchone():older=first
-                if c.execute('SELECT 1'+base+' AND id>? LIMIT 1',(id,last)).fetchone():newer=last
+                first, last = items[0]['id'], items[-1]['id']
+                if c.execute('SELECT 1' + base + ' AND id<? LIMIT 1',
+                             (id, first)).fetchone():
+                    older = first
+                if c.execute('SELECT 1' + base + ' AND id>? LIMIT 1',
+                             (id, last)).fetchone():
+                    newer = last
             for item in items:
-                item['attachments']=[dict(x) for x in c.execute('SELECT attachment_id AS id,name,kind FROM message_files WHERE message_id=?',(item['id'],))]
+                item['attachments'] = [dict(x) for x in c.execute(
+                    'SELECT attachment_id AS id,name,kind FROM message_files'
+                    ' WHERE message_id=?', (item['id'],))]
         for item in items:
-            if item['role']=='assistant':
-                item['html']=S.render_markdown({'text':item['content']})['html']
-        return {'messages':items,'older':older,'newer':newer}
+            if item['role'] == 'assistant':
+                item['html'] = S.render_markdown(
+                    {'text': item['content']})['html']
+        return {'messages': items, 'older': older, 'newer': newer}
 
-    # チャット削除。推論中は生成結果の保存先が消えるため 409 で拒否し、関連レコードも一括削除して孤児を残さない。
+    # チャット削除。所有確認を推論中チェックより先に行う（他人のチャット
+    # に対して 409 を返すと存在や生成中であることが漏れるため）。推論中は
+    # 生成結果の保存先が消えるため 409 で拒否し、関連レコードも一括削除
+    # して孤児を残さない。
     @S.app.delete('/api/chats/{id}')
-    async def delete(id:str):
-        if S.lock.locked():raise HTTPException(409,'推論中')
-        with closing(S.db()) as c:c.execute('DELETE FROM ide_records WHERE chat_id=?',(id,));c.execute('DELETE FROM ide_settings WHERE chat_id=?',(id,));c.execute('DELETE FROM message_files WHERE message_id IN (SELECT id FROM messages WHERE chat_id=?)',(id,));c.execute('DELETE FROM attachments WHERE chat_id=?',(id,));c.execute('DELETE FROM summaries WHERE chat_id=?',(id,));c.execute('DELETE FROM links WHERE target=? OR source=?',(id,id));c.execute('DELETE FROM messages WHERE chat_id=?',(id,));c.execute('DELETE FROM chats WHERE id=?',(id,));c.commit()
-        return {'ok':True}
-    # Ollama の全サーバが応答して初めて online。失敗しても例外にせず offline として返す（UI 表示用）。
+    async def delete(id: str, request: Request):
+        scope = request_scope(request)
+        with closing(S.db()) as c:
+            S.get_chat(c, id, scope)
+        if S.lock.locked():
+            raise HTTPException(409, '推論中')
+        with closing(S.db()) as c:
+            # 削除直前にも所有を再確認する（確認と削除の間に引き継がれた
+            # 場合に他人のデータを消さない）。
+            c.execute('BEGIN IMMEDIATE')
+            S.get_chat(c, id, scope)
+            for sql in (
+                    'DELETE FROM ide_records WHERE chat_id=?',
+                    'DELETE FROM ide_settings WHERE chat_id=?',
+                    'DELETE FROM message_files WHERE message_id IN'
+                    ' (SELECT id FROM messages WHERE chat_id=?)',
+                    'DELETE FROM attachments WHERE chat_id=?',
+                    'DELETE FROM summaries WHERE chat_id=?',
+                    'DELETE FROM messages WHERE chat_id=?',
+                    'DELETE FROM chats WHERE id=?'):
+                c.execute(sql, (id,))
+            c.execute('DELETE FROM links WHERE target=? OR source=?',
+                      (id, id))
+            c.commit()
+        return {'ok': True}
+
+    # Ollama の全サーバが応答して初めて online。失敗しても例外にせず
+    # offline として返す（UI 表示用）。
     @S.app.get('/api/status')
     async def status():
         try:
             async with httpx.AsyncClient(timeout=4) as h:
-                r=await h.get(URL+'/api/tags');r.raise_for_status(); names=[m['name'] for m in r.json()['models']]
-                for url in S.SERVERS.urls()[1:]:(await h.get(url+'/api/version')).raise_for_status()  # every server must answer
-            return {'online':True,'models':S.MODELS,'installed':names,'version':APP_VERSION}
-        except Exception:return {'online':False,'models':S.MODELS,'installed':[],'version':APP_VERSION}
+                r = await h.get(URL + '/api/tags')
+                r.raise_for_status()
+                names = [m['name'] for m in r.json()['models']]
+                for url in S.SERVERS.urls()[1:]:
+                    (await h.get(url + '/api/version')).raise_for_status()
+            return {'online': True, 'models': S.MODELS,
+                    'installed': names, 'version':APP_VERSION}
+        except Exception:
+            return {'online': False, 'models': S.MODELS, 'installed': [],
+                    'version':APP_VERSION}
 
-    # 同一チャットの二重生成を 409 で防ぐ。生成はバックグラウンド実行のため、ページを離れても継続して保存される。
+    # 同一チャットの二重生成を 409 で防ぐ。生成はバックグラウンド実行の
+    # ため、ページを離れても継続して保存される。ランは所有チャットと
+    # 開始者に束縛し、他ユーザは購読・キャンセルできない。
     @S.app.post('/api/chat')
-    async def chat(p:Chat):
+    async def chat(p: Chat, request: Request):
+        scope = request_scope(request)
         S.validate_mode(p.mode)
-        with closing(S.db()) as c: S.get_chat(c,p.chat_id);S.selected(c,p)
-        if S.CHAT_RUNS.active_for(p.chat_id):raise HTTPException(409,'このチャットはまだ回答を生成中です。完了を待つか停止してください。')
-        # Generation is a background run, so leaving the page does not cancel or lose the answer.
-        run=S.CHAT_RUNS.start(p.chat_id,p.text,S.run_engine(p,web_progress=True))
-        return StreamingResponse(S.CHAT_RUNS.follow(run),media_type='application/x-ndjson',headers={'X-Accel-Buffering':'no'})
+        with closing(S.db()) as c:
+            row = S.get_chat(c, p.chat_id, scope)
+            S.selected(c, p, scope)
+        if S.CHAT_RUNS.active_for(p.chat_id):
+            raise HTTPException(
+                409, 'このチャットはまだ回答を生成中です。'
+                     '完了を待つか停止してください。')
+        run = S.CHAT_RUNS.start(
+            p.chat_id, p.text, S.run_engine(p, web_progress=True, scope=scope),
+            owner_id=row['owner_id'], starter_id=scope.owner_id)
+        return StreamingResponse(
+            S.CHAT_RUNS.follow(run), media_type='application/x-ndjson',
+            headers={'X-Accel-Buffering': 'no'})
 
-    S.CHAT_RUNS=ChatRuns()
+    S.CHAT_RUNS = ChatRuns()
+
     @S.app.get('/api/chats/{id}/run')
-    def chat_run(id:str):
-        with closing(S.db()) as c:S.get_chat(c,id)
-        run=S.CHAT_RUNS.active_for(id)
-        return {'run':run.info() if run else None}
-    @S.app.get('/api/chat/runs/{run_id}/events')
-    def chat_run_events(run_id:str):
-        run=S.CHAT_RUNS.get(run_id)
-        if not run:raise HTTPException(404,'この回答の生成記録はありません（完了から時間が経ったか、Studio が再起動しました）')
-        return StreamingResponse(S.CHAT_RUNS.follow(run),media_type='application/x-ndjson',headers={'X-Accel-Buffering':'no'})
-    @S.app.delete('/api/chat/runs/{run_id}')
-    def chat_run_cancel(run_id:str):
-        if not S.CHAT_RUNS.get(run_id):raise HTTPException(404,'Run not found')
-        return {'cancelled':S.CHAT_RUNS.cancel(run_id)}
+    def chat_run(id: str, request: Request):
+        scope = request_scope(request)
+        with closing(S.db()) as c:
+            S.get_chat(c, id, scope)
+        run = S.CHAT_RUNS.active_for(id)
+        # 引き継ぎ直後などで自分のランでない場合は、生成中であることも
+        # 含め見せない。
+        if run is not None and not scope.can_access_run(run):
+            run = None
+        return {'run': run.info() if run else None}
 
-    # 入口の共通検証。存在しないチャットは 404 で早期に落とし、後段の不整合を防ぐ。
-    def validate_mode(mode):
-        if mode not in MODES:raise HTTPException(400,'Invalid mode')
-    def get_chat(c,id):
-        r=c.execute('SELECT * FROM chats WHERE id=?',(id,)).fetchone()
-        if not r:raise HTTPException(404,'Chat not found')
-        return r
+    @S.app.get('/api/chat/runs/{run_id}/events')
+    def chat_run_events(run_id: str, request: Request):
+        scope = request_scope(request)
+        run = S.CHAT_RUNS.get(run_id)
+        if not run or not scope.can_access_run(run):
+            raise HTTPException(
+                404, 'この回答の生成記録はありません（完了から時間が'
+                     '経ったか、Studio が再起動しました）')
+        return StreamingResponse(
+            S.CHAT_RUNS.follow(run), media_type='application/x-ndjson',
+            headers={'X-Accel-Buffering': 'no'})
+
+    @S.app.delete('/api/chat/runs/{run_id}')
+    def chat_run_cancel(run_id: str, request: Request):
+        scope = request_scope(request)
+        run = S.CHAT_RUNS.get(run_id)
+        if not run or not scope.can_access_run(run):
+            raise HTTPException(404, 'Run not found')
+        return {'cancelled': S.CHAT_RUNS.cancel(run_id)}
 
     @S.app.get('/api/projects')
-    def projects():
-        with closing(S.db()) as c:return [dict(r) for r in c.execute('SELECT * FROM projects ORDER BY name')]
+    def projects(request: Request):
+        scope = request_scope(request)
+        clause, args = scope.sql_filter('projects.owner_id')
+        with closing(S.db()) as c:
+            rows = c.execute(
+                'SELECT projects.*, u.username AS owner_username'
+                ' FROM projects'
+                ' LEFT JOIN auth_users u ON u.user_id=projects.owner_id'
+                f' WHERE {clause} ORDER BY projects.name', args)
+            return [decorate_owner(r, scope) for r in rows]
+
     @S.app.post('/api/projects')
-    def add_project(p:Project):
-        id=str(uuid.uuid4())
-        with closing(S.db()) as c:c.execute('INSERT INTO projects VALUES (?,?,?)',(id,p.name,p.rules));c.commit()
-        return {'id':id}
-    @S.app.put('/api/projects/{id}')
-    def edit_project(id:str,p:Project):
+    def add_project(p: Project, request: Request):
+        scope = request_scope(request)
+        project_id = str(uuid.uuid4())
         with closing(S.db()) as c:
-            if not c.execute('UPDATE projects SET name=?,rules=? WHERE id=?',(p.name,p.rules,id)).rowcount:raise HTTPException(404,'Project not found')
+            c.execute('INSERT INTO projects(id,name,rules,owner_id)'
+                      ' VALUES (?,?,?,?)',
+                      (project_id, p.name, p.rules, scope.new_owner_id))
             c.commit()
-        return {'ok':True}
+        return {'id': project_id}
+
+    @S.app.put('/api/projects/{id}')
+    def edit_project(id: str, p: Project, request: Request):
+        scope = request_scope(request)
+        with closing(S.db()) as c:
+            S.get_project(c, id, scope)
+            c.execute('UPDATE projects SET name=?,rules=? WHERE id=?',
+                      (p.name, p.rules, id))
+            c.commit()
+        return {'ok': True}
+
     @S.app.delete('/api/projects/{id}')
-    def delete_project(id:str):
-        if S.lock.locked():raise HTTPException(409,'推論中')
+    def delete_project(id: str, request: Request):
+        scope = request_scope(request)
         with closing(S.db()) as c:
-            c.execute("UPDATE attachments SET scope='chat' WHERE chat_id IN (SELECT id FROM chats WHERE project_id=?)",(id,));c.execute('DELETE FROM links WHERE target IN (SELECT id FROM chats WHERE project_id=?) OR source IN (SELECT id FROM chats WHERE project_id=?)',(id,id));c.execute('UPDATE chats SET project_id=NULL WHERE project_id=?',(id,));c.execute('DELETE FROM projects WHERE id=?',(id,));c.commit()
-        return {'ok':True}
-    # プロジェクト移動時は参照リンク・IDE 設定・添付共有を解除する（旧プロジェクトの文脈漏れ防止）。
+            project = S.get_project(c, id, scope)
+            if not scope.unrestricted and c.execute(
+                    'SELECT 1 FROM chats WHERE project_id=?'
+                    ' AND owner_id IS NOT ? LIMIT 1',
+                    (id, project['owner_id'])).fetchone():
+                # 自分のプロジェクトに他人のチャットが入っている場合、
+                # 削除の副作用（未分類化・リンク解除）を他人へ及ぼさない。
+                # admin が所有を整理してから削除する。
+                raise HTTPException(
+                    409, '他の所有者のチャットが含まれるため削除できません'
+                         '（admin に所有の整理を依頼してください）')
+        if S.lock.locked():
+            raise HTTPException(409, '推論中')
+        with closing(S.db()) as c:
+            c.execute('BEGIN IMMEDIATE')
+            S.get_project(c, id, scope)
+            if not scope.unrestricted and c.execute(
+                    'SELECT 1 FROM chats WHERE project_id=?'
+                    ' AND owner_id IS NOT ? LIMIT 1',
+                    (id, project['owner_id'])).fetchone():
+                raise HTTPException(
+                    409, '他の所有者のチャットが含まれるため削除できません'
+                         '（admin に所有の整理を依頼してください）')
+            c.execute(
+                "UPDATE attachments SET scope='chat' WHERE chat_id IN"
+                ' (SELECT id FROM chats WHERE project_id=?)', (id,))
+            c.execute(
+                'DELETE FROM links WHERE target IN'
+                ' (SELECT id FROM chats WHERE project_id=?)'
+                ' OR source IN (SELECT id FROM chats WHERE project_id=?)',
+                (id, id))
+            c.execute('UPDATE chats SET project_id=NULL WHERE project_id=?',
+                      (id,))
+            c.execute('DELETE FROM projects WHERE id=?', (id,))
+            c.commit()
+        return {'ok': True}
+
+    # プロジェクト移動時は参照リンク・IDE 設定・添付共有を解除する
+    # （旧プロジェクトの文脈漏れ防止）。
     @S.app.patch('/api/chats/{id}')
-    def update_chat(id:str,p:ChatUpdate):
-        if S.lock.locked():raise HTTPException(409,'推論中')
+    def update_chat(id: str, p: ChatUpdate, request: Request):
+        scope = request_scope(request)
         with closing(S.db()) as c:
-            old=S.get_chat(c,id)
-            if p.project_id and not c.execute('SELECT 1 FROM projects WHERE id=?',(p.project_id,)).fetchone():raise HTTPException(404,'Project not found')
-            if old['project_id']!=p.project_id:
-                c.execute('DELETE FROM ide_settings WHERE chat_id=?',(id,));c.execute('DELETE FROM links WHERE target=? OR source=?',(id,id));c.execute("UPDATE attachments SET scope='chat' WHERE chat_id=?",(id,))
-            c.execute('UPDATE chats SET title=?,project_id=? WHERE id=?',(normalize_chat_title(p.title,200),p.project_id,id));c.commit()
-        return {'ok':True}
+            old = S.get_chat(c, id, scope)
+        if S.lock.locked():
+            raise HTTPException(409, '推論中')
+        with closing(S.db()) as c:
+            c.execute('BEGIN IMMEDIATE')
+            old = S.get_chat(c, id, scope)
+            if p.project_id and p.project_id != old['project_id']:
+                # 新しい割当先は自分のプロジェクトだけ。現在の所属を
+                # そのまま維持する場合は、所属先が見えなくても
+                # タイトル変更等を妨げない。
+                S.get_project(c, p.project_id, scope)
+            if old['project_id'] != p.project_id:
+                c.execute('DELETE FROM ide_settings WHERE chat_id=?', (id,))
+                c.execute('DELETE FROM links WHERE target=? OR source=?',
+                          (id, id))
+                c.execute(
+                    "UPDATE attachments SET scope='chat' WHERE chat_id=?",
+                    (id,))
+            c.execute('UPDATE chats SET title=?,project_id=? WHERE id=?',
+                      (normalize_chat_title(p.title, 200), p.project_id, id))
+            c.commit()
+        return {'ok': True}
+
     @S.app.get('/api/chats/{id}/links')
-    def get_links(id:str):
+    def get_links(id: str, request: Request):
+        scope = request_scope(request)
         with closing(S.db()) as c:
-            S.get_chat(c,id);return [r['source'] for r in c.execute('SELECT source FROM links WHERE target=?',(id,))]
-    # 参照リンクは同一プロジェクト内の別チャットのみ許可する（プロジェクトを跨いだ文脈混入防止）。
+            target = S.get_chat(c, id, scope)
+            # 不整合が残ったリンク（所有者・プロジェクト不一致）は返さない。
+            return [r['source'] for r in c.execute(
+                'SELECT links.source FROM links'
+                ' JOIN chats s ON s.id=links.source'
+                ' WHERE links.target=? AND s.project_id=?'
+                ' AND s.owner_id IS ?',
+                (id, target['project_id'], target['owner_id']))]
+
+    # 参照リンクは同一プロジェクト・同一所有者の別チャットのみ許可する
+    # （他人の文脈混入防止）。他人のチャット ID は存在しない扱い（404）。
     @S.app.put('/api/chats/{id}/links')
-    def put_links(id:str,p:Links):
+    def put_links(id: str, p: Links, request: Request):
+        scope = request_scope(request)
         with closing(S.db()) as c:
-            target=S.get_chat(c,id)
+            c.execute('BEGIN IMMEDIATE')
+            target = S.get_chat(c, id, scope)
             for source in set(p.source_ids):
-                row=S.get_chat(c,source)
-                if source==id or not target['project_id'] or row['project_id']!=target['project_id']:raise HTTPException(400,'同一プロジェクト内の別チャットのみ参照可能')
-            c.execute('DELETE FROM links WHERE target=?',(id,));c.executemany('INSERT INTO links VALUES (?,?)',[(id,x) for x in set(p.source_ids)]);c.commit()
-        return {'ok':True}
+                row = S.get_chat(c, source, scope)
+                if (source == id or not target['project_id']
+                        or row['project_id'] != target['project_id']
+                        or row['owner_id'] != target['owner_id']):
+                    raise HTTPException(
+                        400, '同一プロジェクト内の別チャットのみ参照可能')
+            c.execute('DELETE FROM links WHERE target=?', (id,))
+            c.executemany('INSERT INTO links VALUES (?,?)',
+                          [(id, x) for x in set(p.source_ids)])
+            c.commit()
+        return {'ok': True}
+
+    # 全体ルールは設定系カテゴリ（admin／共有資格のみ）で、チャット文脈へ
+    # 共通で入る設計。ユーザごとのルールではない。
     @S.app.get('/api/settings/rules')
     def get_rules():
         with closing(S.db()) as c:
-            r=c.execute("SELECT value FROM settings WHERE key='global_rules'").fetchone();return {'rules':r['value'] if r else ''}
+            r = c.execute("SELECT value FROM settings"
+                          " WHERE key='global_rules'").fetchone()
+            return {'rules': r['value'] if r else ''}
+
     @S.app.put('/api/settings/rules')
-    def set_rules(p:Rules):
-        with closing(S.db()) as c:c.execute("INSERT INTO settings VALUES ('global_rules',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",(p.rules,));c.commit()
-        return {'ok':True}
+    def set_rules(p: Rules):
+        with closing(S.db()) as c:
+            c.execute(
+                "INSERT INTO settings VALUES ('global_rules',?)"
+                ' ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+                (p.rules,))
+            c.commit()
+        return {'ok': True}
 
     S.index = index
     S.chats = chats
@@ -213,6 +436,7 @@ def install(S):
     S.chat_run_cancel = chat_run_cancel
     S.validate_mode = validate_mode
     S.get_chat = get_chat
+    S.get_project = get_project
     S.projects = projects
     S.add_project = add_project
     S.edit_project = edit_project
