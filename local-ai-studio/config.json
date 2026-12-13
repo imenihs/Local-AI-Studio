@@ -56,6 +56,7 @@
     "allow_supervisor_patch": false,
     "allow_deterministic_patch": false,
     "allow_auto_promote": false,
+    "allow_mcp_restart": false,
     "supervisor_patch_max_files": 32,
     "candidate_git": true,
     "max_queued_jobs": 4,

@@ -24,6 +24,7 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
                               require_allowed_client, settings_summary)
 from .agent_server import AgentError
 from .promotion import promote_candidate
+from .studio_control import StudioControl
 from .context import ceiling
 from fastapi.responses import FileResponse
 
@@ -53,6 +54,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             git_by_workspace[workspace]=GitTools(root,config,lambda extra=extra:secret_files()+extra,workspace=workspace)
         return git_by_workspace[workspace]
     workflows=Workflows(jobs)
+    control=StudioControl(base,config,jobs,workflows,gpu_lock)
     remote=RemoteService(base,config)
     remote_settings=RemoteSettingsStore(base)
     # ローカル承認系 (設定変更・候補の正式反映) の共通ゲート。
@@ -230,7 +232,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # ヘルス情報は有効化フラグや件数などのメタ情報のみを返し、
     # 鍵や設定値そのものは含めない。外部から到達範囲を確認するための面。
     def health():
-        return {'version':APP_VERSION,'development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':config.get('development',{}).get('allow_source_read',False),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':config.get('development',{}).get('allow_supervisor_patch',False),'deterministic_patch_enabled':jobs.deterministic_patch_enabled(),'auto_promote_enabled':bool(config.get('development',{}).get('allow_auto_promote',False)),'supervisor_patch_max_files':jobs.supervisor_patch_max_files(),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch','deterministic_patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'git_pull_enabled':git.settings()[0] and git.pull_enabled(),'web_tools':['read_web_page','summarize_web_page'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config),'remote':remote.status()}
+        return {'version':APP_VERSION,'development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':config.get('development',{}).get('allow_source_read',False),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':config.get('development',{}).get('allow_supervisor_patch',False),'deterministic_patch_enabled':jobs.deterministic_patch_enabled(),'auto_promote_enabled':bool(config.get('development',{}).get('allow_auto_promote',False)),'mcp_restart_enabled':control.restart_enabled(),'supervisor_patch_max_files':jobs.supervisor_patch_max_files(),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch','deterministic_patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'git_pull_enabled':git.settings()[0] and git.pull_enabled(),'web_tools':['read_web_page','summarize_web_page'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config),'remote':remote.status()}
     @app.post('/api/v1/dev/workflows',status_code=202)
     async def submit_workflow(p:dict):
         try:return workflows.submit(p)
@@ -332,6 +334,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         ('read_candidate_source','Read explicitly permitted candidate source',{'id':s,'file':s,'start':integer,'end':integer},['id','file']),
         ('retry_development_job','Retry unsuccessful job with optional explicit new plan/mode',{'id':s,'overrides':{'type':'object'}},['id']),
         ('get_development_health','Inspect server version, queue and enabled features',{},[]),
+        ('studio_status','Studio usage status: running state, version, uptime, active jobs/workflows, GPU lock, recent job errors, and whether MCP restart is currently allowed with reasons. Restart scope is the app process only; the MCP gateway and Ollama are kept.',{},[]),
+        ('studio_restart','Restart the Studio app process only (MCP gateway and Ollama are kept; gateway restart is out of scope). Requires development.allow_mcp_restart in local config. Refused while jobs/workflows are active unless force=true with a reason, which is recorded in runtime/logs/mcp-restart.log. The response is returned before restart; verify afterwards with studio_status (started_at must change).',{'force':{'type':'boolean'},'reason':s},[]),
         ('git_status','Registered workspace repository (default: Local AI Studio itself): branch and changed/untracked files. Requires development.git_tools.',{'workspace':s},[]),
         ('git_log','Registered workspace repository (default: Local AI Studio itself): recent commits (max 50), optionally for one path.',{'workspace':s,'limit':integer,'path':s},[]),
         ('git_diff','Registered workspace repository (default: Local AI Studio itself): working-tree diff, staged diff (staged=true) or one commit (commit=<id>), optionally limited to paths; paged with offset/limit. Key values are redacted.',{'workspace':s,'paths':{'type':'array','items':s},'staged':{'type':'boolean'},'commit':s,'offset':integer,'limit':integer},[]),
@@ -515,6 +519,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 elif name=='read_candidate_source':result=jobs.candidate_source(args['id'],args['file'],args.get('start',1),args.get('end',120))
                 elif name=='retry_development_job':result=jobs.retry(args['id'],args.get('overrides'))
                 elif name=='get_development_health':result=health()
+                elif name=='studio_status':result=control.status()
+                elif name=='studio_restart':result=control.request_restart(args.get('force',False),args.get('reason'))
                 elif name=='git_status':result=await asyncio.to_thread(git_for(args.get('workspace')).status)
                 elif name=='git_log':result=await asyncio.to_thread(git_for(args.get('workspace')).log,args.get('limit',20),args.get('path'))
                 elif name=='git_diff':result=await asyncio.to_thread(git_for(args.get('workspace')).diff,args.get('paths'),bool(args.get('staged',False)),args.get('commit'),args.get('offset',0),args.get('limit',12000))

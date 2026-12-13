@@ -8,5 +8,6 @@ if errorlevel 1 (
   exit /b 1
 )
 timeout /t 2 /nobreak >nul
-call "%~dp0start.bat" %*
+rem Foreground so startup completion/failure is visible in this window.
+call "%~dp0start.bat" --foreground
 exit /b %ERRORLEVEL%
