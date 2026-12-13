@@ -11,6 +11,8 @@ integration 側がここを呼ぶ。MCP からは到達できない。
 """
 import importlib.util
 import json
+import os
+import re
 from pathlib import Path
 
 
@@ -67,8 +69,7 @@ def promote_candidate(base, job_id, diff_hash):
                       '反映を有効にするには再起動してください'}
 
 
-def _git(root, *args, timeout=60):
-    import os
+def _git_bytes(root, *args, timeout=60, input_bytes=None):
     import shutil
     import subprocess
     exe = shutil.which('git')
@@ -76,12 +77,78 @@ def _git(root, *args, timeout=60):
         raise RuntimeError('git executable not found')
     env = {**os.environ, 'GIT_TERMINAL_PROMPT': '0', 'LC_ALL': 'C.UTF-8'}
     result = subprocess.run([exe, '-C', str(root), '-c', 'core.quotepath=false', *args],
+                            input=input_bytes,
                             capture_output=True, env=env, timeout=timeout)
-    out = result.stdout.decode('utf-8', 'replace')
     if result.returncode:
         raise RuntimeError('git ' + args[0] + ' failed: '
                            + result.stderr.decode('utf-8', 'replace')[:800])
-    return out
+    return result.stdout
+
+
+def _git(root, *args, timeout=60):
+    return _git_bytes(root, *args, timeout=timeout).decode('utf-8', 'replace')
+
+
+# ls-files --debug の各エントリ: "<mode> <sha> <stage>\t<path>\0" の後に
+# デバッグ行が続き、最後に flags (16進) がある。flags のうち
+# assume-unchanged=0x8000 / intent-to-add=0x20000000 / skip-worktree=0x40000000。
+_LS_FILES_DEBUG = re.compile(
+    rb'(\d{6}) ([0-9a-f]+) (\d)\t([^\x00]*)\x00'
+    rb'(?:  [^\n]*\n)*?  size: \d+\tflags: ([0-9a-f]+)\n')
+
+
+def _capture_index(top, paths):
+    """対象パスの index 状態 (エントリ・フラグ) を保存する。
+
+    エントリが無いパス (未追跡・削除ステージ済み) は「無い」ことも状態の
+    一部なので、復元時にエントリを消せるよう paths 全体と合わせて持つ。
+    intent-to-add は ls-files -s では空blobの通常エントリに見えるため、
+    flags で見分けて別枠にする (復元は add -N で行う)。
+    """
+    plain = _git_bytes(top, 'ls-files', '-s', '-z', '--', *paths)
+    debug = _git_bytes(top, 'ls-files', '-s', '--debug', '-z', '--', *paths)
+    entries = []
+    intent, skip_worktree, assume_unchanged = [], [], []
+    by_bytes = {os.fsencode(path): path for path in paths}
+    for mode, sha, stage, raw_path, raw_flags in _LS_FILES_DEBUG.findall(debug):
+        flags = int(raw_flags, 16)
+        path = by_bytes.get(raw_path)
+        if flags & 0x20000000:
+            if path is not None:
+                intent.append(path)
+            continue
+        entries.append(mode + b' ' + sha + b' ' + stage + b'\t' + raw_path + b'\x00')
+        if path is None:
+            continue
+        if flags & 0x40000000:
+            skip_worktree.append(path)
+        if flags & 0x8000:
+            assume_unchanged.append(path)
+    if plain.count(b'\x00') != len(entries) + len(intent):
+        # 解釈できない index 状態のまま add すると復元できない。
+        # add 前に止めて、呼び出し側で反映だけを戻させる。
+        raise RuntimeError('git index 状態を保存できませんでした')
+    return {'entries': b''.join(entries), 'intent': intent,
+            'skip_worktree': skip_worktree,
+            'assume_unchanged': assume_unchanged}
+
+
+def _restore_index(top, paths, saved):
+    """_capture_index で保存した対象パスの index 状態に戻す。"""
+    # まず対象パスのエントリを全て消し (候補のステージ内容・新規追加を除去)、
+    # 保存したエントリだけを入れ直す。競合ステージ (1/2/3) もこの形で戻る。
+    _git(top, 'update-index', '--force-remove', '--', *paths)
+    if saved['entries']:
+        _git_bytes(top, 'update-index', '-z', '--index-info',
+                   input_bytes=saved['entries'])
+    if saved['intent']:
+        _git(top, 'add', '-N', '-f', '--', *saved['intent'])
+    if saved['skip_worktree']:
+        _git(top, 'update-index', '--skip-worktree', '--',
+             *saved['skip_worktree'])
+    if saved['assume_unchanged']:
+        _git(top, 'update-index', '--assume-unchanged', '--',
+             *saved['assume_unchanged'])
 
 
 def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level=''):
@@ -107,25 +174,48 @@ def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level=
         return {**result, 'auto_promoted': True, 'committed': False,
                 'detail': '既に正式反映済みのため再コミットしません'}
     paths = [(prefix + '/' + name) if prefix != '.' else name for name in changed]
+    if not paths:
+        # 変更なし。パス無しの git add -A は無関係な変更まで全て
+        # ステージしてしまうため、add/commit 自体を行わない。
+        return {**result, 'auto_promoted': True, 'committed': False,
+                'paths': [],
+                'detail': '候補に変更がないためコミットしません'}
     message = (goal.strip()[:200] or '自動適用') + '\n\n' \
         + 'Job: ' + str(job_id) + '\n' \
         + 'Verification-Level: ' + (verification_level or 'unknown') + '\n' \
         + 'Via: Local AI Studio auto_promote'
+    saved_index = None
     try:
+        # add で上書きされる前の index 状態を保存する。コミット失敗時に
+        # 候補内容がステージされたまま残らないようにするため。
+        saved_index = _capture_index(top, paths)
         _git(top, 'add', '-A', '--', *paths)
         _git(top, 'commit', '-q', '-m', message, '--only', '--', *paths)
-        head = _git(top, 'rev-parse', 'HEAD').strip()
     except Exception as commit_error:
-        # コミット失敗時は反映を戻す。戻し失敗は握り潰さず両方を明示する。
+        # コミット失敗時は反映と index の両方を戻す。どちらか一方の
+        # 失敗で他方を諦めず、失敗は握り潰さず全て明示する。
+        restore_errors = []
         try:
             guard.rollback(base, job_id, require_stopped=False)
         except Exception as rollback_error:
+            restore_errors.append('rollback: ' + str(rollback_error))
+        if saved_index is not None:
+            try:
+                _restore_index(top, paths, saved_index)
+            except Exception as index_error:
+                restore_errors.append('index: ' + str(index_error))
+        if restore_errors:
             raise RuntimeError(
                 '自動適用のコミットに失敗し、反映の取り消しにも失敗しました。'
                 '手動確認が必要です。commit: ' + str(commit_error)
-                + ' / rollback: ' + str(rollback_error)) from commit_error
+                + ' / ' + ' / '.join(restore_errors)) from commit_error
         raise RuntimeError('自動適用のコミットに失敗したため反映を取り消しました: '
                            + str(commit_error)) from commit_error
+    try:
+        head = _git(top, 'rev-parse', 'HEAD').strip()
+    except Exception:
+        # コミット自体は成功している。HEAD 取得失敗で反映を戻さない。
+        head = ''
     journal_path = folder / 'promotion.json'
     try:
         journal = json.loads(journal_path.read_text(encoding='utf-8'))

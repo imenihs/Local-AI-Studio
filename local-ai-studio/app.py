@@ -82,6 +82,33 @@ S.CLOUD, S.CLOUD_MODEL, S.CLOUD_KEY = CLOUD, CLOUD_MODEL, CLOUD_KEY
 S.API_KEY, S.app, S.lock, S.db = API_KEY, app, lock, db
 
 
+# 無認証で出すのは画面の殻だけ。index-*.css|js は '/' に内包されていた
+# CSS/JS の分離先で、公開範囲は分割前と変わらない（mcp_gateway の
+# PUBLIC_PAGES と同じ列挙に保つこと）。/remote とその静的ファイルも
+# 殻だけを公開し、API は Bearer キー必須のままにする（ブラウザの
+# ページ遷移では Authorization ヘッダを付けられないため。設定変更は
+# 許可ネットワーク判定が別途かかる。外部公開ゲートウェイには
+# /remote を載せない＝直接アクセス専用）。
+PUBLIC_PAGES = ('/', '/dev', '/remote', '/assets/tex-svg.js',
+                '/assets/index.css',
+                '/assets/index-highlight.css',
+                '/assets/index-core.js',
+                '/assets/index-history.js',
+                '/assets/index-run.js',
+                '/assets/index-ui.js',
+                '/assets/index-render.js',
+                '/assets/index-handlers.js',
+                '/static/remote.css',
+                '/static/remote.js',
+                '/static/remote-settings.js')
+# クライアントエージェントの polling 面だけは Studio API キーを要求せず、
+# ハンドラ側のエージェント固有トークン認証（integration._agent_auth）に
+# 委ねる。免除は実在する4経路の POST だけに絞り、管理面
+# /api/v1/remote/agent/* や前方一致の派生経路は免除しない。
+AGENT_ROUTE = re.compile(
+    r'/api/v1/agent/(?:poll|heartbeat|jobs/[^/]+/(?:running|result))')
+
+
 @app.middleware('http')
 async def protect(request: Request, call_next):
     # 認証の関所。静的ページ以外は Bearer キー必須で、比較はタイミング攻撃を
@@ -91,18 +118,10 @@ async def protect(request: Request, call_next):
     mcp_authorized = (request.url.path == '/mcp' and bool(mcp_key) and
                       hmac.compare_digest(request.headers.get('authorization', ''),
                                           'Bearer ' + mcp_key))
-    # 無認証で出すのは画面の殻だけ。index-*.css|js は '/' に内包されていた
-    # CSS/JS の分離先で、公開範囲は分割前と変わらない（mcp_gateway の
-    # PUBLIC_PAGES と同じ列挙に保つこと）。
-    if (request.url.path not in ('/', '/dev', '/assets/tex-svg.js',
-                                  '/assets/index.css',
-                                  '/assets/index-highlight.css',
-                                  '/assets/index-core.js',
-                                  '/assets/index-history.js',
-                                  '/assets/index-run.js',
-                                  '/assets/index-ui.js',
-                                  '/assets/index-render.js',
-                                  '/assets/index-handlers.js')
+    agent_route = (request.method == 'POST'
+                   and AGENT_ROUTE.fullmatch(request.url.path) is not None)
+    if (request.url.path not in PUBLIC_PAGES
+            and not agent_route
             and not mcp_authorized
             and not hmac.compare_digest(request.headers.get('authorization', ''),
                                         'Bearer ' + S.API_KEY)):

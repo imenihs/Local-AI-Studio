@@ -20,6 +20,9 @@
   現在値を読み直して development.remote だけを差し替え、バックアップを
   作ってから原子的に書き込む。config.local.json が development.remote を
   上書きしている場合は、そちらへ書く（書いても効かない状態を作らない）。
+  その場合、config.json 側にだけ定義され UI で削除された SSH対象 /
+  GitHubソースは、深いマージで復活しないよう config.json からも除く
+  （追加・変更は config.json へ書き戻さない）。
 """
 import copy
 import ipaddress
@@ -357,6 +360,54 @@ class RemoteSettingsStore:
         remote.setdefault('github_sources', {})
         return remote
 
+    def _write_json(self, path, data):
+        """バックアップを作ってから原子的に書き込み、バックアップ名を返す。"""
+        backup = None
+        if path.is_file():
+            stamp = time.strftime('%Y%m%d%H%M%S')
+            backup = path.with_name(f'{path.name}.bak-{stamp}')
+            suffix = 1
+            while backup.exists():
+                backup = path.with_name(f'{path.name}.bak-{stamp}-{suffix}')
+                suffix += 1
+            backup.write_bytes(path.read_bytes())
+        # 書き込み途中の破損を避けるため、一時ファイル経由で置き換える。
+        tmp = path.with_name(path.name + '.tmp')
+        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n',
+                       encoding='utf-8')
+        tmp.replace(path)
+        return backup.name if backup else None
+
+    def _pruned_config_data(self, remote):
+        """config.json 側で削除済み対象/ソースがマージで復活しないよう除く。
+
+        保存先が config.local.json の場合、保存内容に無い SSH対象 /
+        GitHubソースを config.json に残すと、深いマージ（local_config /
+        load_merged_config）がそれを補って UI で削除したはずの項目が
+        復活する。削除だけを config.json へ反映し、local 側の追加・変更
+        （ホスト名・鍵パス等）を git 管理対象の config.json へは書かない。
+        書き込むべき内容があればその dict、無ければ None を返す。
+        読み取りは書き込み前に済ませ、壊れた config.json は保存前に弾く。
+        """
+        path = self.base / 'config.json'
+        if not path.is_file():
+            return None
+        data = self._read_json(path)
+        development = data.get('development')
+        base_remote = (development.get('remote')
+                       if isinstance(development, dict) else None)
+        if not isinstance(base_remote, dict):
+            return None
+        changed = False
+        for group in ('ssh_targets', 'github_sources'):
+            entries = base_remote.get(group)
+            if not isinstance(entries, dict):
+                continue
+            for name in [n for n in entries if n not in remote[group]]:
+                del entries[name]
+                changed = True
+        return data if changed else None
+
     def save(self, payload, preserve_allowed_networks=None):
         """検証済み remote 設定を保存し、保存先とバックアップ先を返す。
 
@@ -377,22 +428,16 @@ class RemoteSettingsStore:
                 development = {}
                 data['development'] = development
             development['remote'] = remote
-            backup = None
-            if path.is_file():
-                stamp = time.strftime('%Y%m%d%H%M%S')
-                backup = path.with_name(f'{path.name}.bak-{stamp}')
-                suffix = 1
-                while backup.exists():
-                    backup = path.with_name(f'{path.name}.bak-{stamp}-{suffix}')
-                    suffix += 1
-                backup.write_bytes(path.read_bytes())
-            # 書き込み途中の破損を避けるため、一時ファイル経由で置き換える。
-            tmp = path.with_name(path.name + '.tmp')
-            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n',
-                           encoding='utf-8')
-            tmp.replace(path)
+            # 保存先が local のときは、削除した対象/ソースが config.json
+            # 側の定義とマージされて復活しないよう、そちらからも除く。
+            # 両ファイルの読み取りを終えてから書き込む。
+            pruned = (self._pruned_config_data(remote)
+                      if path.name == 'config.local.json' else None)
+            backup = self._write_json(path, data)
+            config_backup = (self._write_json(self.base / 'config.json', pruned)
+                             if pruned is not None else None)
         return {'remote': remote, 'saved_to': path.name,
-                'backup': backup.name if backup else None}
+                'backup': backup, 'config_backup': config_backup}
 
     def load_merged_config(self):
         """config.json + config.local.json を local_config と同じ規則で読む。

@@ -24,7 +24,7 @@ foreach ($server in $servers) {
     $url = $server.url.TrimEnd('/')
     $uri = [Uri]$url
     $hostPort = "$($uri.Host):$($uri.Port)"
-    if (Test-Ollama $url) { Write-Host "Ollama is already running on $hostPort."; continue }
+    if (Test-Ollama $url) { Write-Host "[OK] Ollama is already running on $hostPort."; continue }
     $env:OLLAMA_HOST = $hostPort
     $env:OLLAMA_MODELS = Join-Path $root 'models'
     if ($server.kv_cache_type) {
@@ -35,7 +35,7 @@ foreach ($server in $servers) {
         Remove-Item Env:OLLAMA_FLASH_ATTENTION, Env:OLLAMA_KV_CACHE_TYPE -ErrorAction SilentlyContinue
         $kv = 'f16'
     }
-    Write-Host "Starting project-local Ollama on $hostPort (KV cache $kv)..."
+    Write-Host "[OK] Ollama starting on $hostPort (KV cache $kv)."
     New-Item -ItemType Directory -Path $logs -Force | Out-Null
     $todayLog = Join-Path $logs ("ollama-{0}-{1}.log" -f $uri.Port, (Get-Date -Format 'yyyy-MM-dd'))
     $wrapper = Join-Path $PSScriptRoot 'run_logged.py'

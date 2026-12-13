@@ -54,19 +54,19 @@ if ($listeners.Count) {
         if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
             throw 'Web and MCP gateway did not exit.'
         }
-        Write-Host 'Web and MCP gateway stopped.'
+        Write-Host "[OK] Web and MCP gateway stopped. Port $port released. Logs: $logs"
     } else {
         Write-Host "[OK] Web and MCP gateway is already running on port $port."
     }
     exit 0
 }
 if ($Stop) {
-    Write-Host 'Web and MCP gateway is not running.'
+    Write-Host "[OK] Web and MCP gateway is not running. Port $port. Logs: $logs"
     exit 0
 }
 if (-not $ProxyAddress) { $ProxyAddress = Get-Setting 'remote.proxy_ip' }
 if (-not $ProxyAddress -or -not (Get-Setting 'remote.public_url')) {
-    Write-Host 'External access is not configured (remote.public_url / remote.proxy_ip in config.local.json); relay not started.'
+    Write-Host '[OK] Web and MCP gateway not started: external access is not configured (remote.public_url / remote.proxy_ip in config.local.json).'
     exit 0
 }
 
@@ -96,7 +96,7 @@ $ideKey = Join-Path $keys 'ide-connection-key.txt'
 if (Test-Path -LiteralPath $ideKey -PathType Leaf) {
     $arguments += @('--ide-key-file', ('"' + $ideKey + '"'))
 } else {
-    Write-Host "IDE relay disabled: $ideKey not found."
+    Write-Host "[OK] IDE relay disabled: $ideKey not found."
 }
 # OAuth for ChatGPT connectors. The relay creates the signing key on first start;
 # replace (delete) it and restart the relay to revoke every OAuth token at once.

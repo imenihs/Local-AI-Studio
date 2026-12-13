@@ -459,7 +459,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     @app.post('/api/v1/agent/poll')
     async def agent_poll(request:Request):
         agent_id=_agent_auth(request);p=await request.json()
-        job=await asyncio.to_thread(remote.agent_server().next_job,agent_id,min(float(p.get('wait_seconds',0)),30))
+        job=await asyncio.to_thread(remote.agent_server().next_job,agent_id,min(float(p.get('wait_seconds',0)),30),agent_version=p.get('agent_version'))
         return {'job':job}
     @app.post('/api/v1/agent/heartbeat')
     async def agent_heartbeat(request:Request):

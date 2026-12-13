@@ -27,6 +27,19 @@ def install(S):
     # 元々 '/' に内包され無認証で公開されていた内容であり、公開範囲は
     # 分割前と変わらない（app.py protect / mcp_gateway PUBLIC_PAGES 参照）。
     # 任意ファイル配信にしないため、対象は列挙した名前だけに固定する。
+    # ファイル名は引数ではなくクロージャで束縛する。既定値付き引数にすると
+    # FastAPI がクエリパラメータとして解釈し、無認証の
+    # /assets/index.css?asset=../api-key.txt で任意ファイルを読めてしまう。
+    # あわせて解決後のパスが static 直下にあることを強制する
+    # （シンボリックリンク経由の脱出も含めて塞ぐ）。
+    def _make_serve(asset, media):
+        static_dir = (S.BASE/'static').resolve()
+        target = (static_dir/asset).resolve()
+        if target.parent != static_dir:
+            raise ValueError('asset escapes static directory: ' + asset)
+        def _serve():
+            return FileResponse(target, media_type=media)
+        return _serve
     for _asset, _media in (
             ('index.css', 'text/css'),
             ('index-highlight.css', 'text/css'),
@@ -36,9 +49,7 @@ def install(S):
             ('index-ui.js', 'application/javascript'),
             ('index-render.js', 'application/javascript'),
             ('index-handlers.js', 'application/javascript')):
-        def _serve(asset=_asset, media=_media):
-            return FileResponse(S.BASE/'static'/asset, media_type=media)
-        S.app.get('/assets/'+_asset)(_serve)
+        S.app.get('/assets/'+_asset)(_make_serve(_asset, _media))
     @S.app.get('/api/chats')
     def chats():
         with closing(S.db()) as c:return [dict(r) for r in c.execute('SELECT * FROM chats ORDER BY updated DESC')]

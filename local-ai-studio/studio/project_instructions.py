@@ -45,12 +45,17 @@ def collect_instructions(root, files, max_total_chars=MAX_TOTAL_CHARS):
     for directory in _directories(root, files):
         for name in INSTRUCTION_NAMES:
             relative = (directory / name).as_posix() if str(directory) != '.' else name
+            path = root / relative
+            # 実在確認より先に seen へ登録すると、大文字小文字を区別する
+            # FS で Agents.md だけがある場合に、存在しない AGENTS.md の
+            # 登録で Agents.md が重複扱いされ読み落とす。登録は実在した
+            # ファイルだけにし、区別しないFSでの同一ファイル二重読みは
+            # 従来どおり seen で防ぐ。
+            if path.is_symlink() or not path.is_file():
+                continue
             if relative.casefold() in seen:
                 continue
             seen.add(relative.casefold())
-            path = root / relative
-            if path.is_symlink() or not path.is_file():
-                continue
             if not path.resolve().is_relative_to(root):
                 found.append({'path': relative, 'error': 'symlink or external path excluded'})
                 continue

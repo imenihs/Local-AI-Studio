@@ -67,14 +67,20 @@ class QueueMixin:
             return self._job_dict(self._job_row(job_id), include_result=True)
 
     # -- polling / lease -----------------------------------------------------
-    def next_job(self, agent_id, wait_seconds=0, lease_seconds=None):
+    def next_job(self, agent_id, wait_seconds=0, lease_seconds=None,
+                 agent_version=None):
         """次のジョブをleaseして返す。なければ None。
 
         wait_seconds > 0 の場合は条件変数で long-polling する。
         lease中のジョブは他へ貸し出さない（二重実行防止）。
         lease期限切れの leased/running は再貸出するが、結果記録済みの
         ジョブ（done/failed/cancelled）は決して再貸出しない。
+        polling 自体が生存報告なので、ジョブが無い空キューでも
+        last_seen_at（と agent_version）を更新する。更新しないと
+        待機中のエージェントが online=False のままになる。
         """
+        if not isinstance(agent_version, str) or len(agent_version) > 64:
+            agent_version = None
         deadline = time.monotonic() + max(0.0, float(wait_seconds or 0))
         with self._cond:
             while True:
@@ -84,6 +90,12 @@ class QueueMixin:
                 if agent['revoked_at'] is not None:
                     raise AgentError('rejected', 'agent is revoked')
                 now = self._now()
+                # 空キューでも生存を記録する（失効・不明は上で拒否済み）。
+                self._db.execute(
+                    'UPDATE agents SET last_seen_at=?,'
+                    ' agent_version=COALESCE(?,agent_version)'
+                    ' WHERE agent_id=?', (now, agent_version, agent_id))
+                self._db.commit()
                 self._expire_locked(now)
                 # 上限到達ジョブは再貸出せず failed(unknown) で確定し、
                 # 後続の pending ジョブの貸出を妨げないようにする。
@@ -111,6 +123,11 @@ class QueueMixin:
                     return self._job_dict(self._job_row(row['job_id']))
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
+                    # long-polling で待った分も生存として記録してから返す。
+                    self._db.execute(
+                        'UPDATE agents SET last_seen_at=? WHERE agent_id=?',
+                        (self._now(), agent_id))
+                    self._db.commit()
                     return None
                 self._cond.wait(timeout=remaining)
 
