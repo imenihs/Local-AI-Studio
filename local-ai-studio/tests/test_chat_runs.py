@@ -3,7 +3,7 @@ import asyncio
 import json
 import unittest
 
-from studio07.chat_runs import ChatRuns
+from studio.chat_runs import ChatRuns
 from tests.test_web_sources import AppCopyCase
 
 

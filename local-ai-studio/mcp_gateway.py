@@ -24,11 +24,22 @@ import login_code
 from ide_relay import add_ide_routes
 from oauth_server import add_oauth_routes
 
+# 役割: 信頼済みLANのリバースプロキシ経由で届く外部リクエストの玄関。MCP・Web UI・IDEを
+# 受け、用途ごとに別の接続キーで認証してから、ローカルのStudio(127.0.0.1:8765)へ中継する。
+# 外部向けキーとStudio側キーを分けることで、外部キーが漏れてもStudioへ直接は届かない。
 PREFIX = '/local-ai-studio'
 WEB_ORIGIN = 'https://studio.example'  # placeholder; main() uses remote.public_url from the config
 WEB_SESSION = 'localai_web_session'
 SESSION_AGE = 30 * 24 * 60 * 60
-PUBLIC_PAGES = {'/', '/dev', '/assets/tex-svg.js'}
+# 認証なしで出してよいのは画面の殻だけ。APIは許可リスト方式で、列挙外の経路は存在しない扱いにする。
+# 転送ヘッダも許可リストに限り、内部向けヘッダの持ち込み・漏出を防ぐ。
+# index-*.css|js は '/' に内包されていた画面の殻の分離先（app.py の
+# protect 許可リストと同じ列挙に保つこと）。
+PUBLIC_PAGES = {'/', '/dev', '/assets/tex-svg.js',
+                '/assets/index.css', '/assets/index-highlight.css',
+                '/assets/index-core.js', '/assets/index-history.js',
+                '/assets/index-run.js', '/assets/index-ui.js',
+                '/assets/index-render.js', '/assets/index-handlers.js'}
 WEB_RESOURCES = {'chat', 'chats', 'continue-config', 'projects', 'render', 'settings', 'status'}
 WEB_V1_RESOURCES = {'dev', 'vram'}
 REQUEST_HEADERS = ('accept', 'content-type', 'mcp-protocol-version', 'origin')
@@ -38,6 +49,8 @@ RESPONSE_HEADERS = (
 )
 
 
+# Web UI APIの許可判定。空要素・'.'・'..'・バックスラッシュを含む経路は正規化の隙を突くため拒否し、
+# 許可リストに載る資源だけを通す(新しいAPIは明示的に追加しないと外部から届かない)。
 def web_api_allowed(path):
     parts = path.split('/')[1:]
     if any(part in ('', '.', '..') or '\\' in part for part in parts):
@@ -49,6 +62,7 @@ def web_api_allowed(path):
     return parts[1] in WEB_RESOURCES
 
 
+# ゲートウェイ本体を組み立てる。キーは用途別(MCP/Web UI/IDE/Studio上流)に分離して受け取る。
 def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, ide_key=None, oauth_key=None,
                    web_origin=WEB_ORIGIN):
     @asynccontextmanager
@@ -64,6 +78,8 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
     codes = login_code.CodeBook()  # random one-time codes issued by /session/code
     code_failures = failure_limit.FailureLimit()  # wrong login codes, counted per sender
 
+    # ログインコード認証。長いWeb UIキーをスマホへ打たせず、ログイン済み画面が出す8桁・短命・
+    # 使い切りコードで代用する。誤りは送信元ごとに数え、総当たりを一時停止する。
     def login_code_ok(request):
         """An 8-digit code shown in a signed-in Web UI, instead of pasting the Web UI key."""
         credential = request.headers.get('authorization', '')
@@ -79,6 +95,7 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
             return 'bad'
         return 'ok'
 
+    # Bearerキー照合は定数時間比較で行い、応答時間からキーを推測させない。
     def authorized(request, key):
         credential = request.headers.get('authorization', '').encode('utf-8')
         return hmac.compare_digest(credential, b'Bearer ' + key)
@@ -89,6 +106,8 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
     def session_signature(payload):
         return hmac.new(session_secret, payload.encode(), 'sha256').hexdigest()
 
+    # Web UIセッションはサーバ側保存なしの署名付きCookie。期限と署名の両方を確認し、
+    # 期限が未来すぎる細工Cookieも受け付けない。
     def session_valid(request):
         raw = request.cookies.get(WEB_SESSION, '')
         timestamp, _, proof = raw.partition('.')
@@ -97,6 +116,8 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
                 and 0 < int(expires) - int(time.time()) <= SESSION_AGE
                 and hmac.compare_digest(proof.encode(), session_signature(timestamp).encode()))
 
+    # Studioへの中継。本文は上限超過で即413とし、認証ヘッダは外部のものを捨ててStudio用キーへ
+    # 差し替える。上流のタイムアウトは504、接続不能は502と、原因を切り分けられる形で返す。
     async def relay(request, path, key, max_body):
         body = bytearray()
         async for chunk in request.stream():
@@ -122,12 +143,15 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
         return StreamingResponse(response.aiter_raw(), status_code=response.status_code,
                                  headers=response_headers, background=BackgroundTask(response.aclose))
 
+    # 接続元が想定プロキシ以外なら全拒否。公開口をプロキシ経由だけに絞る最後の砦で、
+    # X-Forwarded-For等の偽装前提をここで成立させる。
     @app.middleware('http')
     async def restrict_proxy(request, call_next):
         if request.client is None or request.client.host != proxy_ip:
             return Response(status_code=403)
         return await call_next(request)
 
+    # MCP口。固定キーかOAuthトークンのどちらかで通す。未認証時はOAuth発見用の401チャレンジを返す。
     @app.api_route(PREFIX + '/mcp', methods=['GET', 'POST', 'DELETE'])
     @app.api_route('/mcp/mcp', methods=['GET', 'POST', 'DELETE'])
     async def mcp(request: Request):
@@ -145,6 +169,8 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
     # OpenAI-compatible IDE API (not MCP); must precede the Web UI catch-all route.
     add_ide_routes(app, PREFIX, ide_key, studio_web_key, relay, authorized, unauthorized)
 
+    # Web UIログイン/ログアウト。Origin照合でCSRFを防ぎ、CookieはSecure+HttpOnly+SameSite=Strict。
+    # CookieのPathはプロキシが示す公開プレフィックスを検証してから使う(任意Path指定を許さない)。
     @app.api_route(PREFIX + '/session', methods=['POST', 'DELETE'])
     async def web_session(request: Request):
         if request.headers.get('origin') != web_origin:
@@ -173,6 +199,7 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
                             max_age=SESSION_AGE, **cookie_scope)
         return response
 
+    # 別端末ログイン用コードの発行口。発行できるのはログイン済みブラウザだけ。
     @app.get(PREFIX + '/session/code')
     async def session_code(request: Request):
         # A signed-in browser (key or session) can show a code to sign in another device.
@@ -183,6 +210,8 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
         return JSONResponse({'code': code, 'expires': until, 'url': web_origin + PREFIX + '/'},
                             headers={'Cache-Control': 'no-store'})
 
+    # Web UIの受け口(catch-all)。公開ページ以外は許可リストAPIのみ。セッション認証の書き込みは
+    # Origin一致を必須にし、他サイトからの操作(CSRF)を防ぐ。
     @app.api_route(PREFIX + '/{route:path}', methods=['GET', 'POST', 'PUT', 'PATCH', 'DELETE'])
     async def web(request: Request, route: str):
         path = '/' + route
@@ -204,6 +233,8 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
     return app
 
 
+# 起動処理。設定はローカルconfig(config.json+config.local.json)とキーファイルから読む。
+# 権限や公開範囲に関わる値はコードやリモート操作でなく、このローカル設定だけが決める。
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     config = local_config.load()
@@ -225,6 +256,8 @@ def main():
     args = parser.parse_args()
     if not args.proxy_ip:
         parser.error('Set remote.proxy_ip in config.local.json or pass --proxy-ip')
+    # 公開URLはhttpsかつ想定プレフィックス配下でなければ起動しない。平文公開や経路の取り違えを
+    # 設定ミスの段階で止める。
     public = urlsplit(args.public_url)
     if public.scheme != 'https' or not public.hostname or public.path.rstrip('/') != PREFIX:
         parser.error(f'remote.public_url must look like https://your-domain{PREFIX}/')
@@ -234,11 +267,13 @@ def main():
     web_key = args.web_key_file.read_bytes().strip()
     studio_web_key = args.studio_web_key_file.read_text(encoding='utf-8-sig').strip()
     ide_key = args.ide_key_file.read_bytes().strip() if args.ide_key_file else None
+    # OAuth署名鍵は初回だけ生成してファイルに残す。差し替えれば全トークンを一括失効できる。
     oauth_key = None
     if args.oauth_signing_key_file:
         if not args.oauth_signing_key_file.exists():
             args.oauth_signing_key_file.write_text(secrets.token_urlsafe(48) + '\n', encoding='ascii')
         oauth_key = args.oauth_signing_key_file.read_bytes().strip()
+    # 用途別キーは空でなく互いに異なることを必須とする。同じキーを使い回すと分離の意味が消えるため。
     keys = [remote_key, studio_key.encode(), web_key, studio_web_key.encode()]
     keys += [k for k in (ide_key, oauth_key) if k is not None]
     if len(set(keys)) != len(keys) or b'' in keys:

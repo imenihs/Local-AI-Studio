@@ -1,8 +1,14 @@
-# Local AI Studio v0.7.3（v0.7.2 / v0.7.3 統合版）
+# Local AI Studio v0.7.3（v0.7.2 / v0.7.3 統合版）— 旧版リリース記録
+
+> 役割: 実機稼働版 v0.7.3 の更新手順と当時の仕様の記録。**旧版**であり、
+> 現行仕様（外部プロジェクト汎用化・決定的パッチ・git_fetch/git_pull・
+> タイムアウト分類・リモート方式 A/C/B を含む作業ツリー候補）は
+> [DEVELOPMENT.md](DEVELOPMENT.md) を正とする。本書と矛盾する場合は
+> DEVELOPMENT.md が優先する。文書一覧は [README.md](README.md)。
 
 ## 更新の目的
 
-従来のチャット・RAG・IDE・MCP・候補版生成を維持し、開発ジョブの停止原因を可視化しながら、監督AIの指示で開発を継続できる基盤に更新した。従来の資料に記載された v0.7.1 の開発手順と異なる点は、この文書を優先する。
+従来のチャット・RAG・IDE・MCP・候補版生成を維持し、開発ジョブの停止原因を可視化しながら、監督AIの指示で開発を継続できる基盤に更新した。当時の v0.7.1 の開発手順と異なる点は、この文書が優先していた（現在は DEVELOPMENT.md が優先する）。
 
 ## 更新方法（既存のWindows環境）
 
@@ -31,7 +37,7 @@ Set-Location (Split-Path -Parent $target)
 | --- | --- |
 | auto | Qwen計画、Gemmaテスト設計、Mellum実装、必要に応じGemmaレビュー。計画・テスト設計がタイムアウトした場合は明示的な代替条件で継続する。 |
 | direct | 監督AIが plan と acceptance を指定し、Mellumへ直接委任。大きいファイルには ranges を指定する。既定でローカルレビュー省略、監督AIによる差分監査が必要。 |
-| patch | 認証済み監督AIが完全一致の置換アンカー、または新規ファイル全文を指定し、候補版のみを更新。ローカルLLMのJSON生成が失敗する場合の救済経路。 |
+| patch | 認証済み監督AIが完全一致の置換アンカー、または新規ファイル全文を指定し、候補版のみを更新。ローカルLLMのJSON生成が失敗する場合の救済経路。作業ツリー候補の決定的パッチ（`deterministic_patch` / `submit_supervisor_patch`、[DEVELOPMENT.md](DEVELOPMENT.md) §10）とは別経路。 |
 
 どのモードでも既存の対象ファイル制限、候補隔離、ハッシュ検証、構文検査、ローカル承認を維持する。回帰試験のホスト実行は従来どおり `development.allow_host_test_execution` と `LOCALAI_ENABLE_UNSANDBOXED_TESTS=1` の両方が必要。未実施の試験は skipped / partial と表示し、合格とは見なさない。監督AIによる直接パッチは、本番ファイルへの直接書き込みではない。
 
@@ -60,7 +66,7 @@ Set-Location (Split-Path -Parent $target)
 {"goal":"sample.pyの戻り値を2にする","files":["sample.py"],"mode":"patch","plan":"return文のみ置換","acceptance":"value() == 2、元ファイルは不変","patches":{"sample.py":{"edits":[{"old":"return 1","new":"return 2"}]}}}
 ```
 
-主要な新規MCPツール：`list_development_jobs`、`get_development_events`、`read_candidate_source`、`retry_development_job`、`get_development_health`、`submit_development_workflow`、`list_development_workflows`、`get_development_workflow`、`resume_development_workflow`、`cancel_development_workflow`、`get_ide_diagnostics`、`get_vram_history`、`get_vram_policy`、`benchmark_vram`。既存の状態取得・差分取得・キャンセルも維持する。MCPから本番反映や任意シェル実行はできない。
+当時の新規MCPツール（その後の追加分は [DEVELOPMENT.md](DEVELOPMENT.md) §7 参照）：`list_development_jobs`、`get_development_events`、`read_candidate_source`、`retry_development_job`、`get_development_health`、`submit_development_workflow`、`list_development_workflows`、`get_development_workflow`、`resume_development_workflow`、`cancel_development_workflow`、`get_ide_diagnostics`、`get_vram_history`、`get_vram_policy`、`benchmark_vram`。既存の状態取得・差分取得・キャンセルも維持する。MCPから本番反映や任意シェル実行はできない。
 
 RESTは `/api/v1/dev/jobs`、`/api/v1/dev/jobs/{id}`、`/api/v1/dev/jobs/{id}/events`、`/diff`、`/source`、`/retry`、`/api/v1/dev/workflows` と個別状態・再開・中止。APIキーで認証する。CLIは `dev_cli.py health`、`list`、`submit-json request.json --wait`、`events ID`、`diff ID`、`workflow plan.json --wait` 等に対応。
 
@@ -80,4 +86,4 @@ A/B比較で使用する場合は、config.jsonの `ide_transport` を `ollama_o
 
 ## 検証・制約
 
-[TEST_RESULTS.txt](verification/TEST_RESULTS.txt) を参照。Windows実機、GTX1080上の3モデル、MCPトンネルの新ツール再検出、Continue実クライアントについては本パッケージ環境から実行できない。候補版の正式反映前に必要な機能・回帰試験を実機で確認すること。新しいログ記録は機密データを完全に除去するものではない。モデル出力の信頼性も保証しない。独立ガードはユーザー承認を必要とする。
+[TEST_RESULTS.txt](verification/TEST_RESULTS.txt)（[verification/README.md](verification/README.md)）を参照。これは v0.7.3 時点の記録であり、作業ツリー候補の検証結果ではない。Windows実機、GTX1080上の3モデル、MCPトンネルの新ツール再検出、Continue実クライアントについては本パッケージ環境から実行できない。候補版の正式反映前に必要な機能・回帰試験を実機で確認すること。新しいログ記録は機密データを完全に除去するものではない。モデル出力の信頼性も保証しない。独立ガードはユーザー承認を必要とする。

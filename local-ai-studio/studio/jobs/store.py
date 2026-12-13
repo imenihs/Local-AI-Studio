@@ -1,0 +1,126 @@
+# -*- coding: utf-8 -*-
+"""ジョブの永続化と状態照会（Jobs の mixin）。
+
+SQLite への保存（dev_jobs 等のテーブル作成・更新）と、状態照会時の
+表示用派生情報（失敗分類・モデル無通信時間・次の行動）の組み立てを担う。
+受付検証は submit.py、実行は runner.py が担当し、ここは保存と読み出しだけ。
+"""
+import asyncio, json, re, time
+from pathlib import Path
+from contextlib import closing
+from ..inference import MODEL_IDLE_TIMEOUT_SECONDS
+from ..telemetry import Events
+
+
+class JobStoreMixin:
+    def __init__(self,db,base,config,ask):
+        self.db=db;self.base=base;self.config=config;self.ask=ask;self.active={};self.run_gate=asyncio.Lock();self.events_store=Events(db,config,base)
+        with closing(db()) as c:
+            c.executescript('''CREATE TABLE IF NOT EXISTS dev_jobs(id TEXT PRIMARY KEY,status TEXT NOT NULL,stage TEXT,request TEXT NOT NULL,result TEXT,error TEXT,created REAL,updated REAL); CREATE TABLE IF NOT EXISTS agent_steps(id INTEGER PRIMARY KEY,job_id TEXT,role TEXT,status TEXT,elapsed REAL,created REAL); CREATE TABLE IF NOT EXISTS verification_results(id INTEGER PRIMARY KEY,job_id TEXT,result TEXT,created REAL); CREATE TABLE IF NOT EXISTS vram_measurements(id INTEGER PRIMARY KEY,measurement TEXT,created REAL);''')
+            # 再起動時に queued/running のまま残ったジョブは、勝手に再開せず
+            # interrupted として明示する。無言の再開は、基準ソースが変わった
+            # 状態で古い前提の編集を続ける危険があるため行わない。
+            c.execute("UPDATE dev_jobs SET status='interrupted',stage='interrupted',error='Server restarted before completion',updated=? WHERE status IN ('queued','running')",(time.time(),))
+            c.execute("UPDATE agent_steps SET status='interrupted',elapsed=max(0,?-created) WHERE status='running'",(time.time(),))
+            c.execute('CREATE TABLE IF NOT EXISTS dev_request_ids(key TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,job_id TEXT NOT NULL)');c.commit()
+    def update(self,id,**kw):
+        kw['updated']=time.time()
+        with closing(self.db()) as c:c.execute('UPDATE dev_jobs SET '+','.join(k+'=?' for k in kw)+' WHERE id=?',(*kw.values(),id));c.commit()
+    # 状態照会は表示用の派生情報（失敗分類・モデル無通信時間・次の行動）を
+    # ここで組み立てる。保存済みの生データは書き換えない読み取り専用処理。
+    def get(self,id):
+        with closing(self.db()) as c:
+            row=c.execute('SELECT * FROM dev_jobs WHERE id=?',(id,)).fetchone()
+            if not row:raise KeyError('Unknown job')
+            result=dict(row);result['request']=json.loads(result['request']);result['result']=json.loads(result['result']) if result['result'] else None
+            result['steps']=[dict(r) for r in c.execute('SELECT role,status,elapsed,created FROM agent_steps WHERE job_id=? ORDER BY id',(id,))]
+            for step in result['steps']:
+                if step['status']=='running':step['elapsed']=max(0,time.time()-step['created'])
+            latest=c.execute('SELECT kind,created,payload FROM dev_events WHERE job_id=? ORDER BY id DESC LIMIT 1',(id,)).fetchone()
+            activity=c.execute("SELECT created,payload FROM dev_events WHERE job_id=? AND kind='model_output' ORDER BY id DESC LIMIT 1",(id,)).fetchone()
+            result['latest_event']={'kind':latest[0],'created':latest[1]} if latest else None
+            result['failure_kind']=None
+            # 失敗理由は文字列マッチで分類するだけの表示用ラベルであり、
+            # 再試行可否などの制御判断には使わない（誤分類の影響を限定する）。
+            if result['status']=='failed':
+                error_text=result.get('error') or ''
+                if 'Job time budget exhausted' in error_text:result['failure_kind']='job_timeout'
+                elif 'Ollama stream idle timeout' in error_text:result['failure_kind']='model_idle_timeout'
+                elif re.search(r'timeout after [0-9]+ seconds',error_text,re.I):result['failure_kind']='step_timeout'
+                elif error_text:result['failure_kind']='step_error'
+            result['current_model_idle_seconds']=None
+            result['current_model_idle_timeout_seconds']=MODEL_IDLE_TIMEOUT_SECONDS
+            result['last_model_activity']=json.loads(activity[1]).get('last_model_activity') if activity else None
+            result['elapsed_seconds']=max(0,(time.time() if result['status'] in ('queued','running') else result['updated'])-result['created'])
+            result['active_in_process']=id in self.active
+            running=next((step for step in reversed(result['steps']) if step['status']=='running'),None)
+            result['current_deadline_seconds']=self.step_deadline(running['role']) if running else None
+            result['current_model_state']=None
+            if running:
+                # 現在の実行ステップ内だけを参照し、前のモデル出力を混ぜない。
+                frame=c.execute("SELECT kind,payload FROM dev_events WHERE job_id=? AND created>=? AND kind IN ('waiting_gpu','gpu_acquired','context_plan','model_output','model_metrics') ORDER BY id DESC LIMIT 1",(id,running['created'])).fetchone()
+                result['current_model_state']={'waiting_gpu':'waiting_gpu','gpu_acquired':'loading_or_prefill','context_plan':'loading_or_prefill','model_output':'generating','model_metrics':'finishing'}.get(frame[0],'starting') if frame else 'starting'
+                if not activity or activity[0]<running['created']:result['last_model_activity']=None
+                if result['current_model_state'] in ('loading_or_prefill','generating'):
+                    plan=c.execute("SELECT created FROM dev_events WHERE job_id=? AND created>=? AND kind='context_plan' ORDER BY id DESC LIMIT 1",(id,running['created'])).fetchone()
+                    baselines=[]
+                    if plan:baselines.append(float(plan[0]))
+                    if result['last_model_activity'] is not None:baselines.append(float(result['last_model_activity']))
+                    if baselines:
+                        idle_seconds=max(0,time.time()-max(baselines))
+                        result['current_model_idle_seconds']=round(idle_seconds,1)
+                        if idle_seconds>=MODEL_IDLE_TIMEOUT_SECONDS:result['current_model_state']='model_idle_timeout'
+            if result['status']=='queued':result['queue_ahead']=c.execute("SELECT count(*) FROM dev_jobs WHERE status IN ('queued','running') AND created<?",(result['created'],)).fetchone()[0]
+            # 正式反映済みかは promotion.json で判定し、画面のボタン状態に使う。
+            result['promotion']=None
+            journal=Path(self.base)/'.localai-work'/id/'promotion.json'
+            if journal.is_file():
+                try:
+                    data=json.loads(journal.read_text(encoding='utf-8'))
+                    result['promotion']={'status':data.get('status'),'changed':data.get('changed',[])}
+                except (OSError,ValueError):result['promotion']={'status':'unknown','changed':[]}
+            result['next_action']=self.next_action(result)
+            # パッチ本文は照会応答へ返さない。大きな本文や秘密を含み得る内容を
+            # 状態確認のたびに外部へ流さないための秘匿であり、実体はDBに残る。
+            if 'patches' in result['request']:result['request']['patches']={n:'[stored candidate edit]' for n in result['request']['patches']}
+            return result
+    @staticmethod
+    # 次の行動は自動実行せず、人間／監督側への案内文だけを返す。
+    # 特にタイムアウト系は「同じジョブの単純再送」を勧めず、原因確認を促す。
+    def next_action(result):
+        status=result['status'];error=result.get('error') or '';stage=result.get('stage') or ''
+        if status=='queued':return 'GPU/development queue: inspect current job or cancel queued job.'
+        if status=='running' and result.get('current_model_state')=='model_idle_timeout':return f'モデル応答が{MODEL_IDLE_TIMEOUT_SECONDS}秒間停止。モデルとサーバの状態を確認し、必要ならキャンセル後に手動再試行。'
+        if status=='running':return 'Inspect events and last model activity; stage deadlines are enforced.'
+        if result.get('failure_kind')=='model_idle_timeout':return f'Ollamaストリームが{MODEL_IDLE_TIMEOUT_SECONDS}秒間無通信。モデルとサーバの状態を確認してから手動再試行。'
+        if result.get('failure_kind')=='step_timeout':return '役割別の処理期限を超過。対象ステップと最終モデル活動を確認してから手動再試行。'
+        if result.get('failure_kind')=='job_timeout':return 'ジョブ全体の実行時間上限を超過。最終候補とイベントを確認してから手動再試行。'
+        if status=='needs_review':return '変更差分タブで差分を確認し、問題なければ「正式反映」ボタンで承認できます（許可ネットワークからの直接アクセスのみ）。候補を継承する場合は parent_job_id を指定してください。'
+        if status=='interrupted':return 'Inspect candidate/checkpoint; retry with explicit request after restart. No silent resume.'
+        if status=='cancelled':return 'Inspect partial diff; submit a fresh bounded job if needed.'
+        if 'timeout' in error.lower() or 'budget' in error.lower():return 'Inspect timed-out role and events; use direct mode with supervisor plan/ranges or patch mode rather than repeat the same job.'
+        if 'JSON' in error or 'Expecting' in error or 'edit' in error.lower():return 'Inspect failed response/anchor; use explicit range, structured direct mode or supervisor patch.'
+        if 'source changed' in error.lower():return 'Re-read live source and submit against the new baseline.'
+        return 'Inspect error, verification and partial diff; retry with corrected explicit inputs.'
+    def list(self,limit=30,offset=0,status=None,q=None):
+        if type(limit)!=int or type(offset)!=int or not 1<=limit<=100 or offset<0:raise ValueError('Invalid job page')
+        if status is not None and status not in ('queued','running','needs_review','failed','cancelled','interrupted'):raise ValueError('Invalid job status')
+        with closing(self.db()) as c:
+            sql='SELECT id,status,stage,created,updated,error,request FROM dev_jobs';params=[];clauses=[]
+            if status:clauses.append('status=?');params.append(status)
+            if q is not None:
+                if not isinstance(q,str) or len(q)>200:raise ValueError('Invalid search query')
+                if q.strip():
+                    clauses.append("instr(lower(id||' '||coalesce(stage,'')||' '||coalesce(error,'')||' '||coalesce(json_extract(request,'$.goal'),'')),lower(?))>0");params.append(q.strip())
+            if clauses:sql+=' WHERE '+' AND '.join(clauses)
+            rows=[]
+            for r in c.execute(sql+' ORDER BY created DESC LIMIT ? OFFSET ?',(*params,limit,offset)):
+                row=dict(r);req=json.loads(row.pop('request'));row['goal']=req.get('goal','');row['mode']=req.get('mode','auto');rows.append(row)
+            return rows
+    def events(self,id,after=0,limit=200):
+        self.get(id);return self.events_store.page(id,after,limit)
+    def raw_request(self,id):
+        with closing(self.db()) as c:
+            row=c.execute('SELECT request FROM dev_jobs WHERE id=?',(id,)).fetchone()
+        if not row:raise KeyError('Unknown job')
+        return json.loads(row[0])

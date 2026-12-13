@@ -12,9 +12,14 @@ import json
 import sys
 from pathlib import Path
 
+# 役割: 追跡対象の既定値(config.json)に、設置固有の設定(config.local.json、git管理外)を
+# 深くマージして読む。公開URL・プロキシ等の環境依存値や、権限を緩める類の設定は既定値に
+# 混ぜずローカルconfig側で上書きする想定で、リポジトリへ漏らさない。
 BASE = Path(__file__).resolve().parent
 
 
+# 辞書同士だけキー単位で再帰マージし、それ以外(リスト含む)は上書き側で置き換える。
+# リストの部分マージは意図が読みにくいため行わない。
 def merge(default, override):
     if isinstance(default, dict) and isinstance(override, dict):
         out = dict(default)
@@ -24,6 +29,8 @@ def merge(default, override):
     return override
 
 
+# 設定読み込み。config.local.jsonがあれば上書きとして重ねる。オブジェクトでない場合は
+# 黙って無視せずエラーにし、設定ミスに気付けるようにする。
 def load(base=BASE):
     base = Path(base)
     config = json.loads((base / 'config.json').read_text(encoding='utf-8-sig'))
@@ -36,6 +43,7 @@ def load(base=BASE):
     return config
 
 
+# 'remote.proxy_ip'のようなドット区切りで引く。途中が欠けていれば既定値を返す。
 def get(config, dotted, default=None):
     value = config
     for part in dotted.split('.'):
@@ -45,12 +53,14 @@ def get(config, dotted, default=None):
     return value
 
 
+# 公開Web UI URLを末尾スラッシュ付きに正規化する。未設定なら空文字=ローカル専用として扱う。
 def public_url(config):
     """The public Web UI URL ending in '/', or '' when this installation is local only."""
     url = (get(config, 'remote.public_url') or get(config, 'remote_login.url') or '').strip()
     return url.rstrip('/') + '/' if url else ''
 
 
+# PowerShell等の起動スクリプトがマージ済み値をJSONで受け取るための小さなCLI。
 if __name__ == '__main__':
     if len(sys.argv) != 2:
         sys.exit('usage: local_config.py <dotted.key>')

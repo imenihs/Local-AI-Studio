@@ -1,0 +1,92 @@
+// 履歴表示・チャット切替・接続確認・生成進捗表示。
+// 読み込み順は index.html の <script> 並びで固定（core→history→run→ui→render→handlers）。
+// 全ファイルでトップレベルの宣言（const/let/関数）を共有するため、defer/async は付けない。
+// 履歴表示まわり。DOM には直近ページだけ保持し（trimMessages で 20 件超を間引く）、全件は持たない。
+function historyControls(){
+    $('older').hidden=older===null;
+    $('newer').hidden=$('latest').hidden=newer===null;
+    $('historyNav').hidden=older===null&&newer===null;
+    for(const id of ['older','newer','latest'])$(id).disabled=busy||loadingHistory;
+}
+function clearMessages(){
+    const messages=$('messages');
+    window.MathJax?.typesetClear?.([messages]);
+    messages.replaceChildren();
+}
+function trimMessages(){
+    const messages=$('messages');
+    while(messages.childElementCount>20){
+        const first=messages.firstElementChild;
+        if(first.dataset.id)older=Number(first.dataset.id)+1;
+        window.MathJax?.typesetClear?.([first]);
+        first.remove();
+    }
+    historyControls();
+}
+// 履歴をページ単位で取得して描画する。historyRequest の世代番号で、古い応答が新しい表示を上書きしないようにする。
+// assistant 発言はサーバ描画済み HTML、user 発言は textContent で入れる。
+async function showHistory(query=''){
+    const ticket=++historyRequest;
+    loadingHistory=true;
+    historyControls();
+    try{
+        const page=await api('/api/chats/'+current+'/messages'+query);
+        if(ticket!==historyRequest)return;
+        const fragment=document.createDocumentFragment();
+        for(const m of page.messages){
+            const el=document.createElement('div');
+            el.className='msg '+m.role;
+            el.dataset.id=m.id;
+            if(m.role==='assistant')applyHtml(el,m.html);
+            else el.textContent=m.content+(m.attachments?.length?'\n添付: '+m.attachments.map(x=>x.name).join(', '):'');
+            fragment.append(el);
+        }
+        clearMessages();
+        $('messages').append(fragment);
+        older=page.older;
+        newer=page.newer;
+        if(window.MathJax?.typesetPromise)await MathJax.typesetPromise([$('messages')]);
+        if(ticket!==historyRequest)return;
+        if(query)$('scroll').scrollTop=0;
+        else bottom();
+    }finally{
+        if(ticket===historyRequest){loadingHistory=false;historyControls()}
+    }
+}
+async function browseHistory(query){
+    if(!busy&&!loadingHistory){
+        try{await showHistory(query)}catch(err){alert(err.message)}
+    }
+}
+$('older').onclick=()=>browseHistory('?before='+older);
+$('newer').onclick=()=>browseHistory('?after='+newer);
+$('latest').onclick=()=>browseHistory('');
+// チャット切替。履歴を読み直し、生成中の回答があれば resumeRun で再接続して続きを表示する。
+async function load(id){
+    resetChat();
+    current=id;
+    $('sidebar').classList.remove('open');
+    try{await showHistory();await refresh();await resumeRun(id)}catch(err){if(current===id)alert(err.message)}
+}
+async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id)}$('new').onclick=()=>{if(!uploading)create()};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
+// 接続確認とバージョン表示。取得失敗時も表示を壊さない。
+async function check(){try{let s=await api('/api/status');$('status').textContent=s.online?'Ollama 接続中':'Ollama 未接続';$('status').title=JSON.stringify(s.installed);if(s.version)$('appVersion').textContent='v'+s.version}catch{$('status').textContent='接続エラー'}}
+// 生成の進捗・段階表示。詳細は details で畳み、回答本文を圧迫しない。
+function setProgress(text){
+    const progress=$('chatProgress');
+    if(progress.textContent!==text)progress.textContent=text;
+    progress.hidden=!text;
+}
+function stageItem(parent,label,detail){
+    const item=document.createElement(detail===undefined?'div':'details');
+    item.className='stage';
+    if(detail===undefined)item.textContent=label;
+    else{
+        const summary=document.createElement('summary'),body=document.createElement('pre');
+        summary.textContent=label;
+        body.textContent=detail;
+        item.append(summary,body);
+    }
+    parent.append(item);
+    return item;
+}

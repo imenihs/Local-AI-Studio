@@ -1,0 +1,156 @@
+# -*- coding: utf-8 -*-
+"""ジョブ受付と再試行（Jobs の mixin）。
+
+受付時の検証（権限ゲート・未知フィールド拒否・冪等キー・パッチ事前検証・
+親候補の基準確認）をここに集約し、前提不足のジョブは投入時点で弾く。
+実行そのものは runner.py が担い、ここは検証とキュー投入まで。
+"""
+import asyncio, json, re, time, uuid
+from contextlib import closing
+from ..delegation import apply_edits
+from ..test_runner import resolve_test_profile
+from .paths import (DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
+                    is_regression_test, safe_name, source_path)
+
+
+class JobSubmitMixin:
+    # 再試行は失敗・キャンセル・中断の終端ジョブだけに限定する。
+    # 新規ファイル指定と基準ハッシュは引き継がず、現在の実ソースを
+    # 新しい基準として取り直す（古い基準への上書き事故を防ぐ）。
+    # client_request_id も外し、冪等キーで旧ジョブへ吸着しないようにする。
+    def retry(self,id,overrides=None):
+        row=self.get(id)
+        if row['status'] not in ('failed','cancelled','interrupted'):raise ValueError('Only terminal unsuccessful jobs may be retried')
+        req=self.raw_request(id);req['files']=[n for n in req['files'] if n not in req.get('new_files',[])];req.pop('base_hashes',None);req.pop('client_request_id',None)
+        if overrides is not None:
+            if not isinstance(overrides,dict):raise ValueError('Expected override object')
+            req.update(overrides)
+            if req.get('mode') not in PATCH_MODES:req.pop('patches',None)
+        req['retry_of']=id
+        return self.submit(req)
+    # 受付時の検証をここに集約する。実行開始後に前提不足で落ちるより、
+    # 投入時点で弾く方が安全で、キューや候補も汚れない。
+    # 未知フィールドの拒否は、権限や対象範囲を広げる項目の混入を防ぐため。
+    def submit(self,request):
+        cfg=self.config.get('development',{})
+        if not cfg.get('enabled',False):raise ValueError('Development disabled; enable locally in config.json')
+        if not isinstance(request,dict):raise ValueError('Expected object')
+        if set(request)-{'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','parent_job_id','client_request_id','retry_of','test_profile','full_regression','verification_level','auto_promote'}:raise ValueError('Unknown development request field')
+        if len(json.dumps(request,ensure_ascii=False).encode('utf-8'))>1_500_000:raise ValueError('Development request too large')
+        # 冪等キー: 同一キー・同一内容の再送は既存ジョブを返し、二重実行を防ぐ。
+        # 同一キーで内容が違う場合は、取り違えとして明示的に拒否する。
+        key=request.get('client_request_id');fingerprint=digest(json.dumps(request,sort_keys=True,ensure_ascii=False).encode())
+        if key is not None:
+            if not isinstance(key,str) or not re.fullmatch(r'[a-zA-Z0-9_.:-]{1,100}',key):raise ValueError('Invalid client_request_id')
+            with closing(self.db()) as c:old=c.execute('SELECT fingerprint,job_id FROM dev_request_ids WHERE key=?',(key,)).fetchone()
+            if old:
+                if old[0]!=fingerprint:raise ValueError('client_request_id reused with different request')
+                row=self.get(old[1]);return {'id':row['id'],'status':row['status'],'duplicate':True}
+        if len(self.active)>=max(1,min(16,int(cfg.get('max_queued_jobs',4)))):raise ValueError('Development queue full')
+        goal=request.get('goal');files=request.get('files');workspace=request.get('workspace','self');new_files=request.get('new_files',[])
+        mode=request.get('mode','auto');deterministic=mode==DETERMINISTIC_MODE
+        max_files=self.supervisor_patch_max_files() if deterministic else 8
+        if not isinstance(goal,str) or not 1<=len(goal)<=8000 or not isinstance(files,list) or not isinstance(new_files,list) or not 1<=len(files)+len(new_files)<=max_files:raise ValueError(f'goal and 1–{max_files} explicit files required')
+        root=self.workspace_root(workspace)
+        test_profile=request.get('test_profile')
+        if test_profile is not None and (not isinstance(test_profile,str) or not re.fullmatch(r'[a-zA-Z0-9_.:-]{1,64}',test_profile)):raise ValueError('Invalid test_profile name')
+        # Resolve now so an unknown profile fails at submission, not after editing.
+        # テストプロファイルは投入時点で解決する。未登録名を編集後に知るのでは
+        # 遅く、「テスト未実行のまま成功扱い」になる経路も作らない。
+        resolved_profile=resolve_test_profile(self.config,workspace,test_profile)
+        if mode not in ('auto','direct','patch',DETERMINISTIC_MODE):raise ValueError('Unknown development mode')
+        # パッチ系モードは通常の開発許可とは別のローカル許可を要求する。
+        # 外部から任意の置換を流し込める経路なので、既定では閉じておく。
+        if mode=='patch' and not cfg.get('allow_supervisor_patch',False):raise ValueError('Supervisor patch mode disabled locally')
+        if deterministic and not self.deterministic_patch_enabled():raise ValueError('Deterministic supervisor patch disabled locally; enable development.allow_deterministic_patch in local config')
+        files=[safe_name(x) for x in files];new_files=[safe_name(x) for x in new_files]
+        # project ワークスペース (プロジェクトルート) は start.bat / CLAUDE.md /
+        # docs 等のルート側ファイル用。本体配下は self 経由に限定し、回帰保護と
+        # スナップショット検証を迂回する経路を作らない。
+        if root==self.base.resolve().parent and any(n==self.base.name or n.startswith(self.base.name+'/') for n in files+new_files):
+            raise ValueError('App files must use the self workspace, not project: '+self.base.name+'/')
+        if len({n.casefold() for n in files+new_files})!=len(files)+len(new_files):raise ValueError('Duplicate paths')
+        parent_id=request.get('parent_job_id');parent_root=root;inherited={};plan_parent=None
+        if parent_id is not None:
+            plan_parent=self.parent_plan(parent_id,root,deterministic=deterministic,edit_files=files)
+            parent_root=plan_parent['candidate'];inherited=plan_parent['files']
+        inherit_set=set(plan_parent['inherit']) if plan_parent else set(inherited)
+        if len((inherit_set|set(files)|set(new_files)))>64:raise ValueError('Candidate chain exceeds 64 files; review and promote a checkpoint')
+        def base_path(name):
+            # Reconciled edit base: inherited candidate content only when the
+            # live source has not drifted; otherwise the current live content.
+            return source_path(parent_root,name) if name in inherit_set else source_path(root,name)
+        base_hashes={}
+        for name in new_files:
+            if name in inherited or source_path(root,name).exists():raise ValueError('New file already exists: '+name)
+            base_hashes[name]=None
+        for name in files:
+            p=base_path(name)
+            if not p.is_file() or p.stat().st_size>MAX_FILE:raise ValueError('File missing or too large: '+name)
+            # 自プロジェクトの既存回帰テスト編集は、明示許可が無い限り拒否する。
+            # 親候補で新規作成されたテストだけは引き継ぎ編集を許す例外扱い。
+            if root==self.base.resolve() and is_regression_test(name) and (name not in inherited or inherited[name] is not None) and not cfg.get('allow_existing_test_edits',False):raise ValueError('Existing regression tests protected: '+name)
+            base_hashes[name]=digest(p.read_bytes())
+        plan=request.get('plan');acceptance=request.get('acceptance');ranges=request.get('ranges',{});patches=request.get('patches',{})
+        if deterministic:
+            # Exact edits are the plan; no local model is consulted.
+            if plan is None:plan=goal
+            if acceptance is None:acceptance='Deterministic supervisor patch applied exactly as specified; syntax checks and regression tests at the requested verification_level (none=syntax only, related=related tests, full=full suite) must pass. Unrun regressions are not a pass.'
+        if mode!='auto' and (not isinstance(plan,str) or not 1<=len(plan)<=8000 or not isinstance(acceptance,str) or not 1<=len(acceptance)<=8000):raise ValueError('Direct/patch mode requires explicit plan and acceptance')
+        if not isinstance(ranges,dict) or any(n not in files or not isinstance(r,dict) or set(r)!={'start','end'} or type(r['start'])!=int or type(r['end'])!=int or not 1<=r['start']<=r['end'] for n,r in ranges.items()):raise ValueError('Invalid ranges')
+        if mode=='direct':
+            for name in files:
+                p=base_path(name)
+                if len(p.read_text(encoding='utf-8'))>18000 and name not in ranges:raise ValueError('Direct mode requires an exact range for large file: '+name)
+        # パッチは宣言ファイルと完全一致する場合のみ受理し、投入時点で
+        # アンカーが一意に当たることまで検証する。実行時に初めて失敗して
+        # 中途半端な候補が残る事態を避けるための事前検証。
+        if mode in PATCH_MODES:
+            if not isinstance(patches,dict) or set(patches)!=set(files+new_files):raise ValueError('Patch entries must exactly match declared files')
+            for n,item in patches.items():
+                if not isinstance(item,dict):raise ValueError('Invalid patch entry')
+                if n in new_files:
+                    if set(item)!={'content'} or not isinstance(item['content'],str) or not item['content'].strip() or len(item['content'].encode('utf-8'))>MAX_FILE:raise ValueError('Invalid new file content')
+                else:
+                    if set(item)!={'edits'}:raise ValueError('Expected exact edits')
+                    original=base_path(n).read_text(encoding='utf-8')
+                    try:updated=apply_edits(original,item['edits'],max_edits=64 if deterministic else 12,max_new=MAX_FILE if deterministic else 24000)
+                    except ValueError as e:
+                        if deterministic and plan_parent and n in plan_parent['superseded']:raise ValueError('Baseline drifted and edit anchor does not match current live source exactly once: '+n) from e
+                        raise
+                    if len(updated.encode('utf-8'))>MAX_FILE:raise ValueError('Patched file too large')
+        elif patches:raise ValueError('Patches require patch mode')
+        full_regression=request.get('full_regression',False)
+        if type(full_regression)!=bool:raise ValueError('full_regression must be boolean')
+        # 検証範囲は呼び出し側が指定する。未指定は決定的パッチ=related、
+        # それ以外=従来どおり full。full_regression=true は互換のため full。
+        verification_level=request.get('verification_level')
+        if verification_level is not None and verification_level not in ('none','related','full'):raise ValueError('verification_level must be one of: none, related, full')
+        if full_regression:verification_level='full'
+        elif verification_level is None:verification_level='related' if deterministic else 'full'
+        # 自動適用 (承認なし反映+gitコミット) は決定的パッチで
+        # verification_level=none/related の場合だけ。full は従来通り承認待ち。
+        # ローカル設定 allow_auto_promote が無効なら投入時点で拒否する。
+        auto_promote=request.get('auto_promote',False)
+        if type(auto_promote)!=bool:raise ValueError('auto_promote must be boolean')
+        if auto_promote:
+            if not deterministic:raise ValueError('auto_promote requires deterministic_patch mode')
+            if verification_level not in ('none','related'):raise ValueError('auto_promote requires verification_level none or related; full stays approval-waiting')
+            if not cfg.get('allow_auto_promote',False):raise ValueError('Auto promote disabled locally; enable development.allow_auto_promote in local config')
+        review=request.get('local_review',mode=='auto')
+        if type(review)!=bool:raise ValueError('local_review must be boolean')
+        # 決定論パッチはモデルを使わないことが前提のため、レビュー有効化は
+        # 矛盾として拒否する。黙って無視すると実行内容の誤解につながる。
+        if deterministic and review:raise ValueError('Deterministic supervisor patch never uses the local model; local_review must be false')
+        retry_of=request.get('retry_of')
+        request={'goal':goal,'files':files+new_files,'new_files':new_files,'workspace':workspace,'mode':mode,'plan':plan,'acceptance':acceptance,'ranges':ranges,'local_review':review,'base_hashes':base_hashes,'parent_job_id':parent_id,'test_profile':resolved_profile['name'] if resolved_profile else None,'full_regression':full_regression,'verification_level':verification_level,'auto_promote':auto_promote}
+        if mode in PATCH_MODES:request['patches']=patches
+        if retry_of:request['retry_of']=retry_of
+        if key:request['client_request_id']=key
+        id=uuid.uuid4().hex
+        with closing(self.db()) as c:
+            c.execute('INSERT INTO dev_jobs VALUES (?,?,?,?,?,?,?,?)',(id,'queued','queued',json.dumps(request,ensure_ascii=False),None,None,time.time(),time.time()))
+            if key:c.execute('INSERT INTO dev_request_ids VALUES (?,?,?)',(key,fingerprint,id))
+            c.commit()
+        self.events_store.add(id,'queued',mode=mode,files=files+new_files,parent_job_id=parent_id,retry_of=request.get('retry_of'))
+        task=asyncio.create_task(self.run_timed(id,root,request));self.active[id]=task;task.add_done_callback(lambda _:self.active.pop(id,None));return {'id':id,'status':'queued'}

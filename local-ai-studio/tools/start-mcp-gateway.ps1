@@ -7,6 +7,7 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot 'process_tree.ps1')
 $studio = Split-Path -Parent $PSScriptRoot
 $root = Split-Path -Parent $studio
 $runtime = Join-Path $root 'runtime'
@@ -34,22 +35,38 @@ if ($listeners.Count) {
         throw "Port $port is in use by a different process."
     }
     if ($Stop) {
-        $running = Get-Process -Id $process.ProcessId -ErrorAction Stop
-        Stop-Process -InputObject $running -ErrorAction Stop
-        if (-not $running.WaitForExit(10000)) { throw 'Web and MCP gateway did not exit.' }
-        Write-Host 'Web and MCP gateway stopped.'
+        # listenしているのはラッパーの子。親 (ラッパー) ごとツリーで止める。
+        # 子だけ止めてもラッパーは終了するが、逆にラッパーだけ止めると
+        # 子が孤児としてlistenし続けるため、必ずツリー単位で止める。
+        $parentId = [int]$process.ParentProcessId
+        $parent = if ($parentId) {
+            Get-CimInstance Win32_Process -Filter "ProcessId=$parentId" -ErrorAction SilentlyContinue
+        }
+        if ($parent -and $parent.CommandLine -and $parent.CommandLine.Contains('run_logged.py')) {
+            Stop-ProcessTree $parentId
+        } else {
+            Stop-ProcessTree ([int]$process.ProcessId)
+        }
+        for ($i = 0; $i -lt 20; $i++) {
+            if (-not (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue)) { break }
+            Start-Sleep -Milliseconds 500
+        }
+        if (Get-NetTCPConnection -State Listen -LocalPort $port -ErrorAction SilentlyContinue) {
+            throw 'Web and MCP gateway did not exit.'
+        }
+        Write-Host "[OK] Web and MCP gateway stopped. Port $port released. Logs: $logs"
     } else {
-        Write-Host 'Web and MCP gateway is already running.'
+        Write-Host "[OK] Web and MCP gateway is already running on port $port."
     }
     exit 0
 }
 if ($Stop) {
-    Write-Host 'Web and MCP gateway is not running.'
+    Write-Host "[OK] Web and MCP gateway is not running. Port $port. Logs: $logs"
     exit 0
 }
 if (-not $ProxyAddress) { $ProxyAddress = Get-Setting 'remote.proxy_ip' }
 if (-not $ProxyAddress -or -not (Get-Setting 'remote.public_url')) {
-    Write-Host 'External access is not configured (remote.public_url / remote.proxy_ip in config.local.json); relay not started.'
+    Write-Host '[OK] Web and MCP gateway not started: external access is not configured (remote.public_url / remote.proxy_ip in config.local.json).'
     exit 0
 }
 
@@ -79,22 +96,29 @@ $ideKey = Join-Path $keys 'ide-connection-key.txt'
 if (Test-Path -LiteralPath $ideKey -PathType Leaf) {
     $arguments += @('--ide-key-file', ('"' + $ideKey + '"'))
 } else {
-    Write-Host "IDE relay disabled: $ideKey not found."
+    Write-Host "[OK] IDE relay disabled: $ideKey not found."
 }
 # OAuth for ChatGPT connectors. The relay creates the signing key on first start;
 # replace (delete) it and restart the relay to revoke every OAuth token at once.
 $arguments += @('--oauth-signing-key-file', ('"' + (Join-Path $gateway 'oauth-signing-key.txt') + '"'))
 New-Item -ItemType Directory -Path $logs -Force | Out-Null
-$process = Start-Process -FilePath $python -ArgumentList $arguments -WorkingDirectory $studio `
-    -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $logs 'access.log') `
-    -RedirectStandardError (Join-Path $logs 'gateway.log')
-for ($attempt = 0; $attempt -lt 20; $attempt++) {
-    if (Get-NetTCPConnection -LocalPort $port -State Listen -OwningProcess $process.Id -ErrorAction SilentlyContinue) {
-        Write-Host 'Web and MCP gateway is listening.'
+# 日時付き日次ログ (gateway-YYYY-MM-DD.log、追記・14日保持) へ run_logged.py 経由で出す。
+$wrapper = Join-Path $PSScriptRoot 'run_logged.py'
+$wrapped = @('-B', ('"' + $wrapper + '"'), '--log-dir', ('"' + $logs + '"'),
+    '--name', 'gateway', '--cwd', ('"' + $studio + '"'), '--',
+    ('"' + $python + '"')) + $arguments
+$process = Start-Process -FilePath $python -ArgumentList $wrapped -WorkingDirectory $studio `
+    -WindowStyle Hidden -PassThru
+# 起動確認: listenしているのはラッパーの子 (uvicorn) なので、
+# ラッパーPIDとの一致ではなく「ツリー内の誰かがlistenしているか」で判定する。
+for ($attempt = 0; $attempt -lt 40; $attempt++) {
+    if (Test-ListenerInTree $process.Id $port) {
+        Write-Host "[OK] Web and MCP gateway is listening on port $port. Logs: $logs"
         exit 0
     }
     if ($process.HasExited) { break }
     Start-Sleep -Milliseconds 250
 }
-if (-not $process.HasExited) { Stop-Process -InputObject $process -ErrorAction Stop }
-throw 'Web and MCP gateway failed to start.'
+# 失敗時は子ごと止める。ラッパーだけ止めると子が孤児として残る。
+if (-not $process.HasExited) { Stop-ProcessTree $process.Id }
+throw "Web and MCP gateway failed to start. Check the log: $logs"

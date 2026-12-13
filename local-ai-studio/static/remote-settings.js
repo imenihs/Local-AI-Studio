@@ -1,0 +1,157 @@
+// remote設定（SSH/エージェント/GitHub）の管理画面。
+// 設定変更APIはサーバー側で許可ネットワーク（localhost/LAN/VPN）直接アクセスのみ許可される。
+// 保存前には内容確認ダイアログを出し、confirm=true の場合だけ送る。
+"use strict";
+
+let currentRemote = null;
+
+function esc(value) {
+  return String(value ?? "").replace(/[&<>"']/g, (c) => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
+  }[c]));
+}
+
+function renderSettings() {
+  const r = currentRemote;
+  $("set-allow-ssh").checked = !!r.allow_ssh;
+  $("set-agent-enabled").checked = !!(r.agent && r.agent.enabled);
+  $("set-agent-lease").value = (r.agent && r.agent.lease_seconds) || 120;
+  $("set-allow-github").checked = !!r.allow_github_source;
+  const sshNames = Object.keys(r.ssh_targets || {});
+  $("ssh-target-list").innerHTML = sshNames.length
+    ? "<table><tr><th>名前</th><th>接続先</th><th>許可</th><th></th></tr>" +
+      sshNames.map((n) => {
+        const t = r.ssh_targets[n];
+        return `<tr><td>${esc(n)}</td><td>${esc(t.user)}@${esc(t.host)}:${esc(t.port || 22)}</td>` +
+          `<td>${t.allowed ? "許可" : "未許可"}</td>` +
+          `<td><button data-ssh-del="${esc(n)}">削除</button></td></tr>`;
+      }).join("") + "</table>"
+    : "<p>SSHターゲット未登録</p>";
+  const ghNames = Object.keys(r.github_sources || {});
+  $("github-source-list").innerHTML = ghNames.length
+    ? "<table><tr><th>名前</th><th>ブランチ</th><th></th></tr>" +
+      ghNames.map((n) => `<tr><td>${esc(n)}</td><td>${esc(r.github_sources[n].branch)}</td>` +
+        `<td><button data-gh-del="${esc(n)}">削除</button></td></tr>`).join("") + "</table>"
+    : "<p>GitHubソース未登録</p>";
+  document.querySelectorAll("[data-ssh-del]").forEach((b) => {
+    b.onclick = () => { delete currentRemote.ssh_targets[b.dataset.sshDel]; renderSettings(); };
+  });
+  document.querySelectorAll("[data-gh-del]").forEach((b) => {
+    b.onclick = () => { delete currentRemote.github_sources[b.dataset.ghDel]; renderSettings(); };
+  });
+  $("settings-body").textContent =
+    "現在の設定を読み込み済み。変更は「設定を保存」で反映されます。";
+}
+
+function renderSettingsAgents(agents) {
+  $("settings-agents").innerHTML = agents.length
+    ? "<table><tr><th>ID</th><th>名前</th><th>状態</th><th></th></tr>" +
+      agents.map((a) => `<tr><td>${esc(a.agent_id)}</td><td>${esc(a.name)}</td>` +
+        `<td>${a.revoked_at ? "失効済み" : "有効"}</td>` +
+        `<td>${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}">失効</button>`}</td></tr>`
+      ).join("") + "</table>"
+    : "<p>登録エージェントなし</p>";
+  document.querySelectorAll("[data-revoke]").forEach((b) => {
+    b.onclick = async () => {
+      if (!confirm(`エージェント ${b.dataset.revoke} を失効しますか？`)) return;
+      try {
+        show("settings-result", await post(
+          "/api/v1/remote/agents/" + b.dataset.revoke + "/revoke", { confirm: true }));
+        loadSettings();
+      } catch (e) { show("settings-result", String(e)); }
+    };
+  });
+}
+
+async function loadSettings() {
+  try {
+    const data = await api("/api/v1/remote/settings");
+    currentRemote = data.remote;
+    renderSettings();
+    renderSettingsAgents(data.agents || []);
+  } catch (e) {
+    // 外部公開経由では設定APIは403になる。その旨を明示して操作させない。
+    $("settings-body").textContent =
+      "設定は許可ネットワーク（localhost/LAN/VPN）からのみ表示・変更できます（" + String(e) + "）";
+  }
+}
+
+$("set-ssh-add").onclick = () => {
+  try {
+    const name = $("set-ssh-name").value.trim();
+    if (!name) throw new Error("名前を入力してください");
+    currentRemote.ssh_targets[name] = {
+      host: $("set-ssh-host").value.trim(),
+      port: Number($("set-ssh-port").value || 22),
+      user: $("set-ssh-user").value.trim(),
+      key_file: $("set-ssh-key").value.trim(),
+      project_root: $("set-ssh-root").value.trim(),
+      allowed: $("set-ssh-allowed").checked,
+      test_profiles: JSON.parse($("set-ssh-profiles").value || "{}"),
+    };
+    renderSettings();
+    show("settings-result", `ターゲット ${name} を一覧へ追加しました（保存はまだです）`);
+  } catch (e) { show("settings-result", String(e)); }
+};
+
+$("set-gh-add").onclick = () => {
+  try {
+    const name = $("set-gh-name").value.trim();
+    if (!name) throw new Error("名前を入力してください");
+    currentRemote.github_sources[name] = {
+      repository_root: $("set-gh-repo").value.trim(),
+      worktree_root: $("set-gh-worktree").value.trim(),
+      branch: $("set-gh-branch").value.trim(),
+      remote: $("set-gh-remote").value.trim() || "origin",
+      enabled: true,
+      test_profiles: JSON.parse($("set-gh-profiles").value || "{}"),
+    };
+    renderSettings();
+    show("settings-result", `ソース ${name} を一覧へ追加しました（保存はまだです）`);
+  } catch (e) { show("settings-result", String(e)); }
+};
+
+$("set-agent-register").onclick = async () => {
+  const name = $("set-agent-name").value.trim();
+  if (!name) { show("settings-result", "登録名を入力してください"); return; }
+  if (!confirm(`エージェント「${name}」を登録し、トークンを発行しますか？`)) return;
+  try {
+    const r = await post("/api/v1/remote/agents", { name, confirm: true });
+    // 平文トークンはこの一度だけ表示する。再表示はできない。
+    show("agent-token",
+      `agent_id: ${r.agent_id}\ntoken: ${r.token}\n` +
+      "※トークンはこの一度だけ表示されます。対象PCのエージェント設定へ控えてください。");
+    loadSettings();
+  } catch (e) { show("settings-result", String(e)); }
+};
+
+$("settings-save").onclick = async () => {
+  if (!currentRemote) { show("settings-result", "設定が読み込めていません"); return; }
+  currentRemote.allow_ssh = $("set-allow-ssh").checked;
+  currentRemote.agent = {
+    ...(currentRemote.agent || {}),
+    enabled: $("set-agent-enabled").checked,
+    lease_seconds: Number($("set-agent-lease").value || 120),
+  };
+  currentRemote.allow_github_source = $("set-allow-github").checked;
+  // 変更前確認: 保存内容の要約を見せてから送る。
+  const summary =
+    `SSH: ${currentRemote.allow_ssh ? "有効" : "無効"} / ターゲット ${Object.keys(currentRemote.ssh_targets).join(", ") || "なし"}\n` +
+    `エージェント: ${currentRemote.agent.enabled ? "有効" : "無効"}\n` +
+    `GitHub: ${currentRemote.allow_github_source ? "有効" : "無効"} / ソース ${Object.keys(currentRemote.github_sources).join(", ") || "なし"}`;
+  if (!confirm("以下の設定で保存しますか？\n\n" + summary)) return;
+  try {
+    const r = await api("/api/v1/remote/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ remote: currentRemote, confirm: true }),
+    });
+    show("settings-result",
+      `保存しました（${r.saved_to}、バックアップ: ${r.backup || "なし"}）`);
+    currentRemote = r.remote;
+    renderSettings();
+    loadStatus().catch(() => {});
+  } catch (e) { show("settings-result", String(e)); }
+};
+
+loadSettings();

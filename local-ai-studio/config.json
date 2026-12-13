@@ -6,8 +6,16 @@
     "mellum": "hf.co/JetBrains/Mellum2.1-12B-A2.5B-Instruct-GGUF:Q4_K_M"
   },
   "ollama_servers": [
-    {"url": "http://127.0.0.1:11434"},
-    {"url": "http://127.0.0.1:11435", "kv_cache_type": "q8_0", "models": ["qwen"]}
+    {
+      "url": "http://127.0.0.1:11434"
+    },
+    {
+      "url": "http://127.0.0.1:11435",
+      "kv_cache_type": "q8_0",
+      "models": [
+        "qwen"
+      ]
+    }
   ],
   "remote": {
     "public_url": "",
@@ -37,6 +45,7 @@
     "enabled": true,
     "git_tools": false,
     "allow_git_commit": false,
+    "allow_git_pull": false,
     "max_revision_rounds": 2,
     "max_delegations": 20,
     "job_timeout_seconds": 1800,
@@ -45,6 +54,10 @@
     "allow_existing_test_edits": false,
     "allow_source_read": true,
     "allow_supervisor_patch": false,
+    "allow_deterministic_patch": false,
+    "allow_auto_promote": false,
+    "allow_mcp_restart": false,
+    "supervisor_patch_max_files": 32,
     "candidate_git": true,
     "max_queued_jobs": 4,
     "log_model_text": false,
@@ -54,6 +67,26 @@
       "code": 360,
       "review": 120,
       "design": 180
+    },
+    "workspaces": {
+      "self": ".",
+      "project": ".."
+    },
+    "test_profiles": {},
+    "remote": {
+      "allow_ssh": false,
+      "ssh_targets": {},
+      "agent": {
+        "enabled": false,
+        "lease_seconds": 120
+      },
+      "allow_github_source": false,
+      "github_sources": {},
+      "config_allowed_networks": [
+        "localhost",
+        "192.168.1.0/24",
+        "10.8.0.0/24"
+      ]
     }
   },
   "delegation_roles": {

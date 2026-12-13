@@ -6,8 +6,8 @@ from pathlib import Path
 
 import httpx
 
-from studio07 import vram
-from studio07.ollama_servers import OllamaServers
+from studio import vram
+from studio.ollama_servers import OllamaServers
 
 CONFIG = {'ollama_servers': [{'url': 'http://a:11434'}, {'url': 'http://b:11435/', 'kv_cache_type': 'q8_0', 'models': ['qwen']}]}
 
