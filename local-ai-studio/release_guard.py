@@ -118,9 +118,10 @@ def promote(base,id,require_stopped=True):
 
 # 反映の取り消し。現行が「反映前」か「反映後」のどちらかである場合のみ戻し、第三の変更が
 # 入っていたら上書きせず止める。バックアップ自体のハッシュも戻す前に検証する。
-def rollback(base,id):
+def rollback(base,id,require_stopped=True):
     folder,root,files,candidate=load(base,id)
-    if root==base.resolve() or base.resolve().is_relative_to(root):stopped();jf=folder/'promotion.json';journal=json.loads(jf.read_text(encoding='utf-8'));backup=folder/'backup'
+    if require_stopped and (root==base.resolve() or base.resolve().is_relative_to(root)):stopped()
+    jf=folder/'promotion.json';journal=json.loads(jf.read_text(encoding='utf-8'));backup=folder/'backup'
     for name in journal['changed']:
         current=digest(safe_path(root,name));old=journal['original_hashes'][name];new=journal['candidate_hashes'][name]
         if current not in (old,new):raise RuntimeError('Source changed since promotion: '+name)
