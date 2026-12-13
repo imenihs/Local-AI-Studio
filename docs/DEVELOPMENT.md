@@ -298,7 +298,10 @@ VS Code / Codex などの stdio MCP サーバーとして、実際の絶対パ�
 主要ツール（正確な一覧と引数は `tools/list` が正）:
 
 - 委任: `delegate_planning`, `delegate_code`, `delegate_design`, `delegate_review`,
-  `delegate_test_design`（依頼文中の公開 URL は取得して本文を渡し、`web_sources` に返す）
+  `delegate_test_design`（依頼文中の公開 URL は取得して本文を渡し、`web_sources` に返す。
+  `workspace` を指定すると対象プロジェクトの `CLAUDE.md` / `AGENTS.md` / `Agents.md`
+  （`files` の親ディレクトリ分を含む）を注入し、SHA-256 を `project_instructions` に返す。
+  取得できない・矛盾する場合はモデルを呼ばずにエラーで停止する。省略時は注入なし）
 - ジョブ: `submit_development_job`, `submit_supervisor_patch`（§10）,
   `list_development_jobs`, `get_development_job`, `get_development_events`,
   `get_development_diff`, `read_candidate_source`, `retry_development_job`,
@@ -501,12 +504,22 @@ localhost + LAN `192.168.1.0/24` + OpenVPN `10.8.0.0/24` で、許可範囲は
 外部公開ゲートウェイ経由（プロキシ経由・転送ヘッダー付き）や公開
 インターネットからは設定の表示・変更とも拒否される。
 既存の Bearer 認証も併せて必要で、保存前には内容確認を行い、変更は
-`runtime/remote-settings-audit.jsonl` へ記録される（鍵パス・トークンは記録しない）。
+`runtime/remote-settings-audit-YYYY-MM-DD.jsonl`（日次分割、保持期間は
+`development.remote.audit_retention_days`、既定14日）へ記録される
+（鍵パス・トークンは記録しない）。日付なしの旧形式ファイルは消さず追記もしない。
 保存先はローカル `config.json`（`config.local.json` が `development.remote` を
 上書きしている場合はそちら）で、既存設定を壊さないようマージし、
 バックアップ（`config.json.bak-日時`）を作ってから原子的に書き込む。
 保存後は再起動なしで反映される。SSH秘密鍵はパスだけを扱い中身は読まない。
 エージェントの登録・失効も同画面からでき、平文トークンは発行時に一度だけ表示される。
+保持期間は同画面で変更できる。監査ログは `audit_retention_days`（既定14日、
+日次ファイルのうち期限切れだけを削除）。GitHub検証用worktreeは
+`worktree_retention_days`（既定7日、ソース個別指定が優先）で、最終更新から
+期限を過ぎ、変更が残っておらず、実行中（lock中・明示active）でないものだけが
+worktree作成時に自動削除される。エージェント（C）側は対象PC設定の
+`worktree_retention_days`（既定7日）で、作成時刻から期限を過ぎ、検査実行中で
+なく変更の残っていないものだけが起動時・作成時に自動削除される。
+SSH（A）側worktreeの自動削除は未実装。
 
 ```json
 "remote": {
@@ -524,7 +537,7 @@ localhost + LAN `192.168.1.0/24` + OpenVPN `10.8.0.0/24` で、許可範囲は
 
 - A: MCP `remote_status` で状態確認、`ssh_plan` でdry-run計画（何も送信しない）、
   `ssh_operation` で固定操作を1件実行する。基準SHAは `repo_state` で固定し、
-  不一致の差分適用は拒否される。監査ログは `runtime/remote-audit.jsonl`。
+  不一致の差分適用は拒否される。監査ログは `runtime/remote-audit-YYYY-MM-DD.jsonl`（日次分割、保持既定14日）。
 - C: エージェント登録・失効は Web UI `/remote` の設定セクション
   （許可ネットワーク限定）から行う。登録後に
   `local-ai-studio/agent/client_agent.py` を対象PCの専用フォルダへ配置し、

@@ -1,0 +1,171 @@
+# -*- coding: utf-8 -*-
+"""delegate_* のワークスペース引数と対象プロジェクト指示書の注入。
+
+workspace 明示時は CLAUDE.md / AGENTS.md / Agents.md を収集して
+プロンプトへ注入し、SHA-256 を結果に記録する。取得失敗・矛盾時は
+モデルを呼ばずに停止する。省略時は従来どおり注入なし。
+"""
+import hashlib
+import importlib.util
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from studio.project_instructions import collect_instructions, require_instructions
+
+
+class RequireInstructionsTest(unittest.TestCase):
+    def test_missing_error_truncated_and_conflict_stop(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaisesRegex(ValueError, '見つからない'):
+                require_instructions(collect_instructions(root, []), 'empty')
+            (root / 'CLAUDE.md').write_text('規約A\n', encoding='utf-8')
+            (root / 'AGENTS.md').write_text('規約B\n', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, '内容の異なる指示ファイル'):
+                require_instructions(collect_instructions(root, []), 'conflict')
+            # 内容が同一なら矛盾なし。
+            (root / 'AGENTS.md').write_text('規約A\n', encoding='utf-8')
+            require_instructions(collect_instructions(root, []), 'same')
+            # 親子ディレクトリ間の相違は階層として許容する。
+            (root / 'src').mkdir()
+            (root / 'src' / 'AGENTS.md').write_text('src規約\n', encoding='utf-8')
+            result = require_instructions(
+                collect_instructions(root, ['src/a.py']), 'project')
+            self.assertEqual([f['path'] for f in result['files']],
+                             ['CLAUDE.md', 'AGENTS.md', 'src/AGENTS.md'])
+        # error / truncated は収集結果を直接渡して判定だけ確認する。
+        with self.assertRaisesRegex(ValueError, 'unreadable'):
+            require_instructions({'missing': False, 'files': [
+                {'path': 'CLAUDE.md', 'error': 'unreadable: x'}]}, 'w')
+        with self.assertRaisesRegex(ValueError, '全文を読めていない'):
+            require_instructions({'missing': False, 'files': [
+                {'path': 'CLAUDE.md', 'sha256': 'a' * 64,
+                 'truncated': True}]}, 'w')
+
+
+@unittest.skipUnless(importlib.util.find_spec('fastapi'),
+                     'fastapi not installed in this environment')
+class DelegateWorkspaceTest(unittest.TestCase):
+    def setUp(self):
+        from fastapi import FastAPI
+        from fastapi.testclient import TestClient
+        from studio.integration import install
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        base = root / 'local-ai-studio'
+        (base / 'static').mkdir(parents=True)
+        project = root / 'project'
+        (project / 'src').mkdir(parents=True)
+        (project / 'CLAUDE.md').write_text(
+            'プロジェクト規約: 日本語コメント必須\n', encoding='utf-8')
+        (project / 'src' / 'AGENTS.md').write_text(
+            'src規約: strict_types\n', encoding='utf-8')
+        empty = root / 'empty'
+        empty.mkdir()
+        conflict = root / 'conflict'
+        conflict.mkdir()
+        (conflict / 'CLAUDE.md').write_text('規約A\n', encoding='utf-8')
+        (conflict / 'Agents.md').write_text('規約B\n', encoding='utf-8')
+        self.project = project
+        config = {'models': {}, 'development': {
+            'enabled': True,
+            'workspaces': {'self': str(base), 'project': str(project),
+                           'empty': str(empty), 'conflict': str(conflict)}}}
+        (base / 'config.json').write_text(json.dumps(config), encoding='utf-8')
+
+        def db():
+            conn = sqlite3.connect(base / 'chats.sqlite3')
+            conn.row_factory = sqlite3.Row
+            return conn
+        self.seen = []
+
+        async def ask(role, prompt):
+            self.seen.append((role, prompt))
+            return 'answer'
+        app = FastAPI()
+        install(app, db, base, config, ask=ask, url='http://127.0.0.1:11434')
+        self.client = TestClient(app, raise_server_exceptions=False)
+        self.addCleanup(self.client.close)
+
+    def call(self, name, arguments):
+        r = self.client.post('/mcp', json={
+            'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+            'params': {'name': name, 'arguments': arguments}})
+        self.assertEqual(r.status_code, 200, r.text)
+        result = r.json()['result']
+        return json.loads(result['content'][0]['text']), result['isError']
+
+    def test_tools_list_exposes_workspace_and_files(self):
+        r = self.client.post('/mcp', json={
+            'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+        tools = {t['name']: t for t in r.json()['result']['tools']}
+        for role in ('planning', 'code', 'design', 'review', 'test_design'):
+            props = tools['delegate_' + role]['inputSchema']['properties']
+            self.assertIn('workspace', props, role)
+            self.assertIn('files', props, role)
+
+    def test_workspace_injects_instructions_and_records_sha(self):
+        result, error = self.call('delegate_code', {
+            'prompt': '実装方針を考えて', 'workspace': 'project',
+            'files': ['src/Foo.php']})
+        self.assertFalse(error, result)
+        self.assertEqual(result['workspace'], 'project')
+        self.assertFalse(result['project_instructions_missing'])
+        paths = [f['path'] for f in result['project_instructions']]
+        self.assertEqual(paths, ['CLAUDE.md', 'src/AGENTS.md'])
+        expected = hashlib.sha256(
+            (self.project / 'CLAUDE.md').read_bytes()).hexdigest()
+        self.assertEqual(result['project_instructions'][0]['sha256'], expected)
+        role, prompt = self.seen[-1]
+        self.assertEqual(role, 'code')
+        self.assertIn('日本語コメント必須', prompt)
+        self.assertIn('strict_types', prompt)
+        self.assertIn('矛盾箇所を明示して停止', prompt)
+        # 規約が依頼より前に来る。
+        self.assertLess(prompt.index('日本語コメント必須'),
+                        prompt.index('実装方針を考えて'))
+
+    def test_without_workspace_keeps_legacy_behaviour(self):
+        result, error = self.call('delegate_planning',
+                                  {'prompt': '計画を立てて'})
+        self.assertFalse(error, result)
+        self.assertNotIn('project_instructions', result)
+        self.assertEqual(self.seen[-1][1], '計画を立てて')
+
+    def test_missing_or_conflicting_instructions_stop_before_model(self):
+        for workspace in ('empty', 'conflict', 'unregistered'):
+            result, error = self.call('delegate_review', {
+                'prompt': 'レビューして', 'workspace': workspace})
+            self.assertTrue(error, (workspace, result))
+            self.assertIn('error', result)
+        self.assertEqual(self.seen, [])
+
+    def test_files_validation(self):
+        for arguments in ({'prompt': 'x', 'files': ['src/a.py']},
+                          {'prompt': 'x', 'workspace': 'project',
+                           'files': ['../outside.py']},
+                          {'prompt': 'x', 'workspace': 'project',
+                           'files': ['/abs.py']},
+                          {'prompt': 'x', 'workspace': 'project',
+                           'files': 'src/a.py'}):
+            result, error = self.call('delegate_design', arguments)
+            self.assertTrue(error, arguments)
+        self.assertEqual(self.seen, [])
+
+    def test_rest_delegate_accepts_workspace(self):
+        r = self.client.post('/api/v1/delegate', json={
+            'role': 'planning', 'prompt': '計画', 'workspace': 'project'})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(r.json()['workspace'], 'project')
+        self.assertIn('日本語コメント必須', self.seen[-1][1])
+        r = self.client.post('/api/v1/delegate', json={
+            'role': 'planning', 'prompt': '計画', 'workspace': 'empty'})
+        self.assertEqual(r.status_code, 400, r.text)
+
+
+if __name__ == '__main__':
+    unittest.main()

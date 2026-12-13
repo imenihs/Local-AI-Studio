@@ -10,11 +10,12 @@ import json
 import os
 import stat
 
-from ..remote_ops import ErrorKind, OpResult, OpStatus, mask_secrets
+from ..remote_ops import (ErrorKind, OpResult, OpStatus, RemoteOpError,
+                          mask_secrets)
 from .failures import classify_ssh_failure
 
 
-def build_ssh_argv(cfg):
+def build_ssh_argv(cfg, resolved_ip=None):
     argv = ['ssh',
             '-p', str(cfg.port),
             '-i', cfg.key_path,          # パスのみ渡す。中身は読まない
@@ -27,8 +28,17 @@ def build_ssh_argv(cfg):
             '-o', 'ForwardAgent=no',
             '-o', 'ForwardX11=no',
             '-o', 'ClearAllForwardings=yes',
+            # ssh_config 側の正規化で接続先名を書き換えさせない。
+            '-o', 'CanonicalizeHostname=no',
             '-o', 'ServerAliveInterval=15',
             '-o', 'ServerAliveCountMax=4']
+    if resolved_ip and resolved_ip != cfg.host:
+        # 検証済みIPへ接続先を固定し、検証と接続の間の再解決
+        # （DNSリバインディングのTOCTOU）を挟ませない。宛先表示と
+        # ssh_config の Host 照合は元のホスト名のままにし、ホスト鍵
+        # 照合も HostKeyAlias で従来のホスト名キーに束縛する。
+        argv += ['-o', 'Hostname=' + resolved_ip,
+                 '-o', 'HostKeyAlias=' + cfg.host]
     if cfg.known_hosts_path:
         argv += ['-o', 'UserKnownHostsFile=' + cfg.known_hosts_path]
     argv.append('%s@%s' % (cfg.user, cfg.host))

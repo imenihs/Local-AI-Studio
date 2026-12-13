@@ -23,9 +23,19 @@ class JobStoreMixin:
             c.execute("UPDATE dev_jobs SET status='interrupted',stage='interrupted',error='Server restarted before completion',updated=? WHERE status IN ('queued','running')",(time.time(),))
             c.execute("UPDATE agent_steps SET status='interrupted',elapsed=max(0,?-created) WHERE status='running'",(time.time(),))
             c.execute('CREATE TABLE IF NOT EXISTS dev_request_ids(key TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,job_id TEXT NOT NULL)');c.commit()
-    def update(self,id,**kw):
+    # 状態遷移は「遷移元状態」を条件にした単一UPDATEで原子的に行う。
+    # 読み取り→判定→更新の間に別プロセス／別タスクが割り込んでも、
+    # 終端状態（needs_review/failed/cancelled/interrupted）を後勝ちで
+    # 上書きしたり、同じジョブを二重に実行開始したりしない。
+    # 既定の遷移元は非終端（queued/running）のみ。戻り値は遷移が
+    # 実際に起きたかどうかで、呼び出し側は False なら実行・反映を
+    # 続けてはならない（既に誰かが終端化・実行開始している）。
+    def update(self,id,from_statuses=('queued','running'),**kw):
+        if not kw or set(kw)-{'status','stage','result','error'}:raise ValueError('Invalid job update fields')
+        if not from_statuses or any(s not in ('queued','running','needs_review','failed','cancelled','interrupted') for s in from_statuses):raise ValueError('Invalid from_statuses')
         kw['updated']=time.time()
-        with closing(self.db()) as c:c.execute('UPDATE dev_jobs SET '+','.join(k+'=?' for k in kw)+' WHERE id=?',(*kw.values(),id));c.commit()
+        with closing(self.db()) as c:
+            cur=c.execute('UPDATE dev_jobs SET '+','.join(k+'=?' for k in kw)+' WHERE id=? AND status IN ('+','.join('?'*len(from_statuses))+')',(*kw.values(),id,*from_statuses));c.commit();return cur.rowcount==1
     # 状態照会は表示用の派生情報（失敗分類・モデル無通信時間・次の行動）を
     # ここで組み立てる。保存済みの生データは書き換えない読み取り専用処理。
     def get(self,id):

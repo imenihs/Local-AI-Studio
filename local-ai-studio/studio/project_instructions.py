@@ -95,3 +95,49 @@ def collect_instructions(root, files, max_total_chars=MAX_TOTAL_CHARS):
         body += '\n（読み取れなかった指示ファイル: ' + ', '.join(
             f"{f['path']}: {f['error']}" for f in errors) + '）'
     return {'files': found, 'missing': not readable, 'text': header + '\n' + body}
+
+
+def require_instructions(collected, workspace=None):
+    """delegate_* 用の停止判定。指示を確定できない場合は例外で止める。
+
+    ジョブ経路は「見つからない」旨を明示して続行するが、単発委任で
+    ワークスペースが明示された場合は、対象プロジェクトの規約を読めた
+    ことが前提になる。次のいずれかでは推測で進めず停止し、判断を仰ぐ。
+
+    - 指示ファイルが1つも読めない（missing）
+    - 読めなかった・除外された指示ファイルがある（error）
+    - 注入上限で本文が切り捨てられた（truncated。全文を読めていない）
+    - 同じディレクトリに内容の異なる指示ファイルが複数ある
+      （CLAUDE.md と AGENTS.md のどちらを優先すべきか機械的に決められ
+      ないため、矛盾の可能性として止める。内容が同一なら矛盾なし。
+      親子ディレクトリ間の相違は階層的な上書きとして許容する）
+
+    意味的な矛盾そのものは機械判定できないため、注入文側でも
+    「矛盾する場合は勝手に解釈せず明示すること」をモデルへ指示する。
+    """
+    problems = []
+    if collected.get('missing'):
+        problems.append('CLAUDE.md / AGENTS.md / Agents.md が見つからない')
+    by_directory = {}
+    for entry in collected.get('files', []):
+        if 'error' in entry:
+            problems.append(f"{entry['path']}: {entry['error']}")
+        elif entry.get('truncated'):
+            problems.append(f"{entry['path']}: 注入上限を超えたため全文を読めていない")
+        elif 'sha256' in entry:
+            directory = PurePosixPath(entry['path']).parent.as_posix()
+            by_directory.setdefault(directory, []).append(entry)
+    for directory, entries in sorted(by_directory.items()):
+        if len({e['sha256'] for e in entries}) > 1:
+            names = ', '.join(e['path'] for e in entries)
+            problems.append(
+                f'同じディレクトリに内容の異なる指示ファイルが複数ある'
+                f'（{names}）。優先順位を判断できない')
+    if problems:
+        where = f'ワークスペース {workspace}: ' if workspace else ''
+        raise ValueError(
+            where + '対象プロジェクトの指示ファイルを確定できないため停止します: '
+            + ' / '.join(problems)
+            + '。指示ファイルを整えるか、ワークスペース指定を外して'
+              '規約なしで委任するか判断してください')
+    return collected

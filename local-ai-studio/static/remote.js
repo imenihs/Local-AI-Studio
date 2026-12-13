@@ -20,7 +20,7 @@ function askKey() {
   if (!keyPrompt) {
     keyPrompt = Promise.resolve().then(() => {
       const entered = (prompt(
-        "Local AI Studio の APIキー（api-key.txt の値）を入力してください") || "").trim();
+        "Local AI Studio の APIキー（api-key.txt の値）を入力してください。ユーザログイン済みの場合はキャンセルして、トップ画面（/）でログインしてください") || "").trim();
       if (entered) {
         apiKey = entered;
         sessionStorage.setItem("localai_key", entered);

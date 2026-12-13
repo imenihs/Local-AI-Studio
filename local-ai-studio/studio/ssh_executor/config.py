@@ -4,6 +4,9 @@
 固定テストプロファイルを、構築時点で全部検証する。不正な接続先では
 実行に進ませないことが安全上の要点。LAN限定判定もここに置き、
 名前解決に頼らない純粋な判定を保つ（解決結果は差し替えられ得るため）。
+ホスト名の解決結果そのものの検証（DNSリバインディング検出）は
+接続直前に host_resolution / executor が行う。設定保存時に解決
+しないのは、オフラインでも設定を保存できるようにするため。
 秘密鍵の中身は扱わず、パスだけを持つ。
 """
 import ipaddress
@@ -126,8 +129,15 @@ class SshTargetConfig:
 
     def __post_init__(self):
         # 設定値の検証は構築時に全部行い、不正な接続先では実行させない。
-        if not isinstance(self.host, str) or not _HOST.match(self.host) \
-                or self.host.startswith('-'):
+        # IP直接指定（IPv6・ゾーン付き含む）はホスト名の形でなくても
+        # 許可する。名前解決を挟まないため、接続前の解決検証も不要。
+        try:
+            ipaddress.ip_address(self.host)
+            is_ip = True
+        except (ValueError, TypeError):
+            is_ip = False
+        if not isinstance(self.host, str) or self.host.startswith('-') \
+                or (not is_ip and not _HOST.match(self.host)):
             raise ValueError('Invalid SSH host: %r' % (self.host,))
         if not self.allow_public_host and not is_lan_host(self.host):
             raise ValueError(

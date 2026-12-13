@@ -17,6 +17,8 @@ function renderSettings() {
   $("set-agent-enabled").checked = !!(r.agent && r.agent.enabled);
   $("set-agent-lease").value = (r.agent && r.agent.lease_seconds) || 120;
   $("set-allow-github").checked = !!r.allow_github_source;
+  $("set-audit-retention").value = r.audit_retention_days || 14;
+  $("set-worktree-retention").value = r.worktree_retention_days || 7;
   const sshNames = Object.keys(r.ssh_targets || {});
   $("ssh-target-list").innerHTML = sshNames.length
     ? "<table><tr><th>名前</th><th>接続先</th><th>許可</th><th></th></tr>" +
@@ -134,11 +136,14 @@ $("settings-save").onclick = async () => {
     lease_seconds: Number($("set-agent-lease").value || 120),
   };
   currentRemote.allow_github_source = $("set-allow-github").checked;
+  currentRemote.audit_retention_days = Number($("set-audit-retention").value || 14);
+  currentRemote.worktree_retention_days = Number($("set-worktree-retention").value || 7);
   // 変更前確認: 保存内容の要約を見せてから送る。
   const summary =
     `SSH: ${currentRemote.allow_ssh ? "有効" : "無効"} / ターゲット ${Object.keys(currentRemote.ssh_targets).join(", ") || "なし"}\n` +
     `エージェント: ${currentRemote.agent.enabled ? "有効" : "無効"}\n` +
-    `GitHub: ${currentRemote.allow_github_source ? "有効" : "無効"} / ソース ${Object.keys(currentRemote.github_sources).join(", ") || "なし"}`;
+    `GitHub: ${currentRemote.allow_github_source ? "有効" : "無効"} / ソース ${Object.keys(currentRemote.github_sources).join(", ") || "なし"}\n` +
+    `保持期間: 監査ログ ${currentRemote.audit_retention_days}日 / worktree ${currentRemote.worktree_retention_days}日`;
   if (!confirm("以下の設定で保存しますか？\n\n" + summary)) return;
   try {
     const r = await api("/api/v1/remote/settings", {

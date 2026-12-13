@@ -113,6 +113,14 @@
     <button id="set-gh-add">ソースを一覧へ追加</button>
   </fieldset>
 
+  <h3>保持期間</h3>
+  <label>監査ログ保持日数（日次分割、既定14日）
+    <input id="set-audit-retention" type="number" value="14" min="1" max="3650"></label>
+  <label>worktree保持日数（GitHub検証用、既定7日。期限切れで変更の残っていないものだけ自動削除）
+    <input id="set-worktree-retention" type="number" value="7" min="1" max="3650"></label>
+  <p class="note">エージェント（C方式）側のworktree保持日数は対象PCの設定ファイル
+  （worktree_retention_days）で指定します。</p>
+
   <button id="settings-save">設定を保存</button>
   <pre id="settings-result" class="result"></pre>
 </section>

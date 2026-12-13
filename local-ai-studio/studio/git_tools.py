@@ -8,6 +8,13 @@ fast-forward-only pull of the configured upstream. No push, reset, checkout, bra
 or amend. Fetch and pull need their own opt-in (development.allow_git_pull). Secret files are refused by path, and the content of
 files to be committed is checked for the actual key values before anything is staged.
 Every output is redacted for those key values as well.
+
+All paths accepted and returned are relative to the workspace root given here,
+which may be a subdirectory of the repository (e.g. workspace self =
+local-ai-studio/ inside the project repository). Git porcelain output is
+repository-relative regardless of the working directory, so changed-path
+verification converts between the two bases instead of comparing them
+directly (that mismatch was the git_commit path-resolution bug).
 """
 # 登録済みワークスペースのリポジトリに対する、範囲を絞ったGit操作。
 # 読み取り（status/log/diff）、明示列挙ファイルだけのcommit、設定済み
@@ -43,6 +50,7 @@ class GitTools:
         self.secret_files = secret_files  # callable -> iterable of Paths holding keys
         self.exe = shutil.which('git')
         self.lock = threading.Lock()
+        self._prefix_cache = None
 
     # --- settings ------------------------------------------------------------------
     # 読み取り許可とcommit許可は別フラグ。閲覧だけ許して書き込みは
@@ -157,10 +165,52 @@ class GitTools:
             raise ValueError('Refusing secret, runtime or generated file: ' + path)
         return str(p)
 
+    # ワークスペースルートのリポジトリ内位置（prefix）を確定する。
+    # ルート自体がリポジトリルートなら ''、local-ai-studio/ のような
+    # サブディレクトリなら 'local-ai-studio'。porcelain 出力は cwd に
+    # 関係なくリポジトリ相対で返るため、検証・表示の前にこの prefix で
+    # ワークスペース相対へ変換しないと、親ディレクトリ基準のパスと
+    # 比較して「変更なし」誤判定や秘密スキャン対象の取り違えになる。
+    def _prefix(self):
+        if self._prefix_cache is None:
+            top = Path(self.run('rev-parse', '--show-toplevel').strip()).resolve()
+            if not self.root.is_relative_to(top):
+                raise ValueError('Workspace is outside the git repository: '
+                                 + str(self.root))
+            relative = self.root.relative_to(top).as_posix()
+            self._prefix_cache = '' if relative == '.' else relative
+        return self._prefix_cache
+
+    def _to_repo(self, path):
+        prefix = self._prefix()
+        return prefix + '/' + path if prefix else path
+
+    # リポジトリ相対パスをワークスペース相対へ。ワークスペース外
+    # （親や兄弟ディレクトリ）の変更は None で、対象範囲に含めない。
+    def _to_workspace(self, path):
+        prefix = self._prefix()
+        if not prefix:
+            return path
+        if path.startswith(prefix + '/'):
+            return path[len(prefix) + 1:]
+        return None
+
+    # 拒否判定はワークスペース相対だけでなくリポジトリ相対でも行う。
+    # ワークスペース自体が secrets/ 等の配下にある場合に、相対パスだけ
+    # 見て拒否リストをすり抜けないため。
+    def check_paths(self, paths):
+        if not isinstance(paths, list) or len(paths) > MAX_PATHS:
+            raise ValueError(f'paths must be a list of at most {MAX_PATHS}')
+        cleaned = [self.check_path(p) for p in paths]
+        for path in cleaned:
+            if self.denied(self._to_repo(path)):
+                raise ValueError('Refusing secret, runtime or generated file: ' + path)
+        return cleaned
+
     # porcelain -z 形式で変更パスを取得する。空白や引用符を含む
     # ファイル名でも壊れず、rename/copy の旧パスも拾える形式。
-    def changed(self):
-        """Paths with changes (including untracked, not ignored) from porcelain -z."""
+    # 戻り値はリポジトリ相対（git の生出力の基準）。
+    def _changed_repo(self):
         raw = self.run('status', '--porcelain=v1', '-z', '--untracked-files=all')
         items = raw.split('\0')
         paths, i = set(), 0
@@ -175,24 +225,36 @@ class GitTools:
             i += 1
         return paths
 
+    def changed(self):
+        """Changed paths relative to the workspace root (outside excluded)."""
+        return {rel for path in self._changed_repo()
+                if (rel := self._to_workspace(path)) is not None}
+
     # --- tools ---------------------------------------------------------------------
     # 状態表示は秘匿済み・長さ上限付きで返す。巨大な未追跡一覧で
     # 応答が膨らむのを防ぐ。
     def status(self):
         self.require()
         with self.lock:
-            out = self.run('status', '--short', '--branch', '--untracked-files=all')
+            # '.' でワークスペース配下に限定する。サブディレクトリが
+            # ワークスペースの場合に親側の変更（../top.txt 等）を
+            # このワークスペースの状態として見せないため。
+            out = self.run('status', '--short', '--branch',
+                           '--untracked-files=all', '--', '.')
         return {'workspace': self.workspace, 'repository': str(self.root), 'status': self.redact(out)[:20000]}
 
-    # 履歴は件数上限付きの読み取り専用。パス指定時も check_path を通し、
-    # 拒否対象ファイルの履歴照会を受け付けない。
+    # 履歴は件数上限付きの読み取り専用。パス指定時も check_paths を通し、
+    # 拒否対象ファイルの履歴照会を受け付けない。パスはワークスペース相対。
+    # パス省略時はワークスペース配下に触れたコミットだけを返す。
     def log(self, limit=20, path=None):
         self.require()
         limit = max(1, min(50, int(limit)))
         args = ['log', f'-n{limit}', '--date=iso-strict', '--format=%h %ad %an%n    %s']
-        if path:
-            args += ['--', self.check_path(path)]
         with self.lock:
+            if path:
+                args += ['--', self.check_paths([path])[0]]
+            elif self._prefix():
+                args += ['--', '.']
             out = self.run(*args)
         return {'log': self.redact(out)}
 
@@ -209,11 +271,15 @@ class GitTools:
             args = ['show', '--stat', '--patch', '--no-color', '--format=%H%n%an %ad%n%n%B', commit]
         else:
             args = ['diff', '--no-color'] + (['--cached'] if staged else [])
-        if paths:
-            if not isinstance(paths, list) or len(paths) > MAX_PATHS:
-                raise ValueError(f'paths must be a list of at most {MAX_PATHS}')
-            args += ['--'] + [self.check_path(p) for p in paths]
         with self.lock:
+            if paths:
+                # パスはワークスペース相対（cwd 基準の pathspec として効く）。
+                args += ['--'] + self.check_paths(paths)
+            elif commit is None:
+                # パス省略時の作業ツリー差分はワークスペース配下に限定し、
+                # 親ディレクトリ側の変更を混ぜない。単一コミット表示は
+                # コミット全体が対象のため限定しない。
+                args += ['--', '.']
             out = self.redact(self.run(*args))
         return {'total_chars': len(out), 'offset': offset, 'text': out[offset:offset + limit],
                 'next_offset': offset + limit if offset + limit < len(out) else None}
@@ -226,7 +292,7 @@ class GitTools:
         with self.lock:
             before = self.run('rev-parse', '--short', 'HEAD').strip()
             out = self.run('fetch', '--prune', timeout=120)
-            status = self.run('status', '--short', '--branch', '--untracked-files=all')
+            status = self.run('status', '--short', '--branch', '--untracked-files=all', '--', '.')
         return {'workspace': self.workspace, 'repository': str(self.root), 'head': before,
                 'fetch': self.redact(out)[:4000], 'status': self.redact(status)[:20000]}
 
@@ -242,7 +308,9 @@ class GitTools:
         """
         self.require(pull=True)
         with self.lock:
-            dirty = sorted(self.changed())
+            # pull はリポジトリ全体を更新するため、クリーン判定も
+            # ワークスペース外を含めたリポジトリ全体（リポジトリ相対）で行う。
+            dirty = sorted(self._changed_repo())
             if dirty:
                 raise ValueError('Working tree is not clean; refusing to pull. Changed: '
                                  + ', '.join(dirty[:20]))
@@ -253,12 +321,17 @@ class GitTools:
             before = self.run('rev-parse', 'HEAD').strip()
             out = self.run('pull', '--ff-only', timeout=120)
             after = self.run('rev-parse', 'HEAD').strip()
-            status = self.run('status', '--short', '--branch', '--untracked-files=all')
+            status = self.run('status', '--short', '--branch', '--untracked-files=all', '--', '.')
         return {'workspace': self.workspace, 'repository': str(self.root), 'upstream': upstream,
                 'before': before, 'after': after, 'updated': before != after,
                 'pull': self.redact(out)[:4000], 'status': self.redact(status)[:20000]}
 
     # commitは明示列挙され、実際に変更のあるファイルだけが対象。
+    # paths はワークスペース相対。変更有無の検証も秘密スキャンも
+    # ワークスペース相対で統一する（porcelain のリポジトリ相対パスと
+    # 直接比較すると、サブディレクトリ型ワークスペースで常に不一致に
+    # なり、リポジトリ相対で指定された場合はスキャン対象ファイルが
+    # 実在せず検査をすり抜ける、というのが従来のバグ）。
     # ステージ前に内容を走査し、実際の鍵値を含むファイルは拒否する
     # （パス名が無害でも中身で漏れる事故を防ぐ）。
     # --only 指定で列挙外のステージ済み変更を巻き込まず、トレーラーで
@@ -269,8 +342,8 @@ class GitTools:
             raise ValueError('message must be 1–4000 characters')
         if not isinstance(paths, list) or not 1 <= len(paths) <= MAX_PATHS:
             raise ValueError(f'paths must list 1–{MAX_PATHS} changed files')
-        wanted = sorted({self.check_path(p) for p in paths})
         with self.lock:
+            wanted = sorted(set(self.check_paths(paths)))
             changed = self.changed()
             missing = [p for p in wanted if p not in changed]
             if missing:
@@ -284,10 +357,20 @@ class GitTools:
                     data = file.read_bytes().decode('utf-8', 'replace')
                     if any(value in data for value in values):
                         raise ValueError('Refusing to commit: a key value appears in ' + rel)
-            self.run('add', '-A', '--', *wanted)
+            # ステージ済み rename の旧パスは作業ツリーにも index にも無く、
+            # add の pathspec として渡すと fatal になる。実在するか
+            # index に残っている（未ステージ削除）パスだけ add し、
+            # 旧パスは commit --only 側の指定で削除として含める。
+            tracked = {p for p in self.run(
+                'ls-files', '-z', '--', *wanted).split('\0') if p}
+            addable = [p for p in wanted
+                       if (self.root / p).exists() or p in tracked]
+            if addable:
+                self.run('add', '-A', '--', *addable)
             self.run('commit', '-q', '-m', message.strip() + '\n\n' + TRAILER, '--only', '--', *wanted)
             head = self.run('show', '--stat', '--format=%H%n%s', 'HEAD')
-        return {'committed': True, 'summary': self.redact(head)[:6000]}
+        return {'committed': True, 'workspace': self.workspace, 'paths': wanted,
+                'summary': self.redact(head)[:6000]}
 
     # Web UI 用の構造化状態。ブランチ・変更一覧・直近コミットを
     # 固定操作だけで返し、任意コマンドは受け付けない。
@@ -301,12 +384,20 @@ class GitTools:
             while i < len(items):
                 entry = items[i]
                 if len(entry) > 3:
-                    changed.append({'status': entry[:2], 'path': self.redact(entry[3:])})
+                    # porcelain はリポジトリ相対。UI がそのまま commit へ
+                    # 渡せるようワークスペース相対へ変換し、外の変更は除く。
+                    rel = self._to_workspace(entry[3:])
+                    if rel is not None:
+                        changed.append({'status': entry[:2],
+                                        'path': self.redact(rel)})
                     if entry[0] in 'RC':
                         i += 1
                 i += 1
-            log = self.run('log', f'-n{limit}', '--date=iso-strict',
-                           '--format=%H%x09%h%x09%ad%x09%an%x09%s', check=False)
+            log_args = ['log', f'-n{limit}', '--date=iso-strict',
+                        '--format=%H%x09%h%x09%ad%x09%an%x09%s']
+            if self._prefix():
+                log_args += ['--', '.']
+            log = self.run(*log_args, check=False)
             commits = []
             for line in log.splitlines():
                 parts = line.split('\t', 4)
@@ -325,7 +416,8 @@ class GitTools:
         if not isinstance(commit, str) or not commit.isalnum() or not 4 <= len(commit) <= 40:
             raise ValueError('commit must be a hex commit id')
         with self.lock:
-            dirty = sorted(self.changed())
+            # revert もリポジトリ全体の操作のため、クリーン判定は全体で行う。
+            dirty = sorted(self._changed_repo())
             if dirty:
                 raise ValueError('Working tree is not clean; refusing to revert. Changed: '
                                  + ', '.join(dirty[:20]))
