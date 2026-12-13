@@ -185,8 +185,10 @@ class StoreTest(unittest.TestCase):
     def test_audit_log_has_no_secrets(self):
         self.store.audit('settings_saved', {'allow_ssh': True,
                                             'ssh_targets': ['my-project']})
-        log = (self.base.parent / 'runtime'
-               / 'remote-settings-audit.jsonl').read_text(encoding='utf-8')
+        # 日次分割された監査ログ（remote-settings-audit-YYYY-MM-DD.jsonl）。
+        log = ''.join(p.read_text(encoding='utf-8') for p in sorted(
+            (self.base.parent / 'runtime').glob(
+                'remote-settings-audit-*.jsonl')))
         self.assertIn('settings_saved', log)
         self.assertNotIn('id_ed25519', log)
 
@@ -291,8 +293,9 @@ class SettingsApiTest(unittest.TestCase):
         self.assertEqual(res.status_code, 200, res.text)
         self.assertIsNotNone(res.json()['revoked_at'])
         # 監査ログにトークンが残っていない。
-        log = (base.parent / 'runtime'
-               / 'remote-settings-audit.jsonl').read_text(encoding='utf-8')
+        log = ''.join(p.read_text(encoding='utf-8') for p in sorted(
+            (base.parent / 'runtime').glob(
+                'remote-settings-audit-*.jsonl')))
         self.assertIn('settings_saved', log)
         self.assertIn('agent_registered', log)
 

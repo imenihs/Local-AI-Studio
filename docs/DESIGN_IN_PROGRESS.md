@@ -20,7 +20,7 @@
 
 | # | 指示（2026-12-13） | 状態 | 根拠 | 残作業（実装） |
 | --- | --- | --- | --- | --- |
-| 1 | 他プロジェクトにもCLAUDE.md/AGENTS.mdを読んで開発 | 実装済み | `studio/project_instructions.py`、jobs経路へ注入、test_external_workspace | delegate_*経路は未対応（#18） |
+| 1 | 他プロジェクトにもCLAUDE.md/AGENTS.mdを読んで開発 | 実装済み | `studio/project_instructions.py`、jobs経路とdelegate_*経路へ注入、test_external_workspace・test_delegate_workspace | なし |
 | 2 | A(SSH)→C(エージェント)→B(GitHub)、Bは一旦保留 | 実装済み（B保留） | ssh_executor / agent_server / github_source、テスト計53件超 | Bは出口設計が再開条件 |
 | 3 | 安全実行機構、入口と出口、見切り発車禁止 | 実装済み | remote_ops固定操作・dry-run・監査ログ、DEVELOPMENT_PROCESS §7 | ジョブ本体への固定操作列組み込み |
 | 4 | 異常条件対応が一人前の条件、当たり前品質 | 実装済み | A/C異常監査で16項目実装、テスト43件追加 | worktree自動破棄、DNSリバインディング検出、冪等再開、Windows停止 |
@@ -32,20 +32,21 @@
 | 10 | ブランチ1本、分かれたら合流 | 実装済み | feat/external-workspaceへ合流済み、CLAUDE.md・DEVELOPMENT_PROCESS §8に明記 | PR #1クローズ、mainへの合流判断 |
 | 11 | 修正はどんどん、操作を止めない、Claude主導、委任時のみ細かい確認 | 完了（運用ルール） | CLAUDE.md、DEVELOPMENT_PROCESS §7 | なし（継続運用） |
 | 12 | MCP候補方式維持、正式反映はローカル承認 | 実装済み | submit_supervisor_patch、候補→テスト→needs_review | なし |
-| 13 | GitHub経由不要、MCP直接 | 実装済み | deterministic_patch / git_pull | git_commitのパス解決バグ（リポジトリルート基準ずれ）修正 |
+| 13 | GitHub経由不要、MCP直接 | 実装済み | deterministic_patch / git_pull、git_commitパス解決修正（test_git_tools） | なし |
 | 14 | start.bat非表示起動 | 実装済み | start.bat / start-studio.ps1 / start-ollama.ps1 Hidden化 | なし |
 | 15 | ログ日時必須・追跡可能 | 実装済み | tools/run_logged.py、日次分割・14日保持、テスト6件。監査ログはts付き | 監査ログのローテーション未実装 |
 | 16 | バージョン表記一致（UI含む） | 実装済み | version.py APP_VERSION=0.9.0、index.htmlは/api/statusから取得、check()コメント化バグ修正 | なし |
 | 17 | 候補管理・回帰・失敗原因特定、バージョン番号再考 | 実装済み | v0.9.0候補リベース、回帰288件、失敗原因特定済み | バージョン番号再考、安定候補保全と採用判断 |
-| 18 | delegate_*ワークスペース引数 | **未完了** | delegation.pyにworkspace引数なし。ジョブ経路のみ対応 | delegate_*へ引数追加と指示書注入 |
+| 18 | delegate_*ワークスペース引数 | 実装済み | delegate_*へworkspace/files引数、指示書注入とSHA記録、取得失敗・矛盾時は停止（test_delegate_workspace） | なし |
 | 19 | エージェントクライアントの形（専用フォルダ、標準ライブラリ、外向きのみ） | 実装済み | agent/client_agent.py単一ファイル・標準ライブラリのみ・外向きHTTPS polling | 対象PC配置・設定作成の自動化。Windows常駐化 |
 | 20 | SSHとエージェントを有効にしたい | 実装済み | Web UI `/remote` で有効化・ターゲット登録・エージェント登録ができる。config初期値は無効 | なし（有効化と接続の確認は [VERIFICATION.md](VERIFICATION.md)） |
+| 21 | Web UIユーザ別ログインと権限設定（他PC制御の管理権限を与えるか、ただのAIチャットにするか） | 実装済み（残課題あり） | `studio/user_auth.py`、ロール admin/operator/chat、テスト9件 | データ所有者分離、ユーザ管理UI、監査連携（下記） |
 
 ### 今回新たに見つかった漏れ（前回照合との差分）
 
 - #6 コメント: 新規ファイルのみで「対応済み」としていた。既存ファイルが未対応。
 - #7 分割: app.pyが上限超過のまま「ルール化済み」としていた。
-- #13 git_commitパス解決バグ、#15 監査ログ無ローテーション、#8 削除未反映も未完了として明記した。
+- #13 git_commitパス解決バグと#18 delegate_*ワークスペース引数は実装済み（作業ツリー）。#15 監査ログ無ローテーション、#8 削除未反映は未完了として明記した。
 
 ## 今やること（未完了のみ）
 
@@ -89,22 +90,76 @@ Web UI から git 状態・差分・コミット・revert を操作できるよ�
 
 監査で対応済み・今回実装した項目は [DESIGN_RECORD.md](DESIGN_RECORD.md) §10 へ移動した。残りは次のとおり。
 
-- worktree保持期限・期限切れ自動破棄（A/C共通）。現状は明示的な remove_worktree のみ。自動破棄は「検証途中の証拠を消す」事故と表裏のため、保持期間と対象条件を決めてから実装する。
+- worktree保持期限・期限切れ自動破棄: B（GitHub検証用、最終更新基準）とC（エージェント、作成時刻基準）は既定7日・dirty/実行中除外で実装済み。A（SSH、対象PC側）は未実装。
 - A: ホスト名が名前解決でLAN外IPへ向くケース（DNSリバインディング相当）は未検出。解決結果の検証は接続先固定（`HostKeyAlias` 等）とセットで設計する。
 - A: ジョブ単位の冪等性（同一job_idの再実行で create/apply を安全に再開）は未実装。再実行は明示拒否になるため事故にはならないが、再開は手動判断。
 - C: Windowsでのプロセスツリー停止（ジョブオブジェクト）と常駐化は未実装。
 - C: 対象PCへの client_agent.py 配置・設定ファイル作成の自動化は未実装（現状は手作業）。
 
+
+### Web UI ユーザ別ログインと権限設定（2026-12-13 設計・実装）
+
+従来は単一 API キー保有者が全権限だった。ユーザ単位ログインを追加し、
+機能カテゴリで絞る。設計の正本は `studio/user_auth.py` 冒頭。
+
+ロール（カテゴリの包含で強弱が決まる）:
+
+| ロール | chat | dev（開発） | remote（他PC操作） | settings（設定） | MCP・未知経路 |
+| --- | --- | --- | --- | --- | --- |
+| chat | ○ | × | × | × | × |
+| operator | ○ | ○ | ○ | × | × |
+| admin | ○ | ○ | ○ | ○ | ○ |
+
+- chat＝ただのAIチャット（チャット/プロジェクト/添付/OpenAI互換/タスク）。
+- operator＝他PC制御の「操作」（SSH固定操作・エージェントジョブ投入・
+  GitHub検証）と開発系はできるが、信頼の根（SSH対象登録・エージェント
+  登録/失効・許可ネットワーク・全体ルール・ユーザ管理・ログインコード/
+  Continue設定の配布）は変えられない。
+- admin＝全部。分類に無い経路は admin 必須（既定拒否）で、新 API 追加時に
+  低権限ユーザへ自動で開かない。
+
+認証の優先順位: エージェント固有トークン ＞ MCP専用キー（/mcp）＞
+APIキー Bearer（従来互換・全権限）＞ ユーザセッション Cookie。
+Bearer が違う場合はセッションへフォールバックせず 401。中継
+（mcp_gateway）経由のユーザログインは、署名付きユーザ申告ヘッダで
+Studio へ伝え、APIキー全権限に降格させずロール判定する。中継側でも
+同じ判定で止める（二重化）。ログインコード発行と OAuth 承認は
+キーセッション/admin のみ（コードや MCP 承認は全権限になるため）。
+
+ユーザ管理はローカル管理のみ: admin 主体かつ許可ネットワーク
+（localhost + 192.168.1.0/24 + 10.8.0.0/24、
+`development.remote.config_allowed_networks`）からの直接アクセス
+（中継・転送ヘッダ付きは不可）で `POST/PATCH/DELETE /api/auth/users`
+（confirm=true 必須）、または設置PCで
+`python -m studio.user_auth add <name> --role chat|operator|admin`。
+自己登録は無い。パスワードは scrypt ハッシュのみ、セッション
+トークンも SHA-256 ハッシュのみ保存（平文禁止）。直接接続セッションは
+既定12時間（`auth.session_ttl_hours`、config.local.json で変更可）、
+Cookie は HttpOnly + SameSite=Strict、書き込み系は Origin 照合併用。
+ログイン失敗は回数制限付き。ロール変更・無効化・パスワード変更・削除で
+既存セッションは全失効し、最後の有効 admin は消せない。
+
+残課題:
+
+- **データ所有者分離が未実装**: チャット/プロジェクトに所有者が無く、
+  chat ロールでも既存の全チャットが見える。現状は機能制限であって
+  データ分離ではない。共用する場合はこの前提で渡すこと。
+- ユーザ管理の Web UI 画面が無い（API と CLI のみ）。`/remote` 設定画面への
+  組み込みは未実施。
+- ログイン成功/失敗・ユーザ変更の監査ログ連携が未実装（監査ログ基盤は
+  並行作業中のため未接触）。
+- IDE 接続キー・MCP キー・Web UI キーは従来どおりロール外の共有資格で、
+  保有者はその経路の全権限を持つ。ユーザ単位化は未検討。
+- パスワード再設定の自己サービス（メール等）は無い。admin/CLI が再設定する。
+
 ### 汎用化・運用の残課題
 
-- delegate_*（planning / code / design / review / test_design）へのワークスペース引数と対象プロジェクト指示書の注入。現状はジョブ経路のみ対応。
 - 指示ファイル同士の矛盾検出がプロンプト指示レベルであること（機械的検出への格上げは未検討）。
 - app.py の分割（1000行上限超過。回帰を起こさない範囲で機能ごとに分ける）。
 - バージョン番号の再考（候補番号を正式版として扱わない。安定候補の保全と採用判断を含む）。
 - ジョブ（jobs.py）本体への固定操作列の組み込み（現状は MCP/REST/Web UI から固定操作を直接呼ぶ形）。
 - 既存ソース全体への日本語コメント追加の完了（app.py・jobs.py等が未対応）。
-- git_commitのパス解決バグ修正（リポジトリルート基準ずれ）。
-- 監査ログ（remote-audit.jsonl等）のローテーション・保持上限。
+- 監査ログのローテーション・保持上限は実装済み（日次分割・既定14日、旧形式は保持）。SSH（A）側worktreeの自動破棄のみ未実装（B/Cは既定7日で実装済み）。
 - v07_design.md削除のリポジトリ反映。
 
 ## 運用

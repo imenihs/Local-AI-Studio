@@ -75,7 +75,9 @@ ChatGPT のカスタムコネクタは固定キーを送れないため、OAuth�
    - ボタンを押すたびに新しいコードが出る。各コードは5分間有効で、1回だけ使える。前に出したコードも期限まで使える。同じ送信元で誤りが10分間に10回続くと、その送信元からの受け付けを10分ほど停止する（全送信元の合計で100回でも停止）。全角数字・空白・ハイフンが混ざっていてもよい。
    - コードは中継（`mcp_gateway.py` と `login_code.py`）が乱数で発行してメモリにだけ保持する（中継を再起動すると消える）。発行には Web UI 接続用キーかログインセッションが必要（`/local-ai-studio/session/code`。無認証は 401）。自宅PCの `http://127.0.0.1:8765/` で押した場合は、Studio の `/api/remote-login-code` が公開 URL 経由で中継に発行を頼む（この API 自体は中継を通さない）。
 
-認証済みのブラウザーには有効期間30日のログインセッションを発行する（キーでもログインコードでも同じ）。自宅PCの Web UI は、入力した api-key.txt の値をブラウザーに記憶する（「APIキー設定」→「このPCに記憶したキーを消す」で削除）。タブを閉じてもセッションは使える。共有端末では **APIキー設定 → ログアウト** で終了する。開発管理は同じセッションで `https://<公開ホスト>/local-ai-studio/dev` を使える。MCP キーと Web UI キーは別々に管理する。
+ユーザ別ログインも使える: 「APIキー設定」でユーザ名とパスワードを入れると、そのユーザのロール（chat=AIチャットのみ、operator=開発+他PC操作、admin=全部）の範囲で中継される。ユーザ登録はローカル管理のみ（設置PCのCLI `python -m studio.user_auth add`、または許可ネットワーク直接接続のadmin API）で、自己登録は無い。ログインコードの発行とOAuth承認はWeb UIキーかadminのみ。
+
+認証済みのブラウザーには有効期間30日のログインセッションを発行する（キーでもログインコードでもユーザログインでも同じ）。自宅PCの Web UI は、入力した api-key.txt の値をブラウザーに記憶する（「APIキー設定」→「このPCに記憶したキーを消す」で削除）。タブを閉じてもセッションは使える。共有端末では **APIキー設定 → ログアウト** で終了する。開発管理は同じセッションで `https://<公開ホスト>/local-ai-studio/dev` を使える。MCP キーと Web UI キーは別々に管理する。
 
 ## MCP の git ツール
 
@@ -95,6 +97,9 @@ amend はできない。詳細は [DEVELOPMENT.md](DEVELOPMENT.md) §9。
 - `runtime`・`backup`・`ollama`・`.venv`・`.git` 以下、`api-key.txt`、`.env*`、`.sqlite3*`・`.pem`・`.key` などはコミットを拒否する。
 - 接続用キーの値を含むファイルはコミットを拒否し、差分や状態の出力ではキーの値を伏せる。
 - 他で `git add` 済みのファイルは、`paths` に入れない限りコミットに含めない。
+- `paths` / `path` はワークスペースルート相対（`self` なら `local-ai-studio/` 相対で、
+  リポジトリルート相対ではない）。状態・差分・ログもワークスペース配下に限定される
+  （pull / revert のクリーン判定だけはリポジトリ全体）。
 - `development` の `"git_tools"` で全体を、`"allow_git_commit"` でコミットだけ、`"allow_git_pull"` で fetch/pull を有効・無効にする。既定はいずれも `false`。有効にするときは config.local.json に書く（変更後は Studio を再起動）。状態は `get_development_health` の `git_tools_enabled` / `git_commit_enabled` / `git_pull_enabled` で確認できる。
 
 ## VS Code / Continue での利用

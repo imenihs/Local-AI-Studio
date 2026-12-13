@@ -80,11 +80,14 @@ class JobRunnerMixin:
                 if self.get(id)['status']!='queued':return
                 await asyncio.wait_for(self.run(id,root,req),max(30,min(7200,int(self.config.get('development',{}).get('job_timeout_seconds',1800)))))
         except asyncio.TimeoutError:
-            self.update(id,status='failed',error='Job time budget exhausted',stage='timeout');self.events_store.add(id,'job_timeout')
+            # run側のキャンセル処理が先に cancelled を書く場合があるため
+            # cancelled からも遷移を許し、タイムアウトを最終結果にする。
+            # needs_review/failed 等の確定済み終端は上書きしない。
+            if self.update(id,from_statuses=('queued','running','cancelled'),status='failed',error='Job time budget exhausted',stage='timeout'):self.events_store.add(id,'job_timeout')
         except asyncio.CancelledError:
             self.update(id,status='cancelled',stage='cancelled');raise
         except Exception as e:
-            self.update(id,status='failed',error=self.events_store.clean(str(e))[:2000]);self.events_store.add(id,'job_failed',error=self.events_store.clean(str(e))[:2000])
+            if self.update(id,status='failed',error=self.events_store.clean(str(e))[:2000]):self.events_store.add(id,'job_failed',error=self.events_store.clean(str(e))[:2000])
     # 現在の候補と基準との差分をファイルへ原子的に書き出す（tmp経由の置換）。
     # 途中失敗やキャンセル時でも、その時点の部分差分を確認できるようにする。
     def checkpoint(self,id,folder,candidate,originals,root=None):
@@ -126,8 +129,12 @@ class JobRunnerMixin:
     # どの段階で失敗しても実ソースには触れず、候補と差分だけが残る。
     async def run(self,id,root,req):
         folder=self.base/'.localai-work'/id;candidate=folder/'candidate';manifest={};originals={};changes=[];history=None
+        # 実行開始は queued→running の原子遷移でclaimする。再開・再送・
+        # 別プロセスと競合しても、claimできた1つだけが実行し、他は
+        # 何もせず戻る（二重実行防止の要）。
+        if not self.update(id,from_statuses=('queued',),status='running',stage='snapshot'):return
         try:
-            self.update(id,status='running',stage='snapshot');candidate.mkdir(parents=True)
+            candidate.mkdir(parents=True)
             # For self-development, provide dependencies and baseline tests in an isolated snapshot.
             self_job=root.resolve()==self.base.resolve()
             # project ワークスペース: プロジェクトルート (start.bat/CLAUDE.md/docs)
@@ -321,7 +328,10 @@ class JobRunnerMixin:
             # 自動適用: none/related 合格時のみ承認なしで反映+gitコミット。
             # 結果は先にDBへ書く (release_guard が needs_review と結果を読むため)。
             # 失敗したら候補は needs_review のまま残し、明示エラーにする。
-            self.update(id,status=status,stage=stage,error=None if status=='needs_review' else verification.get('reason','Verification failed'),result=json.dumps(result,ensure_ascii=False))
+            if not self.update(id,status=status,stage=stage,error=None if status=='needs_review' else verification.get('reason','Verification failed'),result=json.dumps(result,ensure_ascii=False)):
+                # 実行中にキャンセル／中断で終端化されていた。結果で
+                # 上書きせず、自動適用もしない（候補は残る）。
+                self.events_store.add(id,'job_finished_superseded',status=status);return
             if status=='needs_review' and req.get('auto_promote'):
                 from ..promotion import auto_promote_candidate
                 try:
@@ -332,7 +342,7 @@ class JobRunnerMixin:
                     result['auto_promotion']={'auto_promoted':False,'error':self.events_store.clean(str(e))[:1000]}
                     stage='awaiting local review (auto-promote failed)'
                     self.events_store.add(id,'auto_promote_failed',error=self.events_store.clean(str(e))[:1000])
-                self.update(id,status=status,stage=stage,result=json.dumps(result,ensure_ascii=False))
+                self.update(id,from_statuses=('needs_review',),status=status,stage=stage,result=json.dumps(result,ensure_ascii=False))
             self.events_store.add(id,'job_finished',status=status,verification=verification['status'],review_status=review_status)
         except asyncio.CancelledError:
             if originals and candidate.is_dir():self.checkpoint(id,folder,candidate,originals,root)
@@ -345,6 +355,12 @@ class JobRunnerMixin:
     # キャンセルは実行中タスクへの通知と状態記録のみ。候補と部分差分は
     # 消さずに残し、どこまで進んだかを確認できるようにする。
     def cancel(self,id):
-        row=self.get(id);t=self.active.get(id)
-        if t and row['status'] in ('queued','running'):t.cancel();self.update(id,status='cancelled',stage='cancelled')
+        self.get(id)  # 未知ジョブはここで明示エラーにする
+        # 先に終端状態を原子的にclaimしてからタスクへ通知する。完了
+        # 処理と競合しても、どちらか一方の終端だけが残る。タスクが
+        # このプロセスに無い queued（投入直後の異常終了等）も、
+        # cancelled にしておけば後続のclaimで実行されない。
+        if self.update(id,status='cancelled',stage='cancelled'):
+            t=self.active.get(id)
+            if t:t.cancel()
         return self.get(id)

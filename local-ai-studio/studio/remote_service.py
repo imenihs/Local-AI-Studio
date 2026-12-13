@@ -13,6 +13,8 @@ from pathlib import Path
 from .agent_server import AgentServer, AgentError
 from .github_source import GitHubSource, GitHubSourceConfig
 from .remote_ops import AuditLog, FilePayload, OpRequest, standard_plan
+from .retention import (DEFAULT_AUDIT_RETENTION_DAYS,
+                        DEFAULT_WORKTREE_RETENTION_DAYS)
 from .ssh_executor import SshExecutor, SshTargetConfig
 from .test_runner import host_execution_enabled
 
@@ -43,6 +45,10 @@ class RemoteService:
             'agents': self._agents(),
             'github_enabled': bool(self.remote.get('allow_github_source', False)),
             'github_sources': sorted(github) if isinstance(github, dict) else [],
+            'audit_retention_days': self.remote.get(
+                'audit_retention_days', DEFAULT_AUDIT_RETENTION_DAYS),
+            'worktree_retention_days': self.remote.get(
+                'worktree_retention_days', DEFAULT_WORKTREE_RETENTION_DAYS),
             'host_test_execution_enabled': host_execution_enabled(self.config),
             'permissions_editable_via_api': False,
             'settings_editable_via': 'allowed_network_web_ui_only',
@@ -77,7 +83,9 @@ class RemoteService:
             audit_path = self.base.parent / 'runtime' / 'remote-audit.jsonl'
             audit_path.parent.mkdir(parents=True, exist_ok=True)
             self._ssh[target] = SshExecutor(
-                SshTargetConfig.from_dict(target, data), audit=AuditLog(audit_path))
+                SshTargetConfig.from_dict(target, data),
+                audit=AuditLog(audit_path, retention_days=self.remote.get(
+                    'audit_retention_days', DEFAULT_AUDIT_RETENTION_DAYS)))
         return self._ssh[target]
 
     def ssh_operation(self, target, operation, params=None, job_id=None, base_sha=None, files=None):
@@ -172,6 +180,9 @@ class RemoteService:
         if name not in self._github:
             data = dict(sources[name])
             data.setdefault('enabled', True)
+            # worktree保持日数: ソース個別指定が無ければ全体設定を使う。
+            data.setdefault('worktree_retention_days', self.remote.get(
+                'worktree_retention_days', DEFAULT_WORKTREE_RETENTION_DAYS))
             # 取得コードの実行は既存の二重opt-inが揃ったときだけ許可する。
             data['allow_check_execution'] = bool(
                 data.get('allow_check_execution', False)) and host_execution_enabled(self.config)

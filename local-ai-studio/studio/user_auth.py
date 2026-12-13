@@ -1,0 +1,613 @@
+# -*- coding: utf-8 -*-
+"""Web UI ユーザ別ログインとロール権限（admin / operator / chat）。
+
+従来は単一の API キー（api-key.txt）保有者が全権限を持っていた。本モジュールは
+ユーザ単位のログインを追加し、機能カテゴリ単位でアクセスを絞る。
+
+ロールとカテゴリ（機能のまとまり）:
+  chat     … AI チャットのみ（チャット／プロジェクト／添付／OpenAI互換／タスク）
+  operator … chat + 開発系（dev ジョブ／delegate／VRAM／IDE）+ 他PC制御の「操作」
+             （SSH 固定操作・エージェントジョブ投入・GitHub検証）
+  admin    … operator + 設定系（remote設定・エージェント登録/失効・全体ルール・
+             ユーザ管理・ログインコード/Continue設定の配布）+ MCP・未知経路
+
+つまり「他PCを操作できるが、信頼の根（SSH対象・エージェント登録・許可
+ネットワーク・ユーザ）は変えられない」のが operator、「ただのAIチャット」が
+chat である。分類に無い経路は admin 必須（既定拒否）に倒し、新しい API を
+追加したときに低権限ユーザへ自動で開かないようにする。
+
+認証の優先順位（app.py のミドルウェアが実施）:
+  1. エージェント polling 面 … エージェント固有トークン（従来どおり）
+  2. /mcp の MCP 専用キー … 従来どおり
+  3. Authorization: Bearer <api-key.txt> … 従来互換の全権限（admin 相当）。
+     ただし中継（mcp_gateway）が署名付きユーザヘッダを付けた場合は、その
+     ユーザのロールに降格して判定する（中継経由でもロールを効かせるため）。
+     Bearer ヘッダがあるのにキーが違う場合は、セッションへフォールバック
+     せず 401 にする（明示した資格情報の失敗を黙って別資格で通さない）。
+  4. ユーザセッション Cookie（本モジュール）… ロールでカテゴリ判定。
+
+ユーザ登録・変更は「ローカル管理のみ」: admin（APIキー含む）であり、かつ
+許可ネットワーク（localhost + 192.168.1.0/24 + 10.8.0.0/24、config の
+development.remote.config_allowed_networks）からの直接アクセスの場合だけ
+API で行える。CLI（python -m studio.user_auth）も同じ DB を直接触る
+ローカル管理経路として用意する。自己登録は無い。
+
+パスワードは scrypt ハッシュのみ保存し平文は保存・記録しない。セッション
+トークンも SHA-256 ハッシュのみ保存する。チャット等のデータ所有者分離は
+未実装で、chat ロールでも既存の全チャットが見える（機能制限であって
+データ分離ではない。docs/DESIGN_IN_PROGRESS.md の残課題参照）。
+"""
+import argparse
+import base64
+import getpass
+import hashlib
+import hmac
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import closing
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from fastapi import HTTPException, Request
+from fastapi.responses import JSONResponse
+
+# ロール定義。カテゴリ集合の包含関係がそのまま権限の強弱になる。
+ROLE_CATEGORIES = {
+    'chat': frozenset({'chat'}),
+    'operator': frozenset({'chat', 'dev', 'remote'}),
+    'admin': frozenset({'chat', 'dev', 'remote', 'settings', 'admin'}),
+}
+ROLES = tuple(ROLE_CATEGORIES)
+# ユーザ名は識別子として安全な文字だけに限る（登録名の既存規則と同じ）。
+_USERNAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
+SESSION_COOKIE = 'localai_user_session'
+# 中継が「このユーザとして中継した」ことを示す署名付きヘッダ。
+USER_HEADER = 'x-localai-user'
+USER_TS_HEADER = 'x-localai-user-ts'
+USER_SIG_HEADER = 'x-localai-user-sig'
+USER_SIG_WINDOW = 120  # 秒。中継→Studio は同一PC内の即時転送が前提。
+# scrypt パラメータ。検証時は保存値を使うが、改竄された極端な値で
+# 計算資源を食い潰されないよう上限を設ける。
+_SCRYPT_N, _SCRYPT_R, _SCRYPT_P, _SCRYPT_DKLEN = 16384, 8, 1, 32
+# 存在しないユーザでも同じ計算量で失敗させるためのダミーハッシュ（照合は常に不一致）。
+_DUMMY_HASH = 'scrypt$16384$8$1$AAAAAAAAAAAAAAAAAAAAAA==$' + 'A' * 43 + '='
+
+
+class UserAuthError(ValueError):
+    """ユーザ管理・認証入力に関する明示エラー（UI にそのまま表示する）。"""
+
+
+def hash_password(password):
+    """パスワードを scrypt ハッシュ文字列にする。平文は保持しない。"""
+    if not isinstance(password, str) or not 8 <= len(password) <= 256:
+        raise UserAuthError('パスワードは8〜256文字で指定してください')
+    salt = secrets.token_bytes(16)
+    digest = hashlib.scrypt(password.encode('utf-8'), salt=salt,
+                            n=_SCRYPT_N, r=_SCRYPT_R, p=_SCRYPT_P,
+                            dklen=_SCRYPT_DKLEN)
+    return 'scrypt${}${}${}${}${}'.format(
+        _SCRYPT_N, _SCRYPT_R, _SCRYPT_P,
+        base64.b64encode(salt).decode('ascii'),
+        base64.b64encode(digest).decode('ascii'))
+
+
+def verify_password(password, stored):
+    """保存ハッシュと照合する。形式不正・過大パラメータは不一致として扱う。"""
+    if not isinstance(password, str) or not isinstance(stored, str):
+        return False
+    try:
+        scheme, n, r, p, salt_b64, digest_b64 = stored.split('$')
+        n, r, p = int(n), int(r), int(p)
+        salt = base64.b64decode(salt_b64, validate=True)
+        expected = base64.b64decode(digest_b64, validate=True)
+    except (ValueError, TypeError):
+        return False
+    if (scheme != 'scrypt' or n < 1024 or n > 131072 or n & (n - 1)
+            or not 1 <= r <= 16 or not 1 <= p <= 8
+            or not 8 <= len(salt) <= 64 or not 16 <= len(expected) <= 64):
+        return False
+    digest = hashlib.scrypt(password.encode('utf-8'), salt=salt, n=n, r=r, p=p,
+                            dklen=len(expected))
+    return hmac.compare_digest(digest, expected)
+
+
+def required_category(path):
+    """経路に必要な機能カテゴリを返す。未知経路は admin（既定拒否）。
+
+    分類は前方一致の許可リスト方式。新しい API はここへ明示追加しない限り
+    admin 以外へ開かない。設定系（信頼の根を変える操作）は他PC制御の
+    「操作」（remote）と分けるのが要点。
+    """
+    if not isinstance(path, str) or not path.startswith('/'):
+        return 'admin'
+    parts = path.split('/')[1:]
+    if any(part in ('', '.', '..') or '\\' in part for part in parts):
+        # 空要素・ドット要素・バックスラッシュは正規化の隙を突くため最上位扱い。
+        # ただし末尾スラッシュだけの通常経路もここに落ちる（admin必須で安全側）。
+        return 'admin'
+    # 認証系: 自分の情報・パスワード変更は全ロール可、ユーザ管理は設定系。
+    if path in ('/api/auth/me', '/api/auth/password'):
+        return 'chat'
+    if path == '/api/auth/users' or path.startswith('/api/auth/users/'):
+        return 'settings'
+    if path.startswith('/api/auth/'):
+        return 'admin'
+    # 設定系: remote設定・エージェント登録/失効（信頼の根）、全体ルール、
+    # 接続キーやログインコードの配布（渡すと他経路の全権限になるもの）。
+    if (path == '/api/v1/remote/settings'
+            or path == '/api/v1/remote/agents'
+            or path.startswith('/api/v1/remote/agents/')
+            or path.startswith('/api/settings/')
+            or path in ('/api/continue-config', '/api/remote-login-code')):
+        return 'settings'
+    # 他PC制御の操作系: SSH固定操作・エージェントジョブ・状態確認・GitHub検証。
+    if path.startswith('/api/v1/remote/'):
+        return 'remote'
+    # 開発系: devジョブ/ワークフロー/git操作、delegate、検証、VRAM、IDE口。
+    if (path.startswith('/api/v1/dev/') or path in ('/api/v1/delegate',
+            '/api/v1/verify') or path.startswith('/api/v1/vram')
+            or path.startswith('/ide/')):
+        return 'dev'
+    # チャット付随の IDE 記録設定だけは開発系（/api/chats 配下の例外）。
+    if re.fullmatch(r'/api/chats/[^/]+/ide', path):
+        return 'dev'
+    # チャット系: チャット/プロジェクト/添付/要約/描画/状態/OpenAI互換/タスク。
+    if (path == '/api/chat' or path.startswith('/api/chat/')
+            or path == '/api/chats' or path.startswith('/api/chats/')
+            or path == '/api/projects' or path.startswith('/api/projects/')
+            or path in ('/api/status', '/api/render', '/api/inference/config',
+                        '/v1/models', '/v1/chat/completions',
+                        '/api/v1/tasks', '/api/v1/queue')
+            or path.startswith('/api/v1/tasks/')):
+        return 'chat'
+    # /mcp（開発・他PC制御を含む全ツール）と未知経路は admin のみ。
+    return 'admin'
+
+
+def role_allows(role, path):
+    """ロールがその経路へアクセスできるかどうか。"""
+    return required_category(path) in ROLE_CATEGORIES.get(role, frozenset())
+
+
+def sign_user_header(api_key, username, timestamp):
+    """中継→Studio のユーザ申告署名。鍵は Studio API キー（中継も保持する）。"""
+    message = f'{username}.{int(timestamp)}'.encode('utf-8')
+    return hmac.new(api_key.encode('utf-8'), message, hashlib.sha256).hexdigest()
+
+
+def verify_user_header(api_key, username, timestamp, signature, now=None):
+    """署名付きユーザ申告を検証する。期限切れ・形式不正は不一致。"""
+    if not username or not _USERNAME.match(username):
+        return False
+    try:
+        ts = int(timestamp)
+    except (TypeError, ValueError):
+        return False
+    if abs((now if now is not None else time.time()) - ts) > USER_SIG_WINDOW:
+        return False
+    expected = sign_user_header(api_key, username, ts)
+    return hmac.compare_digest(str(signature or ''), expected)
+
+
+class LoginLimiter:
+    """ログイン失敗の回数制限（ユーザ名+送信元単位、全体上限付き）。
+
+    failure_limit.py と同じ考え方だが、ユーザ名単位で数えることで
+    他人のアカウントへの総当たりで本人が締め出される範囲を狭める。
+    """
+
+    def __init__(self, per_key=5, total=50, window=600, clock=time.time):
+        self.per_key, self.total, self.window, self.clock = per_key, total, window, clock
+        self.recent = []  # (時刻, キー) の失敗記録
+
+    def _prune(self):
+        cutoff = self.clock() - self.window
+        self.recent = [item for item in self.recent if item[0] > cutoff]
+
+    def locked(self, key):
+        self._prune()
+        return (len(self.recent) >= self.total
+                or sum(1 for _, k in self.recent if k == key) >= self.per_key)
+
+    def record(self, key):
+        self._prune()
+        self.recent.append((self.clock(), key))
+
+
+class UserStore:
+    """ユーザとセッションの保存（chats.sqlite3 内の auth_* テーブル）。
+
+    db_factory は sqlite3 接続（row_factory=Row）を返す呼び出し可能オブジェクト。
+    Studio 本体は S.db、中継と CLI は同じ DB ファイルへの接続を渡す。
+    """
+
+    def __init__(self, db_factory, clock=time.time):
+        self.db_factory = db_factory
+        self.clock = clock
+        with closing(self.db_factory()) as c:
+            c.executescript(
+                'CREATE TABLE IF NOT EXISTS auth_users('
+                ' username TEXT PRIMARY KEY, password_hash TEXT NOT NULL,'
+                ' role TEXT NOT NULL, disabled INTEGER NOT NULL DEFAULT 0,'
+                ' created REAL NOT NULL, updated REAL NOT NULL);'
+                'CREATE TABLE IF NOT EXISTS auth_sessions('
+                ' token_hash TEXT PRIMARY KEY, username TEXT NOT NULL,'
+                ' created REAL NOT NULL, expires REAL NOT NULL);'
+                'CREATE INDEX IF NOT EXISTS auth_sessions_username'
+                ' ON auth_sessions(username);')
+            c.commit()
+
+    @staticmethod
+    def _public(row):
+        return {'username': row['username'], 'role': row['role'],
+                'disabled': bool(row['disabled']),
+                'created': row['created'], 'updated': row['updated']}
+
+    @staticmethod
+    def _check_username(username):
+        if not isinstance(username, str) or not _USERNAME.match(username):
+            raise UserAuthError(
+                f'ユーザ名が不正です（英数字と ._- のみ、64文字まで）: {username!r}')
+        return username
+
+    @staticmethod
+    def _check_role(role):
+        if role not in ROLE_CATEGORIES:
+            raise UserAuthError(f'ロールは {"/".join(ROLES)} のいずれかです: {role!r}')
+        return role
+
+    def create_user(self, username, password, role='chat'):
+        self._check_username(username)
+        self._check_role(role)
+        now = self.clock()
+        with closing(self.db_factory()) as c:
+            if c.execute('SELECT 1 FROM auth_users WHERE username=?',
+                         (username,)).fetchone():
+                raise UserAuthError(f'ユーザ {username} は既に存在します')
+            c.execute('INSERT INTO auth_users VALUES (?,?,?,0,?,?)',
+                      (username, hash_password(password), role, now, now))
+            c.commit()
+        return self.get_user(username)
+
+    def get_user(self, username):
+        with closing(self.db_factory()) as c:
+            row = c.execute('SELECT * FROM auth_users WHERE username=?',
+                            (username,)).fetchone()
+        return self._public(row) if row else None
+
+    def list_users(self):
+        with closing(self.db_factory()) as c:
+            rows = c.execute(
+                'SELECT * FROM auth_users ORDER BY username').fetchall()
+        return [self._public(row) for row in rows]
+
+    def get_role(self, username):
+        """有効ユーザのロール。存在しない・無効化済みは None（中継の判定用）。"""
+        user = self.get_user(username)
+        return user['role'] if user and not user['disabled'] else None
+
+    def verify_credentials(self, username, password):
+        """資格照合。成功時は公開ユーザ情報、失敗時は None（理由は区別しない）。"""
+        with closing(self.db_factory()) as c:
+            row = c.execute('SELECT * FROM auth_users WHERE username=?',
+                            (username,)).fetchone() if isinstance(username, str) else None
+        # ユーザ不在でもダミー照合で同じ計算量にし、存在有無を時間で漏らさない。
+        ok = verify_password(password, row['password_hash'] if row else _DUMMY_HASH)
+        if not ok or row is None or row['disabled']:
+            return None
+        return self._public(row)
+
+    def _guard_last_admin(self, c, username, *, removing_admin):
+        """最後の有効 admin を消す・無効化・降格する操作を止める（締め出し防止）。"""
+        if not removing_admin:
+            return
+        row = c.execute('SELECT role,disabled FROM auth_users WHERE username=?',
+                        (username,)).fetchone()
+        if row and row['role'] == 'admin' and not row['disabled']:
+            count = c.execute(
+                "SELECT COUNT(*) FROM auth_users WHERE role='admin' AND disabled=0"
+            ).fetchone()[0]
+            if count <= 1:
+                raise UserAuthError(
+                    '最後の有効な admin は削除・無効化・降格できません'
+                    '（先に別の admin を作ってください）')
+
+    def update_user(self, username, *, role=None, disabled=None, password=None):
+        """ロール・無効化・パスワード変更。変更時は既存セッションを全失効する。"""
+        if role is not None:
+            self._check_role(role)
+        if disabled is not None and not isinstance(disabled, bool):
+            raise UserAuthError('disabled は true / false で指定してください')
+        password_hash = hash_password(password) if password is not None else None
+        with closing(self.db_factory()) as c:
+            row = c.execute('SELECT * FROM auth_users WHERE username=?',
+                            (username,)).fetchone()
+            if row is None:
+                raise UserAuthError(f'ユーザ {username} は存在しません')
+            removing_admin = (role is not None and role != 'admin') or disabled is True
+            self._guard_last_admin(c, username, removing_admin=removing_admin)
+            c.execute(
+                'UPDATE auth_users SET role=?, disabled=?, password_hash=?,'
+                ' updated=? WHERE username=?',
+                (role if role is not None else row['role'],
+                 int(disabled) if disabled is not None else row['disabled'],
+                 password_hash if password_hash is not None else row['password_hash'],
+                 self.clock(), username))
+            # 権限・資格が変わったユーザの旧セッションは残さない。
+            c.execute('DELETE FROM auth_sessions WHERE username=?', (username,))
+            c.commit()
+        return self.get_user(username)
+
+    def delete_user(self, username):
+        with closing(self.db_factory()) as c:
+            if not c.execute('SELECT 1 FROM auth_users WHERE username=?',
+                             (username,)).fetchone():
+                raise UserAuthError(f'ユーザ {username} は存在しません')
+            self._guard_last_admin(c, username, removing_admin=True)
+            c.execute('DELETE FROM auth_sessions WHERE username=?', (username,))
+            c.execute('DELETE FROM auth_users WHERE username=?', (username,))
+            c.commit()
+        return {'username': username, 'deleted': True}
+
+    # --- セッション。トークン平文は Cookie にだけ置き、DB にはハッシュのみ。 ---
+    @staticmethod
+    def _token_hash(token):
+        return hashlib.sha256(token.encode('utf-8')).hexdigest()
+
+    def create_session(self, username, ttl_seconds):
+        token = secrets.token_urlsafe(32)
+        now = self.clock()
+        with closing(self.db_factory()) as c:
+            c.execute('DELETE FROM auth_sessions WHERE expires<=?', (now,))
+            c.execute('INSERT INTO auth_sessions VALUES (?,?,?,?)',
+                      (self._token_hash(token), username, now, now + ttl_seconds))
+            c.commit()
+        return token
+
+    def resolve_session(self, token):
+        """セッショントークンから有効ユーザを引く。期限切れは掃除して None。"""
+        if not token or not isinstance(token, str):
+            return None
+        now = self.clock()
+        with closing(self.db_factory()) as c:
+            row = c.execute(
+                'SELECT u.* FROM auth_sessions s JOIN auth_users u'
+                ' ON u.username=s.username WHERE s.token_hash=? AND s.expires>?',
+                (self._token_hash(token), now)).fetchone()
+            if row is None:
+                c.execute('DELETE FROM auth_sessions WHERE expires<=?', (now,))
+                c.commit()
+                return None
+        user = self._public(row)
+        return None if user['disabled'] else user
+
+    def revoke_session(self, token):
+        if not token:
+            return
+        with closing(self.db_factory()) as c:
+            c.execute('DELETE FROM auth_sessions WHERE token_hash=?',
+                      (self._token_hash(token),))
+            c.commit()
+
+    def revoke_other_sessions(self, username, keep_token):
+        with closing(self.db_factory()) as c:
+            c.execute('DELETE FROM auth_sessions WHERE username=? AND token_hash<>?',
+                      (username, self._token_hash(keep_token or '')))
+            c.commit()
+
+
+def origin_ok(request):
+    """Cookie 認証の CSRF 対策。Origin があれば自ホスト宛ての場合だけ通す。"""
+    origin = request.headers.get('origin')
+    if not origin:
+        return True
+    return urlsplit(origin).netloc == request.headers.get('host', '')
+
+
+def install(S):
+    """認証 API ルートを登録し、S.user_store を用意する。
+
+    ミドルウェア（app.py）が認証・カテゴリ判定を済ませ、request.state.principal
+    に主体を入れる。ここではログイン発行と、ユーザ管理の追加ゲート
+    （許可ネットワーク直接アクセス）を担う。
+    """
+    from .remote_settings import SettingsError, require_allowed_client
+
+    store = getattr(S, 'user_store', None) or UserStore(S.db)
+    S.user_store = store
+    limiter = LoginLimiter()
+    S.login_limiter = limiter
+
+    def session_ttl():
+        hours = (S.CONFIG.get('auth') or {}).get('session_ttl_hours', 12)
+        try:
+            hours = float(hours)
+        except (TypeError, ValueError):
+            hours = 12
+        return int(min(max(hours, 1), 720) * 3600)
+
+    def cookie_secure(request):
+        configured = (S.CONFIG.get('auth') or {}).get('cookie_secure')
+        if isinstance(configured, bool):
+            return configured
+        return request.url.scheme == 'https'
+
+    def principal(request):
+        return getattr(request.state, 'principal', None) or {}
+
+    def require_local_admin(request):
+        # ユーザ管理はローカル管理のみ: admin 主体（ミドルウェアで settings
+        # カテゴリ判定済み）に加え、許可ネットワークからの直接接続を要求する。
+        # 中継経由は送信元が localhost に見えるため、主体種別と Origin でも
+        # 落とす（中継の Origin は公開URLで、Studio の Host と一致しない）。
+        if principal(request).get('kind') == 'gateway_user' \
+                or not origin_ok(request):
+            raise HTTPException(
+                403, 'ユーザ管理は許可ネットワークからの直接アクセスでのみ'
+                     '許可されます（中継経由では変更できません）')
+        allowed = ((S.CONFIG.get('development') or {}).get('remote') or {}
+                   ).get('config_allowed_networks')
+        try:
+            require_allowed_client(
+                request.client.host if request.client else None,
+                request.headers, allowed)
+        except SettingsError as e:
+            raise HTTPException(403, str(e)) from None
+
+    @S.app.post('/api/auth/login')
+    def login(p: dict, request: Request):
+        if not origin_ok(request):
+            raise HTTPException(403, 'Origin が一致しません')
+        username = p.get('username')
+        key = f'{username}|{request.client.host if request.client else ""}'
+        if limiter.locked(key):
+            raise HTTPException(
+                429, 'ログイン失敗が続いたため、しばらく受け付けを停止しています')
+        user = store.verify_credentials(username, p.get('password'))
+        if user is None:
+            limiter.record(key)
+            # ユーザ不在・パスワード違い・無効化を区別しない。
+            raise HTTPException(401, 'ユーザ名かパスワードが違います')
+        ttl = session_ttl()
+        token = store.create_session(user['username'], ttl)
+        response = JSONResponse({**user, 'categories': sorted(
+            ROLE_CATEGORIES[user['role']])})
+        response.set_cookie(SESSION_COOKIE, token, max_age=ttl, path='/',
+                            httponly=True, samesite='strict',
+                            secure=cookie_secure(request))
+        return response
+
+    @S.app.post('/api/auth/logout')
+    def logout(request: Request):
+        if not origin_ok(request):
+            raise HTTPException(403, 'Origin が一致しません')
+        store.revoke_session(request.cookies.get(SESSION_COOKIE, ''))
+        response = JSONResponse({'ok': True})
+        response.delete_cookie(SESSION_COOKIE, path='/', httponly=True,
+                               samesite='strict', secure=cookie_secure(request))
+        return response
+
+    @S.app.get('/api/auth/me')
+    def me(request: Request):
+        who = principal(request)
+        role = who.get('role') or 'admin'
+        return {'username': who.get('username'), 'role': role,
+                'kind': who.get('kind'),
+                'categories': sorted(ROLE_CATEGORIES.get(role, ()))}
+
+    @S.app.post('/api/auth/password')
+    def change_password(p: dict, request: Request):
+        who = principal(request)
+        if who.get('kind') != 'user' or not who.get('username'):
+            raise HTTPException(400, 'ユーザログイン中のみパスワード変更できます')
+        if store.verify_credentials(who['username'],
+                                     p.get('current_password')) is None:
+            raise HTTPException(401, '現在のパスワードが違います')
+        try:
+            # update_user は全セッションを失効させるため、現在のセッションだけ
+            # 新規発行し直してログイン状態を維持する（他端末は失効）。
+            store.update_user(who['username'], password=p.get('new_password'))
+        except UserAuthError as e:
+            raise HTTPException(400, str(e)) from None
+        ttl = session_ttl()
+        token = store.create_session(who['username'], ttl)
+        response = JSONResponse({'ok': True})
+        response.set_cookie(SESSION_COOKIE, token, max_age=ttl, path='/',
+                            httponly=True, samesite='strict',
+                            secure=cookie_secure(request))
+        return response
+
+    @S.app.get('/api/auth/users')
+    def users_list(request: Request):
+        require_local_admin(request)
+        return {'users': store.list_users(), 'roles': list(ROLES)}
+
+    @S.app.post('/api/auth/users', status_code=201)
+    def users_create(p: dict, request: Request):
+        require_local_admin(request)
+        if p.get('confirm') is not True:
+            raise HTTPException(400, 'ユーザ登録には内容確認（confirm=true）が必要です')
+        try:
+            return store.create_user(p.get('username'), p.get('password'),
+                                     p.get('role') or 'chat')
+        except UserAuthError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @S.app.patch('/api/auth/users/{username}')
+    def users_update(username: str, p: dict, request: Request):
+        require_local_admin(request)
+        if p.get('confirm') is not True:
+            raise HTTPException(400, 'ユーザ変更には内容確認（confirm=true）が必要です')
+        try:
+            return store.update_user(
+                username, role=p.get('role'), disabled=p.get('disabled'),
+                password=p.get('password'))
+        except UserAuthError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @S.app.delete('/api/auth/users/{username}')
+    def users_delete(username: str, request: Request):
+        require_local_admin(request)
+        try:
+            return store.delete_user(username)
+        except UserAuthError as e:
+            raise HTTPException(400, str(e)) from None
+
+
+def _cli(argv=None):
+    """ローカル管理 CLI。設置PC上で実行し、パスワードは対話入力のみ受ける。"""
+    parser = argparse.ArgumentParser(
+        description='Local AI Studio ユーザ管理（ローカル実行専用）')
+    parser.add_argument('--db', type=Path,
+                        default=Path(__file__).resolve().parent.parent
+                        / 'chats.sqlite3')
+    sub = parser.add_subparsers(dest='command', required=True)
+    add = sub.add_parser('add')
+    add.add_argument('username')
+    add.add_argument('--role', choices=ROLES, default='chat')
+    sub.add_parser('list')
+    role = sub.add_parser('set-role')
+    role.add_argument('username')
+    role.add_argument('role', choices=ROLES)
+    for name in ('disable', 'enable', 'delete', 'reset-password'):
+        cmd = sub.add_parser(name)
+        cmd.add_argument('username')
+    args = parser.parse_args(argv)
+
+    def factory():
+        conn = sqlite3.connect(args.db, timeout=10)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    store = UserStore(factory)
+    try:
+        if args.command == 'add':
+            password = getpass.getpass('パスワード: ')
+            if password != getpass.getpass('パスワード（確認）: '):
+                parser.error('パスワードが一致しません')
+            print(store.create_user(args.username, password, args.role))
+        elif args.command == 'list':
+            for user in store.list_users():
+                print(user)
+        elif args.command == 'set-role':
+            print(store.update_user(args.username, role=args.role))
+        elif args.command == 'disable':
+            print(store.update_user(args.username, disabled=True))
+        elif args.command == 'enable':
+            print(store.update_user(args.username, disabled=False))
+        elif args.command == 'delete':
+            print(store.delete_user(args.username))
+        elif args.command == 'reset-password':
+            password = getpass.getpass('新しいパスワード: ')
+            if password != getpass.getpass('新しいパスワード（確認）: '):
+                parser.error('パスワードが一致しません')
+            print(store.update_user(args.username, password=password))
+    except UserAuthError as e:
+        parser.error(str(e))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(_cli())

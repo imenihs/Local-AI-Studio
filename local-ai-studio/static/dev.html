@@ -27,13 +27,13 @@
 <script>
 'use strict';
 const $=id=>document.getElementById(id), apiBase='/api/v1/dev', activeStates=['queued','running'];
-const appBase=new URL('.',location.href).pathname;const appPath=path=>appBase+path.replace(/^\//,'');const remoteWeb=appBase!=='/';const keySlot='localai_key';if(remoteWeb)sessionStorage.removeItem('localai_key:'+appBase);let key=remoteWeb?'':sessionStorage.getItem(keySlot)||'', signedIn=remoteWeb||Boolean(key), selected=null, detail=null, diffLoadedFor=null, offset=0, pageSize=30, cursor=0, events=[], diff='', refreshing=false, selectedWorkflow=null, workflowData=null, formRetry=null, generation=0;
+const appBase=new URL('.',location.href).pathname;const appPath=path=>appBase+path.replace(/^\//,'');const remoteWeb=appBase!=='/';const keySlot='localai_key';if(remoteWeb)sessionStorage.removeItem('localai_key:'+appBase);let key=remoteWeb?'':sessionStorage.getItem(keySlot)||'', signedIn=true, selected=null, detail=null, diffLoadedFor=null, offset=0, pageSize=30, cursor=0, events=[], diff='', refreshing=false, selectedWorkflow=null, workflowData=null, formRetry=null, generation=0;
 $('key').value=key;
 const fmtDate=v=>v==null?'—':new Date(v*1000).toLocaleString('ja-JP'), sec=v=>v==null?'—':Number(v).toFixed(1)+' s', value=v=>v==null?'—':String(v), pretty=v=>JSON.stringify(v,null,2), text=(id,v)=>{$(id).textContent=v==null?'—':String(v);};
 function error(e){text('globalError',e?String(e.message||e):'')}
 // API 共通入口。no-store で取得し、204 は null、エラーはサーバの detail を優先して表示する。
 // 中継経由（remoteWeb）では Bearer キーを送らずセッションに任せる。
-async function api(path,options={}){let r=await fetch(appPath(path),{...options,cache:'no-store',headers:{...(remoteWeb?{}:{Authorization:'Bearer '+key}),'Content-Type':'application/json',...(options.headers||{})}});if(r.status===204)return null;let data;try{data=await r.json()}catch{throw Error('HTTP '+r.status)}if(!r.ok){const err=Error(typeof data.detail==='string'?data.detail:(data.error||'HTTP '+r.status));err.status=r.status;throw err}return data}
+async function api(path,options={}){let r=await fetch(appPath(path),{...options,cache:'no-store',headers:{...(remoteWeb||!key?{}:{Authorization:'Bearer '+key}),'Content-Type':'application/json',...(options.headers||{})}});if(r.status===204)return null;let data;try{data=await r.json()}catch{throw Error('HTTP '+r.status)}if(!r.ok){const err=Error(typeof data.detail==='string'?data.detail:(data.error||'HTTP '+r.status));err.status=r.status;throw err}return data}
 const post=(path,obj)=>api(path,{method:'POST',body:JSON.stringify(obj)});
 // DOM 組み立ては textContent 経由で行い innerHTML を使わない（ジョブ名等の文字列による XSS 防止）。
 function node(tag,txt,cls){let n=document.createElement(tag);if(txt!=null)n.textContent=txt;if(cls)n.className=cls;return n}

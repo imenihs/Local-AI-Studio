@@ -5,7 +5,7 @@
 親候補の基準確認）をここに集約し、前提不足のジョブは投入時点で弾く。
 実行そのものは runner.py が担い、ここは検証とキュー投入まで。
 """
-import asyncio, json, re, time, uuid
+import asyncio, json, re, sqlite3, time, uuid
 from contextlib import closing
 from ..delegation import apply_edits
 from ..test_runner import resolve_test_profile
@@ -17,7 +17,10 @@ class JobSubmitMixin:
     # 再試行は失敗・キャンセル・中断の終端ジョブだけに限定する。
     # 新規ファイル指定と基準ハッシュは引き継がず、現在の実ソースを
     # 新しい基準として取り直す（古い基準への上書き事故を防ぐ）。
-    # client_request_id も外し、冪等キーで旧ジョブへ吸着しないようにする。
+    # 旧 client_request_id は外し、旧ジョブへ吸着しないようにする。
+    # 再試行自体の二重送信を防ぎたい場合は overrides に新しい
+    # client_request_id を渡す。同一キー・同一内容の再送は、競合
+    # した場合も含め既存の再試行ジョブを duplicate として返す。
     def retry(self,id,overrides=None):
         row=self.get(id)
         if row['status'] not in ('failed','cancelled','interrupted'):raise ValueError('Only terminal unsuccessful jobs may be retried')
@@ -28,6 +31,29 @@ class JobSubmitMixin:
             if req.get('mode') not in PATCH_MODES:req.pop('patches',None)
         req['retry_of']=id
         return self.submit(req)
+    # 冪等キーの既存ジョブを返す共通口。queued のまま実行タスクが
+    # このプロセスに無い場合（投入直後の異常終了・別プロセス投入）
+    # は、保存済み要求で実行を再開する。実行開始claim（queued→
+    # running の原子遷移）があるため、再開が二重実行になることは
+    # ない。interrupted 等の終端は勝手に再開せず状態だけを返す。
+    def _duplicate_result(self,key,fingerprint):
+        with closing(self.db()) as c:old=c.execute('SELECT fingerprint,job_id FROM dev_request_ids WHERE key=?',(key,)).fetchone()
+        if not old:return None
+        if old[0]!=fingerprint:raise ValueError('client_request_id reused with different request')
+        row=self.get(old[1])
+        if row['status']=='queued' and row['id'] not in self.active:
+            try:
+                asyncio.get_running_loop()
+                req=self.raw_request(row['id']);root=self.workspace_root(req.get('workspace','self'))
+                task=asyncio.create_task(self.run_timed(row['id'],root,req));self.active[row['id']]=task;task.add_done_callback(lambda _:self.active.pop(row['id'],None))
+                self.events_store.add(row['id'],'resumed_queued')
+            except RuntimeError:
+                pass  # 実行ループ外からの照会。再開は次回再送に委ねる
+            except Exception as e:
+                try:self.events_store.add(row['id'],'resume_failed',error=self.events_store.clean(str(e))[:1000])
+                except Exception:pass
+            row=self.get(old[1])
+        return {'id':row['id'],'status':row['status'],'duplicate':True}
     # 受付時の検証をここに集約する。実行開始後に前提不足で落ちるより、
     # 投入時点で弾く方が安全で、キューや候補も汚れない。
     # 未知フィールドの拒否は、権限や対象範囲を広げる項目の混入を防ぐため。
@@ -42,10 +68,8 @@ class JobSubmitMixin:
         key=request.get('client_request_id');fingerprint=digest(json.dumps(request,sort_keys=True,ensure_ascii=False).encode())
         if key is not None:
             if not isinstance(key,str) or not re.fullmatch(r'[a-zA-Z0-9_.:-]{1,100}',key):raise ValueError('Invalid client_request_id')
-            with closing(self.db()) as c:old=c.execute('SELECT fingerprint,job_id FROM dev_request_ids WHERE key=?',(key,)).fetchone()
-            if old:
-                if old[0]!=fingerprint:raise ValueError('client_request_id reused with different request')
-                row=self.get(old[1]);return {'id':row['id'],'status':row['status'],'duplicate':True}
+            duplicate=self._duplicate_result(key,fingerprint)
+            if duplicate:return duplicate
         if len(self.active)>=max(1,min(16,int(cfg.get('max_queued_jobs',4)))):raise ValueError('Development queue full')
         goal=request.get('goal');files=request.get('files');workspace=request.get('workspace','self');new_files=request.get('new_files',[])
         mode=request.get('mode','auto');deterministic=mode==DETERMINISTIC_MODE
@@ -148,9 +172,20 @@ class JobSubmitMixin:
         if retry_of:request['retry_of']=retry_of
         if key:request['client_request_id']=key
         id=uuid.uuid4().hex
-        with closing(self.db()) as c:
-            c.execute('INSERT INTO dev_jobs VALUES (?,?,?,?,?,?,?,?)',(id,'queued','queued',json.dumps(request,ensure_ascii=False),None,None,time.time(),time.time()))
-            if key:c.execute('INSERT INTO dev_request_ids VALUES (?,?,?)',(key,fingerprint,id))
-            c.commit()
+        try:
+            with closing(self.db()) as c:
+                # ジョブ行と冪等キーは同一トランザクションで確定させる。
+                # 同時投入の競合では主キー制約が最後の防壁になる。
+                c.execute('INSERT INTO dev_jobs VALUES (?,?,?,?,?,?,?,?)',(id,'queued','queued',json.dumps(request,ensure_ascii=False),None,None,time.time(),time.time()))
+                if key:c.execute('INSERT INTO dev_request_ids VALUES (?,?,?)',(key,fingerprint,id))
+                c.commit()
+        except sqlite3.IntegrityError:
+            # 受付検証の間に同一キーの投入が先に確定した。自分の
+            # ジョブ行はロールバック済みなので、既存ジョブを
+            # duplicate として返す（内容違いは明示拒否）。
+            if key:
+                duplicate=self._duplicate_result(key,fingerprint)
+                if duplicate:return duplicate
+            raise
         self.events_store.add(id,'queued',mode=mode,files=files+new_files,parent_job_id=parent_id,retry_of=request.get('retry_of'))
         task=asyncio.create_task(self.run_timed(id,root,request));self.active[id]=task;task.add_done_callback(lambda _:self.active.pop(id,None));return {'id':id,'status':'queued'}

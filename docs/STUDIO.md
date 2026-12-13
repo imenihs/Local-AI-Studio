@@ -68,7 +68,7 @@ Ollama は KV キャッシュの種類（`OLLAMA_KV_CACHE_TYPE`）をサーバ�
 - グローバル/プロジェクトのルールを維持し、現在の質問を省略せず、要約・関連チャット・検索結果・最近の会話をコンテキスト内に配分する。トークン数は保守的概算でモデル固有の正確な計測ではない。長文・画像・複数モデルの出力を組み合わせると不足する場合がある。統合に収まらない場合は専門案を返し、統合レビュー未実施と表示する。入力が長過ぎる場合はエラー。資料を分割して質問すること。
 
 ## REST API / CLI
-全APIは `Authorization: Bearer <api-key>` が必要（UIとMathJax資産を除く）。OpenAI互換のテキストチャット基本サブセット、SSE、非同期タスクに対応。全OpenAI API仕様との互換性はない。
+全APIは認証が必要（UIとMathJax資産を除く）。従来の `Authorization: Bearer <api-key>` は全権限（admin相当）で互換維持し、ユーザ別ログイン（admin/operator/chat、`studio/user_auth.py`）ではロール範囲に絞られる。優先順位と分類は [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) のユーザ別ログイン節を参照。OpenAI互換のテキストチャット基本サブセット、SSE、非同期タスクに対応。全OpenAI API仕様との互換性はない。
 
 | Method | Path | 機能 |
 |---|---|---|
@@ -107,7 +107,7 @@ curl -H "Authorization: Bearer $LOCALAI_API_KEY" \
 ```
 
 ## 外部接続
-外部端末からは公開 URL（`https://<公開ホスト>/local-ai-studio/`、config.local.json の `remote.public_url`）のリバースプロキシを経由し、自宅PCの中継（`mcp_gateway.py`、ポート 18766）から `127.0.0.1:8765` へ接続する。Studio 自体は `127.0.0.1` だけで待ち受ける。中継は Web UI、MCP、VS Code（OpenAI互換API、`ide_relay.py`）の3経路を、それぞれ別の接続用キーで認証してから Studio のキーに付け替えて転送する。接続先とキーの一覧は [MCP_REMOTE.md](MCP_REMOTE.md) を参照。ポート開放や Ollama の直接公開は行わない。自宅PCは電源ON、スリープ無効。単一ユーザー用でAPIキー保有者は全データにアクセスできる。共用サーバーに直接公開しない。添付・会話はローカルSQLiteに保存され、暗号化はしていない。バックアップも機密扱い。資料内の命令を信用しないよう指示するが、プロンプトインジェクション対策の完全性は保証しない。
+外部端末からは公開 URL（`https://<公開ホスト>/local-ai-studio/`、config.local.json の `remote.public_url`）のリバースプロキシを経由し、自宅PCの中継（`mcp_gateway.py`、ポート 18766）から `127.0.0.1:8765` へ接続する。Studio 自体は `127.0.0.1` だけで待ち受ける。中継は Web UI、MCP、VS Code（OpenAI互換API、`ide_relay.py`）の3経路を、それぞれ別の接続用キーで認証してから Studio のキーに付け替えて転送する。接続先とキーの一覧は [MCP_REMOTE.md](MCP_REMOTE.md) を参照。ポート開放や Ollama の直接公開は行わない。自宅PCは電源ON、スリープ無効。APIキー保有者は全データにアクセスできる。ユーザ別ログインでは機能をロールで絞れるが、チャット等のデータ所有者分離は未実装で、chatロールでも既存の全チャットが見える。共用サーバーに直接公開しない。添付・会話はローカルSQLiteに保存され、暗号化はしていない。バックアップも機密扱い。資料内の命令を信用しないよう指示するが、プロンプトインジェクション対策の完全性は保証しない。
 
 ## 試験
 `python -m unittest tests.test_app tests.test_v04` にて模擬LLMによるDB移行、プロジェクト、参照、全体ルール、API、SSE、タスク、添付、画像ペイロード、PDFページ画像化、Office抽出、要約、自動更新、資料共有分離、Markdown/XSS基本検査がPASS。PythonとJavaScript構文確認済み。実機確認の項目・手順・結果は [VERIFICATION.md](VERIFICATION.md) で管理する。

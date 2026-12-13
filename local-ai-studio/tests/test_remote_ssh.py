@@ -165,7 +165,9 @@ class RemoteOpsTest(unittest.TestCase):
                                     expected_sha256='0' * 64)])
             audit.started(request, target='my-project-lan')
             audit.refused(request, 'token=' + SECRET, target='my-project-lan')
-            text = path.read_text(encoding='utf-8')
+            # 日次分割: 実ファイルは audit-YYYY-MM-DD.jsonl。
+            text = audit.current_path().read_text(encoding='utf-8')
+            self.assertFalse(path.exists())
             self.assertNotIn(SECRET, text)
             entries = [json.loads(line) for line in text.splitlines()]
             self.assertEqual([e['event'] for e in entries],

@@ -5,7 +5,7 @@
 # 権限設定そのものはMCPからは変更できず、ローカル設定と許可ネットワーク上の
 # Web UIだけが変更経路になる。
 import asyncio, json, time
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from contextlib import closing
 from fastapi import HTTPException,Request
 from fastapi.responses import JSONResponse,Response
@@ -19,6 +19,7 @@ from .test_runner import host_execution_enabled,test_profile_names
 from . import web_sources
 from .textutil import fit_text
 from .git_tools import GitTools
+from .project_instructions import collect_instructions, require_instructions
 from .remote_service import RemoteService
 from .remote_settings import (RemoteSettingsStore, SettingsError,
                               require_allowed_client, settings_summary)
@@ -91,13 +92,47 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return prompt+section,status
     # 単発の専門家委任。プロンプト長と役割別期限で上限を切り、
     # 長時間占有を防ぐ。大きな作業は開発ジョブ側へ誘導する設計。
-    async def specialist(role,prompt,fetch_urls=True):
+    # workspace を明示した場合は対象プロジェクトの指示ファイル
+    # （CLAUDE.md / AGENTS.md / Agents.md、files の親ディレクトリ分も
+    # 含む）を収集してプロンプトへ注入し、SHA-256 を結果に記録する。
+    # 取得できない・矛盾する場合はモデルを呼ばずに停止する
+    # （require_instructions）。workspace 省略時は従来どおり規約注入なし。
+    async def specialist(role,prompt,fetch_urls=True,workspace=None,files=None):
         if not isinstance(prompt,str) or not 1<=len(prompt)<=24000:raise ValueError('prompt must be 1–24000 characters')
+        instructions=None
+        if workspace is None:
+            if files:raise ValueError('files requires workspace')
+        else:
+            # files は指示ファイル収集の対象ディレクトリを決めるためだけに
+            # 使う（中身は読まない）。親参照・絶対パスでワークスペース外の
+            # 指示ファイルへ到達しないよう、相対POSIXパスに限定する。
+            if files is None:files=[]
+            if not isinstance(files,list) or len(files)>50 or any(
+                    not isinstance(f,str) or not f or len(f)>400 or '\\' in f or ':' in f
+                    or PurePosixPath(f).is_absolute()
+                    or any(part in ('','..') for part in PurePosixPath(f).parts)
+                    for f in files):
+                raise ValueError('files must be a list of at most 50 workspace-relative paths')
+            # 登録済みワークスペース以外・開発機能無効・実体なしはここで停止。
+            root=jobs.workspace_root(workspace)
+            instructions=require_instructions(
+                collect_instructions(root,files),workspace=workspace)
         status=[]
         if fetch_urls:prompt,status=await with_web_sources(prompt)
+        if instructions is not None:
+            prompt=(instructions['text']
+                    +'\n（指示同士、または指示と依頼が矛盾する場合は、勝手に'
+                      '解釈して回答せず、矛盾箇所を明示して停止すること）'
+                    +'\n\n【依頼】\n'+prompt)
         try:answer=await asyncio.wait_for(ask(role,prompt),jobs.step_deadline(role))
         except asyncio.TimeoutError:raise ValueError('Specialist deadline exceeded; use a bounded development job or reduce the prompt') from None
-        return {'role':role,'answer':answer,**({'web_sources':status} if status else {})}
+        result={'role':role,'answer':answer,**({'web_sources':status} if status else {})}
+        if instructions is not None:
+            # どの規約（パスとSHA-256）を見て回答したかを呼び出し側へ残す。
+            result.update({'workspace':workspace,
+                           'project_instructions':instructions['files'],
+                           'project_instructions_missing':instructions['missing']})
+        return result
     # Web取得は公開URL専用フェッチャ経由のみ。私設/LANアドレスや
     # ログイン必須ページは対象外で、本文は信頼できない参考情報として扱う。
     async def web_page(args,summarize):
@@ -185,7 +220,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # ValueError は400、未知IDは404へ写すだけに留める。
     # ここに個別の許可判定を増やすと、MCP側と基準がずれる危険がある。
     async def delegate(p:dict):
-        try:return await specialist(p.get('role'),p.get('prompt'))
+        try:return await specialist(p.get('role'),p.get('prompt'),workspace=p.get('workspace'),files=p.get('files'))
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/verify')
     async def verify(p:dict):
@@ -309,7 +344,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 失敗理由を事前に判断できるようにする。
     def schema(properties,required):return {'type':'object','properties':properties,'required':required,'additionalProperties':False}
     s={'type':'string'}
-    tools=[{'name':'delegate_'+role,'description':'Local specialist: '+role+'. Public http(s) URLs in the prompt (max 3) are fetched on the local PC and given to the model as page text; fetch results are reported in web_sources, and pages that failed are marked as unreadable rather than guessed.','inputSchema':schema({'prompt':s},['prompt'])} for role in ('planning','code','design','review','test_design')]
+    tools=[{'name':'delegate_'+role,'description':'Local specialist: '+role+'. Public http(s) URLs in the prompt (max 3) are fetched on the local PC and given to the model as page text; fetch results are reported in web_sources, and pages that failed are marked as unreadable rather than guessed. Optional workspace (a locally registered workspace name, e.g. self = the app directory local-ai-studio/, project = the project root): the target project instruction files (CLAUDE.md / AGENTS.md / Agents.md at the workspace root and in parent directories of the optional files list) are collected, injected into the prompt, and reported with SHA-256 in project_instructions. If the workspace is unregistered, or its instruction files are missing, unreadable, truncated by the injection limit, or conflicting (different instruction files in the same directory), the call stops with an error before calling the model instead of guessing the project rules. Without workspace, no project instructions are injected (legacy behaviour).','inputSchema':schema({'prompt':s,'workspace':s,'files':{'type':'array','items':s}},['prompt'])} for role in ('planning','code','design','review','test_design')]
     tools += [ {'name':'get_vram_status','description':'Measure local GPU and loaded models','inputSchema':schema({},[])}, {'name':'verify_code','description':'Non-executing Python/JSON syntax check','inputSchema':schema({'name':s,'text':s},['name','text'])}, {'name':'submit_development_job','description':'Queue bounded isolated edits. auto: local plan/test; direct: supervisor plan, acceptance, exact ranges; patch: supervisor exact edits; deterministic_patch: supervisor exact edits applied without the local model (see submit_supervisor_patch). Never promotes live source.','inputSchema':schema({'goal':s,'files':{'type':'array','items':s},'new_files':{'type':'array','items':s},'workspace':s},['goal','files'])}, {'name':'get_development_job','description':'Get status and limited diff preview','inputSchema':schema({'id':s},['id'])}, {'name':'cancel_development_job','description':'Cancel a local development job','inputSchema':schema({'id':s},['id'])} ]
     job_schema=next(t['inputSchema'] for t in tools if t['name']=='submit_development_job')
     job_schema['properties'].update({'mode':{'type':'string','enum':['auto','direct','patch','deterministic_patch']},'plan':s,'acceptance':s,'ranges':{'type':'object','additionalProperties':{'type':'object','properties':{'start':{'type':'integer'},'end':{'type':'integer'}},'required':['start','end'],'additionalProperties':False}},'patches':{'type':'object','additionalProperties':{'type':'object','properties':{'content':s,'edits':{'type':'array','items':{'type':'object','properties':{'old':s,'new':s},'required':['old','new'],'additionalProperties':False}}},'additionalProperties':False}},'local_review':{'type':'boolean'},'parent_job_id':s,'client_request_id':s,'test_profile':s,'full_regression':{'type':'boolean'},'verification_level':{'type':'string','enum':['none','related','full']},'auto_promote':{'type':'boolean'}})
@@ -336,10 +371,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         ('get_development_health','Inspect server version, queue and enabled features',{},[]),
         ('studio_status','Studio usage status: running state, version, uptime, active jobs/workflows, GPU lock, recent job errors, and whether MCP restart is currently allowed with reasons. Restart scope is the app process only; the MCP gateway and Ollama are kept.',{},[]),
         ('studio_restart','Restart the Studio app process only (MCP gateway and Ollama are kept; gateway restart is out of scope). Requires development.allow_mcp_restart in local config. Refused while jobs/workflows are active unless force=true with a reason, which is recorded in runtime/logs/mcp-restart.log. The response is returned before restart; verify afterwards with studio_status (started_at must change).',{'force':{'type':'boolean'},'reason':s},[]),
-        ('git_status','Registered workspace repository (default: Local AI Studio itself): branch and changed/untracked files. Requires development.git_tools.',{'workspace':s},[]),
-        ('git_log','Registered workspace repository (default: Local AI Studio itself): recent commits (max 50), optionally for one path.',{'workspace':s,'limit':integer,'path':s},[]),
-        ('git_diff','Registered workspace repository (default: Local AI Studio itself): working-tree diff, staged diff (staged=true) or one commit (commit=<id>), optionally limited to paths; paged with offset/limit. Key values are redacted.',{'workspace':s,'paths':{'type':'array','items':s},'staged':{'type':'boolean'},'commit':s,'offset':integer,'limit':integer},[]),
-        ('git_commit','Registered workspace repository (default: Local AI Studio itself): commit exactly the listed changed or untracked files with the message. No push/reset/amend. Secret, runtime and DB files, and files containing key values, are refused. Requires development.allow_git_commit.',{'workspace':s,'paths':{'type':'array','items':s},'message':s},['paths','message']),
+        ('git_status','Registered workspace repository (default: Local AI Studio itself): branch and changed/untracked files under the workspace root (paths are workspace-relative; for workspace self they are relative to local-ai-studio/, not the repository root). Requires development.git_tools.',{'workspace':s},[]),
+        ('git_log','Registered workspace repository (default: Local AI Studio itself): recent commits (max 50) touching the workspace, optionally for one workspace-relative path.',{'workspace':s,'limit':integer,'path':s},[]),
+        ('git_diff','Registered workspace repository (default: Local AI Studio itself): working-tree diff, staged diff (staged=true) or one commit (commit=<id>), optionally limited to workspace-relative paths; without paths the working-tree/staged diff is limited to the workspace. Paged with offset/limit. Key values are redacted.',{'workspace':s,'paths':{'type':'array','items':s},'staged':{'type':'boolean'},'commit':s,'offset':integer,'limit':integer},[]),
+        ('git_commit','Registered workspace repository (default: Local AI Studio itself): commit exactly the listed changed or untracked files (paths relative to the workspace root; for workspace self, relative to local-ai-studio/, not the repository root) with the message. No push/reset/amend. Secret, runtime and DB files, and files containing key values, are refused. Requires development.allow_git_commit.',{'workspace':s,'paths':{'type':'array','items':s},'message':s},['paths','message']),
         ('git_fetch','Registered workspace repository (default: Local AI Studio itself): fetch the configured remote with prune. No remote or branch arguments. Requires development.allow_git_pull.',{'workspace':s},[]),
         ('git_pull','Registered workspace repository (default: Local AI Studio itself): fast-forward-only pull of the current branch upstream. Refused unless the working tree is completely clean. No remote, branch or option arguments. Requires development.allow_git_pull.',{'workspace':s},[]),
         ('read_web_page','Fetch a public http(s) web page on the local PC and return its extracted text (max 10,000 chars). JavaScript-rendered content, login pages, PDFs/images and private/LAN addresses are not supported.',{'url':s},['url']),
@@ -504,7 +539,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 # 実行可能ツールは定義済み一覧に限定する。名前の前方一致などで
                 # 想定外の処理へ到達する経路を作らないためのホワイトリスト。
                 if name not in {t['name'] for t in tools}:raise ValueError('Unknown tool')
-                if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'))
+                if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'))
                 elif name=='get_vram_status':result=await gpu()
                 elif name=='verify_code':result=await verify(args)
                 elif name=='submit_development_job':result=jobs.submit(args)

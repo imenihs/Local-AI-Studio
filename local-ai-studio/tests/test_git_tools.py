@@ -151,6 +151,76 @@ class GitToolsTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'git pull failed'):
             self.g.pull()
 
+    def make_subdir_workspace(self):
+        """Repository root with a local-ai-studio/ subdirectory workspace."""
+        sub = self.root / 'local-ai-studio'
+        sub.mkdir()
+        (sub / 'a.py').write_text('print(1)\n')
+        (self.root / 'top.txt').write_text('top\n')
+        git(self.root, 'add', '.')
+        git(self.root, 'commit', '-qm', 'add subdir')
+        key_file = Path(self.root).parent / 'key.txt'
+        tools = GitTools(sub, self.config, lambda: [key_file], workspace='self')
+        return sub, tools
+
+    def test_subdir_workspace_commit_uses_workspace_relative_paths(self):
+        sub, tools = self.make_subdir_workspace()
+        (sub / 'a.py').write_text('print(2)\n')
+        (sub / 'new.txt').write_text('hello\n')
+        (self.root / 'top.txt').write_text('top changed outside\n')
+        # 表示系はワークスペース配下だけをワークスペース相対で返す。
+        self.assertEqual(tools.changed(), {'a.py', 'new.txt'})
+        status = tools.status()['status']
+        self.assertIn(' M a.py', status)
+        self.assertNotIn('top.txt', status)
+        self.assertNotIn('top changed outside', tools.diff()['text'])
+        ui = tools.ui_status()
+        self.assertEqual(sorted(c['path'] for c in ui['changed']),
+                         ['a.py', 'new.txt'])
+        result = tools.commit(['a.py', 'new.txt'], 'subdir commit')
+        self.assertTrue(result['committed'])
+        self.assertEqual(result['paths'], ['a.py', 'new.txt'])
+        files = git(self.root, 'show', '--name-only', '--format=', 'HEAD').split()
+        self.assertEqual(sorted(files),
+                         ['local-ai-studio/a.py', 'local-ai-studio/new.txt'])
+        # ワークスペース外の変更は未コミットのまま残る。
+        self.assertIn(' M top.txt', git(self.root, 'status', '--short'))
+
+    def test_subdir_workspace_secret_scan_and_repo_relative_refusal(self):
+        sub, tools = self.make_subdir_workspace()
+        (sub / 'leak.py').write_text(f'TOKEN = "{KEY}"\n')
+        # ワークスペース相対指定では実ファイルが走査され鍵混入で拒否される。
+        with self.assertRaisesRegex(ValueError, 'key value'):
+            tools.commit(['leak.py'], 'oops')
+        # リポジトリ相対指定はワークスペース相対として実在しないため拒否
+        # （従来はこの形で変更検証を通り、走査対象が無く検査をすり抜けた）。
+        with self.assertRaisesRegex(ValueError, 'Not a changed'):
+            tools.commit(['local-ai-studio/leak.py'], 'oops')
+        self.assertEqual(git(self.root, 'rev-list', '--count', 'HEAD').strip(), '2')
+
+    def test_subdir_workspace_rename_and_outside_dirty_revert(self):
+        sub, tools = self.make_subdir_workspace()
+        git(self.root, 'mv', 'local-ai-studio/a.py', 'local-ai-studio/b.py')
+        tools.commit(['a.py', 'b.py'], 'rename in subdir')
+        files = git(self.root, 'show', '--name-status', '--format=', 'HEAD')
+        self.assertIn('local-ai-studio/b.py', files)
+        # revert のクリーン判定はリポジトリ全体。外の変更でも止まる。
+        (self.root / 'top.txt').write_text('dirty outside\n')
+        head = git(self.root, 'rev-parse', 'HEAD').strip()
+        with self.assertRaisesRegex(ValueError, 'not clean'):
+            tools.revert(head)
+
+    def test_subdir_workspace_under_denied_directory_refused(self):
+        denied = self.root / 'secrets'
+        denied.mkdir()
+        (denied / 'notes.txt').write_text('x\n')
+        git(self.root, 'add', '.')
+        git(self.root, 'commit', '-qm', 'add secrets dir')
+        (denied / 'notes.txt').write_text('y\n')
+        tools = GitTools(denied, self.config, lambda: [], workspace='secrets')
+        with self.assertRaisesRegex(ValueError, 'Refusing'):
+            tools.commit(['notes.txt'], 'x')
+
     def test_fetch_pull_disabled_without_opt_in(self):
         self.make_remote()
         self.config['development']['allow_git_pull'] = False

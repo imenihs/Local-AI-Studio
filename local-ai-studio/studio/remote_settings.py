@@ -33,6 +33,9 @@ import time
 from pathlib import Path
 
 from .github_source import GitHubSourceConfig
+from .retention import (DEFAULT_AUDIT_RETENTION_DAYS,
+                        DEFAULT_WORKTREE_RETENTION_DAYS, append_daily_jsonl,
+                        validate_retention_days)
 from .ssh_executor import SshTargetConfig, validate_test_profiles
 
 # 登録名（ターゲット名・ソース名）は識別子として安全な文字だけに限る。
@@ -41,14 +44,15 @@ _NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 _FORWARDED_HEADERS = ('x-forwarded-for', 'x-forwarded-host', 'forwarded',
                       'x-real-ip')
 _TOP_KEYS = {'allow_ssh', 'ssh_targets', 'agent', 'allow_github_source',
-             'github_sources', 'config_allowed_networks'}
+             'github_sources', 'config_allowed_networks',
+             'audit_retention_days', 'worktree_retention_days'}
 # 設定変更を許可する送信元の初期値。localhost + 自宅LAN + OpenVPN既定網。
 DEFAULT_ALLOWED_NETWORKS = ['localhost', '192.168.1.0/24', '10.8.0.0/24']
 _AGENT_KEYS = {'enabled', 'lease_seconds', 'db_path'}
 _GITHUB_KEYS = {'repository_root', 'worktree_root', 'branch', 'remote',
                 'base_sha', 'enabled', 'allow_check_execution',
                 'test_profiles', 'verification_record_path',
-                'git_timeout_seconds'}
+                'git_timeout_seconds', 'worktree_retention_days'}
 
 
 class SettingsError(ValueError):
@@ -157,6 +161,13 @@ def _check_bool(value, label):
     return value
 
 
+def _check_retention(value, label, default):
+    try:
+        return validate_retention_days(value, label, default=default)
+    except ValueError as e:
+        raise SettingsError(str(e)) from None
+
+
 def _validate_ssh_target(name, data):
     """SSHターゲット1件を検証し、config保存用の正規化dictを返す。"""
     if not isinstance(data, dict):
@@ -213,7 +224,11 @@ def _validate_github_source(name, data):
                 f'GitHubソース {name} の allow_check_execution'),
             test_profiles=data.get('test_profiles') or {},
             verification_record_path=data.get('verification_record_path'),
-            git_timeout_seconds=data.get('git_timeout_seconds', 120))
+            git_timeout_seconds=data.get('git_timeout_seconds', 120),
+            worktree_retention_days=validate_retention_days(
+                data.get('worktree_retention_days'),
+                'worktree_retention_days',
+                default=DEFAULT_WORKTREE_RETENTION_DAYS))
     except SettingsError:
         raise
     except Exception as e:  # GitHubSourceError 等をUI向けエラーへ寄せる
@@ -233,6 +248,10 @@ def _validate_github_source(name, data):
         out['verification_record_path'] = str(cfg.verification_record_path)
     if data.get('git_timeout_seconds') is not None:
         out['git_timeout_seconds'] = cfg.git_timeout_seconds
+    # 個別指定がある場合だけ残す。無ければ全体設定
+    # （remote.worktree_retention_days）が効く。
+    if data.get('worktree_retention_days') is not None:
+        out['worktree_retention_days'] = cfg.worktree_retention_days
     return out
 
 
@@ -280,6 +299,12 @@ def validate_remote_settings(payload):
         agent_out['db_path'] = agent['db_path']
 
     return {
+        'audit_retention_days': _check_retention(
+            payload.get('audit_retention_days'), 'audit_retention_days',
+            DEFAULT_AUDIT_RETENTION_DAYS),
+        'worktree_retention_days': _check_retention(
+            payload.get('worktree_retention_days'), 'worktree_retention_days',
+            DEFAULT_WORKTREE_RETENTION_DAYS),
         'config_allowed_networks': validate_allowed_networks(
             payload.get('config_allowed_networks')),
         'allow_ssh': _check_bool(payload.get('allow_ssh', False), 'allow_ssh'),
@@ -304,15 +329,22 @@ def settings_summary(remote):
         'agent_enabled': bool(agent.get('enabled')),
         'allow_github_source': bool(remote.get('allow_github_source')),
         'github_sources': sorted(remote.get('github_sources') or {}),
+        'audit_retention_days': remote.get('audit_retention_days'),
+        'worktree_retention_days': remote.get('worktree_retention_days'),
     }
 
 
 class RemoteSettingsStore:
     """remote設定の読み書き。保存はマージ＋バックアップ＋原子的置換。"""
 
-    def __init__(self, base):
+    def __init__(self, base, audit_retention_days=None):
         self.base = Path(base)
         self._lock = threading.Lock()
+        # 明示指定が無ければ監査記録時に config から読む。
+        self._audit_retention_days = (
+            validate_retention_days(audit_retention_days,
+                                    'audit_retention_days')
+            if audit_retention_days is not None else None)
 
     # --- 保存先の決定 -----------------------------------------------------
     def _target_path(self):
@@ -358,6 +390,10 @@ class RemoteSettingsStore:
         remote.setdefault('agent', {'enabled': False, 'lease_seconds': 120})
         remote.setdefault('allow_github_source', False)
         remote.setdefault('github_sources', {})
+        remote.setdefault('audit_retention_days',
+                          DEFAULT_AUDIT_RETENTION_DAYS)
+        remote.setdefault('worktree_retention_days',
+                          DEFAULT_WORKTREE_RETENTION_DAYS)
         return remote
 
     def _write_json(self, path, data):
@@ -458,13 +494,29 @@ class RemoteSettingsStore:
         return config
 
     # --- 監査ログ -----------------------------------------------------------
+    def _audit_retention(self):
+        """監査ログ保持日数。config が読めなければ既定値で記録を続ける。"""
+        if self._audit_retention_days is not None:
+            return self._audit_retention_days
+        try:
+            remote = self.current_remote(self.load_merged_config())
+            return validate_retention_days(
+                remote.get('audit_retention_days'), 'audit_retention_days',
+                default=DEFAULT_AUDIT_RETENTION_DAYS)
+        except Exception:
+            # 設定が壊れていても監査記録自体は止めない（既定14日）。
+            return DEFAULT_AUDIT_RETENTION_DAYS
+
     def audit(self, action, summary):
-        """設定変更を監査ログへ記録する（秘密情報は summary に入れない）。"""
+        """設定変更を監査ログへ記録する（秘密情報は summary に入れない）。
+
+        日次ファイル（remote-settings-audit-YYYY-MM-DD.jsonl）へ追記し、
+        保持期間（既定14日）を過ぎた日次ファイルだけを削除する。
+        日付なしの旧形式ファイルは消さず、追記もしない。
+        """
         path = self.base.parent / 'runtime' / 'remote-settings-audit.jsonl'
-        path.parent.mkdir(parents=True, exist_ok=True)
         entry = {'ts': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
                  'action': action, 'client': 'allowed_network', 'summary': summary}
         with self._lock:
-            with path.open('a', encoding='utf-8') as fh:
-                fh.write(json.dumps(entry, ensure_ascii=False) + '\n')
+            append_daily_jsonl(path, entry, self._audit_retention())
         return entry

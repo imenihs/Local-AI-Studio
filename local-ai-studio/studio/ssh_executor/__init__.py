@@ -15,7 +15,11 @@ arbitrary shell anywhere in this path:
   passed to ssh with ``-i``.
 - ``allowed`` defaults to False (explicit local opt-in, like the double
   opt-in of test_runner.py) and the host must be on the LAN unless
-  ``allow_public_host`` is set in local config.
+  ``allow_public_host`` is set in local config. Hostnames are resolved
+  before connecting: a resolution outside the LAN/VPN range, or one
+  that changed since the first verified resolution, is refused (DNS
+  rebinding), and ssh is pinned to the verified address via
+  ``Hostname``/``HostKeyAlias``. IP literals skip resolution.
 - The base commit SHA observed by ``repo_state`` is pinned; ``apply_files``
   (and ``create_worktree``) with a different SHA is refused locally before
   anything is sent, and the agent re-checks it on the target.
@@ -40,6 +44,8 @@ from .config import (_HOST, _LAN_NETWORKS, _LOCAL_SUFFIXES, _SHELLS, _USER,
                      validate_test_profiles)
 from .executor import SshExecutor
 from .failures import _SSH_FAILURE_PATTERNS, classify_ssh_failure
+from .host_resolution import (check_resolved_addresses, is_ip_literal,
+                              resolve_addresses)
 from .transport import (SubprocessTransport, TransportError, TransportResult,
                         TransportTimeout)
 
@@ -48,6 +54,7 @@ _IS_WINDOWS = os.name == 'nt'   # 鍵権限チェックはPOSIXのみ（Windows�
 __all__ = [
     'REMOTE_AGENT_SCRIPT', 'SshExecutor', 'SshTargetConfig',
     'SubprocessTransport', 'TransportError', 'TransportResult',
-    'TransportTimeout', 'classify_ssh_failure', 'is_lan_host',
+    'TransportTimeout', 'check_resolved_addresses', 'classify_ssh_failure',
+    'is_ip_literal', 'is_lan_host', 'resolve_addresses',
     'validate_test_profiles',
 ]

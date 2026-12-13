@@ -14,6 +14,8 @@ import copy
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from ..retention import (DEFAULT_WORKTREE_RETENTION_DAYS,
+                         validate_retention_days)
 from .validation import (GitHubSourceError, _validate_profiles,
                          normalize_sha, validate_branch_name,
                          validate_remote)
@@ -38,6 +40,9 @@ class GitHubSourceConfig:
     test_profiles: 固定テストプロファイル（ローカル設定のみ）。
     verification_record_path: 検証記録JSONの保存先（任意）。
         未指定ならプロセス内メモリのみに保持する。
+    worktree_retention_days: 検証用worktreeの保持日数（既定7日）。
+        最終更新からこれを超え、変更が残っていないものだけが
+        自動クリーンアップの対象になる。
     """
     repository_root: object
     worktree_root: object
@@ -51,6 +56,7 @@ class GitHubSourceConfig:
     git_timeout_seconds: int = 120
     max_log_chars: int = 12000
     max_diff_chars: int = 20000
+    worktree_retention_days: int = DEFAULT_WORKTREE_RETENTION_DAYS
 
     def __post_init__(self):
         # frozen dataclassのため、検証と正規化はobject.__setattr__で行う。
@@ -81,3 +87,10 @@ class GitHubSourceConfig:
                 ('max_diff_chars', self.max_diff_chars, 1000, 100000)):
             if type(value) is not int or not lo <= value <= hi:
                 raise GitHubSourceError(f'{label}は{lo}〜{hi}の整数で指定してください')
+        try:
+            object.__setattr__(self, 'worktree_retention_days',
+                               validate_retention_days(
+                                   self.worktree_retention_days,
+                                   'worktree_retention_days'))
+        except ValueError as e:
+            raise GitHubSourceError(str(e)) from None

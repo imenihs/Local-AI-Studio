@@ -38,8 +38,14 @@ async function init(){
 $('login').onclick=()=>{
     if(busy)return;
     const [label,input]=field(remoteWeb?'Web UI 接続用キー または ログインコード':'自宅PCの api-key.txt の値','input',key);
-    input.type='password';input.autocomplete='current-password';input.required=true;
-    const fields=[label];
+    input.type='password';input.autocomplete='current-password';
+    const [userLabel,userInput]=field('ユーザ名（ユーザログインの場合）','input','');
+    userInput.autocomplete='username';
+    const [passLabel,passInput]=field('パスワード（ユーザログインの場合）','input','');
+    passInput.type='password';passInput.autocomplete='current-password';
+    const userHint=document.createElement('small');
+    userHint.textContent='ユーザ名とパスワードを入れた場合はユーザログインになり、ロール（chat/operator/admin）の範囲で使えます。キー欄は空で構いません。';
+    const fields=[label,userLabel,passLabel,userHint];
     if(remoteWeb){
         const keyHint=document.createElement('small');
         keyHint.textContent='設置PCの runtime/keys/web-ui-connection-key.txt の内容か、自宅PCの「APIキー設定」で表示した8桁のログインコードを入力してください。';
@@ -87,8 +93,32 @@ $('login').onclick=()=>{
         };
         fields.push(logout);
     }
+    if(!remoteWeb&&signedIn&&!key){
+        const logout=document.createElement('button');
+        logout.type='button';logout.textContent='ユーザログアウト';
+        logout.onclick=async()=>{
+            try{
+                const response=await fetch('/api/auth/logout',{method:'POST'});
+                if(!response.ok)throw await responseError(response);
+                location.reload();
+            }catch(err){alert(err.message)}
+        };
+        fields.push(logout);
+    }
     show('APIキー設定',fields,async()=>{
+        const username=userInput.value.trim();
+        if(username){
+            // ユーザログイン。直接接続は Studio の /api/auth/login、中継経由は
+            // 中継の /session へ JSON で送る。どちらも Cookie セッションになる。
+            const url=remoteWeb?appPath('/session'):'/api/auth/login';
+            const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password:passInput.value})});
+            if(!response.ok)throw await responseError(response);
+            if(!remoteWeb){key='';localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot)}
+            signedIn=true;passInput.value='';resetChat();await loadProjects();await check();
+            return;
+        }
         const raw=input.value.trim();
+        if(!raw)throw Error('APIキーか、ユーザ名とパスワードを入力してください。');
         // A login code may be typed with spaces, hyphens or full-width digits ("１２３４ ５６７８").
         const folded=raw.normalize('NFKC');
         const entered=remoteWeb&&/^[0-9\s-]+$/.test(folded)?folded.replace(/[\s-]/g,''):raw;

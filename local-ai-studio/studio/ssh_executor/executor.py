@@ -14,6 +14,8 @@ from ..remote_ops import (AuditLog, ErrorKind, FilePayload, OpRequest,
                           mask_secrets, plan_for_requests, standard_plan,
                           validate_job_id, validate_profile_name, validate_sha)
 from .config import SshTargetConfig
+from .host_resolution import (check_resolved_addresses, is_ip_literal,
+                              resolve_addresses)
 from .invocation import build_ssh_argv as _build_ssh_argv
 from .invocation import build_stdin as _build_stdin
 from .invocation import check_key_files as _check_key_files_impl
@@ -24,14 +26,20 @@ from .transport import SubprocessTransport, TransportError, TransportTimeout
 class SshExecutor:
     """Source + Execution adapter over SSH for one configured target."""
 
-    def __init__(self, config, transport=None, audit=None):
+    def __init__(self, config, transport=None, audit=None, resolver=None):
         if not isinstance(config, SshTargetConfig):
             raise ValueError('config must be an SshTargetConfig')
         self.config = config
         self.transport = transport if transport is not None \
             else SubprocessTransport()
         self.audit = audit if audit is not None else AuditLog()
+        # resolver は名前解決の差し替え口（テストで実DNSを使わない）。
+        self._resolver = resolver
         self._base_sha = None       # repo_stateで固定した基準SHA
+        # 初回検証を通った解決結果の固定。変化したら接続を拒否する
+        # （DNSリバインディング検出。host_resolution 参照）。
+        self._pinned_addresses = None
+        self._resolved_ip = None    # 直近に検証した接続先IP（argv固定用）
         self._cancelled = threading.Event()
         self._lock = threading.Lock()   # 同一ターゲットへの並行操作禁止
 
@@ -50,9 +58,43 @@ class SshExecutor:
         cancel = getattr(self.transport, 'cancel', None)
         return bool(cancel and cancel())
 
+    @property
+    def pinned_addresses(self):
+        """検証済み解決結果の固定（未解決・IP直接指定では None）。"""
+        return self._pinned_addresses
+
     # --- ssh invocation（詳細は invocation.py。委譲だけをここに残す） ---
     def build_ssh_argv(self):
-        return _build_ssh_argv(self.config)
+        # 直近に検証した解決済みIPがあれば接続先をそれに固定する。
+        # 未検証の段階（実行前）では従来通りホスト名のargvを返す。
+        return _build_ssh_argv(self.config, self._resolved_ip)
+
+    def _check_host_resolution(self):
+        """接続前の名前解決検証。拒否理由 (message, kind) か None。
+
+        IP直接指定は従来通り解決しない。ホスト名は毎回解決し、
+        許可範囲外・固定済み集合からの変化・解決失敗を接続前に拒否
+        する。検証を通った場合だけ固定と接続先IPを更新する。
+        """
+        host = self.config.host
+        if is_ip_literal(host):
+            self._resolved_ip = None
+            return None
+        try:
+            addresses = resolve_addresses(host, self._resolver)
+        except OSError as e:
+            return ('SSH host %r could not be resolved: %s'
+                    % (host, e), ErrorKind.UNREACHABLE)
+        error = check_resolved_addresses(
+            host, addresses,
+            allow_public_host=self.config.allow_public_host,
+            pinned=self._pinned_addresses)
+        if error:
+            return error, ErrorKind.REFUSED
+        self._pinned_addresses = frozenset(addresses)
+        # 接続先は解決順の先頭に固定する（sshの再解決を挟まない）。
+        self._resolved_ip = addresses[0]
+        return None
 
     def build_stdin(self, request):
         # パッケージ入口の REMOTE_AGENT_SCRIPT を参照する（差し替え互換のため）。
@@ -120,6 +162,12 @@ class SshExecutor:
             except Exception as e:
                 result.data['audit_error'] = mask_secrets(str(e))[:500]
             return result
+        resolution_error = self._check_host_resolution()
+        if resolution_error:
+            # 許可範囲外・解決結果の変化・解決失敗は接続前に拒否する。
+            # cancel_checks も例外にしない（誤った相手へ接続しない）。
+            message, kind = resolution_error
+            return self._refuse(request, message, kind)
         try:
             self.audit.started(request, target=self.config.name)
         except Exception as e:

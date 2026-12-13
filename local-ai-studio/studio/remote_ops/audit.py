@@ -3,12 +3,16 @@
 役割: リモート操作の開始/終了/拒否を、許可したメタデータのみで記録する。
 ファイル本文・資格情報・鍵パスは記録しない。書込失敗時は例外を上げ、
 呼び出し側が fail-closed（記録できない操作は実行しない）にできる形を保つ。
+ファイルは日次分割（``<stem>-YYYY-MM-DD.jsonl``）で、保持期間
+（既定14日）を過ぎた日次ファイルだけを削除する。日付なしの旧形式
+ファイルは既存ログとして消さず、追記もしない（retention.py 参照）。
 """
-import json
 import threading
-import time
+from datetime import datetime
 from pathlib import Path
 
+from ..retention import (DEFAULT_AUDIT_RETENTION_DAYS, append_daily_jsonl,
+                         dated_log_path, validate_retention_days)
 from .masking import mask_secrets
 from .protocol import MAX_AUDIT_ENTRIES, Operation, OpStatus
 
@@ -23,19 +27,32 @@ class AuditLog:
     With no ``path`` the entries are kept in memory (tests, dry runs).
     """
 
-    def __init__(self, path=None, max_entries=MAX_AUDIT_ENTRIES):
+    def __init__(self, path=None, max_entries=MAX_AUDIT_ENTRIES,
+                 retention_days=DEFAULT_AUDIT_RETENTION_DAYS, clock=None):
         if type(max_entries) is not int or max_entries < 1:
             raise ValueError('max_entries must be a positive int')
+        # path は基準パス。実ファイルは日付付き（current_path）。
         self.path = Path(path) if path else None
         self.entries = []
         self.max_entries = max_entries
+        self.retention_days = validate_retention_days(
+            retention_days, 'audit_retention_days')
+        # clock はテスト用の時刻注入。既定はローカル現在時刻。
+        self._clock = clock or (lambda: datetime.now().astimezone())
         self._lock = threading.Lock()
         if self.path:
             self.path.parent.mkdir(parents=True, exist_ok=True)
 
+    def current_path(self, moment=None):
+        """当日の日次監査ファイルのパス（path 未指定なら None）。"""
+        if not self.path:
+            return None
+        return dated_log_path(self.path, (moment or self._clock()).date())
+
     def record(self, event, operation, job_id=None, status=None,
                duration_ms=None, target_sha=None, target=None, detail=None):
-        entry = {'ts': time.strftime('%Y-%m-%dT%H:%M:%S%z'),
+        moment = self._clock()
+        entry = {'ts': moment.strftime('%Y-%m-%dT%H:%M:%S%z'),
                  'event': event,
                  'operation': operation.value if isinstance(operation, Operation)
                  else str(operation),
@@ -47,8 +64,9 @@ class AuditLog:
             # ファイル書込を先に行う。失敗したら例外を上げ、メモリにも
             # 「記録済み」の幻影を残さない（呼び出し側は fail-closed）。
             if self.path:
-                with self.path.open('a', encoding='utf-8') as fh:
-                    fh.write(json.dumps(entry, ensure_ascii=False) + '\n')
+                # 日次ファイルへ追記し、保持期間切れだけを掃除する。
+                append_daily_jsonl(self.path, entry, self.retention_days,
+                                   moment=moment)
             self.entries.append(entry)
             # 長期稼働でもメモリが無限に増えないよう上限で頭打ちにする。
             excess = len(self.entries) - self.max_entries

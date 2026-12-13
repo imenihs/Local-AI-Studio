@@ -6,7 +6,7 @@
 // ユーザー／モデル由来の文字列は原則 textContent で入れ、innerHTML はサーバ側で無害化済みの描画結果だけに使う。
 const appBase=new URL('.',location.href).pathname;const appPath=path=>appBase+path.replace(/^\//,'');const remoteWeb=appBase!=='/';const keySlot='localai_key';if(remoteWeb)sessionStorage.removeItem('localai_key:'+appBase);const $=id=>document.getElementById(id);let attached=[],uploading=false;let current=null,busy=false,controller=null,projectId='',projects=[],allChats=[];let key=remoteWeb?'':localStorage.getItem(keySlot)||sessionStorage.getItem(keySlot)||'';let signedIn=false;
 // 認証ヘッダ生成。中継経由では送らない（セッション認証済みのため、キーを露出させない）。
-function bearer(){return remoteWeb?{}:{Authorization:'Bearer '+key}}
+function bearer(){return remoteWeb||!key?{}:{Authorization:'Bearer '+key}}
 function auth(){return {...bearer(),'Content-Type':'application/json'}}
 // エラー応答を日本語メッセージ化する。401 はキー確認を促し、status を保持して呼び出し側で分岐できるようにする。
 async function responseError(response){

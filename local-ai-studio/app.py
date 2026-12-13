@@ -11,6 +11,7 @@
   attachments_api.py 添付ファイル
   ide_api.py         IDE ゲートウェイ（Continue 向け）
   integration.py     開発管理 API（候補ジョブ・開発計画）
+  user_auth.py       ユーザ別ログインとロール権限（admin/operator/chat）
 
 ここでは設定・認証キー・共有状態の初期化と、各モジュールの組み込みだけを行う。
 """
@@ -36,7 +37,7 @@ from fastapi.responses import JSONResponse
 
 import local_config
 from studio import (attachments_api, chats_api, engine, ide_api, memory,
-                      openai_api)
+                      openai_api, user_auth)
 from studio.integration import install as install_v071
 from studio.runtime import (CONTINUE_TOKEN_RATIO, MODES, SYSTEM, URL,
                               Incomplete, StudioContext)
@@ -80,6 +81,9 @@ S = StudioContext()
 S.BASE, S.CONFIG, S.MODELS = BASE, CONFIG, MODELS
 S.CLOUD, S.CLOUD_MODEL, S.CLOUD_KEY = CLOUD, CLOUD_MODEL, CLOUD_KEY
 S.API_KEY, S.app, S.lock, S.db = API_KEY, app, lock, db
+# ユーザ別ログインの保存先（auth_* テーブル）。ミドルウェアが認証に使うため
+# ルート登録より先に用意する。ユーザが0人でも従来のAPIキー運用は変わらない。
+S.user_store = user_auth.UserStore(db)
 
 
 # 無認証で出すのは画面の殻だけ。index-*.css|js は '/' に内包されていた
@@ -109,31 +113,90 @@ AGENT_ROUTE = re.compile(
     r'/api/v1/agent/(?:poll|heartbeat|jobs/[^/]+/(?:running|result))')
 
 
+# ログイン/ログアウトだけは未認証で受ける（資格照合・失効はハンドラ側）。
+# ユーザ管理や自分の情報取得は通常の認証・カテゴリ判定を通す。
+AUTH_PUBLIC = {('POST', '/api/auth/login'), ('POST', '/api/auth/logout')}
+
+
 @app.middleware('http')
 async def protect(request: Request, call_next):
-    # 認証の関所。静的ページ以外は Bearer キー必須で、比較はタイミング攻撃を
-    # 避ける compare_digest を使う。/mcp だけは専用キーでも通す。
+    # 認証の関所。優先順位は studio/user_auth.py の冒頭に明記したとおり:
+    # エージェント固有トークン > MCP専用キー(/mcp) > APIキー(Bearer) >
+    # ユーザセッションCookie。比較はタイミング攻撃を避ける compare_digest。
     # 応答にはキャッシュ禁止・nosniff・フレーム埋め込み禁止を付ける。
-    mcp_key = os.environ.get('LOCALAI_MCP_API_KEY', '')
-    mcp_authorized = (request.url.path == '/mcp' and bool(mcp_key) and
-                      hmac.compare_digest(request.headers.get('authorization', ''),
-                                          'Bearer ' + mcp_key))
+    path = request.url.path
+
+    def finish(response):
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Frame-Options'] = 'DENY'
+        return response
+
+    if path in PUBLIC_PAGES or (request.method, path) in AUTH_PUBLIC:
+        request.state.principal = {'kind': 'public', 'username': None,
+                                   'role': None}
+        return finish(await call_next(request))
     agent_route = (request.method == 'POST'
-                   and AGENT_ROUTE.fullmatch(request.url.path) is not None)
-    if (request.url.path not in PUBLIC_PAGES
-            and not agent_route
-            and not mcp_authorized
-            and not hmac.compare_digest(request.headers.get('authorization', ''),
-                                        'Bearer ' + S.API_KEY)):
-        return JSONResponse({'error': 'Unauthorized'}, 401)
-    response = await call_next(request)
-    response.headers['Cache-Control'] = 'no-store'
-    response.headers['X-Content-Type-Options'] = 'nosniff'
-    response.headers['X-Frame-Options'] = 'DENY'
-    return response
+                   and AGENT_ROUTE.fullmatch(path) is not None)
+    if agent_route:
+        # 認証はハンドラ側のエージェント固有トークンに委ねる（従来どおり）。
+        request.state.principal = {'kind': 'agent', 'username': None,
+                                   'role': None}
+        return finish(await call_next(request))
+    authorization = request.headers.get('authorization', '')
+    mcp_key = os.environ.get('LOCALAI_MCP_API_KEY', '')
+    if (path == '/mcp' and mcp_key
+            and hmac.compare_digest(authorization, 'Bearer ' + mcp_key)):
+        request.state.principal = {'kind': 'mcp_key', 'username': None,
+                                   'role': 'admin'}
+        return finish(await call_next(request))
+    if authorization:
+        # 明示された Bearer 資格が違う場合はセッションへ落とさず拒否する。
+        if not hmac.compare_digest(authorization, 'Bearer ' + S.API_KEY):
+            return finish(JSONResponse({'error': 'Unauthorized'}, 401))
+        forwarded_user = request.headers.get(user_auth.USER_HEADER, '')
+        if forwarded_user:
+            # 中継（mcp_gateway）がユーザログインとして転送した要求。署名が
+            # 正しくても APIキー全権限にはせず、そのユーザのロールで判定する。
+            if not user_auth.verify_user_header(
+                    S.API_KEY, forwarded_user,
+                    request.headers.get(user_auth.USER_TS_HEADER, ''),
+                    request.headers.get(user_auth.USER_SIG_HEADER, '')):
+                return finish(JSONResponse({'error': 'Unauthorized'}, 401))
+            role = S.user_store.get_role(forwarded_user)
+            if role is None:
+                return finish(JSONResponse({'error': 'Unauthorized'}, 401))
+            request.state.principal = {'kind': 'gateway_user',
+                                       'username': forwarded_user, 'role': role}
+            if not user_auth.role_allows(role, path):
+                return finish(JSONResponse(
+                    {'error': 'Forbidden', 'role': role,
+                     'required': user_auth.required_category(path)}, 403))
+            return finish(await call_next(request))
+        # 従来互換: APIキー保有者は全権限（admin相当）。
+        request.state.principal = {'kind': 'api_key', 'username': None,
+                                   'role': 'admin'}
+        return finish(await call_next(request))
+    # ユーザセッションCookie。ロールで機能カテゴリを判定し、書き込み系は
+    # Origin照合（CSRF対策、SameSite=Strict と二重）も行う。
+    user = S.user_store.resolve_session(
+        request.cookies.get(user_auth.SESSION_COOKIE, ''))
+    if user is None:
+        return finish(JSONResponse({'error': 'Unauthorized'}, 401))
+    request.state.principal = {'kind': 'user', 'username': user['username'],
+                               'role': user['role']}
+    if not user_auth.role_allows(user['role'], path):
+        return finish(JSONResponse(
+            {'error': 'Forbidden', 'role': user['role'],
+             'required': user_auth.required_category(path)}, 403))
+    if request.method not in ('GET', 'HEAD', 'OPTIONS') \
+            and not user_auth.origin_ok(request):
+        return finish(JSONResponse({'error': 'Forbidden'}, 403))
+    return finish(await call_next(request))
 
 
 # 機能モジュールの組み込み。ルート登録順は分割前の app.py と概ね同じに保つ。
+user_auth.install(S)
 chats_api.install(S)
 engine.install(S)
 memory.install(S)

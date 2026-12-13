@@ -73,7 +73,8 @@
 - Local AI Studio は自己改修専用ではない。`development.workspaces` に登録した他プロジェクトも同じ候補方式で対象になる。対象プロジェクトの `CLAUDE.md` / `AGENTS.md` / `Agents.md`（ルートと編集対象の親ディレクトリ）を読み、計画・実装・レビューのプロンプトへ注入し、SHA-256 を manifest と結果に記録する。見つからない場合はその旨を明示する。Local AI Studio 専用の文書を対象プロジェクトへ生成せず、指示ファイルは安全原則を上書きできない。
 - 編集対象は PHP・TypeScript・SQL・Makefile 等の一般的なテキストソースに対応する（`EXTS` / `SPECIAL_NAMES`）。秘密ファイル等の除外は従来どおり。
 - テストは `development.test_profiles` の固定コマンド列（argv 形式、シェル不可）だけを実行でき、ジョブは `test_profile` 名で選択するだけ。実行には二重の明示許可が必要で、プロファイル未設定では skipped と理由を明示する。候補は対象プロジェクトの限定スナップショット（秘密ファイル・DB・.git・シンボリックリンク除外、5000 ファイル/100MB 上限）を使う。
-- git ツールは `workspace` 引数で登録済みワークスペースを指定できる。`git_fetch` / `git_pull` は `development.allow_git_pull`（初期値 false）の明示許可が必要で、remote・ブランチ・オプション引数を受け付けず、`git_pull` は fast-forward のみ・作業ツリー完全クリーン時のみ。
+- `delegate_*` も `workspace`（任意で `files`）引数で対象プロジェクトを指定でき、指示ファイルを注入して SHA-256 を結果に記録する。ワークスペース明示時は指示ファイルが取得できない・切り捨てられる・同一ディレクトリで内容が異なる場合に、モデルを呼ばず停止する（ジョブ経路の「見つからない旨を明示して続行」とは異なる）。省略時は従来どおり注入なし。
+- git ツールは `workspace` 引数で登録済みワークスペースを指定できる。パスはワークスペースルート相対で、ワークスペースがリポジトリのサブディレクトリ（`self` = `local-ai-studio/`）でも変更検証・秘密スキャン・表示がその基準で統一される（porcelain のリポジトリ相対出力との基準ずれを修正）。`git_fetch` / `git_pull` は `development.allow_git_pull`（初期値 false）の明示許可が必要で、remote・ブランチ・オプション引数を受け付けず、`git_pull` は fast-forward のみ・作業ツリー完全クリーン時のみ。
 
 出典: `docs/DEVELOPMENT.md` §9、`local-ai-studio/studio/project_instructions.py`、`local-ai-studio/studio/jobs.py`、`local-ai-studio/studio/git_tools.py`、`local-ai-studio/tests/test_external_workspace.py`
 

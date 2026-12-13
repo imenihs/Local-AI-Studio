@@ -15,7 +15,9 @@ workspaces {名前: 絶対パス} / allowed_roots [絶対パス]（許可リス�
 worktree_root・state_dir（既定は設定ファイル隣の worktrees/・state/）、
 test_profiles {名前: {"argv": [...], "timeout_seconds": 秒}}、
 allowed_extensions、instruction_files、poll_interval_seconds、
-heartbeat_interval_seconds、operation_timeout_seconds、update_check_url。
+heartbeat_interval_seconds、operation_timeout_seconds、update_check_url、
+worktree_retention_days（既定7。期限切れで変更の残っていないworktreeだけを
+起動時と作成時に自動削除する。実行中・dirty・作成時刻不明は残す）。
 結果dictはサーバー側と共通: {"operation","ok","data","error":{"kind","message"}|None}
 単一ファイル維持の判断は docs/DESIGN_RECORD.md §10。境界は §1〜§7 見出しで明示し、
 実質1000行を超える機能追加時は zipapp（単一 .pyz 配置）への分割を再検討する。
@@ -172,8 +174,21 @@ class FixedOperations:
                                       or ['CLAUDE.md', 'AGENTS.md', 'Agents.md'])
         self.test_profiles = config.get('test_profiles') or {}
         self.operation_timeout = float(config.get('operation_timeout_seconds') or 600)
+        # worktree保持日数（既定7日）。不正値は起動時に明示エラーにする。
+        retention = config.get('worktree_retention_days', 7)
+        if type(retention) is not int or not 1 <= retention <= 3650:
+            raise ValueError('worktree_retention_days must be an int in 1..3650')
+        self.worktree_retention_days = retention
         self._running, self._running_lock = {}, threading.Lock()  # cancel_checks用
         self._load_registry()  # 登録表破損は黙って空扱いせず起動時に止める
+        # 自動クリーンアップ（起動時）。失敗しても起動は止めず、
+        # 結果は last_worktree_cleanup に残す。
+        try:
+            self.last_worktree_cleanup = self.cleanup_expired_worktrees()
+        except Exception as exc:
+            self.last_worktree_cleanup = {
+                'removed': [], 'skipped': [],
+                'error': '%s: %s' % (type(exc).__name__, exc)}
 
     def _workspace_root(self, args):
         """args.workspace（名前）または args.root（許可リスト内の絶対パス）を解決する。"""
@@ -482,6 +497,15 @@ class FixedOperations:
         base_sha = base_sha.strip().lower()
         if self._git(root, 'rev-parse', base_sha + '^{commit}').strip().lower() != base_sha:
             raise OpError('conflict', 'base_sha is not a commit SHA')  # タグ等は不可
+        # 自動クリーンアップ（作成時）。今作るIDは除外し、同名が
+        # 残っていれば従来どおり conflict にする。失敗で作成は止めない。
+        try:
+            self.last_worktree_cleanup = self.cleanup_expired_worktrees(
+                exclude_ids={worktree_id})
+        except Exception as exc:
+            self.last_worktree_cleanup = {
+                'removed': [], 'skipped': [],
+                'error': '%s: %s' % (type(exc).__name__, exc)}
         registry = self._load_registry()
         if worktree_id in registry:
             raise OpError('conflict', 'worktree_id already exists: ' + worktree_id)
@@ -741,6 +765,69 @@ class FixedOperations:
                 'head': self._git(root, 'rev-parse', 'HEAD').strip(), 'changed': changed,
                 'diff': diff[:MAX_DIFF_CHARS], 'diff_truncated': len(diff) > MAX_DIFF_CHARS,
                 'diff_sha256': _sha256_bytes(diff.encode('utf-8'))}
+
+    def cleanup_expired_worktrees(self, now=None, exclude_ids=()):
+        """保持期限を過ぎたworktreeだけを自動削除する（既定7日）。
+
+        対象は登録表に作成時刻（created_at）があり、期限を超過し、
+        検査実行中でなく、変更が残っていないものだけ。削除は
+        forceなしの git worktree remove で、dirty なら git が拒否
+        して残る。作成時刻不明・配置先外・symlink・ワークスペース
+        不明のものは触らない。結果は removed / skipped（理由付き）。
+        """
+        now = time.time() if now is None else now
+        if isinstance(now, bool) or not isinstance(now, (int, float)):
+            raise OpError('rejected', 'now must be epoch seconds')
+        with self._running_lock:
+            running = {wid for wid, proc in self._running.items()
+                       if proc.poll() is None}
+        registry = self._load_registry()
+        removed, skipped, changed = [], [], False
+        for worktree_id in sorted(registry):
+            entry = registry[worktree_id]
+            created = entry.get('created_at')
+            if isinstance(created, bool) \
+                    or not isinstance(created, (int, float)):
+                skipped.append({'worktree_id': worktree_id,
+                                'reason': 'created_at_unknown'})
+                continue
+            if now - created <= self.worktree_retention_days * 86400:
+                skipped.append({'worktree_id': worktree_id,
+                                'reason': 'within_retention'})
+                continue
+            if worktree_id in running or worktree_id in set(exclude_ids):
+                skipped.append({'worktree_id': worktree_id,
+                                'reason': 'active'})
+                continue
+            path = Path(entry['path'])
+            ws_root = self.workspaces.get(entry.get('workspace'))
+            if path.is_symlink() or not path.is_dir() \
+                    or self.worktree_root.resolve() not in path.resolve().parents \
+                    or ws_root is None or not ws_root.is_dir():
+                skipped.append({'worktree_id': worktree_id,
+                                'reason': 'unavailable'})
+                continue
+            try:
+                # forceなし: 変更が残っていれば git が拒否して残る。
+                self._git(ws_root, 'worktree', 'remove', str(path),
+                          timeout=300)
+            except Exception as exc:
+                skipped.append({'worktree_id': worktree_id,
+                                'reason': 'remove_failed',
+                                'detail': str(exc)[-500:]})
+                continue
+            if path.exists():
+                skipped.append({'worktree_id': worktree_id,
+                                'reason': 'remove_failed',
+                                'detail': 'still exists after remove'})
+                continue
+            removed.append(worktree_id)
+            del registry[worktree_id]
+            changed = True
+        if changed:
+            self._save_registry(registry)
+        return {'removed': removed, 'skipped': skipped,
+                'retention_days': self.worktree_retention_days}
 
     def remove_worktree(self, args):
         worktree_id, path, name, ws_root = self._worktree(args)

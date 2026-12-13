@@ -119,8 +119,13 @@ class Workflows:
 
     # 状態遷移のたびにDBへ保存する。再起動や異常終了の後でも、
     # どの段階のどの試行まで進んだかを正確に復元できるようにするため。
-    def _save(self,id,state,status='running',error=None):
-        with closing(self.db()) as c:c.execute('UPDATE dev_workflows SET status=?,state=?,error=?,updated=? WHERE id=?',(status,json.dumps(state,ensure_ascii=False),error,time.time(),id));c.commit()
+    def _save(self,id,state,status='running',error=None,from_statuses=('queued','running')):
+        # 状態遷移は遷移元を条件にした単一UPDATEで原子的に行う。
+        # キャンセル済み・完了済みの終端を、実行中ループの保存が
+        # 後勝ちで上書きして復活させることを防ぐ。戻り値は遷移が
+        # 実際に起きたかどうか。
+        with closing(self.db()) as c:
+            cur=c.execute('UPDATE dev_workflows SET status=?,state=?,error=?,updated=? WHERE id=? AND status IN ('+','.join('?'*len(from_statuses))+')',(status,json.dumps(state,ensure_ascii=False),error,time.time(),id,*from_statuses));c.commit();return cur.rowcount==1
 
     def _launch(self,id):
         task=asyncio.create_task(self._run(id));self.active[id]=task;task.add_done_callback(lambda _:self.active.pop(id,None))
@@ -129,7 +134,9 @@ class Workflows:
     # needs_review（検証通過）だけが成功として親候補を更新する。
     async def _run(self,id):
         data=self._raw(id);req=data['request'];state=data['state'];steps=req['steps']
-        self._save(id,state)
+        # 開始前に終端化（キャンセル等）されていたら子ジョブを
+        # 投入せずに戻る。queued/running からの遷移だけが実行権。
+        if not self._save(id,state):return
         try:
             while state['index']<len(steps):
                 i=state['index'];spec=steps[i];stage=state['stages'][i];stage['status']='running'
@@ -174,7 +181,7 @@ class Workflows:
                 for a in stage['attempts'][-1:]:
                     if a['status'] in ('queued','running'):self.jobs.cancel(a['id']);a['status']='cancelled'
                 stage['status']='cancelled'
-            self._save(id,state,'cancelled');raise
+            self._save(id,state,'cancelled',from_statuses=('queued','running','cancelled'));raise
         except Exception as e:
             if state['index']<len(steps):state['stages'][state['index']]['status']='blocked'
             self._save(id,state,'blocked',self.jobs.events_store.clean(str(e))[:2000])
@@ -191,12 +198,17 @@ class Workflows:
         if stage:
             # One explicit resume is a new user-authorised attempt. Never erase prior evidence.
             stage['status']='pending'
-        self._save(id,state,'queued');self._launch(id);return {'id':id,'status':'queued'}
+        # 再開は blocked/interrupted→queued の原子遷移でclaimする。
+        # 同時再開・再送が競合しても実行ループは1つだけ起動する。
+        if not self._save(id,state,'queued',from_statuses=('blocked','interrupted')):raise ValueError('Only blocked/interrupted workflows may resume')
+        self._launch(id);return {'id':id,'status':'queued'}
 
     # 実行中タスクへキャンセルを通知し状態を記録する。実ソースは
     # そもそも変更されていないため、巻き戻し処理は不要。
     def cancel(self,id):
         data=self._raw(id);task=self.active.get(id)
-        if task and data['status'] in ('queued','running'):
-            task.cancel();self._save(id,data['state'],'cancelled')
+        # 先に終端をclaimしてから通知する。実行ループ側の保存は
+        # 遷移元条件で弾かれ、cancelled を running へ戻さない。
+        if self._save(id,data['state'],'cancelled') and task:
+            task.cancel()
         return self.get(id)
