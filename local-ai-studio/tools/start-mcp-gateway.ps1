@@ -56,7 +56,7 @@ if ($listeners.Count) {
         }
         Write-Host 'Web and MCP gateway stopped.'
     } else {
-        Write-Host 'Web and MCP gateway is already running.'
+        Write-Host "[OK] Web and MCP gateway is already running on port $port."
     }
     exit 0
 }
@@ -113,7 +113,7 @@ $process = Start-Process -FilePath $python -ArgumentList $wrapped -WorkingDirect
 # ラッパーPIDとの一致ではなく「ツリー内の誰かがlistenしているか」で判定する。
 for ($attempt = 0; $attempt -lt 40; $attempt++) {
     if (Test-ListenerInTree $process.Id $port) {
-        Write-Host 'Web and MCP gateway is listening.'
+        Write-Host "[OK] Web and MCP gateway is listening on port $port. Logs: $logs"
         exit 0
     }
     if ($process.HasExited) { break }
@@ -121,4 +121,4 @@ for ($attempt = 0; $attempt -lt 40; $attempt++) {
 }
 # 失敗時は子ごと止める。ラッパーだけ止めると子が孤児として残る。
 if (-not $process.HasExited) { Stop-ProcessTree $process.Id }
-throw 'Web and MCP gateway failed to start.'
+throw "Web and MCP gateway failed to start. Check the log: $logs"

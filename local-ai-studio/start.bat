@@ -16,12 +16,12 @@ if exist "%~dp0start.local.bat" call "%~dp0start.local.bat"
 
 curl.exe --silent --fail --output nul http://127.0.0.1:8765/dev
 if not errorlevel 1 (
-  echo Local AI Studio is already running on 127.0.0.1:8765.
+  echo [OK] Local AI Studio is already running. Web UI: http://127.0.0.1:8765/
   exit /b 0
 )
 
 if exist ".venv\Scripts\python.exe" goto :venv_ok
-echo [ERROR] .venv not found. Run setup.bat in the project root first.
+echo [ERROR] .venv not found. Run setup.bat in the project root first. Logs: ..\runtime\logs
 goto :fail
 :venv_ok
 if exist "%OLLAMA_DIR%\bin\ollama.exe" goto :ollama_ok
@@ -36,6 +36,8 @@ if errorlevel 1 goto :fail
 rem uvicorn runs hidden via tools\start-studio.ps1; logs go to ..\runtime\logs.
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0tools\start-studio.ps1"
 if errorlevel 1 goto :fail
+rem start-studio.ps1 already verified http://127.0.0.1:8765/dev responds.
+echo [OK] Local AI Studio started. Web UI: http://127.0.0.1:8765/ Logs: ..\runtime\logs
 exit /b 0
 
 :fail

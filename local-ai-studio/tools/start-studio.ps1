@@ -21,7 +21,7 @@ function Test-Studio {
 
 # 二重起動防止: 既に応答していれば何もしない (start.bat側のチェックの保険)。
 if (Test-Studio) {
-    Write-Host 'Local AI Studio is already running on 127.0.0.1:8765.'
+    Write-Host '[OK] Local AI Studio is already running. Web UI: http://127.0.0.1:8765/'
     exit 0
 }
 if (-not (Test-Path -LiteralPath $python -PathType Leaf)) {
@@ -43,7 +43,7 @@ $process = Start-Process -FilePath $python -ArgumentList $arguments -WorkingDire
 # 起動確認: 応答するか、プロセスが落ちるか、60秒経つまで待つ。
 for ($i = 0; $i -lt 60; $i++) {
     if (Test-Studio) {
-        Write-Host "Local AI Studio started hidden (PID $($process.Id)). Logs: $logs"
+        Write-Host "[OK] Local AI Studio started (PID $($process.Id)). Web UI: http://127.0.0.1:8765/ Logs: $logs"
         exit 0
     }
     if ($process.HasExited) { break }

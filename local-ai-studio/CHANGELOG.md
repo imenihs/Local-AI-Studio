@@ -25,6 +25,8 @@
 
 ## 0.9.0（候補・未リリース）
 
+- MCP `studio_status` / `studio_restart` を追加: 使用状況（稼働・バージョン・実行中ジョブ・GPU・直近エラー・再起動可否）と、本体のみの再起動（ゲートウェイ・Ollamaは維持、ローカル設定 `allow_mcp_restart` 必須、実行中は force+理由必須で記録）。
+- 起動完了表示: start.bat / 起動スクリプトが本体とゲートウェイの疎通確認後に `[OK]` とURL・ログ場所を表示し、隠し起動でも `runtime/logs/startup.log` 記録とデスクトップ通知で完了が分かる。失敗時は理由とログ場所を表示。reboot.bat は前景起動で完了を表示。
 - 候補の自動適用: `auto_promote=true` かつ verification_level=none/related 合格時、承認なしで正式反映し git コミットまで行う（ローカル設定 `allow_auto_promote` 必須、full は承認待ちのまま）。コミットメッセージにジョブIDと検証範囲を記録し、コミット失敗時は反映を戻す。
 - Web UI git操作: 開発管理画面に git 状態・差分・コミット・revert を追加（固定操作のみ、許可ネットワーク直接アクセスのみ、競合は自動解決しない）。
 - B方式の出口設計を具体化: ブランチ作成→編集→検証→PR→レビュー→マージ→ブランチ削除→再検証。`GitHubSource.exit_plan` が dry-run 計画を返す。
