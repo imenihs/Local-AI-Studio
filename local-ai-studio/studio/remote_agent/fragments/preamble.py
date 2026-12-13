@@ -26,6 +26,8 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from pathlib import Path, PurePosixPath
 
@@ -33,6 +35,7 @@ MAX_FILES = 8
 MAX_FILE_BYTES = 200000
 MAX_LIST_FILES = 500
 MAX_LOG_CHARS = 12000
+MAX_LOG_BYTES = MAX_LOG_CHARS * 2  # 検査出力の保持上限（末尾のみ、メモリ保護）
 MAX_DIFF_CHARS = 60000
 TERM_GRACE_SECONDS = 2.0    # SIGTERM後の猶予。過ぎたらSIGKILLへ上げる
 KILL_GRACE_SECONDS = 2.0    # SIGKILL後の消滅確認の猶予

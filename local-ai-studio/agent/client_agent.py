@@ -220,15 +220,43 @@ class FixedOperations:
         return target
 
     def _run_fixed(self, argv, cwd, timeout):
-        """固定argvのみを shell=False・最小環境で実行する。"""
+        """固定argvのみを shell=False・最小環境で実行する。
+
+        タイムアウト時はプロセスグループごと止める。subprocess.run の
+        既定（子だけ kill して communicate で待つ）だと、孫プロセスが
+        stdout/stderr パイプを握ったまま残った場合に無期限に待つため、
+        communicate の待ちにも上限を付け、パイプを閉じて打ち切る。
+        """
+        kwargs = {}
+        if os.name == 'posix': kwargs['start_new_session'] = True
+        elif os.name == 'nt' and hasattr(subprocess, 'CREATE_NEW_PROCESS_GROUP'):
+            kwargs['creationflags'] = subprocess.CREATE_NEW_PROCESS_GROUP
         try:
-            return subprocess.run(argv, cwd=str(cwd), env=_clean_env(), shell=False,
-                                  capture_output=True, text=True, errors='replace',
-                                  timeout=timeout)
-        except subprocess.TimeoutExpired:
-            raise OpError('timeout', 'command timed out: ' + argv[0])
+            proc = subprocess.Popen(argv, cwd=str(cwd), env=_clean_env(),
+                                    shell=False, stdout=subprocess.PIPE,
+                                    stderr=subprocess.PIPE, text=True,
+                                    errors='replace', **kwargs)
         except OSError as exc:
             raise OpError('unavailable', 'cannot run %s: %s' % (argv[0], exc))
+        try:
+            out, err = proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if os.name == 'posix' and hasattr(os, 'killpg'):
+                try: os.killpg(proc.pid, signal.SIGKILL)  # pgid == pid
+                except (ProcessLookupError, PermissionError, OSError): pass
+            try: proc.kill()
+            except OSError: pass
+            try:
+                proc.communicate(timeout=2)  # 孫がパイプを握っても待たない
+            except subprocess.TimeoutExpired:
+                for stream in (proc.stdout, proc.stderr):
+                    try:
+                        if stream is not None: stream.close()
+                    except Exception: pass
+                try: proc.wait(timeout=2)
+                except Exception: pass
+            raise OpError('timeout', 'command timed out: ' + argv[0])
+        return subprocess.CompletedProcess(argv, proc.returncode, out, err)
 
     def _git(self, root, *git_args, timeout=60):
         proc = self._run_fixed(['git', '-C', str(root)] + list(git_args),
@@ -336,7 +364,12 @@ class FixedOperations:
                 if '/' in filename or '\\' in filename or is_secret_name(filename):
                     continue
                 rel = filename if str(directory) == '.' else str(directory) + '/' + filename
-                path = root.joinpath(*PurePosixPath(rel).parts)
+                try:
+                    # ファイル自体だけでなく祖先ディレクトリの symlink も
+                    # 追従しない（ワークスペース外の指示書を読ませない）。
+                    path = self._resolve_inside(root, PurePosixPath(rel))
+                except OpError:
+                    continue
                 if path.is_symlink() or not path.is_file(): continue
                 data = path.read_bytes()
                 if len(data) > MAX_FILE_BYTES:
@@ -418,6 +451,21 @@ class FixedOperations:
         except OSError:
             pass
 
+    @staticmethod
+    def _workspace_dir_name(name):
+        """ワークスペース名を隔離ルート直下の安全な単一要素へ写像する。
+
+        安全な名前はそのまま（既存配置互換）。絶対パス・区切り・.. を
+        含む名前は、衝突しないよう名前全体のハッシュ付きへ変換する。
+        先頭の '.' で通常名（英数字始まり）と衝突しない。
+        """
+        if re.match(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$', name):
+            return name
+        slug = re.sub(r'[^A-Za-z0-9._-]+', '-',
+                      Path(name).name or 'workspace').strip('.-')[:32]
+        digest = hashlib.sha256(name.encode('utf-8')).hexdigest()[:16]
+        return '.ws-%s-%s' % (slug or 'workspace', digest)
+
     def create_worktree(self, args):
         """明示されたフルSHAから独立worktreeを作る。既存作業ツリーには触らない。
 
@@ -437,11 +485,18 @@ class FixedOperations:
         registry = self._load_registry()
         if worktree_id in registry:
             raise OpError('conflict', 'worktree_id already exists: ' + worktree_id)
-        dest = self.worktree_root / name / worktree_id
+        # name は allowed_roots 由来の絶対パスや ../ を含みうる。そのまま
+        # 連結すると worktree_root を脱出して実プロジェクト内に作られる
+        # ため、安全な単一要素へ写像してから隔離ルート配下に置く。
+        dest = self.worktree_root / self._workspace_dir_name(name) / worktree_id
+        if dest.parent.is_symlink():
+            raise OpError('rejected', 'worktree parent is a symlink')
         if dest.exists() or dest.is_symlink():
             raise OpError('conflict', 'worktree path already exists')
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
+            if self.worktree_root.resolve() not in dest.resolve().parents:
+                raise OpError('rejected', 'worktree path escapes worktree_root')
             self._git(root, 'worktree', 'add', '--detach', str(dest), base_sha, timeout=300)
             head = self._git(dest, 'rev-parse', 'HEAD').strip().lower()
             if head != base_sha:

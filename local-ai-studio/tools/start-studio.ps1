@@ -57,5 +57,5 @@ if (-not $process.HasExited) {
 } else {
     Write-Host "[ERROR] Local AI Studio exited during startup (exit code $($process.ExitCode))."
 }
-Write-Host "Check the log: $todayLog"
+Write-Host "[ERROR] Check the log: $todayLog"
 exit 1

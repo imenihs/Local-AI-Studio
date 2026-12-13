@@ -107,11 +107,13 @@ WORKTREE_OPS = r'''    # --- isolated worktree operations ----------------------
                 original = target.read_bytes()
                 if hashlib.sha256(original).hexdigest() != expected:
                     raise Refused("Pre-apply hash mismatch: " + rel, "base_mismatch")
-            prepared.append((rel, target, raw, original))
+            # 置換で実行権限等を失わないよう、適用前の mode を保持する。
+            mode = target.stat().st_mode & 0o777 if original is not None else None
+            prepared.append((rel, target, raw, original, mode))
         hashes, attempted, created_dirs = {}, [], []
         try:
-            for rel, target, raw, original in prepared:
-                attempted.append((rel, target, original))
+            for rel, target, raw, original, mode in prepared:
+                attempted.append((rel, target, original, mode))
                 missing = []
                 parent = target.parent
                 while not parent.exists():
@@ -120,12 +122,7 @@ WORKTREE_OPS = r'''    # --- isolated worktree operations ----------------------
                 target.parent.mkdir(parents=True, exist_ok=True)
                 created_dirs.extend(missing)
                 resolve_within(dest, rel)  # mkdir後にリンク差し替えがないか再確認
-                tmp = target.with_name(target.name + ".las-tmp")
-                try:
-                    tmp.write_bytes(raw)
-                    os.replace(tmp, target)
-                finally:
-                    tmp.unlink(missing_ok=True)
+                self._atomic_replace(target, raw, mode)
                 hashes[rel] = hashlib.sha256(raw).hexdigest()
         except Refused as e:
             note = self._rollback_apply(attempted, created_dirs)
@@ -140,22 +137,41 @@ WORKTREE_OPS = r'''    # --- isolated worktree operations ----------------------
                       data={"applied": sorted(hashes)})
 
     @staticmethod
-    def _rollback_apply(attempted, created_dirs):
+    def _atomic_replace(target, raw, mode):
+        # 予測可能な一時名は事前に symlink を置かれると外部ファイルを
+        # 上書きするため、mkstemp（O_EXCL・ランダム名）で作る。置換前に
+        # mode を合わせ、実行権限等を失わせない。新規ファイルは従来の
+        # write_bytes 相当（0666 & ~umask）にする。
+        fd, tmp_name = tempfile.mkstemp(dir=str(target.parent),
+                                        prefix=".las-tmp-")
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                fh.write(raw)
+            if mode is None:
+                current_umask = os.umask(0)
+                os.umask(current_umask)
+                mode = 0o666 & ~current_umask
+            os.chmod(tmp_name, mode)
+            os.replace(tmp_name, target)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
+
+    @classmethod
+    def _rollback_apply(cls, attempted, created_dirs):
         # 適用済み・適用中ファイルを適用前内容へ戻す（新規作成分は削除）。
         errors = []
-        for rel, target, original in reversed(attempted):
+        for rel, target, original, mode in reversed(attempted):
             try:
                 if not target.parent.is_dir():
                     continue  # 書込に到達していない（親作成で失敗等）
                 if original is None:
                     target.unlink(missing_ok=True)
                 else:
-                    tmp = target.with_name(target.name + ".las-tmp")
-                    try:
-                        tmp.write_bytes(original)
-                        os.replace(tmp, target)
-                    finally:
-                        tmp.unlink(missing_ok=True)
+                    cls._atomic_replace(target, original, mode)
             except OSError as e:
                 errors.append("%s: %s" % (rel, e))
         for directory in sorted(set(created_dirs),

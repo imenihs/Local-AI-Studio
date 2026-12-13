@@ -30,13 +30,19 @@ async def run_regressions(candidate, config, timeout, changed_files=None, full_r
 def make_diff(original,updated,name,is_new=False):
     """Unified diff with explicit line terminators.
 
-    splitlines(True) + ''.join(difflib...) merges a final line that has no
-    trailing newline with the next diff line (e.g. "-a+b"), which made the
-    displayed diff unreadable. Normalising to splitlines()/lineterm keeps
-    every diff line on its own line, including indented added lines.
+    splitlines() alone erases a change that only adds/removes the final
+    newline, so the candidate looked unchanged ("No source changes").
+    Keeping line endings (splitlines(True)) makes that a real diff, and a
+    content line without a trailing newline gets git's
+    "\\ No newline at end of file" marker instead of merging with the
+    next diff line (e.g. "-a+b"). CRLF/CR are normalised first, matching
+    the checkpoint path, so line-ending style alone is not a change here.
     """
-    lines=difflib.unified_diff(original.splitlines(),updated.splitlines(),fromfile='/dev/null' if is_new else 'a/'+name,tofile='b/'+name,lineterm='\n')
-    return ''.join(line if line.endswith('\n') else line+'\n' for line in lines)
+    original=original.replace('\r\n','\n').replace('\r','\n')
+    updated=updated.replace('\r\n','\n').replace('\r','\n')
+    if original==updated:return ''
+    lines=difflib.unified_diff(original.splitlines(True),updated.splitlines(True),fromfile='/dev/null' if is_new else 'a/'+name,tofile='b/'+name,lineterm='\n')
+    return ''.join(line if line.endswith('\n') else line+'\n\\ No newline at end of file\n' for line in lines)
 
 
 class JobRunnerMixin:
@@ -109,7 +115,10 @@ class JobRunnerMixin:
             reason='verification_level=none 明示指定のため回帰テスト未実行 (合格ではない)。構文チェックのみ実施'
             return {'status':'not_applicable','test_count':0,'test_scope':'none','selected_tests':[],'selection_reason':reason,'verification_level':'none','detail':reason}
         if profile:
-            result=await run_test_profile(candidate,self.config,profile,timeout)
+            # プロファイル選択時は全体の test_timeout_seconds で上書きせず、
+            # プロファイル自身の timeout_seconds を効かせる (timeout=None)。
+            # 修復後の再実行もこの経路を通るため同じ扱いになる。
+            result=await run_test_profile(candidate,self.config,profile,None)
             result.setdefault('verification_level',level);result.setdefault('test_scope','profile')
             return result
         return await run_regressions(candidate,self.config,timeout,changed_files=scope,full_regression=bool(req.get('full_regression')),verification_level=level)

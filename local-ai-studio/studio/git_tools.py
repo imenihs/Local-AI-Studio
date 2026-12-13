@@ -81,19 +81,53 @@ class GitTools:
             raise ValueError('git ' + args[0] + ' failed: ' + self.redact(result.stderr.decode('utf-8', 'replace'))[:800])
         return out
 
+    # .env 形式（KEY=value の行集合）から個別の値を取り出す。ファイル全体を
+    # 1つの秘密として扱うと、個別キーが単独で diff 等に現れたときに
+    # 置換もコミット拒否も効かず漏れる。export 前置・引用符・行末コメント
+    # （空白の後の #）は dotenv の通常の書き方として剥がす。
+    @staticmethod
+    def _env_values(text):
+        values = []
+        for line in text.splitlines():
+            line = line.strip()
+            if not line or line.startswith('#') or '=' not in line:
+                continue
+            if line.startswith('export '):
+                line = line[len('export '):].lstrip()
+            _, _, value = line.partition('=')
+            value = value.strip()
+            if value[:1] in ('\'', '"') and value.find(value[0], 1) > 0:
+                # 引用符付き（後ろにコメントが続く形も含む）は中身だけ取る。
+                value = value[1:value.find(value[0], 1)]
+            else:
+                # 引用符なしの値では「空白+#」以降はコメント。
+                for sep in (' #', '\t#'):
+                    if sep in value:
+                        value = value.split(sep, 1)[0].rstrip()
+            if value:
+                values.append(value)
+        return values
+
     # 鍵ファイルから実際の鍵値を集める。短すぎる値は通常文字列との
     # 誤一致で出力を壊すため対象外（16文字未満は秘匿対象にしない）。
     # 読めないファイルは無視するが、パス単位の拒否は別途効いている。
+    # .env は個別値を、それ以外（api-key.txt 等）はファイル全体を対象にする。
     def secrets(self):
         values = set()
         for path in self.secret_files():
+            path = Path(path)
             try:
-                text = Path(path).read_text(encoding='utf-8-sig').strip()
+                text = path.read_text(encoding='utf-8-sig').strip()
             except (OSError, UnicodeDecodeError):
                 continue
-            for value in (text, text.removeprefix('Bearer ').strip()):
-                if len(value) >= 16:
-                    values.add(value)
+            if path.name.lower().startswith('.env'):
+                candidates = self._env_values(text)
+            else:
+                candidates = [text]
+            for value in candidates:
+                for candidate in (value, value.removeprefix('Bearer ').strip()):
+                    if len(candidate) >= 16:
+                        values.add(candidate)
         return values
 
     # 外部へ返す全出力に鍵値の置換をかける。diffやログに偶然混ざった

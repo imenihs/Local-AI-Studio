@@ -53,6 +53,37 @@ CHECK_CONTROL = r'''    def _validate_profile(self, name, dest):
     def _lock_file(self, job_id):
         return self.worktree_root / (".las-check-" + job_id + ".lock")
 
+    def _cancel_file(self, job_id):
+        return self.worktree_root / (".las-check-" + job_id + ".cancel")
+
+    def _request_cancel(self, job_id):
+        # キャンセル要求をプロファイル全体へ永続化する。現在のコマンドが
+        # SIGTERM を捕まえて正常終了しても、残りコマンドを実行させない。
+        # O_EXCL で作り、事前に置かれた symlink を追従しない。
+        self.worktree_root.mkdir(parents=True, exist_ok=True)
+        try:
+            fd = os.open(self._cancel_file(job_id),
+                         os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            return  # 既に要求済み（symlink の場合も追従せず要求済み扱い）
+        except OSError:
+            return  # 記録できなくても現在のプロセス停止は試みる
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps({"requested_at": time.time()}))
+        except OSError:
+            pass
+
+    def _cancel_requested(self, job_id):
+        return self._cancel_file(job_id).exists()
+
+    def _clear_cancel(self, job_id):
+        # 新しい run_checks 開始時に前回の要求を持ち越さない。
+        try:
+            self._cancel_file(job_id).unlink(missing_ok=True)
+        except OSError:
+            pass
+
     @staticmethod
     def _read_json_file(path):
         try:
@@ -125,15 +156,60 @@ CHECK_CONTROL = r'''    def _validate_profile(self, name, dest):
         return lock_file.is_file() and not self._lock_is_stale(lock_file)
 
     @staticmethod
-    def _signal_group(pid, sig):
+    def _group_alive(pgid):
+        # プロセスグループに生存メンバーがいるか。リーダー終了後も
+        # 子が残っていれば True（ゾンビだけの場合は消滅扱いに寄せる
+        # ため /proc が読める環境では状態も見る）。
+        if not pgid or not hasattr(os, "killpg"):
+            return False
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return False
+        except (PermissionError, OSError):
+            return True
+        try:
+            for entry in os.listdir("/proc"):
+                if not entry.isdigit():
+                    continue
+                try:
+                    raw = Path("/proc/%s/stat" % entry).read_bytes()
+                    fields = raw[raw.rindex(b")") + 2:].split()
+                    # fields[0]=state, fields[2]=pgrp
+                    if int(fields[2]) == pgid and fields[0] != b"Z":
+                        return True
+                except (OSError, ValueError, IndexError):
+                    continue
+            return False
+        except OSError:
+            return True
+
+    @staticmethod
+    def _signal_group(pid, sig, pgid=None):
         # Windowsにはkillpg/getpgidが無く、SIGKILLも無い。
         # その場合は単体プロセスへのos.kill(SIGTERM=強制終了)へ落とす。
-        if hasattr(os, "killpg") and hasattr(os, "getpgid"):
+        # pgid は起動時に記録した値を優先する。リーダーが終了すると
+        # getpgid(pid) は失敗し、残った子を止められなくなるため。
+        if hasattr(os, "killpg"):
+            target_pgid = pgid
+            if not target_pgid and pid_alive(pid) and hasattr(os, "getpgid"):
+                try:
+                    target_pgid = os.getpgid(pid)
+                except (ProcessLookupError, PermissionError, OSError):
+                    target_pgid = None
+            if not target_pgid:
+                # start_new_session 起動では pgid == リーダー pid。
+                target_pgid = pid
             try:
-                os.killpg(os.getpgid(pid), sig)
-                return True
-            except (ProcessLookupError, PermissionError, OSError):
-                pass
+                own_pgid = os.getpgid(0) if hasattr(os, "getpgid") else None
+            except OSError:
+                own_pgid = None
+            if target_pgid and target_pgid != own_pgid:
+                try:
+                    os.killpg(target_pgid, sig)
+                    return True
+                except (ProcessLookupError, PermissionError, OSError):
+                    pass
         try:
             os.kill(pid, sig)
             return True
@@ -141,46 +217,62 @@ CHECK_CONTROL = r'''    def _validate_profile(self, name, dest):
             return False
 
     @classmethod
-    def _kill_group(cls, pid, term_grace=None, kill_grace=None):
+    def _kill_group(cls, pid, term_grace=None, kill_grace=None, pgid=None):
         # SIGTERM → 猶予 → SIGKILL と上げ、実際に消えたかを確認して返す。
         # TERM無視プロセスでも無限に待たない（猶予は上限付き）。
+        # リーダーが先に終了していても、記録した pgid のグループに
+        # 子が残っていればそれも止める（消滅確認はグループ全体）。
         if term_grace is None:
             term_grace = TERM_GRACE_SECONDS
         if kill_grace is None:
             kill_grace = KILL_GRACE_SECONDS
-        if not pid_alive(pid):
+        effective_pgid = pgid or pid  # start_new_session では pgid == pid
+
+        def alive():
+            return pid_alive(pid) or cls._group_alive(effective_pgid)
+
+        if not alive():
             return True
-        cls._signal_group(pid, signal.SIGTERM)
+        cls._signal_group(pid, signal.SIGTERM, pgid=effective_pgid)
         deadline = time.monotonic() + term_grace
         while time.monotonic() < deadline:
-            if not pid_alive(pid):
+            if not alive():
                 return True
             time.sleep(0.05)
-        if not pid_alive(pid):
+        if not alive():
             return True
-        cls._signal_group(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        cls._signal_group(pid, getattr(signal, "SIGKILL", signal.SIGTERM),
+                          pgid=effective_pgid)
         deadline = time.monotonic() + kill_grace
         while time.monotonic() < deadline:
-            if not pid_alive(pid):
+            if not alive():
                 return True
             time.sleep(0.05)
-        return not pid_alive(pid)
+        return not alive()
 
     def _terminate_proc(self, proc):
-        # 自分の子プロセスを TERM→猶予→KILL で止め、出力を回収する。
-        # communicate は常に上限付きで、TERM無視でも無限に待たない。
-        self._signal_group(proc.pid, signal.SIGTERM)
+        # 自分の子プロセスを TERM→猶予→KILL で止める。出力は読み取り
+        # スレッドが上限付きで回収するため、ここでは communicate で
+        # パイプを待たない（孫がパイプを握っても無限に待たない）。
+        # pgid は start_new_session 起動のため proc.pid と等しい。
+        pgid = proc.pid if os.name == "posix" else None
+        self._signal_group(proc.pid, signal.SIGTERM, pgid=pgid)
+        deadline = time.monotonic() + TERM_GRACE_SECONDS
         try:
-            out, _ = proc.communicate(timeout=TERM_GRACE_SECONDS)
-            return out
+            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
         except subprocess.TimeoutExpired:
             pass
-        self._signal_group(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+        while self._group_alive(pgid) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        if proc.poll() is not None and not self._group_alive(pgid):
+            return b""
+        self._signal_group(proc.pid, getattr(signal, "SIGKILL", signal.SIGTERM),
+                           pgid=pgid)
         try:
-            out, _ = proc.communicate(timeout=KILL_GRACE_SECONDS)
-            return out
+            proc.wait(timeout=KILL_GRACE_SECONDS)
         except subprocess.TimeoutExpired:
-            return b""  # D状態等。結果はtimeoutとして返し、待たない
+            pass  # D状態等。結果はtimeoutとして返し、待たない
+        return b""
 
     def _stop_checks(self, job_id):
         # 実行中検査を止める。戻り値 (state, pid):
@@ -193,11 +285,23 @@ CHECK_CONTROL = r'''    def _validate_profile(self, name, dest):
         if not isinstance(pid, int) or pid <= 0:
             pid_file.unlink(missing_ok=True)
             return "stale", None
-        if not pid_matches(pid, info.get("start_time")):
-            # 既に終了済み（またはPID再利用）。別プロセスは殺さない。
+        # 残りコマンドを実行させないよう、停止要求を先に永続化する。
+        self._request_cancel(job_id)
+        pgid = info.get("pgid")
+        if not isinstance(pgid, int) or pgid <= 0:
+            pgid = pid  # 旧形式の pid ファイル（pgid == リーダー pid）
+        if pid_alive(pid) and not pid_matches(pid, info.get("start_time")):
+            # PID再利用。別プロセス（とそのグループ）は殺さない。
             pid_file.unlink(missing_ok=True)
             return "stale", pid
-        if not self._kill_group(pid):
+        if not pid_alive(pid) and not self._group_alive(pgid):
+            # リーダーもグループの子も既に終了済み。
+            pid_file.unlink(missing_ok=True)
+            return "stale", pid
+        # リーダー終了後でも記録した pgid で残った子を止める。
+        killed = self._kill_group(pid, pgid=pgid) if pgid != pid \
+            else self._kill_group(pid)
+        if not killed:
             return "failed", pid  # pidファイルは残し、再試行可能にする
         pid_file.unlink(missing_ok=True)
         return "stopped", pid

@@ -35,6 +35,19 @@ class StartScriptsTest(unittest.TestCase):
         self.assertIn('run_logged', src)
         self.assertIn('Stop-ProcessTree', src)
 
+    def test_console_output_format_is_unified(self):
+        # stop/start とも [OK]/[ERROR] 接頭辞で統一し、完了行には
+        # ポートまたはURLとログ場所を含める (見づらさ防止)。
+        for name in ('stop.ps1', 'start-studio.ps1',
+                     'start-mcp-gateway.ps1', 'start-ollama.ps1'):
+            for line in read(name).splitlines():
+                if 'Write-Host' in line and '$Message' not in line:
+                    self.assertRegex(line, r'\[(OK|ERROR|WARN)\]', f'{name}: {line}')
+        self.assertIn('[OK] Local AI Studio stopped. Port 8765 released. Logs:',
+                      read('stop.ps1'))
+        self.assertIn('[OK] Web and MCP gateway stopped. Port $port released. Logs:',
+                      read('start-mcp-gateway.ps1'))
+
     def test_process_tree_helper_exists(self):
         src = read('process_tree.ps1')
         for func in ('Get-DescendantProcessId', 'Stop-ProcessTree',

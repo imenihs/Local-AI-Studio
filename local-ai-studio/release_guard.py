@@ -86,6 +86,13 @@ def approve(base,id,confirmed=False):
     if hashes!={n:digest(safe_path(candidate,n)) for n in files}:raise RuntimeError('Candidate changed during review')
     (folder/'approved-result.json').write_text(json.dumps({'job_id':id,'candidate_hashes':hashes},indent=2),encoding='utf-8')
 
+# 反映先がアプリ本体に触れるか。本体そのもの・本体の親(プロジェクトルート)だけでなく、
+# 本体配下のサブディレクトリ(studio/・static/等)をワークスペースにした場合も本体の
+# コード差し替えになるため、どちら向きの包含でも停止確認の対象にする。
+def touches_app(base,root):
+    base=base.resolve();root=root.resolve()
+    return root.is_relative_to(base) or base.is_relative_to(root)
+
 # 正式反映。承認済みハッシュと現行ファイル・候補の両方を照合し、想定外の変更があれば止める。
 # 自分自身への反映だけ本体停止を要求し、外部プロジェクトへの反映は稼働中でも許す。
 def promote(base,id,require_stopped=True):
@@ -94,7 +101,7 @@ def promote(base,id,require_stopped=True):
     # candidate can be promoted while Local AI Studio keeps running.
     # Web UI経由は本体稼働中でも反映できる (require_stopped=False)。
     # 稼働中プロセスは旧コードのまま動き続けるため、反映後は再起動が必要。
-    if require_stopped and (root==base.resolve() or base.resolve().is_relative_to(root)):stopped()
+    if require_stopped and touches_app(base,root):stopped()
     completed(base,id);approval=json.loads((folder/'approved-result.json').read_text(encoding='utf-8'))
     if approval.get('job_id')!=id:raise RuntimeError('Approval mismatch')
     # 反映前に現行・候補・承認記録の三者照合を済ませ、途中まで書いてから気付く事態を避ける。
@@ -113,14 +120,16 @@ def promote(base,id,require_stopped=True):
     try:
         for name in changed:atomic_copy(safe_path(candidate,name),safe_path(root,name))
     except Exception:
-        rollback(base,id);raise
+        # 稼働中反映 (require_stopped=False) の自動ロールバックで停止確認を
+        # 要求すると、稼働中ゆえにロールバック自体が失敗してしまう。
+        rollback(base,id,require_stopped=require_stopped);raise
     journal['status']='promoted';jf.write_text(json.dumps(journal,indent=2),encoding='utf-8');print('Promoted. Backup:',backup)
 
 # 反映の取り消し。現行が「反映前」か「反映後」のどちらかである場合のみ戻し、第三の変更が
 # 入っていたら上書きせず止める。バックアップ自体のハッシュも戻す前に検証する。
 def rollback(base,id,require_stopped=True):
     folder,root,files,candidate=load(base,id)
-    if require_stopped and (root==base.resolve() or base.resolve().is_relative_to(root)):stopped()
+    if require_stopped and touches_app(base,root):stopped()
     jf=folder/'promotion.json';journal=json.loads(jf.read_text(encoding='utf-8'));backup=folder/'backup'
     for name in journal['changed']:
         current=digest(safe_path(root,name));old=journal['original_hashes'][name];new=journal['candidate_hashes'][name]

@@ -7,17 +7,42 @@ const show = (id, value) => {
   $(id).textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
 };
 
-async function api(path, options = {}) {
-  // ローカル表示時は既存UIと同じくAPIキーを付ける（外部公開経由では
-  // ゲートウェイ側で認証済みのため付けない）。
-  const local = ["localhost", "127.0.0.1", "::1"].includes(location.hostname);
-  const key = local ? (sessionStorage.getItem("localai_key") ||
-    localStorage.getItem("localai_key") || "") : "";
+// ブラウザ認証: '/' や '/dev' と同じ localai_key を使う。/remote は
+// 許可ネットワーク（localhost/LAN/VPN）からの直接アクセス専用なので、
+// ホスト名で絞らず保存済みキーを付ける。キーが無い・失効している場合は
+// 401 を受けて一度だけ入力を求め、sessionStorage に保持して再試行する。
+let apiKey = sessionStorage.getItem("localai_key") ||
+  localStorage.getItem("localai_key") || "";
+let keyPrompt = null;
+
+function askKey() {
+  // 状態取得と設定取得が同時に401になっても入力は1回だけにする。
+  if (!keyPrompt) {
+    keyPrompt = Promise.resolve().then(() => {
+      const entered = (prompt(
+        "Local AI Studio の APIキー（api-key.txt の値）を入力してください") || "").trim();
+      if (entered) {
+        apiKey = entered;
+        sessionStorage.setItem("localai_key", entered);
+      }
+      return entered;
+    }).finally(() => { keyPrompt = null; });
+  }
+  return keyPrompt;
+}
+
+async function api(path, options = {}, retried = false) {
   const headers = { ...(options.headers || {}),
-    ...(key ? { Authorization: "Bearer " + key } : {}) };
+    ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}) };
   const res = await fetch(path, { ...options, headers });
+  if (res.status === 401 && !retried && await askKey()) {
+    return api(path, options, true);
+  }
   const body = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(body.detail || res.statusText);
+  if (!res.ok) {
+    throw new Error(body.detail || body.error ||
+      ("HTTP " + res.status + " " + res.statusText));
+  }
   return body;
 }
 const post = (path, data) => api(path, {

@@ -130,8 +130,9 @@ def snapshot_self(root,candidate,config):
            'release_guard.py','upgrade073.py','merge_config.py','requirements.txt','start.bat','stop.bat','CHANGELOG.md']
     names += [p.name for p in root.glob('test_*.py') if p.is_file() and not p.is_symlink()]
     # studio 配下はサブパッケージ (jobs/ 等) を含むため再帰的に写す。
-    # __pycache__ は実行時生成物なので写さない。
-    for dirname in ('studio','static','tests','tools'):
+    # agent (対象PC側クライアント) も tests.test_agent が import するため
+    # 同様に写す。__pycache__ は実行時生成物なので写さない。
+    for dirname in ('studio','agent','static','tests','tools'):
         path=root/dirname
         if path.is_dir() and not path.is_symlink():
             names += [p.relative_to(root).as_posix() for p in path.rglob('*') if p.is_file() and not p.is_symlink() and '__pycache__' not in p.parts and (p.suffix in ('.py','.html','.js','.css','.txt','.bat','.ps1','.sh') or p.name=='MATHJAX-LICENSE')]
