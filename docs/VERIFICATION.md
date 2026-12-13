@@ -123,6 +123,11 @@
 - [ ] `stop.bat` で非表示プロセスが確実に止まる（venv の python.exe が
   ベース Python に解決される環境でも停止対象になるか含む）。
 - [ ] エラー時に原因とログの場所が分かる。
+- [ ] MCP `studio_restart` の scope=gateway で、応答が返った後に
+  MCP接続が切れ、再接続後に `studio_status` が返る（本体の
+  started_at は変わらない、実行中ジョブは止まらない）ことを
+  確認した。scope=all では本体・ゲートウェイとも入れ替わる。
+  失敗時は `runtime/logs/mcp-restart.log` に理由が残る。
 - [ ] ログ（`runtime/logs`）の全行に日時が入り、日次分割・保持上限
   （14 日）どおりに動く。起動のたびに前回ログが消えない。
 - [ ] 監査ログ（`runtime/remote-audit-YYYY-MM-DD.jsonl` 等、日次分割・保持既定14日）に日時が記録される。旧形式ファイルが消えていない。

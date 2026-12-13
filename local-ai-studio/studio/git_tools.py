@@ -39,12 +39,56 @@ MAX_SCAN_BYTES = 5 * 1024 * 1024
 TRAILER = 'Via: Local AI Studio MCP'
 
 
+# GitTools 構築前にワークスペースをリポジトリトップレベルへ正規化する。
+# ワークスペースがリポジトリのサブディレクトリ（self =
+# local-ai-studio/ 等）の場合、そのまま root にすると cwd 基準の
+# pathspec とリポジトリ相対の porcelain 出力が混ざり commit 検証が
+# 失敗しうる。トップレベルを root、ワークスペース自体を
+# workspace_root として渡し、パス入出力はワークスペース相対のまま
+# git 実行だけトップレベル基準に揃える。git リポジトリでない場合は
+# 正規化せず従来どおり渡す（操作時のエラーで明示される）。
+def repo_toplevel(root):
+    exe = shutil.which('git')
+    if not exe:
+        return None
+    try:
+        result = subprocess.run(
+            [exe, '-C', str(root), 'rev-parse', '--show-toplevel'],
+            capture_output=True, text=True, encoding='utf-8',
+            errors='replace', timeout=15)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0 or not result.stdout.strip():
+        return None
+    return Path(result.stdout.strip()).resolve()
+
+
+def make_git_tools(root, config, secret_files, workspace=None):
+    root = Path(root).resolve()
+    top = repo_toplevel(root)
+    if top is None or not root.is_relative_to(top):
+        return GitTools(root, config, secret_files, workspace=workspace)
+    return GitTools(top, config, secret_files, workspace=workspace,
+                    workspace_root=root)
+
+
 # 1インスタンス＝1リポジトリ。secret_files は鍵ファイル所在を返す
 # 呼び出し可能オブジェクトで、中身の読み取りは必要な場面に限定する。
 # lock は同一リポジトリへの並行git実行による競合・破損を避けるため。
 class GitTools:
-    def __init__(self, root, config, secret_files, workspace=None):
+    def __init__(self, root, config, secret_files, workspace=None,
+                 workspace_root=None):
+        # root はリポジトリトップレベルへ正規化済みの前提
+        # （integration.make_git_tools が rev-parse で確定する）。
+        # workspace_root はワークスペース自体の場所で、トップレベル
+        # 配下のサブディレクトリでありうる。パス入出力は従来どおり
+        # ワークスペース相対、git 実行はトップレベル基準で行う。
+        # 以前はサブディレクトリをそのまま root にしていたため、
+        # cwd 基準の pathspec とリポジトリ相対の porcelain 出力が
+        # 混ざり、環境によって commit 検証が失敗していた。
         self.root = Path(root).resolve()
+        self.workspace_root = (Path(workspace_root).resolve()
+                               if workspace_root else self.root)
         self.workspace = workspace
         self.config = config
         self.secret_files = secret_files  # callable -> iterable of Paths holding keys
@@ -173,13 +217,22 @@ class GitTools:
     # 比較して「変更なし」誤判定や秘密スキャン対象の取り違えになる。
     def _prefix(self):
         if self._prefix_cache is None:
-            top = Path(self.run('rev-parse', '--show-toplevel').strip()).resolve()
-            if not self.root.is_relative_to(top):
+            # integration 側でトップレベルへ正規化済みでも、直接
+            # 構築された場合（テスト等）に備えて rev-parse で
+            # 確定し、root をトップレベルに揃える。
+            top = Path(self.run('rev-parse', '--show-toplevel')
+                       .strip()).resolve()
+            if not self.workspace_root.is_relative_to(top):
                 raise ValueError('Workspace is outside the git repository: '
-                                 + str(self.root))
-            relative = self.root.relative_to(top).as_posix()
+                                 + str(self.workspace_root))
+            self.root = top
+            relative = self.workspace_root.relative_to(top).as_posix()
             self._prefix_cache = '' if relative == '.' else relative
         return self._prefix_cache
+
+    def _scope_pathspec(self):
+        """ワークスペース配下に限定する pathspec（トップレベル基準）。"""
+        return self._prefix() or '.'
 
     def _to_repo(self, path):
         prefix = self._prefix()
@@ -230,6 +283,34 @@ class GitTools:
         return {rel for path in self._changed_repo()
                 if (rel := self._to_workspace(path)) is not None}
 
+    def _relativize_status(self, out):
+        """status --short のパスをワークスペース相対へ戻す。
+
+        git 実行はトップレベル基準のため、そのままだと
+        'local-ai-studio/a.py' のように prefix 付きで出る。
+        表示は従来どおりワークスペース相対に揃える。
+        """
+        prefix = self._prefix()
+        if not prefix:
+            return out
+        lines = []
+        for line in out.splitlines():
+            if len(line) > 3 and not line.startswith('##'):
+                head, path = line[:3], line[3:]
+                path = path.replace('"' + prefix + '/', '"')
+                if path.startswith(prefix + '/'):
+                    path = path[len(prefix) + 1:]
+                path = path.replace(' -> ' + prefix + '/', ' -> ')
+                path = path.replace(' -> "' + prefix + '/', ' -> "')
+                line = head + path
+            lines.append(line)
+        return '\n'.join(lines) + ('\n' if out.endswith('\n') else '')
+
+    def _status_text(self):
+        out = self.run('status', '--short', '--branch',
+                       '--untracked-files=all', '--', self._scope_pathspec())
+        return self._relativize_status(out)
+
     # --- tools ---------------------------------------------------------------------
     # 状態表示は秘匿済み・長さ上限付きで返す。巨大な未追跡一覧で
     # 応答が膨らむのを防ぐ。
@@ -239,8 +320,7 @@ class GitTools:
             # '.' でワークスペース配下に限定する。サブディレクトリが
             # ワークスペースの場合に親側の変更（../top.txt 等）を
             # このワークスペースの状態として見せないため。
-            out = self.run('status', '--short', '--branch',
-                           '--untracked-files=all', '--', '.')
+            out = self._status_text()
         return {'workspace': self.workspace, 'repository': str(self.root), 'status': self.redact(out)[:20000]}
 
     # 履歴は件数上限付きの読み取り専用。パス指定時も check_paths を通し、
@@ -252,9 +332,9 @@ class GitTools:
         args = ['log', f'-n{limit}', '--date=iso-strict', '--format=%h %ad %an%n    %s']
         with self.lock:
             if path:
-                args += ['--', self.check_paths([path])[0]]
+                args += ['--', self._to_repo(self.check_paths([path])[0])]
             elif self._prefix():
-                args += ['--', '.']
+                args += ['--', self._scope_pathspec()]
             out = self.run(*args)
         return {'log': self.redact(out)}
 
@@ -274,12 +354,12 @@ class GitTools:
         with self.lock:
             if paths:
                 # パスはワークスペース相対（cwd 基準の pathspec として効く）。
-                args += ['--'] + self.check_paths(paths)
+                args += ['--'] + [self._to_repo(p) for p in self.check_paths(paths)]
             elif commit is None:
                 # パス省略時の作業ツリー差分はワークスペース配下に限定し、
                 # 親ディレクトリ側の変更を混ぜない。単一コミット表示は
                 # コミット全体が対象のため限定しない。
-                args += ['--', '.']
+                args += ['--', self._scope_pathspec()]
             out = self.redact(self.run(*args))
         return {'total_chars': len(out), 'offset': offset, 'text': out[offset:offset + limit],
                 'next_offset': offset + limit if offset + limit < len(out) else None}
@@ -292,7 +372,7 @@ class GitTools:
         with self.lock:
             before = self.run('rev-parse', '--short', 'HEAD').strip()
             out = self.run('fetch', '--prune', timeout=120)
-            status = self.run('status', '--short', '--branch', '--untracked-files=all', '--', '.')
+            status = self._status_text()
         return {'workspace': self.workspace, 'repository': str(self.root), 'head': before,
                 'fetch': self.redact(out)[:4000], 'status': self.redact(status)[:20000]}
 
@@ -321,7 +401,7 @@ class GitTools:
             before = self.run('rev-parse', 'HEAD').strip()
             out = self.run('pull', '--ff-only', timeout=120)
             after = self.run('rev-parse', 'HEAD').strip()
-            status = self.run('status', '--short', '--branch', '--untracked-files=all', '--', '.')
+            status = self._status_text()
         return {'workspace': self.workspace, 'repository': str(self.root), 'upstream': upstream,
                 'before': before, 'after': after, 'updated': before != after,
                 'pull': self.redact(out)[:4000], 'status': self.redact(status)[:20000]}
@@ -350,7 +430,7 @@ class GitTools:
                 raise ValueError('Not a changed or untracked (non-ignored) file: ' + ', '.join(missing))
             values = self.secrets()
             for rel in wanted:
-                file = self.root / rel
+                file = self.workspace_root / rel
                 if file.is_file():
                     if file.stat().st_size > MAX_SCAN_BYTES:
                         raise ValueError('File too large to commit via MCP: ' + rel)
@@ -361,13 +441,18 @@ class GitTools:
             # add の pathspec として渡すと fatal になる。実在するか
             # index に残っている（未ステージ削除）パスだけ add し、
             # 旧パスは commit --only 側の指定で削除として含める。
+            # git 実行はトップレベル基準なので pathspec は
+            # リポジトリ相対へ変換する（ワークスペース相対のまま
+            # 渡すとサブディレクトリ型ワークスペースで対象がずれる）。
+            repo_wanted = [self._to_repo(p) for p in wanted]
             tracked = {p for p in self.run(
-                'ls-files', '-z', '--', *wanted).split('\0') if p}
-            addable = [p for p in wanted
-                       if (self.root / p).exists() or p in tracked]
+                'ls-files', '-z', '--', *repo_wanted).split('\0') if p}
+            addable = [repo for rel, repo in zip(wanted, repo_wanted)
+                       if (self.workspace_root / rel).exists()
+                       or repo in tracked]
             if addable:
                 self.run('add', '-A', '--', *addable)
-            self.run('commit', '-q', '-m', message.strip() + '\n\n' + TRAILER, '--only', '--', *wanted)
+            self.run('commit', '-q', '-m', message.strip() + '\n\n' + TRAILER, '--only', '--', *repo_wanted)
             head = self.run('show', '--stat', '--format=%H%n%s', 'HEAD')
         return {'committed': True, 'workspace': self.workspace, 'paths': wanted,
                 'summary': self.redact(head)[:6000]}
@@ -396,7 +481,7 @@ class GitTools:
             log_args = ['log', f'-n{limit}', '--date=iso-strict',
                         '--format=%H%x09%h%x09%ad%x09%an%x09%s']
             if self._prefix():
-                log_args += ['--', '.']
+                log_args += ['--', self._scope_pathspec()]
             log = self.run(*log_args, check=False)
             commits = []
             for line in log.splitlines():

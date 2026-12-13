@@ -26,7 +26,10 @@
 ## 0.9.0（候補・未リリース）
 
 - admin ロールでログインしていれば、プロキシ経由（公開URL）でも remote 設定変更・候補の正式反映・Web UI git 操作ができるようにした。`/remote` 画面も中継経由で開ける（chat不可、operatorは他PC操作のみ）。operator/chat セッションとキー／ログインコードセッションはプロキシ経由では従来どおり拒否し、未ログインは許可ネットワーク直接アクセスのみ。ユーザ管理は従来どおりローカル管理のみ。設定変更の監査ログには admin 経由の場合ユーザ名を記録する。
-- MCP `studio_status` / `studio_restart` を追加: 使用状況（稼働・バージョン・実行中ジョブ・GPU・直近エラー・再起動可否）と、本体のみの再起動（ゲートウェイ・Ollamaは維持、ローカル設定 `allow_mcp_restart` 必須、実行中は force+理由必須で記録）。
+- MCP `studio_status` / `studio_restart` を追加: 使用状況（稼働・バージョン・実行中ジョブ・GPU・直近エラー・再起動可否）と、scope 指定の再起動（app=本体のみ／gateway=MCPゲートウェイのみ／all=両方、Ollamaは維持、ローカル設定 `allow_mcp_restart` 必須、本体を含む場合は実行中 force+理由必須で記録）。gateway を含む場合は応答後にMCP接続が切れるため、再接続して `studio_status` で復帰確認する。
+- クライアントエージェント `collect_diff` / `repo_state` の変更一覧を `git status --porcelain -z` のNUL区切り解析に変更し、日本語ファイル名が8進エスケープで化けて差分から漏れる問題を修正（rename の旧パスも返す）。
+- GitTools 構築前にワークスペースをリポジトリトップレベルへ正規化し、サブディレクトリ型ワークスペースでも commit 検証がずれないようにした（パス入出力はワークスペース相対のまま）。
+- クライアントエージェント `read_files` に合計サイズ予算（JSON化後1.8MB）を追加し、200KB×11件のように個別上限内でも結果上限2MiBを超える要求を有界なエラーで拒否するようにした。
 - 起動完了表示: start.bat / 起動スクリプトが本体とゲートウェイの疎通確認後に `[OK]` とURL・ログ場所を表示し、隠し起動でも `runtime/logs/startup.log` 記録とデスクトップ通知で完了が分かる。失敗時は理由とログ場所を表示。reboot.bat は前景起動で完了を表示。
 - 候補の自動適用: `auto_promote=true` かつ verification_level=none/related 合格時、承認なしで正式反映し git コミットまで行う（ローカル設定 `allow_auto_promote` 必須、full は承認待ちのまま）。コミットメッセージにジョブIDと検証範囲を記録し、コミット失敗時は反映を戻す。
 - Web UI git操作: 開発管理画面に git 状態・差分・コミット・revert を追加（固定操作のみ、許可ネットワーク直接アクセスのみ、競合は自動解決しない）。

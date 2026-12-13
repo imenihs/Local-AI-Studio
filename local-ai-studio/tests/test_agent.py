@@ -471,6 +471,60 @@ class ClientOperationsTest(unittest.TestCase):
         result = self.ops.execute('collect_diff', {'worktree_id': 'job2'})
         self.assertFalse(result['ok'])
 
+    def test_collect_diff_japanese_filenames(self):
+        # 日本語ファイル名は非-z形式だと8進エスケープされ実パスと
+        # 一致しなかった。-z 解析でそのまま返ることを確認する。
+        (self.root / '日本語.py').write_text('print(1)\n', encoding='utf-8')
+        git(self.root, 'add', '日本語.py')
+        git(self.root, 'commit', '-qm', 'add japanese file')
+        head = git(self.root, 'rev-parse', 'HEAD').strip()
+        created = self.ops.execute(
+            'create_worktree',
+            {'workspace': 'proj', 'worktree_id': 'job-ja', 'base_sha': head})
+        self.assertTrue(created['ok'], created)
+        worktree = next(Path(self.config['worktree_root']).glob('*/job-ja'))
+        (worktree / '日本語.py').write_text('print(2)\n', encoding='utf-8')
+        (worktree / '新規ファイル.py').write_text('print(3)\n',
+                                                   encoding='utf-8')
+        git(worktree, 'mv', 'a.py', '改名.py')
+        diff = self.ops.execute('collect_diff', {'worktree_id': 'job-ja'})
+        self.assertTrue(diff['ok'], diff)
+        changed = {c['path']: c for c in diff['data']['changed']}
+        self.assertIn('日本語.py', changed)
+        self.assertIn('新規ファイル.py', changed)
+        self.assertIn('改名.py', changed)
+        self.assertEqual(changed['改名.py'].get('orig_path'), 'a.py')
+        for path in changed:
+            self.assertNotIn('\\3', path)  # 8進エスケープが残っていない
+        self.assertIn('print(2)', diff['data']['diff'])
+        self.ops.execute('remove_worktree',
+                         {'worktree_id': 'job-ja', 'force': True})
+
+    def test_read_files_total_budget(self):
+        # 200KB×11件は個別上限内でも結果上限2MiBを超える。
+        # 合計予算で有界なエラーとして拒否されることを確認する。
+        names = []
+        for i in range(11):
+            name = f'big{i}.py'
+            (self.root / name).write_text('x' * (200 * 1024),
+                                          encoding='utf-8')
+            names.append(name)
+        result = self.ops.execute(
+            'read_files', {'workspace': 'proj', 'files': names})
+        self.assertFalse(result['ok'], result.get('error'))
+        self.assertEqual(result['error']['kind'], 'rejected')
+        self.assertIn('total size exceeds budget',
+                      result['error']['message'])
+        self.assertLess(len(result['error']['message']), 500)
+        # 予算内なら通り、結果JSONは上限2MiB未満に収まる。
+        result = self.ops.execute(
+            'read_files', {'workspace': 'proj', 'files': names[:8]})
+        self.assertTrue(result['ok'], result.get('error'))
+        encoded = json.dumps(result, ensure_ascii=False).encode('utf-8')
+        self.assertLess(len(encoded), 2 * 1024 * 1024)
+        self.assertLessEqual(result['data']['total_bytes'],
+                             result['data']['total_budget_bytes'])
+
     def test_run_checks_cancel(self):
         self.ops.execute('create_worktree',
                          {'workspace': 'proj', 'worktree_id': 'job3',

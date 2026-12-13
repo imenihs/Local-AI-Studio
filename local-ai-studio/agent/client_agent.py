@@ -51,6 +51,11 @@ MAX_FILE_BYTES, MAX_FILES_PER_OP, MAX_LIST_FILES = 200 * 1024, 32, 500
 MAX_DIFF_CHARS, MAX_LOG_CHARS = 200 * 1024, 32 * 1024
 MAX_LOG_BYTES = MAX_LOG_CHARS * 2  # run_checks出力の保持上限（末尾のみ）
 MAX_ROLLBACK_BYTES = 16 * 1024 * 1024  # apply_files復元用保持の合計上限
+# read_files の合計予算（JSON化したエントリのバイト数）。サーバ側の
+# 結果上限 2MiB（agent_server MAX_RESULT_BYTES）を超えると結果全体が
+# 拒否されジョブが終端化しないため、包み紙の分を残して手前で止める。
+# 1ファイル200KBでも11件で上限を超えるのが従来の不具合。
+MAX_READ_TOTAL_BYTES = 1_800_000
 # §2 例外・共通基盤（認証判定・破損退避・原子書込・結果dict。§4〜§6 が共有）
 class OpError(Exception):
     """kind付きの操作エラー。結果dictの error へ写像する。"""
@@ -250,6 +255,7 @@ class FixedOperations:
             proc = subprocess.Popen(argv, cwd=str(cwd), env=_clean_env(),
                                     shell=False, stdout=subprocess.PIPE,
                                     stderr=subprocess.PIPE, text=True,
+                                    encoding='utf-8',
                                     errors='replace', **kwargs)
         except OSError as exc:
             raise OpError('unavailable', 'cannot run %s: %s' % (argv[0], exc))
@@ -343,16 +349,41 @@ class FixedOperations:
                 'workspaces': {n: {'exists': r.is_dir(), 'is_git': (r / '.git').exists()}
                                for n, r in self.workspaces.items()}}
 
+    def _porcelain_z(self, root):
+        """git status --porcelain -z を解析して [(status, path, orig)] を返す。
+
+        -z 形式はパスを引用符で囲まず8進エスケープもしないため、
+        日本語ファイル名がそのまま取れる（非-z形式では
+        "\\346\\227\\245..." のように化けて実パスと一致しなかった）。
+        rename/copy では次のNUL区切りフィールドが旧パスになる
+        （非-z形式の "旧 -> 新" とは順序が逆）。
+        """
+        raw = self._git(root, 'status', '--porcelain=v1', '-z',
+                        '--untracked-files=all')
+        fields, entries, i = raw.split('\0'), [], 0
+        while i < len(fields):
+            entry = fields[i]
+            i += 1
+            if len(entry) <= 3:
+                continue
+            status, path, orig = entry[:2], entry[3:], None
+            if status[0] in 'RC' or status[1] in 'RC':
+                if i < len(fields) and fields[i]:
+                    orig = fields[i]
+                    i += 1
+            entries.append((status, path, orig))
+        return entries
+
     def repo_state(self, args):
         name, root = self._workspace_root(args)
         if not root.is_dir(): raise OpError('not_found', 'workspace missing: ' + name)
         if not (root / '.git').exists(): return {'workspace': name, 'is_git': False}
-        status = self._git(root, 'status', '--porcelain').splitlines()
+        status = self._porcelain_z(root)
         # 変更パスは上限付き。秘密らしい名前は件数だけに含め名前を出さない。
-        changed = [{'status': line[:2], 'path': line[3:].strip().strip('"')}
-                   for line in status[:200]
+        changed = [{'status': st, 'path': path}
+                   for st, path, _orig in status[:200]
                    if not any(is_secret_name(p)
-                              for p in PurePosixPath(line[3:].strip().strip('"')).parts)]
+                              for p in PurePosixPath(path).parts)]
         worktrees = [line[9:] for line in
                      self._git(root, 'worktree', 'list', '--porcelain').splitlines()
                      if line.startswith('worktree ')]
@@ -430,7 +461,7 @@ class FixedOperations:
         files = args.get('files')
         if not isinstance(files, list) or not files or len(files) > MAX_FILES_PER_OP:
             raise OpError('rejected', 'files must be a non-empty list')
-        entries = []
+        entries, total_bytes = [], 0
         for item in files:
             if isinstance(item, dict):
                 rel, start, end = item.get('path'), item.get('start_line'), item.get('end_line')
@@ -438,19 +469,34 @@ class FixedOperations:
                 rel, start, end = item, None, None
             pure = self._safe_rel(str(rel)); path = self._resolve_inside(root, pure)
             if not path.is_file():  # 新規予定ファイルの不存在確認（エラーにしない）
-                entries.append({'path': str(pure), 'exists': False, 'content': None,
-                                'sha256': None, 'size': None}); continue
-            data = path.read_bytes()
-            if len(data) > MAX_FILE_BYTES:
-                raise OpError('rejected', 'file too large: ' + str(pure))
-            text = data.decode('utf-8', errors='replace')
-            if start is not None or end is not None:
-                lines = text.splitlines(keepends=True)
-                text = ''.join(lines[max(1, int(start or 1)) - 1:
-                                     min(len(lines), int(end or len(lines)))])
-            entries.append({'path': str(pure), 'exists': True, 'content': text,
-                            'sha256': _sha256_bytes(data), 'size': len(data)})
-        return {'workspace': name, 'files': entries}
+                entry = {'path': str(pure), 'exists': False, 'content': None,
+                         'sha256': None, 'size': None}
+            else:
+                data = path.read_bytes()
+                if len(data) > MAX_FILE_BYTES:
+                    raise OpError('rejected', 'file too large: ' + str(pure))
+                text = data.decode('utf-8', errors='replace')
+                if start is not None or end is not None:
+                    lines = text.splitlines(keepends=True)
+                    text = ''.join(lines[max(1, int(start or 1)) - 1:
+                                         min(len(lines), int(end or len(lines)))])
+                entry = {'path': str(pure), 'exists': True, 'content': text,
+                         'sha256': _sha256_bytes(data), 'size': len(data)}
+            # 合計予算はJSON化後の実バイト数で数える（引用符や改行の
+            # エスケープ膨張も含めるため）。超過時は有界なエラーで
+            # 全体を拒否し、結果上限超過でジョブが詰まる形にしない。
+            total_bytes += len(json.dumps(
+                entry, ensure_ascii=False).encode('utf-8')) + 1
+            if total_bytes > MAX_READ_TOTAL_BYTES:
+                raise OpError(
+                    'rejected',
+                    'read_files total size exceeds budget '
+                    f'({MAX_READ_TOTAL_BYTES} bytes) at {str(pure)[:200]}; '
+                    'split the request or use start_line/end_line')
+            entries.append(entry)
+        return {'workspace': name, 'files': entries,
+                'total_bytes': total_bytes,
+                'total_budget_bytes': MAX_READ_TOTAL_BYTES}
 
     # §4.4 書込系操作（独立worktree作成・候補適用。既存作業ツリー不変）
     def _cleanup_partial_worktree(self, root, dest):
@@ -755,10 +801,20 @@ class FixedOperations:
     def collect_diff(self, args):
         worktree_id, root, name, _ = self._worktree(args)
         changed, paths = [], []
-        for line in self._git(root, 'status', '--porcelain').splitlines()[:500]:
-            path = line[3:].strip().strip('"').split(' -> ')[-1]
+        # -z 形式で解析する。非-z形式は日本語ファイル名を8進
+        # エスケープして引用符で囲むため、パスが実ファイルと
+        # 一致せず差分取得から漏れていた。
+        for status, path, orig in self._porcelain_z(root)[:500]:
             if any(is_secret_name(p) for p in PurePosixPath(path).parts): continue
-            changed.append({'status': line[:2], 'path': path}); paths.append(path)
+            entry = {'status': status, 'path': path}
+            if orig:
+                entry['orig_path'] = orig
+            changed.append(entry); paths.append(path)
+            # rename/copy は旧パスも pathspec に入れないと
+            # 差分が新規追加としてしか出ない。
+            if orig and not any(is_secret_name(p)
+                                for p in PurePosixPath(orig).parts):
+                paths.append(orig)
         diff = (self._git(root, 'diff', '--no-ext-diff', 'HEAD', '--', *paths, timeout=120)
                 if paths else '')
         return {'worktree_id': worktree_id, 'workspace': name,

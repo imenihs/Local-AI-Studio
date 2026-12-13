@@ -18,7 +18,7 @@ from .verification import verify_text
 from .test_runner import host_execution_enabled,test_profile_names
 from . import web_sources
 from .textutil import fit_text
-from .git_tools import GitTools
+from .git_tools import GitTools, make_git_tools
 from .project_instructions import collect_instructions, require_instructions
 from .remote_service import RemoteService
 from .remote_settings import (RemoteSettingsStore, SettingsError,
@@ -31,6 +31,7 @@ from .context import ceiling
 from fastapi.responses import FileResponse
 
 
+
 # アプリ起動時に一度だけ呼ばれ、各サブシステムを生成してルートを登録する。
 # ask はモデル呼び出し、probe/gpu_lock はVRAM計測用で、未提供なら
 # 該当機能は503で明示的に無効化される（黙って動いたふりをしない）。
@@ -41,7 +42,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def secret_files():
         runtime=Path(base).parent/'runtime'
         return [Path(base)/'api-key.txt',*sorted((runtime/'keys').glob('*.txt')),*sorted((runtime/'mcp-gateway').glob('*.txt'))]
-    git=GitTools(Path(base).parent,config,secret_files)
+    git=make_git_tools(Path(base).parent,config,secret_files)
     git_by_workspace={}
     # ワークスペースごとに GitTools を分ける。登録済み名以外は
     # jobs.workspace_root が拒否するため、任意リポジトリへは到達できない。
@@ -53,7 +54,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if workspace not in git_by_workspace:
             root=jobs.workspace_root(workspace)
             extra=[root/'api-key.txt',root/'.env']
-            git_by_workspace[workspace]=GitTools(root,config,lambda extra=extra:secret_files()+extra,workspace=workspace)
+            git_by_workspace[workspace]=make_git_tools(root,config,lambda extra=extra:secret_files()+extra,workspace=workspace)
         return git_by_workspace[workspace]
     workflows=Workflows(jobs)
     control=StudioControl(base,config,jobs,workflows,gpu_lock)
@@ -397,8 +398,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         ('read_candidate_source','Read explicitly permitted candidate source',{'id':s,'file':s,'start':integer,'end':integer},['id','file']),
         ('retry_development_job','Retry unsuccessful job with optional explicit new plan/mode',{'id':s,'overrides':{'type':'object'}},['id']),
         ('get_development_health','Inspect server version, queue and enabled features',{},[]),
-        ('studio_status','Studio usage status: running state, version, uptime, active jobs/workflows, GPU lock, recent job errors, and whether MCP restart is currently allowed with reasons. Restart scope is the app process only; the MCP gateway and Ollama are kept.',{},[]),
-        ('studio_restart','Restart the Studio app process only (MCP gateway and Ollama are kept; gateway restart is out of scope). Requires development.allow_mcp_restart in local config. Refused while jobs/workflows are active unless force=true with a reason, which is recorded in runtime/logs/mcp-restart.log. The response is returned before restart; verify afterwards with studio_status (started_at must change).',{'force':{'type':'boolean'},'reason':s},[]),
+        ('studio_status','Studio usage status: running state, version, uptime, active jobs/workflows, GPU lock, recent job errors, and whether MCP restart is currently allowed with reasons. Restart scopes: app (default), gateway, all; Ollama is always kept.',{},[]),
+        ('studio_restart','Restart the Studio app process (scope=app, default), the MCP gateway only (scope=gateway; app and running jobs keep running but the MCP connection drops), or both (scope=all). Ollama is always kept. Requires development.allow_mcp_restart in local config. Scopes including the app are refused while jobs/workflows are active unless force=true with a reason, recorded in runtime/logs/mcp-restart.log. The response is returned before restart; for gateway/all the connection drops after the response, so reconnect and verify with studio_status.',{'force':{'type':'boolean'},'reason':s,'scope':{'type':'string','enum':['app','gateway','all']}},[]),
         ('git_status','Registered workspace repository (default: Local AI Studio itself): branch and changed/untracked files under the workspace root (paths are workspace-relative; for workspace self they are relative to local-ai-studio/, not the repository root). Requires development.git_tools.',{'workspace':s},[]),
         ('git_log','Registered workspace repository (default: Local AI Studio itself): recent commits (max 50) touching the workspace, optionally for one workspace-relative path.',{'workspace':s,'limit':integer,'path':s},[]),
         ('git_diff','Registered workspace repository (default: Local AI Studio itself): working-tree diff, staged diff (staged=true) or one commit (commit=<id>), optionally limited to workspace-relative paths; without paths the working-tree/staged diff is limited to the workspace. Paged with offset/limit. Key values are redacted.',{'workspace':s,'paths':{'type':'array','items':s},'staged':{'type':'boolean'},'commit':s,'offset':integer,'limit':integer},[]),
@@ -607,7 +608,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 elif name=='retry_development_job':result=jobs.retry(args['id'],args.get('overrides'))
                 elif name=='get_development_health':result=health()
                 elif name=='studio_status':result=control.status()
-                elif name=='studio_restart':result=control.request_restart(args.get('force',False),args.get('reason'))
+                elif name=='studio_restart':result=control.request_restart(args.get('force',False),args.get('reason'),args.get('scope','app'))
                 elif name=='git_status':result=await asyncio.to_thread(git_for(args.get('workspace')).status)
                 elif name=='git_log':result=await asyncio.to_thread(git_for(args.get('workspace')).log,args.get('limit',20),args.get('path'))
                 elif name=='git_diff':result=await asyncio.to_thread(git_for(args.get('workspace')).diff,args.get('paths'),bool(args.get('staged',False)),args.get('commit'),args.get('offset',0),args.get('limit',12000))

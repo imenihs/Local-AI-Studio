@@ -5,7 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from studio.git_tools import GitTools, TRAILER
+from studio.git_tools import GitTools, TRAILER, make_git_tools, repo_toplevel
 
 KEY = 'k' * 20 + '-secret-key-value'
 
@@ -220,6 +220,28 @@ class GitToolsTest(unittest.TestCase):
         tools = GitTools(denied, self.config, lambda: [], workspace='secrets')
         with self.assertRaisesRegex(ValueError, 'Refusing'):
             tools.commit(['notes.txt'], 'x')
+
+    def test_make_git_tools_normalizes_subdir_to_toplevel(self):
+        # integration の構築経路: サブディレクトリ型ワークスペースは
+        # トップレベルへ正規化され、commit はワークスペース相対で通る。
+        sub, _tools = self.make_subdir_workspace()
+        self.assertEqual(repo_toplevel(sub), self.root.resolve())
+        tools = make_git_tools(sub, self.config, lambda: [],
+                               workspace='self')
+        self.assertEqual(tools.root, self.root.resolve())
+        self.assertEqual(tools.workspace_root, sub.resolve())
+        (sub / 'a.py').write_text('print(2)\n')
+        (sub / '新規.txt').write_text('hello\n')
+        self.assertEqual(tools.changed(), {'a.py', '新規.txt'})
+        status = tools.status()['status']
+        self.assertIn(' M a.py', status)
+        self.assertNotIn('local-ai-studio/a.py', status)
+        result = tools.commit(['a.py', '新規.txt'], 'normalized commit')
+        self.assertTrue(result['committed'])
+        files = git(self.root, '-c', 'core.quotepath=false', 'show',
+                    '--name-only', '--format=', 'HEAD').split()
+        self.assertEqual(sorted(files),
+                         ['local-ai-studio/a.py', 'local-ai-studio/新規.txt'])
 
     def test_fetch_pull_disabled_without_opt_in(self):
         self.make_remote()
