@@ -308,7 +308,23 @@ class JobRunnerMixin:
             # 終端は needs_review か failed のどちらか。ここで実ソースへの
             # 反映は決して行わず、最終判断は差分を見た人間側に残す。
             status='needs_review' if verification['status']!='fail' else 'failed'
-            self.update(id,status=status,stage='awaiting local review' if status=='needs_review' else 'verification failed',error=None if status=='needs_review' else verification.get('reason','Verification failed'),result=json.dumps(result,ensure_ascii=False));self.events_store.add(id,'job_finished',status=status,verification=verification['status'],review_status=review_status)
+            stage='awaiting local review' if status=='needs_review' else 'verification failed'
+            # 自動適用: none/related 合格時のみ承認なしで反映+gitコミット。
+            # 結果は先にDBへ書く (release_guard が needs_review と結果を読むため)。
+            # 失敗したら候補は needs_review のまま残し、明示エラーにする。
+            self.update(id,status=status,stage=stage,error=None if status=='needs_review' else verification.get('reason','Verification failed'),result=json.dumps(result,ensure_ascii=False))
+            if status=='needs_review' and req.get('auto_promote'):
+                from ..promotion import auto_promote_candidate
+                try:
+                    applied=await asyncio.to_thread(auto_promote_candidate,self.base,id,result['diff_hash'],req.get('goal',''),req.get('verification_level',''))
+                    result['auto_promotion']=applied;stage='auto-promoted and committed'
+                    self.events_store.add(id,'auto_promoted',commit=applied.get('commit'),changed=applied.get('changed',[]),verification_level=req.get('verification_level'))
+                except Exception as e:
+                    result['auto_promotion']={'auto_promoted':False,'error':self.events_store.clean(str(e))[:1000]}
+                    stage='awaiting local review (auto-promote failed)'
+                    self.events_store.add(id,'auto_promote_failed',error=self.events_store.clean(str(e))[:1000])
+                self.update(id,status=status,stage=stage,result=json.dumps(result,ensure_ascii=False))
+            self.events_store.add(id,'job_finished',status=status,verification=verification['status'],review_status=review_status)
         except asyncio.CancelledError:
             if originals and candidate.is_dir():self.checkpoint(id,folder,candidate,originals,root)
             self.update(id,status='cancelled',stage='cancelled');self.events_store.add(id,'job_cancelled');raise

@@ -19,7 +19,8 @@ import threading
 from .checks import ChecksMixin
 from .config import GitHubSourceConfig
 from .git_fetch import GitFetchMixin
-from .validation import (GitHubSourceError, _redact, validate_remote,
+from .validation import (GitHubSourceError, _redact, normalize_sha,
+                         validate_branch_name, validate_remote,
                          validate_japanese_commit_message)
 from .worktree import WorktreeMixin
 
@@ -70,3 +71,47 @@ class GitHubSource(GitFetchMixin, WorktreeMixin, ChecksMixin):
                 'GitHub検証連携は無効です（ローカル設定でenabledを有効化してください）')
         if not self.exe:
             raise GitHubSourceError('git実行ファイルが見つかりません')
+
+
+    def exit_plan(self, branch, base_sha, job_id, base_branch='main'):
+        """B方式の出口計画 (dry-run)。何も実行せず固定手順だけを返す。
+
+        ブランチ作成→編集→PR→レビュー→マージ→ブランチ削除→再検証の
+        順序と、各段階の実行主体・失敗時の扱いを明示する。競合は
+        自動解決せず、人の判断で止める。push/merge等の実行はここでは
+        行わない (GitHub側操作は承認付きの別経路)。
+        """
+        branch = validate_branch_name(branch)
+        if branch in ('main', 'master') or branch == base_branch:
+            raise GitHubSourceError('作業ブランチに基底ブランチ名は使えません: ' + branch)
+        base = normalize_sha(base_sha, 'base SHA')
+        steps = [
+            {'step': 'create_branch', 'actor': 'github',
+             'detail': f'基底SHA {base} から作業ブランチ {branch} を作成する',
+             'on_failure': '同名ブランチがあれば上書きせず停止し、判断を仰ぐ'},
+            {'step': 'edit', 'actor': 'supervisor',
+             'detail': '作業ブランチへ決定的パッチで編集し、機能ごとにコミットする',
+             'on_failure': 'コミット単位で revert して戻す'},
+            {'step': 'verify_sha', 'actor': 'local',
+             'detail': 'fetch_sha で先端SHAを取得・検証し、独立worktreeで固定テストを実行する',
+             'on_failure': '検証不合格のSHAはPRに進めない。not_run は合格ではない'},
+            {'step': 'pull_request', 'actor': 'github',
+             'detail': f'{branch} から {base_branch} へのPRを作成し、検証記録 (SHA+job_id) を添付する',
+             'on_failure': 'PR作成失敗時はブランチを残したまま明示エラーにする'},
+            {'step': 'review', 'actor': 'human',
+             'detail': '差分と検証範囲を確認してレビューする。形式承認にしないため検証範囲を明示する',
+             'on_failure': '差し戻しは作業ブランチへ追加コミットで対応する'},
+            {'step': 'merge', 'actor': 'human',
+             'detail': 'レビュー後にマージする。競合がある場合は自動解決せず停止し、人の判断を仰ぐ',
+             'on_failure': '競合解消は人が行い、解消後のSHAを再検証してからマージする'},
+            {'step': 'delete_branch', 'actor': 'github',
+             'detail': f'マージ完了後に作業ブランチ {branch} を削除する',
+             'on_failure': '削除失敗は明示し、残存ブランチを一覧で確認できるようにする'},
+            {'step': 'reverify', 'actor': 'local',
+             'detail': 'マージ後SHAを fetch_sha + 独立worktreeで再検証し、対象PCへの反映は別途承認する',
+             'on_failure': '再検証不合格なら revert PR で戻す。デプロイ承認と分離する'},
+        ]
+        return {'branch': branch, 'base_branch': base_branch,
+                'base_sha': base, 'job_id': job_id, 'steps': steps,
+                'conflict_policy': 'never_auto_resolve',
+                'executed': False}

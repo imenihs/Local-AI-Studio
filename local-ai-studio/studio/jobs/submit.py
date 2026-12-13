@@ -35,7 +35,7 @@ class JobSubmitMixin:
         cfg=self.config.get('development',{})
         if not cfg.get('enabled',False):raise ValueError('Development disabled; enable locally in config.json')
         if not isinstance(request,dict):raise ValueError('Expected object')
-        if set(request)-{'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','parent_job_id','client_request_id','retry_of','test_profile','full_regression','verification_level'}:raise ValueError('Unknown development request field')
+        if set(request)-{'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','parent_job_id','client_request_id','retry_of','test_profile','full_regression','verification_level','auto_promote'}:raise ValueError('Unknown development request field')
         if len(json.dumps(request,ensure_ascii=False).encode('utf-8'))>1_500_000:raise ValueError('Development request too large')
         # 冪等キー: 同一キー・同一内容の再送は既存ジョブを返し、二重実行を防ぐ。
         # 同一キーで内容が違う場合は、取り違えとして明示的に拒否する。
@@ -128,13 +128,22 @@ class JobSubmitMixin:
         if verification_level is not None and verification_level not in ('none','related','full'):raise ValueError('verification_level must be one of: none, related, full')
         if full_regression:verification_level='full'
         elif verification_level is None:verification_level='related' if deterministic else 'full'
+        # 自動適用 (承認なし反映+gitコミット) は決定的パッチで
+        # verification_level=none/related の場合だけ。full は従来通り承認待ち。
+        # ローカル設定 allow_auto_promote が無効なら投入時点で拒否する。
+        auto_promote=request.get('auto_promote',False)
+        if type(auto_promote)!=bool:raise ValueError('auto_promote must be boolean')
+        if auto_promote:
+            if not deterministic:raise ValueError('auto_promote requires deterministic_patch mode')
+            if verification_level not in ('none','related'):raise ValueError('auto_promote requires verification_level none or related; full stays approval-waiting')
+            if not cfg.get('allow_auto_promote',False):raise ValueError('Auto promote disabled locally; enable development.allow_auto_promote in local config')
         review=request.get('local_review',mode=='auto')
         if type(review)!=bool:raise ValueError('local_review must be boolean')
         # 決定論パッチはモデルを使わないことが前提のため、レビュー有効化は
         # 矛盾として拒否する。黙って無視すると実行内容の誤解につながる。
         if deterministic and review:raise ValueError('Deterministic supervisor patch never uses the local model; local_review must be false')
         retry_of=request.get('retry_of')
-        request={'goal':goal,'files':files+new_files,'new_files':new_files,'workspace':workspace,'mode':mode,'plan':plan,'acceptance':acceptance,'ranges':ranges,'local_review':review,'base_hashes':base_hashes,'parent_job_id':parent_id,'test_profile':resolved_profile['name'] if resolved_profile else None,'full_regression':full_regression,'verification_level':verification_level}
+        request={'goal':goal,'files':files+new_files,'new_files':new_files,'workspace':workspace,'mode':mode,'plan':plan,'acceptance':acceptance,'ranges':ranges,'local_review':review,'base_hashes':base_hashes,'parent_job_id':parent_id,'test_profile':resolved_profile['name'] if resolved_profile else None,'full_regression':full_regression,'verification_level':verification_level,'auto_promote':auto_promote}
         if mode in PATCH_MODES:request['patches']=patches
         if retry_of:request['retry_of']=retry_of
         if key:request['client_request_id']=key

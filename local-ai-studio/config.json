@@ -55,6 +55,7 @@
     "allow_source_read": true,
     "allow_supervisor_patch": false,
     "allow_deterministic_patch": false,
+    "allow_auto_promote": false,
     "supervisor_patch_max_files": 32,
     "candidate_git": true,
     "max_queued_jobs": 4,

@@ -254,3 +254,54 @@ class GitTools:
             self.run('commit', '-q', '-m', message.strip() + '\n\n' + TRAILER, '--only', '--', *wanted)
             head = self.run('show', '--stat', '--format=%H%n%s', 'HEAD')
         return {'committed': True, 'summary': self.redact(head)[:6000]}
+
+    # Web UI 用の構造化状態。ブランチ・変更一覧・直近コミットを
+    # 固定操作だけで返し、任意コマンドは受け付けない。
+    def ui_status(self, limit=20):
+        self.require()
+        limit = max(1, min(50, int(limit)))
+        with self.lock:
+            branch = self.run('rev-parse', '--abbrev-ref', 'HEAD', check=False).strip()
+            raw = self.run('status', '--porcelain=v1', '-z', '--untracked-files=all')
+            changed, items, i = [], raw.split('\0'), 0
+            while i < len(items):
+                entry = items[i]
+                if len(entry) > 3:
+                    changed.append({'status': entry[:2], 'path': self.redact(entry[3:])})
+                    if entry[0] in 'RC':
+                        i += 1
+                i += 1
+            log = self.run('log', f'-n{limit}', '--date=iso-strict',
+                           '--format=%H%x09%h%x09%ad%x09%an%x09%s', check=False)
+            commits = []
+            for line in log.splitlines():
+                parts = line.split('\t', 4)
+                if len(parts) == 5:
+                    commits.append({'hash': parts[0], 'short': parts[1],
+                                    'date': parts[2], 'author': self.redact(parts[3]),
+                                    'subject': self.redact(parts[4])})
+        return {'workspace': self.workspace, 'repository': str(self.root),
+                'branch': branch, 'changed': changed[:200],
+                'changed_count': len(changed), 'commits': commits}
+
+    # revert は単一コミット (16進ID) のみ。競合したら自動解決せず
+    # revert を中止して明示エラーにする。作業ツリーが汚れている場合も拒否。
+    def revert(self, commit):
+        self.require(commit=True)
+        if not isinstance(commit, str) or not commit.isalnum() or not 4 <= len(commit) <= 40:
+            raise ValueError('commit must be a hex commit id')
+        with self.lock:
+            dirty = sorted(self.changed())
+            if dirty:
+                raise ValueError('Working tree is not clean; refusing to revert. Changed: '
+                                 + ', '.join(dirty[:20]))
+            try:
+                out = self.run('revert', '--no-edit', commit, timeout=120)
+            except ValueError as e:
+                # 競合時は進行中 revert を中止し、元の状態へ戻してから報告する。
+                self.run('revert', '--abort', check=False)
+                raise ValueError('Revert failed (conflict is not auto-resolved; '
+                                 'revert aborted): ' + str(e)[:600]) from e
+            head = self.run('show', '--stat', '--format=%H%n%s', 'HEAD')
+        return {'reverted': commit, 'summary': self.redact(head)[:6000],
+                'output': self.redact(out)[:2000]}
