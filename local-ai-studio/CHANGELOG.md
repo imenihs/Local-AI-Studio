@@ -30,6 +30,7 @@
 - 候補の自動適用: `auto_promote=true` かつ verification_level=none/related 合格時、承認なしで正式反映し git コミットまで行う（ローカル設定 `allow_auto_promote` 必須、full は承認待ちのまま）。コミットメッセージにジョブIDと検証範囲を記録し、コミット失敗時は反映を戻す。
 - Web UI git操作: 開発管理画面に git 状態・差分・コミット・revert を追加（固定操作のみ、許可ネットワーク直接アクセスのみ、競合は自動解決しない）。
 - B方式の出口設計を具体化: ブランチ作成→編集→検証→PR→レビュー→マージ→ブランチ削除→再検証。`GitHubSource.exit_plan` が dry-run 計画を返す。
+- B方式の出口実行を実装: 作業ブランチはプロジェクトごとに1本固定（例 `feat/work`、機能ごとに増やさずマージ後に削除して同名で作り直す）。MCP `github_exit_status` / `github_create_work_branch` / `github_create_pull_request` / `github_merge_pull_request` / `github_delete_work_branch` と Web UI `/remote` の出口実行欄を追加。ブランチ作成・削除は lease 付き git push、PR・マージは gh CLI 自身のログインを使い、PATは保存も受け取りもしない（トークン環境変数も渡さない）。書き込みはソース設定 `allow_github_write`（初期無効）+ `confirm=true` の二重ゲートで、`dry_run` は事前条件確認のみ。基底SHA固定、同名ブランチは上書きせず停止、PR・マージは検証合格記録（SHA+job_id）と束縛し不合格・先端不一致・競合では停止（自動解決しない）、削除はマージ済み証拠がある場合だけ行い失敗は明示する。出口操作は成否とも記録へ残す。
 - Ollamaストリームの既存90秒無通信制限を一元化し、現在のモデル状態と最終活動からの経過秒数を開発ジョブ詳細に表示。
 - GPU待ち、モデル準備・入力処理、生成中、モデル無応答を区別。
 - モデル無通信、役割別ステップ期限、ジョブ全体の時間上限を区別し、原因と手動復旧の案内を表示。

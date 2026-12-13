@@ -58,12 +58,38 @@
 </section>
 
 <section>
-  <h2>B: GitHub（指定SHAの取得と検証）</h2>
+  <h2>B: GitHub（指定SHAの取得・検証と出口実行）</h2>
+  <p class="note">作業ブランチはプロジェクトごとに1本固定（例 feat/work）で、機能ごとに増やしません。
+  マージ後に削除し、次回は同名で作り直します。書き込み（ブランチ作成・PR・マージ・削除）は
+  ソース設定の「GitHub書き込みを許可」が有効な場合だけ、確認ダイアログを経て実行します。
+  PR・マージは検証合格（SHA＋ジョブID）と束縛し、競合は自動解決しません。
+  認証は git のSSH鍵／資格情報ヘルパーと gh CLI 自身のログインに委ね、PATは保存しません。</p>
   <label>ソース <select id="github-source"></select></label>
-  <label>コミットSHA <input id="github-sha" placeholder="40桁SHA"></label>
+  <label>コミットSHA <input id="github-sha" placeholder="40桁SHA（検証・PR・マージ・削除の先端）"></label>
   <label>ジョブID <input id="github-job" placeholder="job-001"></label>
   <label>テストプロファイル <input id="github-profile" value="default"></label>
   <button id="github-verify">取得して検証</button>
+  <button id="github-exit-status">出口状態を確認</button>
+  <fieldset>
+    <legend>出口実行（固定作業ブランチ1本）</legend>
+    <label>基底SHA <input id="github-base-sha" placeholder="40桁SHA（ブランチ作成の起点）"></label>
+    <button id="github-branch-create">固定作業ブランチを作成</button>
+    <label>PRタイトル <input id="github-pr-title" placeholder="変更内容を1行で"></label>
+    <label>PR本文 <input id="github-pr-body" placeholder="任意。検証記録は自動で添付されます"></label>
+    <button id="github-pr-create">PRを作成</button>
+    <label>PR番号 <input id="github-pr-number" type="number" min="1"></label>
+    <label>マージ方式
+      <select id="github-merge-method">
+        <option value="merge">merge</option>
+        <option value="squash">squash</option>
+        <option value="rebase">rebase</option>
+      </select>
+    </label>
+    <button id="github-pr-merge">PRをマージ</button>
+    <button id="github-branch-delete">固定作業ブランチを削除（マージ後）</button>
+    <p class="note">マージ後は表示されるマージ後SHAを「取得して検証」で再検証してから、
+    ブランチを削除してください。対象PCへの反映は別途承認です。</p>
+  </fieldset>
   <pre id="github-result" class="result"></pre>
 </section>
 
@@ -107,8 +133,14 @@
     <label>名前 <input id="set-gh-name" placeholder="my-project"></label>
     <label>リポジトリルート <input id="set-gh-repo" placeholder="D:/repos/my-project"></label>
     <label>worktreeルート <input id="set-gh-worktree" placeholder="D:/repos/worktrees"></label>
-    <label>作業ブランチ <input id="set-gh-branch" placeholder="feat/example"></label>
+    <label>固定作業ブランチ（プロジェクトに1本。例 feat/work）
+      <input id="set-gh-branch" placeholder="feat/work"></label>
+    <label>基底ブランチ <input id="set-gh-base-branch" value="main"></label>
     <label>remote <input id="set-gh-remote" value="origin"></label>
+    <label>GitHubリポジトリ（owner/repo。空ならremoteから導出）
+      <input id="set-gh-repo-slug" placeholder="owner/repo"></label>
+    <label><input type="checkbox" id="set-gh-write">
+      GitHub書き込みを許可（ブランチ作成・PR・マージ・削除。実行ごとに確認あり）</label>
     <label>テストプロファイル(JSON) <input id="set-gh-profiles" value="{}"></label>
     <button id="set-gh-add">ソースを一覧へ追加</button>
   </fieldset>

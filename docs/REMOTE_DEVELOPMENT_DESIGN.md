@@ -163,12 +163,13 @@ A/C/B 共通で、ジョブ開始時に次を行う。
 
 ### 3.5 B（GitHub直接編集）の接続点
 
-B の境界は次のとおりとし、`studio/github_source.py` として実装済みである。
-運用方式としては一旦保留（[DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) §6）。
+B の境界は次のとおりとし、`studio/github_source/` パッケージとして
+実装済みである（出口実行は `exit_ops.py`）。
 
-- Source Adapter の実装として「GitHub上の作業ブランチから、指定コミットSHAのソースと指示書を取得する」形を想定する。main を直接編集しない、ジョブ単位の作業ブランチ、日本語コミットメッセージ、検査結果とコミットSHAの紐付け、merge・正式反映は別途承認、という方針は将来設計の前提として記録する。
+- Source Adapter の実装として「GitHub上の作業ブランチから、指定コミットSHAのソースと指示書を取得する」形を想定する。main を直接編集しない、作業ブランチはプロジェクトごとに1本固定（例 `feat/work`。機能ごとに増やさず、マージ後に削除して同名で作り直す）、日本語コミットメッセージ、検査結果とコミットSHAの紐付け、という方針で実装した。
+- 出口実行（固定作業ブランチ作成・PR・マージ・削除）は、ブランチ作成・削除を lease 付き git push、PR・マージを gh CLI で行う。書き込みはローカル設定 `allow_github_write`（初期無効）+ `confirm=true` の二重ゲートで、PR・マージは検証合格記録（SHA+job_id）と束縛し、競合は自動解決せず停止する。マージ後SHAの再検証と対象PCへの反映は分離する。
 - Execution Adapter は A/C のものを流用し、対象PCが指定SHAを取得して独立worktreeで実行・検査する形を想定する。
-- GitHub 認証情報は Local AI Studio に保存しない。編集主体は監督 AI の GitHub 連携とし、fetch の認証は SSH 鍵や OS の資格情報ヘルパーなど Local AI Studio の外で管理される仕組みに委ねる。remote URL への認証情報の埋め込みは拒否する。
+- GitHub 認証情報は Local AI Studio に保存しない。編集主体は監督 AI の GitHub 連携とし、git の認証は SSH 鍵や OS の資格情報ヘルパー、PR・マージは gh CLI 自身のログインなど、Local AI Studio の外で管理される仕組みに委ねる。remote URL への認証情報の埋め込みは拒否し、トークン環境変数も gh へ渡さない。
 
 ## 4. A: SSH方式 詳細設計
 

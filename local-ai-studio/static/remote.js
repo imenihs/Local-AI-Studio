@@ -131,4 +131,46 @@ $("github-verify").onclick = async () => {
   } catch (e) { show("github-result", String(e)); }
 };
 
+// B方式の出口実行。書き込み系は確認ダイアログを経て confirm=true で送る。
+// サーバー側でも allow_github_write + confirm が必須で、競合・検証不合格・
+// 先端不一致は明示エラーになる（自動解決・上書きはしない）。
+const ghCommon = () => ({
+  source: $("github-source").value,
+  job_id: $("github-job").value,
+  profile: $("github-profile").value || "default",
+});
+async function ghExit(path, data, confirmText) {
+  if (confirmText && !confirm(confirmText)) return;
+  try {
+    show("github-result", await post(path, data));
+  } catch (e) { show("github-result", String(e)); }
+}
+$("github-exit-status").onclick = () => ghExit(
+  "/api/v1/remote/github/exit-status",
+  { source: $("github-source").value,
+    job_id: $("github-job").value || null,
+    profile: $("github-profile").value || "default" });
+$("github-branch-create").onclick = () => ghExit(
+  "/api/v1/remote/github/branch/create",
+  { source: $("github-source").value, base_sha: $("github-base-sha").value,
+    job_id: $("github-job").value, confirm: true },
+  "固定作業ブランチを基底SHAから作成しますか？\n同名ブランチがある場合は上書きせず停止します。");
+$("github-pr-create").onclick = () => ghExit(
+  "/api/v1/remote/github/pull-request/create",
+  { ...ghCommon(), sha: $("github-sha").value,
+    title: $("github-pr-title").value, body: $("github-pr-body").value,
+    confirm: true },
+  "検証合格SHAでPRを作成しますか？\n検証記録（SHA＋ジョブID）が本文へ添付されます。");
+$("github-pr-merge").onclick = () => ghExit(
+  "/api/v1/remote/github/pull-request/merge",
+  { ...ghCommon(), pr_number: Number($("github-pr-number").value),
+    sha: $("github-sha").value, method: $("github-merge-method").value,
+    confirm: true },
+  "PRをマージしますか？\n競合がある場合は自動解決せず停止します。マージ後はマージ後SHAの再検証が必要です。");
+$("github-branch-delete").onclick = () => ghExit(
+  "/api/v1/remote/github/branch/delete",
+  { source: $("github-source").value, sha: $("github-sha").value || null,
+    job_id: $("github-job").value || null, confirm: true },
+  "固定作業ブランチを削除しますか？\nマージ済み証拠がある場合だけ削除し、次回は同名で作り直します。");
+
 loadStatus().catch((e) => { $("status-cards").textContent = String(e); });

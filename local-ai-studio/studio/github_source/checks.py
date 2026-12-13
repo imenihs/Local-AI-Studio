@@ -93,14 +93,17 @@ class ChecksMixin:
         """
         target = normalize_sha(sha)
         with self.lock:
-            records = self._records.get(target, [])
-            for record in reversed(records):
-                if job_id is not None and record.get('job_id') != job_id:
-                    continue
-                if profile is not None and record.get('profile') != profile:
-                    continue
-                return copy.deepcopy(record)
-            return None
+            return self._latest_verification(target, job_id, profile)
+
+    def _latest_verification(self, sha, job_id=None, profile=None):
+        """ロック保持中の内部照会。最新記録だけを返し、古い合格で覆わない。"""
+        for record in reversed(self._records.get(sha, [])):
+            if job_id is not None and record.get('job_id') != job_id:
+                continue
+            if profile is not None and record.get('profile') != profile:
+                continue
+            return copy.deepcopy(record)
+        return None
 
     def list_verifications(self, sha):
         """SHA完全一致の検証記録を古い順にすべて返す（監査用）。"""

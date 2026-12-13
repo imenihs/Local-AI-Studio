@@ -55,19 +55,80 @@ def normalize_sha(sha, label='SHA'):
     return sha.strip().lower()
 
 
-def validate_branch_name(branch):
-    """作業ブランチ名を検証する。main/masterへの直接操作の入口を作らない。"""
+def _validate_ref_name(branch, label, forbidden):
     if not isinstance(branch, str) or not branch.strip() or len(branch) > 200:
-        raise GitHubSourceError('作業ブランチ名を指定してください')
+        raise GitHubSourceError(f'{label}を指定してください')
     name = branch.strip()
-    if (name.lower() in _BRANCH_FORBIDDEN
+    if (name.lower() in forbidden
             or name.lower().startswith('refs/heads/')
             or name.startswith(('-', '/', '.')) or name.endswith(('/', '.', '.lock'))
             or '..' in name or '//' in name or '@{' in name
             or any(c in name for c in ' ~^:?*[\\\x00')
             or any(ord(c) < 32 for c in name)):
-        raise GitHubSourceError(f'作業ブランチ名として使えません: {branch!r}')
+        raise GitHubSourceError(f'{label}として使えません: {branch!r}')
     return name
+
+
+def validate_branch_name(branch):
+    """作業ブランチ名を検証する。main/masterへの直接操作の入口を作らない。
+
+    作業ブランチはプロジェクト（GitHubソース）ごとに1本固定で、
+    機能ごとに増やさない。呼び出し側が任意のブランチを指定する
+    経路は作らず、設定の branch だけを使う。
+    """
+    return _validate_ref_name(branch, '作業ブランチ名', _BRANCH_FORBIDDEN)
+
+
+def validate_base_branch(branch):
+    """基底ブランチ名を検証する。main/master は基底としてのみ許可する。"""
+    return _validate_ref_name(branch, '基底ブランチ名', {'head'})
+
+
+# gh --repo の形式: owner/repo、または GHES 用の host/owner/repo。
+_GITHUB_REPO_RE = re.compile(
+    r'^(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.[A-Za-z]{2,}/)?'
+    r'[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?/'
+    r'[A-Za-z0-9._-]+$')
+
+
+def validate_github_repo(repo):
+    """gh CLI へ渡すリポジトリ指定（owner/repo）を検証する。
+
+    認証情報（PAT等）はここにも含められない。gh の認証は gh 自身の
+    ログイン（キーリング等、Local AI Studio の外）で管理する前提。
+    """
+    if repo is None or (isinstance(repo, str) and not repo.strip()):
+        return None
+    if not isinstance(repo, str) or len(repo.strip()) > 200 \
+            or not _GITHUB_REPO_RE.match(repo.strip()) \
+            or repo.strip().endswith(('.git', '/', '.')) \
+            or '..' in repo:
+        raise GitHubSourceError(
+            f'github_repo は owner/repo 形式で指定してください: {repo!r}')
+    return repo.strip()
+
+
+def validate_job_id(job_id):
+    """Job ID を検証する。検証記録・出口記録の束縛キーになる。"""
+    if not isinstance(job_id, str) or not _JOB_ID_RE.match(job_id.strip()):
+        raise GitHubSourceError(f'job_id が不正です: {job_id!r}')
+    return job_id.strip()
+
+
+def validate_pr_text(title, body):
+    """PRタイトル・本文を検証する。秘密らしき文字列は通さない。"""
+    if not isinstance(title, str) or not title.strip() or len(title.strip()) > 200 \
+            or any(ord(c) < 32 for c in title):
+        raise GitHubSourceError('PRタイトルは1〜200文字の1行で指定してください')
+    if body is None:
+        body = ''
+    if not isinstance(body, str) or len(body) > 20000 \
+            or any(ord(c) < 32 and c not in '\n\t' for c in body):
+        raise GitHubSourceError('PR本文は20000文字以内で指定してください')
+    if _SECRET_LIKE_RE.search(title) or _SECRET_LIKE_RE.search(body) \
+            or _USERINFO_RE.search(title) or _USERINFO_RE.search(body):
+        raise GitHubSourceError('PRタイトル・本文に秘密情報らしき文字列が含まれています')
+    return title.strip(), body
 
 
 def validate_remote(remote):

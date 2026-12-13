@@ -190,6 +190,10 @@ class RemoteService:
                 record = self.base.parent / 'runtime' / f'github-verifications-{name}.json'
                 record.parent.mkdir(parents=True, exist_ok=True)
                 data['verification_record_path'] = str(record)
+            if not data.get('exit_record_path'):
+                record = self.base.parent / 'runtime' / f'github-exit-{name}.json'
+                record.parent.mkdir(parents=True, exist_ok=True)
+                data['exit_record_path'] = str(record)
             self._github[name] = GitHubSource(GitHubSourceConfig(**data))
         return self._github[name]
 
@@ -200,3 +204,32 @@ class RemoteService:
         source.create_worktree(sha, job_id)
         result = source.run_checks_in_worktree(job_id, profile=profile, expected_sha=sha)
         return {'fetch': fetched, 'verification': result}
+
+    # --- B: 出口実行（固定作業ブランチ1本） ---
+    # 書き込み可否はソース設定 allow_github_write と confirm で決まる。
+    # ここでは入口を集約するだけで、権限を広げる変換はしない。
+    def github_exit_status(self, name, job_id=None, profile='default'):
+        return self.github_source(name).exit_status(job_id, profile)
+
+    def github_create_branch(self, name, base_sha, job_id,
+                             confirm=False, dry_run=False):
+        return self.github_source(name).create_work_branch(
+            base_sha, job_id, confirm=confirm, dry_run=dry_run)
+
+    def github_create_pr(self, name, sha, job_id, title, body='',
+                         profile='default', confirm=False, dry_run=False):
+        return self.github_source(name).create_pull_request(
+            sha, job_id, title, body, profile=profile,
+            confirm=confirm, dry_run=dry_run)
+
+    def github_merge_pr(self, name, pr_number, sha, job_id,
+                        profile='default', method='merge',
+                        confirm=False, dry_run=False):
+        return self.github_source(name).merge_pull_request(
+            pr_number, sha, job_id, profile=profile, method=method,
+            confirm=confirm, dry_run=dry_run)
+
+    def github_delete_branch(self, name, sha=None, job_id=None,
+                             confirm=False, dry_run=False):
+        return self.github_source(name).delete_work_branch(
+            sha, job_id, confirm=confirm, dry_run=dry_run)

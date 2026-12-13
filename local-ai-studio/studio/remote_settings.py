@@ -50,8 +50,10 @@ _TOP_KEYS = {'allow_ssh', 'ssh_targets', 'agent', 'allow_github_source',
 DEFAULT_ALLOWED_NETWORKS = ['localhost', '192.168.1.0/24', '10.8.0.0/24']
 _AGENT_KEYS = {'enabled', 'lease_seconds', 'db_path'}
 _GITHUB_KEYS = {'repository_root', 'worktree_root', 'branch', 'remote',
-                'base_sha', 'enabled', 'allow_check_execution',
-                'test_profiles', 'verification_record_path',
+                'base_sha', 'base_branch', 'enabled',
+                'allow_check_execution', 'allow_github_write',
+                'github_repo', 'test_profiles',
+                'verification_record_path', 'exit_record_path',
                 'git_timeout_seconds', 'worktree_retention_days'}
 
 
@@ -228,7 +230,13 @@ def _validate_github_source(name, data):
             worktree_retention_days=validate_retention_days(
                 data.get('worktree_retention_days'),
                 'worktree_retention_days',
-                default=DEFAULT_WORKTREE_RETENTION_DAYS))
+                default=DEFAULT_WORKTREE_RETENTION_DAYS),
+            base_branch=data.get('base_branch') or 'main',
+            allow_github_write=_check_bool(
+                data.get('allow_github_write', False),
+                f'GitHubソース {name} の allow_github_write'),
+            github_repo=data.get('github_repo') or None,
+            exit_record_path=data.get('exit_record_path'))
     except SettingsError:
         raise
     except Exception as e:  # GitHubSourceError 等をUI向けエラーへ寄せる
@@ -240,8 +248,16 @@ def _validate_github_source(name, data):
         'remote': cfg.remote,
         'enabled': cfg.enabled,
         'allow_check_execution': cfg.allow_check_execution,
+        # 固定作業ブランチ1本の出口実行。書き込み許可は初期無効で、
+        # 有効化はこの設定画面（許可ネットワーク）かローカルconfigのみ。
+        'base_branch': cfg.base_branch,
+        'allow_github_write': cfg.allow_github_write,
         'test_profiles': cfg.test_profiles,
     }
+    if cfg.github_repo:
+        out['github_repo'] = cfg.github_repo
+    if data.get('exit_record_path'):
+        out['exit_record_path'] = str(cfg.exit_record_path)
     if cfg.base_sha:
         out['base_sha'] = cfg.base_sha
     if data.get('verification_record_path'):

@@ -359,6 +359,15 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         {'name':'agent_list_jobs','description':'List client-agent operation jobs and their verification results.','inputSchema':schema({'agent_id':s,'status':s,'limit':{'type':'integer'}},[])},
         {'name':'agent_cancel_job','description':'Request cancellation of a client-agent operation job.','inputSchema':schema({'job_id':s},['job_id'])},
         {'name':'github_verify_sha','description':'Fetch an exact commit SHA from a registered GitHub source, create an isolated worktree and run the fixed test profile there. Result is bound to the SHA and job id; not_run is never a pass. Requires development.remote.allow_github_source in local config.','inputSchema':schema({'source':s,'sha':s,'job_id':s,'profile':s},['source','sha','job_id'])},
+        # B方式の出口実行。作業ブランチはソースごとに1本固定（例 feat/work）で、
+        # 機能ごとに増やさない。書き込みは allow_github_write + confirm=true の
+        # 二重ゲート、dry_run=true は事前条件確認のみ。PATは保存せず、git認証は
+        # SSH鍵/資格情報ヘルパー、PR・マージは gh CLI 自身のログインに委ねる。
+        {'name':'github_exit_status','description':'B-method exit status for a registered GitHub source: fixed work branch (one per project, e.g. feat/work) and base branch tips, open/merged pull requests, latest verification for the branch tip, write permission and recent exit records. Read-only. If pull request state cannot be obtained, pr_unavailable_reason says why instead of claiming none exist.','inputSchema':schema({'source':s,'job_id':s,'profile':s},['source'])},
+        {'name':'github_create_work_branch','description':'Create the fixed work branch of a registered GitHub source from an exact base SHA that must be in the base branch history. If the branch already exists it stops without overwriting (merge and delete the previous cycle first, then recreate with the same name). Requires allow_github_write in local config and confirm=true; dry_run=true only checks preconditions. Git authentication is external (SSH key / credential helper); no PAT is stored.','inputSchema':schema({'source':s,'base_sha':s,'job_id':s,'confirm':{'type':'boolean'},'dry_run':{'type':'boolean'}},['source','base_sha','job_id'])},
+        {'name':'github_create_pull_request','description':'Create a pull request from the fixed work branch to the base branch via gh CLI. The branch tip must equal sha and the latest verification record for sha + job_id + profile must be pass; not_run/failed or a moved tip is refused. The verification record is appended to the PR body. Requires allow_github_write and confirm=true; dry_run=true only checks preconditions. gh authentication is managed by gh itself; no PAT is stored or accepted.','inputSchema':schema({'source':s,'sha':s,'job_id':s,'title':s,'body':s,'profile':s,'confirm':{'type':'boolean'},'dry_run':{'type':'boolean'}},['source','sha','job_id','title'])},
+        {'name':'github_merge_pull_request','description':'Merge a pull request of the fixed work branch via gh CLI, pinned to the verified head sha (--match-head-commit). The latest verification record for sha + job_id + profile must be pass. Conflicts are never auto-resolved: CONFLICTING/DIRTY stops with an error, as do draft, blocked and unknown mergeability. Branch protection is never bypassed (no --admin/--auto). Returns the merge commit SHA; re-verify it with github_verify_sha, then delete the work branch. Requires allow_github_write and confirm=true; dry_run=true only checks preconditions.','inputSchema':schema({'source':s,'pr_number':{'type':'integer'},'sha':s,'job_id':s,'profile':s,'method':{'type':'string','enum':['merge','squash','rebase']},'confirm':{'type':'boolean'},'dry_run':{'type':'boolean'}},['source','pr_number','sha','job_id'])},
+        {'name':'github_delete_work_branch','description':'Delete the fixed work branch after merge. Requires merged evidence (a merged PR whose head equals the branch tip, or the tip already contained in the base branch) and refuses while a PR is open. The expected tip SHA is lease-pinned; deletion failure is reported explicitly with the branch left in place. Recreate with the same name for the next cycle. Requires allow_github_write and confirm=true; dry_run=true only checks preconditions.','inputSchema':schema({'source':s,'sha':s,'job_id':s,'confirm':{'type':'boolean'},'dry_run':{'type':'boolean'}},['source'])},
     ])
     tools.append({'name':'get_development_diff','description':'Read a page of the explicitly submitted job diff','inputSchema':schema({'id':s,'offset':{'type':'integer'},'limit':{'type':'integer'}},['id'])})
     tools.extend([{'name':'list_workspace_files','description':'List approved local source files; requires source-read opt-in','inputSchema':schema({'workspace':s},[])},{'name':'read_workspace_source','description':'Read a bounded source range; requires explicit source-read opt-in','inputSchema':schema({'workspace':s,'file':s,'start':{'type':'integer'},'end':{'type':'integer'}},['file'])}])
@@ -481,6 +490,29 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     async def remote_github_verify(p:dict):
         try:return await asyncio.to_thread(remote.github_verify,p['source'],p['sha'],p['job_id'],p.get('profile','default'))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
+    # B方式の出口実行REST。書き込みは allow_github_write + confirm=true が
+    # サービス側で必須（dry_run は事前条件確認のみ）。ロール分類は
+    # /api/v1/remote/ 配下として operator の remote カテゴリになる。
+    @app.post('/api/v1/remote/github/exit-status')
+    async def remote_github_exit_status(p:dict):
+        try:return await asyncio.to_thread(remote.github_exit_status,p['source'],p.get('job_id'),p.get('profile','default'))
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
+    @app.post('/api/v1/remote/github/branch/create')
+    async def remote_github_branch_create(p:dict):
+        try:return await asyncio.to_thread(remote.github_create_branch,p['source'],p['base_sha'],p['job_id'],p.get('confirm',False),p.get('dry_run',False))
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
+    @app.post('/api/v1/remote/github/pull-request/create')
+    async def remote_github_pr_create(p:dict):
+        try:return await asyncio.to_thread(remote.github_create_pr,p['source'],p['sha'],p['job_id'],p['title'],p.get('body',''),p.get('profile','default'),p.get('confirm',False),p.get('dry_run',False))
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
+    @app.post('/api/v1/remote/github/pull-request/merge')
+    async def remote_github_pr_merge(p:dict):
+        try:return await asyncio.to_thread(remote.github_merge_pr,p['source'],p['pr_number'],p['sha'],p['job_id'],p.get('profile','default'),p.get('method','merge'),p.get('confirm',False),p.get('dry_run',False))
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
+    @app.post('/api/v1/remote/github/branch/delete')
+    async def remote_github_branch_delete(p:dict):
+        try:return await asyncio.to_thread(remote.github_delete_branch,p['source'],p.get('sha'),p.get('job_id'),p.get('confirm',False),p.get('dry_run',False))
+        except Exception as e:raise HTTPException(400,str(e)[:1000])
     # エージェント側からの外向きpolling用。認証はMCP共通キーと分離し、Agent単位トークンで検証する。
     # エージェント用polling面はMCP共通キーと分離し、エージェント単位の
     # トークンで認証する。結果報告はリース所有者確認付きの厳しい側を使う。
@@ -580,6 +612,11 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 elif name=='agent_list_jobs':result=remote.agent_jobs(args.get('agent_id'),args.get('status'),args.get('limit',50))
                 elif name=='agent_cancel_job':result=remote.agent_cancel(args['job_id'])
                 elif name=='github_verify_sha':result=await asyncio.to_thread(remote.github_verify,args['source'],args['sha'],args['job_id'],args.get('profile','default'))
+                elif name=='github_exit_status':result=await asyncio.to_thread(remote.github_exit_status,args['source'],args.get('job_id'),args.get('profile','default'))
+                elif name=='github_create_work_branch':result=await asyncio.to_thread(remote.github_create_branch,args['source'],args['base_sha'],args['job_id'],args.get('confirm',False),args.get('dry_run',False))
+                elif name=='github_create_pull_request':result=await asyncio.to_thread(remote.github_create_pr,args['source'],args['sha'],args['job_id'],args['title'],args.get('body',''),args.get('profile','default'),args.get('confirm',False),args.get('dry_run',False))
+                elif name=='github_merge_pull_request':result=await asyncio.to_thread(remote.github_merge_pr,args['source'],args['pr_number'],args['sha'],args['job_id'],args.get('profile','default'),args.get('method','merge'),args.get('confirm',False),args.get('dry_run',False))
+                elif name=='github_delete_work_branch':result=await asyncio.to_thread(remote.github_delete_branch,args['source'],args.get('sha'),args.get('job_id'),args.get('confirm',False),args.get('dry_run',False))
                 else:raise ValueError('Unknown tool')
             # 例外は秘匿処理（clean）を通してから返す。エラーメッセージ経由で
             # 鍵や本文が外部へ漏れる経路を塞ぎ、長さにも上限を置く。

@@ -17,7 +17,8 @@ from pathlib import Path
 from ..retention import (DEFAULT_WORKTREE_RETENTION_DAYS,
                          validate_retention_days)
 from .validation import (GitHubSourceError, _validate_profiles,
-                         normalize_sha, validate_branch_name,
+                         normalize_sha, validate_base_branch,
+                         validate_branch_name, validate_github_repo,
                          validate_remote)
 
 @dataclass(frozen=True)
@@ -29,7 +30,10 @@ class GitHubSourceConfig:
         本モジュールはそこへ書き込まない。
     worktree_root: 検証用worktreeの配置先。repository_rootの内側・
         外側どちらに重なってもいけない（既存ツリーを汚さないため）。
-    branch: 監督AIが編集する作業ブランチ名（main/master不可）。
+    branch: プロジェクト固定の作業ブランチ名（例 feat/work。
+        main/master不可）。機能ごとにブランチを増やさず、この1本で
+        進め、マージ後に削除して次回同名で作り直す。
+    base_branch: PRの宛先・基底ブランチ名（既定 main）。
     remote: remote名またはURL（userinfo付きURL不可）。
     base_sha: 基準コミットSHA。指定時は、取得したSHAがその子孫で
         あることを検証し、結果にも記録する。fetch_sha()の省略時の
@@ -43,6 +47,17 @@ class GitHubSourceConfig:
     worktree_retention_days: 検証用worktreeの保持日数（既定7日）。
         最終更新からこれを超え、変更が残っていないものだけが
         自動クリーンアップの対象になる。
+    allow_github_write: GitHub側への書き込み（固定作業ブランチの
+        作成・PR作成・マージ・ブランチ削除）の許可（初期False）。
+        enabled とは別に、ローカル設定でのみ有効化する。実行には
+        さらに呼び出しごとの confirm=true が必要（dry-run 除く）。
+        認証は git の SSH鍵/資格情報ヘルパーと gh CLI 自身の
+        ログインに委ね、PAT等は保存も受け取りもしない。
+    github_repo: gh CLI 用の owner/repo（任意）。未指定なら remote
+        URL から導出する。導出できない場合は PR 系操作を明示エラー
+        にする（ブランチ作成・削除は git 経由で可能）。
+    exit_record_path: 出口操作記録JSONの保存先（任意）。
+        未指定ならプロセス内メモリのみに保持する。
     """
     repository_root: object
     worktree_root: object
@@ -57,6 +72,10 @@ class GitHubSourceConfig:
     max_log_chars: int = 12000
     max_diff_chars: int = 20000
     worktree_retention_days: int = DEFAULT_WORKTREE_RETENTION_DAYS
+    base_branch: str = 'main'
+    allow_github_write: bool = False
+    github_repo: object = None
+    exit_record_path: object = None
 
     def __post_init__(self):
         # frozen dataclassのため、検証と正規化はobject.__setattr__で行う。
@@ -69,6 +88,18 @@ class GitHubSourceConfig:
         object.__setattr__(self, 'repository_root', repo)
         object.__setattr__(self, 'worktree_root', worktrees)
         object.__setattr__(self, 'branch', validate_branch_name(self.branch))
+        object.__setattr__(self, 'base_branch',
+                           validate_base_branch(self.base_branch))
+        if self.branch == self.base_branch:
+            raise GitHubSourceError(
+                '作業ブランチと基底ブランチに同じ名前は使えません')
+        object.__setattr__(self, 'allow_github_write',
+                           bool(self.allow_github_write))
+        object.__setattr__(self, 'github_repo',
+                           validate_github_repo(self.github_repo))
+        if self.exit_record_path is not None:
+            object.__setattr__(self, 'exit_record_path',
+                               Path(self.exit_record_path).expanduser().resolve())
         validate_remote(self.remote)
         object.__setattr__(self, 'remote', self.remote.strip())
         if self.base_sha is not None:

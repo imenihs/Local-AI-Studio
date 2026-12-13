@@ -316,8 +316,10 @@ VS Code / Codex などの stdio MCP サーバーとして、実際の絶対パ�
 - Web: `read_web_page`, `summarize_web_page`（[STUDIO.md](STUDIO.md) 参照）
 - VRAM・診断: `get_vram_status`, `get_vram_history`, `get_vram_policy`,
   `benchmark_vram`, `get_ide_diagnostics`
-- リモート開発（実装中、§12）: `remote_status`, `ssh_operation`, `ssh_plan`,
-  `agent_submit_operation`, `agent_list_jobs`, `agent_cancel_job`, `github_verify_sha`
+- リモート開発（§12）: `remote_status`, `ssh_operation`, `ssh_plan`,
+  `agent_submit_operation`, `agent_list_jobs`, `agent_cancel_job`, `github_verify_sha`,
+  `github_exit_status`, `github_create_work_branch`, `github_create_pull_request`,
+  `github_merge_pull_request`, `github_delete_work_branch`
 
 MCP から本番反映や任意シェル実行はできない。推奨監督フロー: 設計と受入条件を決定
 → ジョブ登録 → 状態確認 → 必要な差分ページだけ取得 → 監査 → 次の指示または正式反映。
@@ -531,7 +533,9 @@ SSH（A）側worktreeの自動削除は未実装。
   "agent": {"enabled": false, "lease_seconds": 120},
   "allow_github_source": false,
   "github_sources": {"my-project": {"repository_root": "D:/repos/my-project",
-    "worktree_root": "D:/repos/worktrees", "branch": "feat/example"}}
+    "worktree_root": "D:/repos/worktrees", "branch": "feat/work",
+    "base_branch": "main", "allow_github_write": false,
+    "github_repo": "owner/my-project"}}
 }
 ```
 
@@ -545,12 +549,20 @@ SSH（A）側worktreeの自動削除は未実装。
   MCP `agent_submit_operation` で固定操作を投入し、`agent_list_jobs` /
   `agent_cancel_job` で確認・キャンセルする。対象PC側は外向きHTTPSのみで、
   受信ポートは開けない。署名なし自動更新はしない。
-- B: GitHub上の作業ブランチ編集は監督AIのGitHub連携で行い、PATは保存しない。
-  MCP `github_verify_sha` で指定SHAを取得し、独立worktreeで固定テスト
-  プロファイルを実行する。結果はSHAとジョブIDに紐付き、未実施は合格にならない。
-  merge・正式反映・デプロイは別途承認。
+- B: 作業ブランチはプロジェクトごとに1本固定（ソース設定 `branch`、例
+  `feat/work`）で、機能ごとに増やさない。編集は監督AIのGitHub連携等で行い、
+  PATは保存しない。MCP `github_verify_sha` で指定SHAを取得し、独立worktreeで
+  固定テストプロファイルを実行する。結果はSHAとジョブIDに紐付き、未実施は
+  合格にならない。出口実行は `github_exit_status`（状態確認）、
+  `github_create_work_branch`（基底SHA固定・同名があれば停止）、
+  `github_create_pull_request` / `github_merge_pull_request`（検証合格記録
+  SHA+job_id と束縛、競合は自動解決せず停止、gh CLI 自身のログインを使用）、
+  `github_delete_work_branch`（マージ済み証拠がある場合だけ、失敗は明示。
+  次回は同名で作り直す）。書き込みはソース設定 `allow_github_write`
+  （初期無効）+ `confirm=true` の二重ゲートで、`dry_run=true` は事前条件
+  確認のみ。マージ後SHAの再検証と、対象PCへの反映（デプロイ）は別途行う。
 - Web UI: `/remote` で対象・接続方式・ジョブ・検証結果・安全実行状態を確認し、
-  許可範囲内の操作（dry-run、固定操作、ジョブ投入・キャンセル、SHA検証）と、
+  許可範囲内の操作（dry-run、固定操作、ジョブ投入・キャンセル、SHA検証、B出口実行）と、
   許可ネットワーク限定の設定管理（SSH/エージェント/GitHubの有効化・登録・失効）ができる。
 
 安全機構: 固定操作のみ（任意シェル禁止）、パス脱出・秘密ファイル・

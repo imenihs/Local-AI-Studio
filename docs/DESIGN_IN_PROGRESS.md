@@ -21,7 +21,7 @@
 | # | 指示（2026-12-13） | 状態 | 根拠 | 残作業（実装） |
 | --- | --- | --- | --- | --- |
 | 1 | 他プロジェクトにもCLAUDE.md/AGENTS.mdを読んで開発 | 実装済み | `studio/project_instructions.py`、jobs経路とdelegate_*経路へ注入、test_external_workspace・test_delegate_workspace | なし |
-| 2 | A(SSH)→C(エージェント)→B(GitHub)、Bは一旦保留 | 実装済み（B保留） | ssh_executor / agent_server / github_source、テスト計53件超 | Bは出口設計が再開条件 |
+| 2 | A(SSH)→C(エージェント)→B(GitHub)、作業ブランチはプロジェクト固定1本 | 実装済み | ssh_executor / agent_server / github_source（exit_ops含む）、test_github_exit | 実GitHub・実ghでの実機確認（VERIFICATION B3〜B5） |
 | 3 | 安全実行機構、入口と出口、見切り発車禁止 | 実装済み | remote_ops固定操作・dry-run・監査ログ、DEVELOPMENT_PROCESS §7 | ジョブ本体への固定操作列組み込み |
 | 4 | 異常条件対応が一人前の条件、当たり前品質 | 実装済み | A/C異常監査で16項目実装、テスト43件追加 | worktree自動破棄、DNSリバインディング検出、冪等再開、Windows停止 |
 | 5 | Web UIで見えて管理、config手編集禁止、許可NW localhost+192.168.1.0/24+10.8.0.0/24 | 実装済み | `/remote`設定画面、remote_settings.py、DEFAULT_ALLOWED_NETWORKS、テスト17件 | なし |
@@ -50,17 +50,17 @@
 
 ## 今やること（未完了のみ）
 
-### B: GitHub 直接編集方式（出口設計を具体化、2026-12-13）
+### B: GitHub 直接編集方式（出口実行を実装、2026-12-13）
 
 Web UI から git 状態・差分・コミット・revert を操作できるようになった
 ことを前提に、出口を次の固定手順とする。機械可読な計画は
 `GitHubSource.exit_plan(branch, base_sha, job_id)` が dry-run で返す
 （実行はしない）。
 
-1. **ブランチ作成**: 基底SHAを固定し、`feat/<機能>` 形式の作業ブランチを
-   切る。基底ブランチ（main等）への直接編集はしない。同名ブランチが
-   あれば上書きせず停止する。ブランチは増やしすぎず、1本切ったら
-   そのブランチで修正を進める。
+1. **ブランチ作成**: 基底SHAを固定し、プロジェクト固定の作業ブランチ
+   1本（ソース設定 `branch`、例 `feat/work`）を作る。機能ごとに
+   ブランチを切らない。基底ブランチ（main等）への直接編集はしない。
+   同名ブランチがあれば上書きせず停止する。
 2. **編集**: 決定的パッチで編集し、機能ごとにコミットする。コミット
    メッセージにジョブIDと検証範囲を記録する。戻し方はコミット単位の
    revert とする。
@@ -81,10 +81,21 @@ Web UI から git 状態・差分・コミット・revert を操作できるよ�
    再検証不合格なら revert PR で戻す。
 
 実装状態: 指定SHA取得・一致検証・独立worktree検証・検証記録・出口計画
-（dry-run）は実装済み。GitHub側のブランチ作成・PR・マージ・削除の実行
-経路は未実装で、承認付きの別経路として追加する（PATは保存しない）。
+（dry-run）に加え、出口実行（`studio/github_source/exit_ops.py`）を実装済み。
+ブランチ作成・削除は git push（lease付き。認証はSSH鍵／資格情報ヘルパー）、
+PR作成・マージは gh CLI（gh 自身のログイン。トークン環境変数は渡さない）で
+行い、PATは保存も受け取りもしない。書き込みはソース設定
+`allow_github_write`（初期無効）+ `confirm=true` の二重ゲート、`dry_run`
+は事前条件確認のみ。PR・マージは検証合格記録（SHA+job_id+profile）と
+束縛し、先端が動いた・競合・ドラフト・ブロック時は停止する。削除は
+マージ済み証拠がある場合だけ行い、失敗は明示する。MCPツール5件
+（`github_exit_status` 他）と Web UI `/remote` の出口実行欄、設定項目
+（`base_branch` / `allow_github_write` / `github_repo`）も追加済み。
+出口操作は成否とも記録（`runtime/github-exit-<ソース名>.json`）へ残す。
 
-- [ ] B実行経路（ブランチ作成・PR・マージ・削除）の実装判断
+残りは実機確認のみ（[VERIFICATION.md](VERIFICATION.md) B3〜B5:
+実GitHub・実gh・Windowsでの通し確認）。編集そのもののpush経路は
+監督AI側の担当で、本実装の範囲外。
 
 ### A/C 異常条件の残課題（2026-12-13 監査）
 

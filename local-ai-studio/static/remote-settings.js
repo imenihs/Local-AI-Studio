@@ -31,9 +31,14 @@ function renderSettings() {
     : "<p>SSHターゲット未登録</p>";
   const ghNames = Object.keys(r.github_sources || {});
   $("github-source-list").innerHTML = ghNames.length
-    ? "<table><tr><th>名前</th><th>ブランチ</th><th></th></tr>" +
-      ghNames.map((n) => `<tr><td>${esc(n)}</td><td>${esc(r.github_sources[n].branch)}</td>` +
-        `<td><button data-gh-del="${esc(n)}">削除</button></td></tr>`).join("") + "</table>"
+    ? "<table><tr><th>名前</th><th>固定作業ブランチ</th><th>基底</th><th>書き込み</th><th></th></tr>" +
+      ghNames.map((n) => {
+        const g = r.github_sources[n];
+        return `<tr><td>${esc(n)}</td><td>${esc(g.branch)}</td>` +
+          `<td>${esc(g.base_branch || "main")}</td>` +
+          `<td>${g.allow_github_write ? "許可" : "未許可"}</td>` +
+          `<td><button data-gh-del="${esc(n)}">削除</button></td></tr>`;
+      }).join("") + "</table>"
     : "<p>GitHubソース未登録</p>";
   document.querySelectorAll("[data-ssh-del]").forEach((b) => {
     b.onclick = () => { delete currentRemote.ssh_targets[b.dataset.sshDel]; renderSettings(); };
@@ -103,8 +108,12 @@ $("set-gh-add").onclick = () => {
     currentRemote.github_sources[name] = {
       repository_root: $("set-gh-repo").value.trim(),
       worktree_root: $("set-gh-worktree").value.trim(),
+      // 作業ブランチはプロジェクト固定の1本（例 feat/work）。
       branch: $("set-gh-branch").value.trim(),
+      base_branch: $("set-gh-base-branch").value.trim() || "main",
       remote: $("set-gh-remote").value.trim() || "origin",
+      github_repo: $("set-gh-repo-slug").value.trim() || null,
+      allow_github_write: $("set-gh-write").checked,
       enabled: true,
       test_profiles: JSON.parse($("set-gh-profiles").value || "{}"),
     };
