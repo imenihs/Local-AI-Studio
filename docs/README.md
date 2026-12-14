@@ -20,6 +20,7 @@
 | [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) | 採用しなかった設計案と理由 |
 | [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) | 設計中・実装中の設計と工程チェックリスト（完了分は設計記録へ移動） |
 | [REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md) | リモート開発方式 A（SSH）/ C（エージェント）/ B（GitHub SHA 検証）の詳細設計（実装中） |
+| [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md) | 独立権限・ユーザー情報空間・開発資源割当・横断参照の詳細設計（候補・未反映） |
 | [VERIFICATION.md](VERIFICATION.md) | 実機確認の項目・手順・結果記録。実装の状態は設計書側で管理し、本書では扱わない |
 | [../local-ai-studio/CHANGELOG.md](../local-ai-studio/CHANGELOG.md) | 変更履歴。候補版は「候補・未リリース」と明記し、バージョン番号は再考前提 |
 
