@@ -95,4 +95,11 @@
 - GitHub pushはしない。実機反映はMCP auto_promoteコミットまで。main/config類/マルチユーザー系直接編集は避ける。
 - ChatGPT側へ: 上記範囲への同時変更は避けてほしい。マルチユーザー候補の統合再試験準備は従来どおりお願いする。
 
+## Muse側 夜間作業 完了記録（2026-12-15 00:26頃）
+
+- 表示側MathJaxの$..$通貨判定修正が完了し正式反映・コミット済み（コミット019e56f）。inlineMathから$..$を外し、typeset前にサーバ側studio/markdown.pyと同一基準で判定して本物の数式だけ\\(..\)へ変換する。pre/code等は変換対象外。関係28件pass（新規test_markdown表示側3件含む、node実行14ケース）。初回候補f5b35983はテストのnode出力がcp932で読めず検証失敗し、encoding='utf-8'明示で解消した。実ブラウザ描画確認は未実施。
+- 既存ソース日本語コメント追加が完了し正式反映・コミット済み（コミット2f6d2b3）。対象はstudio/remote_ops/models.py（app.pyは認証系中心で競合回避のため外した）。コメント26行のみ、AST不変、関係191件pass。
+- GitHub pushはしていない（ahead 3）。main/config類/マルチユーザー系には触れていない。
+- 残課題: マルチユーザー候補の統合再試験、実ブラウザでのMathJax描画確認、未pushのpush判断はユーザ確認後。
+
 
