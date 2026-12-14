@@ -45,7 +45,7 @@ async function showHistory(query=''){
         $('messages').append(fragment);
         older=page.older;
         newer=page.newer;
-        if(window.MathJax?.typesetPromise)await MathJax.typesetPromise([$('messages')]);
+        await typesetMath($('messages'));
         if(ticket!==historyRequest)return;
         if(query)$('scroll').scrollTop=0;
         else bottom();

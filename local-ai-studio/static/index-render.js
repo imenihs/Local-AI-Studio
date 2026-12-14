@@ -35,7 +35,7 @@ async function render(el,raw){
     try{
         const result=await api('/api/render',{method:'POST',body:JSON.stringify({text:raw})});
         applyHtml(el,result.html);
-        if(window.MathJax?.typesetPromise)await MathJax.typesetPromise([el]);
+        await typesetMath(el);
     }catch{el.textContent=raw}
     bottom();
 }

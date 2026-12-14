@@ -21,3 +21,44 @@ async function responseError(response){
 async function api(path,opts={}){let r=await fetch(appPath(path),{...opts,headers:{...auth(),...opts.headers}});if(!r.ok)throw await responseError(r);return r.json()}function bottom(){$('scroll').scrollTop=$('scroll').scrollHeight}function msg(role,content){let d=document.createElement('div');d.className='msg '+role;d.textContent=content;$('messages').append(d);bottom();return d}// 所有者分離: 一覧はサーバ側で自分の分だけに絞られる。admin/共有資格で他人の分や所有者なしが見える場合は所有者を表示する。
 async function refresh(){allChats=await api('/api/chats');let rows=allChats.filter(x=>(x.project_id||'')===projectId);$('list').replaceChildren();for(let x of rows){let row=document.createElement('div');row.className='chatitem';let b=document.createElement('button');b.textContent=x.title+(x.owner_is_self?'':'［所有者: '+(x.owner_username||'なし')+'］');b.className=x.id===current?'active':'';b.onclick=async()=>{if(uploading)return;await detachRun();load(x.id)};let ren=document.createElement('button');ren.textContent='✎';ren.ariaLabel='名前を変更';ren.title='名前を変更';ren.onclick=async()=>{if(busy||uploading)return;let title=prompt('チャット名',x.title);if(title===null||!title.trim()||title.trim()===x.title)return;try{await api('/api/chats/'+x.id,{method:'PATCH',body:JSON.stringify({title:title.trim(),project_id:x.project_id||null})});await refresh()}catch(e){alert(e.message)}};let del=document.createElement('button');del.textContent='×';del.ariaLabel='削除';del.onclick=async()=>{if(!busy&&!uploading&&confirm('この履歴を削除しますか？')){await api('/api/chats/'+x.id,{method:'DELETE'});if(current===x.id)resetChat();await refresh()}};row.append(b,ren,del);$('list').append(row)}}
 let older=null,newer=null,historyRequest=0,loadingHistory=false;
+// 単独 $..$ の数式判定と変換。サーバ側 studio/markdown.py と同じ基準で通貨表記を除く:
+// 本文の前後に空白がある・改行を含む・数字で始まり閉じ $ の直後も数字（$5から$10 型）なら数式にしない。
+// 本物の数式だけ \(..\) へ書き換え、MathJax には $..$ を直接判定させない（index.html の inlineMath 参照）。
+// $$..$$・\(..\)・\[..\] とエスケープ \$ はそのまま通す。
+function convertInlineMath(text){
+    let out='',i=0;
+    while(i<text.length){
+        if(text.startsWith('\\$',i)){out+='\\$';i+=2;continue}
+        const closing=text.startsWith('$$',i)?'$$':text.startsWith('\\(',i)?'\\)':text.startsWith('\\[',i)?'\\]':null;
+        if(closing){
+            const end=text.indexOf(closing,i+2);
+            if(end<0){out+=text.slice(i);break}
+            out+=text.slice(i,end+2);i=end+2;continue;
+        }
+        if(text[i]!=='$'){out+=text[i];i++;continue}
+        const end=text.indexOf('$',i+1);
+        if(end<0){out+=text.slice(i);break}
+        const body=text.slice(i+1,end),after=text[end+1]||'';
+        if(!body||/\s/.test(body[0])||/\s/.test(body[body.length-1])||body.includes('\n')||(/\p{Nd}/u.test(body[0])&&/\p{Nd}/u.test(after))){
+            // 通貨・通常文とみなす。開き $ だけ出して進み、閉じ候補の $ は次の開き候補として再判定する（サーバ側と同じ）。
+            out+='$';i++;continue;
+        }
+        out+='\\('+body+'\\)';i=end+1;
+    }
+    return out;
+}
+// 数式描画の入口。typeset 前にテキストノード内の $..$ を判定・変換する。
+// pre/code 等は MathJax の skipHtmlTags と同じく対象外にし、コード内の $ を書き換えない。
+// 描画済みの mjx-container 内も再変換しない。
+function prepareInlineMath(root){
+    const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT,{acceptNode(node){
+        return node.parentElement?.closest('script,noscript,style,textarea,pre,code,mjx-container')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT;
+    }});
+    const nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
+    for(const node of nodes)if(node.nodeValue.includes('$'))node.nodeValue=convertInlineMath(node.nodeValue);
+}
+async function typesetMath(el){
+    // MathJax 読み込み前でも変換だけ済ませ、読み込み時の自動 typeset で拾えるようにする。
+    prepareInlineMath(el);
+    if(window.MathJax?.typesetPromise)await MathJax.typesetPromise([el]);
+}
