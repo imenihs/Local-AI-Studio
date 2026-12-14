@@ -2,9 +2,11 @@
 """Web UI承認経由の正式反映: 差分ハッシュ照合・反映・再反映防止。"""
 import hashlib
 import importlib.util
+import io
 import json
 import shutil
 import sqlite3
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -20,20 +22,22 @@ class PromotionTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.base = Path(self.tmp.name)
         shutil.copy2(ROOT / 'release_guard.py', self.base / 'release_guard.py')
-        (self.base / 'sample.py').write_text('VALUE = 1\n', encoding='utf-8')
+        # 候補ファイルはnewline='\n'で固定する。Windowsのwrite_text既定では
+        # CRLF化し、LF前提で計算した期待ハッシュと一致しなくなるため。
+        (self.base / 'sample.py').write_text('VALUE = 1\n', encoding='utf-8', newline='\n')
         self.job_id = 'a' * 32
         folder = self.base / '.localai-work' / self.job_id
         candidate = folder / 'candidate'
         candidate.mkdir(parents=True)
-        (candidate / 'sample.py').write_text('VALUE = 2\n', encoding='utf-8')
-        (candidate / 'CLAUDE.md').write_text('# rules\n', encoding='utf-8')
+        (candidate / 'sample.py').write_text('VALUE = 2\n', encoding='utf-8', newline='\n')
+        (candidate / 'CLAUDE.md').write_text('# rules\n', encoding='utf-8', newline='\n')
         diff = '--- a/sample.py\n+++ b/sample.py\n-VALUE = 1\n+VALUE = 2\n'
-        (folder / 'changes.diff').write_text(diff, encoding='utf-8')
+        (folder / 'changes.diff').write_text(diff, encoding='utf-8', newline='\n')
         self.diff_hash = hashlib.sha256(diff.encode('utf-8')).hexdigest()
         old = hashlib.sha256(b'VALUE = 1\n').hexdigest()
         (folder / 'manifest.json').write_text(json.dumps({
             'root': str(self.base),
-            'files': {'sample.py': old, 'CLAUDE.md': None}}), encoding='utf-8')
+            'files': {'sample.py': old, 'CLAUDE.md': None}}), encoding='utf-8', newline='\n')
         result = {
             'verification': {'status': 'partial'},
             'diff_hash': self.diff_hash,
@@ -68,6 +72,41 @@ class PromotionTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             promote_candidate(self.base, self.job_id, None)
 
+    def test_approve_with_cp932_console_and_non_cp932_diff(self):
+        # cp932コンソールでen-dash等を含む差分を表示しても、承認が
+        # UnicodeEncodeErrorで落ちないこと（表示だけ置換される）。
+        folder = self.base / '.localai-work' / self.job_id
+        diff = '--- a/sample.py\n+++ b/sample.py\n-VALUE = 1\n+VALUE = 2  # range 1\u20132 \u2713\n'
+        (folder / 'changes.diff').write_text(diff, encoding='utf-8', newline='\n')
+        result = {
+            'verification': {'status': 'partial', 'note': '1\u20132 \u2713'},
+            'diff_hash': hashlib.sha256(diff.encode('utf-8')).hexdigest(),
+            'candidate_hashes': {
+                'sample.py': hashlib.sha256(b'VALUE = 2\n').hexdigest(),
+                'CLAUDE.md': hashlib.sha256(b'# rules\n').hexdigest()}}
+        conn = sqlite3.connect(self.base / 'chats.sqlite3')
+        conn.execute('UPDATE dev_jobs SET result=? WHERE id=?',
+                     (json.dumps(result), self.job_id))
+        conn.commit(); conn.close()
+        spec = importlib.util.spec_from_file_location(
+            'release_guard_cp932', ROOT / 'release_guard.py')
+        guard = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(guard)
+        raw = io.BytesIO()
+        console = io.TextIOWrapper(raw, encoding='cp932', errors='strict')
+        old_stdout = sys.stdout
+        sys.stdout = console
+        try:
+            guard.approve(self.base, self.job_id, confirmed=True)
+            console.flush()
+        finally:
+            sys.stdout = old_stdout
+            console.detach()
+        self.assertTrue((folder / 'approved-result.json').exists())
+        shown = raw.getvalue().decode('cp932')
+        self.assertIn('VALUE = 2', shown)
+        self.assertNotIn('\u2013', shown)
+
 
 if __name__ == '__main__':
     unittest.main()
@@ -87,10 +126,10 @@ class PromoteApiTest(unittest.TestCase):
         (base / 'static').mkdir(parents=True)
         for name in ('remote.html', 'remote.css', 'remote.js',
                      'remote-settings.js', 'dev.html'):
-            (base / 'static' / name).write_text('x', encoding='utf-8')
+            (base / 'static' / name).write_text('x', encoding='utf-8', newline='\n')
         shutil.copy2(ROOT / 'release_guard.py', base / 'release_guard.py')
         config = {'models': {}, 'development': {'enabled': True, 'remote': {}}}
-        (base / 'config.json').write_text(json.dumps(config), encoding='utf-8')
+        (base / 'config.json').write_text(json.dumps(config), encoding='utf-8', newline='\n')
 
         def db():
             conn = sqlite3.connect(base / 'chats.sqlite3')
@@ -99,19 +138,19 @@ class PromoteApiTest(unittest.TestCase):
         app = FastAPI()
         install(app, db, base, config, ask=None, url='http://127.0.0.1:11434')
         # needs_review 候補を1件仕込む。
-        (base / 'sample.py').write_text('VALUE = 1\n', encoding='utf-8')
+        (base / 'sample.py').write_text('VALUE = 1\n', encoding='utf-8', newline='\n')
         job_id = 'b' * 32
         folder = base / '.localai-work' / job_id
         (folder / 'candidate').mkdir(parents=True)
         (folder / 'candidate' / 'sample.py').write_text(
-            'VALUE = 2\n', encoding='utf-8')
+            'VALUE = 2\n', encoding='utf-8', newline='\n')
         diff = '--- a/sample.py\n+++ b/sample.py\n-VALUE = 1\n+VALUE = 2\n'
-        (folder / 'changes.diff').write_text(diff, encoding='utf-8')
+        (folder / 'changes.diff').write_text(diff, encoding='utf-8', newline='\n')
         diff_hash = hashlib.sha256(diff.encode('utf-8')).hexdigest()
         (folder / 'manifest.json').write_text(json.dumps({
             'root': str(base), 'files': {
                 'sample.py': hashlib.sha256(b'VALUE = 1\n').hexdigest()}}),
-            encoding='utf-8')
+            encoding='utf-8', newline='\n')
         result = {'verification': {'status': 'partial'},
                   'diff_hash': diff_hash,
                   'candidate_hashes': {'sample.py': hashlib.sha256(

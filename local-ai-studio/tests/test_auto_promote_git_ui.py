@@ -33,7 +33,9 @@ class AutoPromoteTest(unittest.TestCase):
         self.base = self.repo / 'local-ai-studio'
         self.base.mkdir()
         shutil.copy2(ROOT / 'release_guard.py', self.base / 'release_guard.py')
-        (self.base / 'sample.py').write_text('VALUE = 1\n', encoding='utf-8')
+        # 候補ファイルはnewline='\n'で固定する。Windowsのwrite_text既定では
+        # CRLF化し、LF前提で計算した期待ハッシュと一致しなくなるため。
+        (self.base / 'sample.py').write_text('VALUE = 1\n', encoding='utf-8', newline='\n')
         git(self.repo, 'init', '-q')
         git(self.repo, 'config', 'user.email', 't@example.com')
         git(self.repo, 'config', 'user.name', 't')
@@ -43,14 +45,14 @@ class AutoPromoteTest(unittest.TestCase):
         folder = self.base / '.localai-work' / self.job_id
         candidate = folder / 'candidate'
         candidate.mkdir(parents=True)
-        (candidate / 'sample.py').write_text('VALUE = 2\n', encoding='utf-8')
+        (candidate / 'sample.py').write_text('VALUE = 2\n', encoding='utf-8', newline='\n')
         diff = '--- a/sample.py\n+++ b/sample.py\n-VALUE = 1\n+VALUE = 2\n'
-        (folder / 'changes.diff').write_text(diff, encoding='utf-8')
+        (folder / 'changes.diff').write_text(diff, encoding='utf-8', newline='\n')
         self.diff_hash = hashlib.sha256(diff.encode()).hexdigest()
         (folder / 'manifest.json').write_text(json.dumps({
             'root': str(self.base),
             'files': {'sample.py': hashlib.sha256(b'VALUE = 1\n').hexdigest()}}),
-            encoding='utf-8')
+            encoding='utf-8', newline='\n')
         result = {'verification': {'status': 'partial'},
                   'diff_hash': self.diff_hash,
                   'candidate_hashes': {
@@ -67,15 +69,18 @@ class AutoPromoteTest(unittest.TestCase):
         self.assertTrue(result['committed'])
         self.assertEqual(result['paths'], ['local-ai-studio/sample.py'])
         self.assertEqual((self.base / 'sample.py').read_text(), 'VALUE = 2\n')
+        # gitの出力はUTF-8。encoding未指定だとWindowsのcp932既定で
+        # 日本語コミットメッセージを読めず失敗するため明示する。
         log = subprocess.run([GIT, '-C', str(self.repo), 'log', '-1', '--format=%B'],
-                             capture_output=True, text=True).stdout
+                             capture_output=True, text=True, encoding='utf-8').stdout
         self.assertIn('値を更新', log)
         self.assertIn('Job: ' + self.job_id, log)
         self.assertIn('Verification-Level: related', log)
         self.assertEqual(promotion_status(self.base, self.job_id)['status'], 'promoted')
         # 作業ツリーはクリーン (コミットまで完了が適用条件)。
+        # git log取得と同様、Windowsのcp932既定に引きずられないようUTF-8を明示する。
         status = subprocess.run([GIT, '-C', str(self.repo), 'status', '--porcelain'],
-                                capture_output=True, text=True).stdout
+                                capture_output=True, text=True, encoding='utf-8').stdout
         self.assertNotIn('sample.py', status)
 
 
@@ -88,13 +93,13 @@ class GitUiToolsTest(unittest.TestCase):
         git(self.repo, 'init', '-q')
         git(self.repo, 'config', 'user.email', 't@example.com')
         git(self.repo, 'config', 'user.name', 't')
-        (self.repo / 'a.txt').write_text('one\n', encoding='utf-8')
+        (self.repo / 'a.txt').write_text('one\n', encoding='utf-8', newline='\n')
         git(self.repo, 'add', '-A'); git(self.repo, 'commit', '-qm', 'first')
         config = {'development': {'git_tools': True, 'allow_git_commit': True}}
         self.tools = GitTools(self.repo, config, lambda: [])
 
     def test_ui_status_and_revert(self):
-        (self.repo / 'a.txt').write_text('two\n', encoding='utf-8')
+        (self.repo / 'a.txt').write_text('two\n', encoding='utf-8', newline='\n')
         status = self.tools.ui_status()
         self.assertTrue(status['branch'])
         self.assertEqual(status['changed_count'], 1)
@@ -106,7 +111,7 @@ class GitUiToolsTest(unittest.TestCase):
         self.assertEqual((self.repo / 'a.txt').read_text(), 'one\n')
 
     def test_revert_refuses_dirty_and_bad_id(self):
-        (self.repo / 'a.txt').write_text('dirty\n', encoding='utf-8')
+        (self.repo / 'a.txt').write_text('dirty\n', encoding='utf-8', newline='\n')
         head = self.tools.ui_status()['commits'][0]['hash']
         with self.assertRaises(ValueError):
             self.tools.revert(head)

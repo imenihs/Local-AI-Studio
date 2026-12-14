@@ -3,7 +3,7 @@ Local approval only: interactive CLI, or the Web UI on an allowed network
 (localhost/LAN/VPN, no proxy) which calls approve(confirmed=True) after the
 human reviewed the diff. Never exposed via MCP. Python standard library.
 """
-import argparse, hashlib, json, shutil, sqlite3, time, uuid, socket, os, subprocess, re
+import argparse, hashlib, json, shutil, sqlite3, sys, time, uuid, socket, os, subprocess, re
 from pathlib import Path, PurePosixPath
 
 # 役割: 候補(自己改修・外部プロジェクト改修)を正式反映する最後の門番。本体とは別に置き、
@@ -11,6 +11,16 @@ from pathlib import Path, PurePosixPath
 # 自分で承認・反映することはできない。承認は人が差分を見てAPPROVEと打つ行為に結び付ける。
 # ハッシュは「承認した中身」と「反映する中身」が同一であることの証明に使う。
 def digest(path):return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
+
+# コンソールへの安全な出力。Windowsのcp932コンソールではen-dash等cp932に無い文字を
+# printできずUnicodeEncodeErrorになる。差分や検証結果のような任意テキストの表示で
+# 正式反映自体を失敗させないよう、出力先の符号化で表せない文字は置換して出す。
+# 置換されるのは画面表示だけで、差分ファイルとハッシュ照合には影響しない。
+def safe_print(text=''):
+    stream=sys.stdout;encoding=getattr(stream,'encoding',None) or 'utf-8'
+    data=(str(text)+'\n').encode(encoding,errors='replace');buffer=getattr(stream,'buffer',None)
+    if buffer is not None:buffer.write(data);buffer.flush()
+    else:stream.write(data.decode(encoding,errors='replace'))
 
 # 対象パスの検証。絶対パス・親参照・隠し要素・設定/鍵/DB等の保護対象・シンボリックリンク経由の
 # 脱出をすべて拒否する。候補が触れてよいのは通常のソースファイルだけ。
@@ -73,10 +83,11 @@ def atomic_copy(src,dst):
 def approve(base,id,confirmed=False):
     result=completed(base,id);folder,root,files,candidate=load(base,id)
     if result['verification']['status']=='fail':raise RuntimeError('Verification failed')
-    print('Diff:',folder/'changes.diff');print('Verification:',json.dumps(result['verification'],ensure_ascii=False))
-    print('Candidate:',candidate)
+    safe_print(f"Diff: {folder/'changes.diff'}");safe_print('Verification: '+json.dumps(result['verification'],ensure_ascii=False))
+    safe_print(f'Candidate: {candidate}')
     # Display the full diff, then bind approval to hashes of the reviewed files.
-    diff=(folder/'changes.diff').read_text(encoding='utf-8');print(diff)
+    # 差分全文はcp932に無い文字を含み得るため、表示はsafe_print経由にする。
+    diff=(folder/'changes.diff').read_text(encoding='utf-8');safe_print(diff)
     if hashlib.sha256(diff.encode('utf-8')).hexdigest()!=result.get('diff_hash'):raise RuntimeError('Diff changed after job')
     # 承認対象を内容ハッシュで固定する。承認後に候補が変われば反映時に不一致で止まる。
     hashes={n:digest(safe_path(candidate,n)) for n in files}
@@ -123,7 +134,7 @@ def promote(base,id,require_stopped=True):
         # 稼働中反映 (require_stopped=False) の自動ロールバックで停止確認を
         # 要求すると、稼働中ゆえにロールバック自体が失敗してしまう。
         rollback(base,id,require_stopped=require_stopped);raise
-    journal['status']='promoted';jf.write_text(json.dumps(journal,indent=2),encoding='utf-8');print('Promoted. Backup:',backup)
+    journal['status']='promoted';jf.write_text(json.dumps(journal,indent=2),encoding='utf-8');safe_print(f'Promoted. Backup: {backup}')
 
 # 反映の取り消し。現行が「反映前」か「反映後」のどちらかである場合のみ戻し、第三の変更が
 # 入っていたら上書きせず止める。バックアップ自体のハッシュも戻す前に検証する。
@@ -140,7 +151,7 @@ def rollback(base,id,require_stopped=True):
         if old is None:
             if dest.exists():dest.unlink()
         else:atomic_copy(safe_path(backup,name),dest)
-    journal['status']='rolled_back';jf.write_text(json.dumps(journal,indent=2),encoding='utf-8');print('Restored sources; DB rollback is separate.')
+    journal['status']='rolled_back';jf.write_text(json.dumps(journal,indent=2),encoding='utf-8');safe_print('Restored sources; DB rollback is separate.')
 
 # 入口はローカルCLIのみ。approve/promote/rollbackのいずれも対話端末での実行を前提とする。
 def main():
