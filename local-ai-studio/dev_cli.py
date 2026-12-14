@@ -35,10 +35,10 @@ def main():
         else:result=request('DELETE' if a.action in ('cancel','workflow-cancel') else 'GET',collection+'/'+a.id)
         # --wait時は完了までポーリングする。経過表示は標準エラーへ出し、結果JSONを汚さない。
         if getattr(a,'wait',False):
-            print(json.dumps(result,ensure_ascii=False),file=sys.stderr,flush=True)
+            print(json.dumps(result,ensure_ascii=True),file=sys.stderr,flush=True)
             while result['status'] in ('queued','running'):
                 time.sleep(2);result=request('GET',collection+'/'+result['id']);print(result.get('stage') or result.get('status'),file=sys.stderr,flush=True)
-        print(json.dumps(result,ensure_ascii=False,indent=2));return 1 if isinstance(result,dict) and result.get('status') in ('failed','blocked','interrupted') else 0
+        print(json.dumps(result,ensure_ascii=True,indent=2));return 1 if isinstance(result,dict) and result.get('status') in ('failed','blocked','interrupted') else 0
     # Ctrl-Cはポーリング停止のみで、サーバ側ジョブは止まらない。取消は明示コマンドで行う。
     except KeyboardInterrupt:
         print('Polling stopped; the server-side job continues. Use cancel explicitly.',file=sys.stderr);return 130
