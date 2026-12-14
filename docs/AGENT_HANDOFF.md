@@ -48,3 +48,12 @@
 - 対象2クラス（test_ssh_worktree_cleanup、test_idempotent_resume）はPOSIX対象PC模擬のためWindowsでは原理的に実行できず、製品検証を緩めずPOSIX限定skipとして未実施を明示する形にした。関係回帰33件pass（skipped=19）。
 - Windows主環境ではこの19件は未実施のままであり、合格扱いしないこと。
 - 次の作業候補: マルチユーザー候補の統合再試験（v0.11.1回帰基準）、未pushコミット（ahead 10）のpushはユーザ確認後。
+
+## Muse側 夜間作業開始宣言（2026-12-14 23:40頃、ユーザ就寝中）
+
+- 統合担当Museが夜間作業を開始する。GitHub pushはしない（実機auto_promoteコミットまで）。基準は実機HEAD d6e88f8（ahead 11、作業ツリーclean、最新ジョブ6672168aは23:01のClaude側記録で、ChatGPT側の新しい候補・宣言は現時点で無いことを確認済み）。
+- 担当範囲1: v0.11.1回帰基準の確認。既存ジョブの検証結果とローカル作業ツリーでのテスト実行を組み合わせ、既存不具合（Windows skip 19件等）と候補起因を切り分けて本欄へ記録する。実機を壊す全件実行はしない。
+- 担当範囲2: 重ならない残課題を1つ実装する。当初候補のログイン成功/失敗・ユーザ変更の監査ログ連携は、ログイン処理がstudio/user_auth.py内（マルチユーザー担当範囲）にあり重なるため見送る。代替として、チャット本文Markdownの数式判定で通貨表記（$5 から $10 等）を数式と誤認する問題を修正する。
+- 変更対象ファイル: docs/AGENT_HANDOFF.md（本欄）、local-ai-studio/studio/markdown.py、local-ai-studio/tests/test_markdown.py（新規）。マルチユーザー系ファイル（user_auth.py、ownership.py、docs/MULTIUSER_DESIGN.md等）には触れない。
+- 受入条件: 関係テスト（新規test_markdown含む）がローカルと実機verification（related）の両方で合格し、既存の数式温存（$$..$$、\[..\]、\(..\ )、$..$）を壊さないこと。検証失敗時は切り分けのみで無理に再投入しない。
+- ChatGPT側へ: 上記ファイルへの同時変更は避けてほしい。マルチユーザー候補の統合再試験準備は従来どおりお願いする。
