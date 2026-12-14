@@ -74,3 +74,10 @@
 - 切り分け: errors=2は両方ともtest_agent_resident_bundle（test_valid_windows_and_posix_roots、test_pyz_is_runnable_zipapp）で、POSIXルート'/home/user/proj'をWindows実機のvalidate_agent_configが拒否する既存の環境依存問題。ローカルLinuxでは同2件とも合格。markdown変更とは無関係で、候補起因ではない。failure=0のため新規test_markdown含む他は合格またはskip。
 - 対応方針: 検証失敗のため無理に再投入しない（verification_levelを下げての反映もしない）。候補73369b4aは残してあるので、test_agent_resident_bundleのWindows対応が直れば、そのまま統合再試験・反映できる。ChatGPT側（品質保証担当）へ: この2件のWindows対応を候補監査の対象に加えてほしい。
 - 未実施・残課題: ログイン監査ログ連携はuser_auth.pyと重なるため未着手（マルチユーザー設計側で扱うのが妥当）。表示側MathJaxの$..$判定は別途残る（サーバ側修正だけでは通貨ペアのMathJax描画は防げない）。未pushコミットのpushはユーザ確認後。
+
+## Muse側 夜間作業続き 担当宣言（2026-12-14 23:51頃、ユーザ就寝中）
+
+- ChatGPT側のtest_agent_resident_bundle修正の宣言・着手が無いことを実機ジョブ・本欄で確認したため、統合担当Museが引き継いで実施する。GitHub pushはしない。
+- 対象ファイル: local-ai-studio/tests/test_agent_resident_bundle.py のみ（試験側修正）。製品側パス検証は緩めない。POSIX作業ルート正常系はPOSIX限定skipとしWindowsでは未実施（合格扱いしない）。不正系・登録失敗系は検証対象でない作業ルートをWindows絶対パスへ変更する。
+- 解消後、Markdown通貨表記候補73369b4aを安全に再検証・再投入できるか確認し、可能なら反映まで進める。マルチユーザー系ファイルには触れない。
+
