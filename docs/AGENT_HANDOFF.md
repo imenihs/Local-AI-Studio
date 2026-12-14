@@ -66,3 +66,11 @@
 - ローカル（Linux、依存は一時環境へ導入）: test_user_auth・test_ownership・test_regression_scope・test_verification_not_applicable・test_login_code の計49件が全合格。マルチユーザー統合再試験の土台（認証・所有者・回帰選定）は現行で壊れていない。
 - ローカル（Linux）: test_ssh_worktree_cleanup・test_idempotent_resume の計33件がskipなしで全合格。Windowsで未実施だった19件はLinuxでは実行でき合格する。ただしローカル作業ツリーは実機HEADと同一保証が無い（未コミット変更多数）ため、実機そのものの合格とは扱わない。統合再試験時は実機候補のverification結果を正とする。
 - 既存不具合の切り分け: Windows skip 19件＋15件は環境起因の未実施であり候補起因ではない。合格扱いはしない。v0.11.1基準として、統合候補は上記関係テスト群を下回らないこと（pass件数・skip理由の一致）を最低条件とする。
+
+## Muse側 夜間作業完了記録（2026-12-14 夜間）
+
+- 宣言（コミット00062a9）と回帰基準記録（コミットfc44f6e）を反映済み。GitHub pushはしていない（ahead 13、作業ツリーclean）。
+- 残課題実装: Markdown数式判定の通貨誤認修正（studio/markdown.py＋新規tests/test_markdown.py 10件、ローカルLinuxで全合格、実機ソース一致確認済み）を候補73369b4aとして投入したが、実機verification（related、133件）がFAILED（errors=2、skipped=15、failure=0）でauto_promoteされず未反映。
+- 切り分け: errors=2は両方ともtest_agent_resident_bundle（test_valid_windows_and_posix_roots、test_pyz_is_runnable_zipapp）で、POSIXルート'/home/user/proj'をWindows実機のvalidate_agent_configが拒否する既存の環境依存問題。ローカルLinuxでは同2件とも合格。markdown変更とは無関係で、候補起因ではない。failure=0のため新規test_markdown含む他は合格またはskip。
+- 対応方針: 検証失敗のため無理に再投入しない（verification_levelを下げての反映もしない）。候補73369b4aは残してあるので、test_agent_resident_bundleのWindows対応が直れば、そのまま統合再試験・反映できる。ChatGPT側（品質保証担当）へ: この2件のWindows対応を候補監査の対象に加えてほしい。
+- 未実施・残課題: ログイン監査ログ連携はuser_auth.pyと重なるため未着手（マルチユーザー設計側で扱うのが妥当）。表示側MathJaxの$..$判定は別途残る（サーバ側修正だけでは通貨ペアのMathJax描画は防げない）。未pushコミットのpushはユーザ確認後。
