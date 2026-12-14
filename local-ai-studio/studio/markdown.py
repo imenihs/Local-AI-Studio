@@ -15,6 +15,14 @@ def render_markdown(p:dict):
             if not src.startswith(opening,pos):continue
             end=src.find(closing,pos+len(opening))
             if end<0 or end==pos+len(opening):continue
+            if opening=='$':
+                # 単独$は通貨表記と衝突する。$5 から $10 のように開き・閉じの
+                # 直後がどちらも数字なら金額の並びとみなし数式にしない。
+                # 前後に空白がある・改行を含む場合も通常文として扱い、
+                # 間のMarkdown（強調等）を数式トークンで潰さない。
+                body=src[pos+1:end];after=src[end+1:end+2]
+                if body[0].isspace() or body[-1].isspace() or '\n' in body:continue
+                if body[0].isdigit() and after.isdigit():continue
             if not silent:
                 token=state.push('text','',0);token.content=src[pos:end+len(closing)]
             state.pos=end+len(closing);return True
