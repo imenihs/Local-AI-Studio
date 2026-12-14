@@ -175,6 +175,12 @@ class DnsRebindingTest(unittest.TestCase):
                 check_resolved_addresses('pc', [address]), address)
 
 
+# 対象PC（POSIX）の実走行模擬。remote_rootへローカル一時パスを渡すため、
+# WindowsパスはPOSIXパス検証で拒否される。製品側の検証は緩めず、
+# Windowsでは未実施として明示し、POSIX環境で実行する。
+@unittest.skipUnless(os.name == 'posix',
+                     'POSIX SSH target integration: must run separately '
+                     'on Linux; not verified on Windows')
 @unittest.skipUnless(shutil.which('git'), 'git not installed')
 class SshJobIdempotentResumeTest(unittest.TestCase):
     """エージェント実走行で create/apply の再実行・再開を検証する。"""
