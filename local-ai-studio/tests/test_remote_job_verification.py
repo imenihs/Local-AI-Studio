@@ -12,6 +12,7 @@ import hashlib
 import sqlite3
 import tempfile
 import unittest
+from contextlib import ExitStack
 from pathlib import Path
 
 from studio.jobs import Jobs
@@ -88,10 +89,9 @@ class RemoteJobTest(unittest.TestCase):
         self.base.mkdir()
         self.project = root / 'project'
         (self.project / 'src').mkdir(parents=True)
-        (self.project / 'CLAUDE.md').write_text(INSTRUCTION,
-                                                encoding='utf-8')
-        (self.project / 'src' / 'a.py').write_text('value = 1\n',
-                                                   encoding='utf-8')
+        # 偽リモートのSHAと実ファイルのバイト列をOSに依存させない。
+        (self.project / 'CLAUDE.md').write_bytes(INSTRUCTION.encode('utf-8'))
+        (self.project / 'src' / 'a.py').write_bytes(b'value = 1\n')
         self.config = {'models': {}, 'development': {
             'enabled': True, 'allow_deterministic_patch': True,
             'allow_auto_promote': True,
@@ -412,7 +412,7 @@ class RealRemoteServiceValidationTest(unittest.TestCase):
                 svc.validate_remote_job({**spec, 'profile': 'unit'})
 
     def test_agent_unknown_and_transport_idempotency_and_timeout(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as stack:
             config = {'development': {'remote': {'agent': {
                 'enabled': True, 'db_path': str(Path(tmp) / 'agent.sqlite3'),
                 'lease_seconds': 30}}}}
@@ -422,6 +422,8 @@ class RealRemoteServiceValidationTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, '未登録'):
                 svc.validate_remote_job(spec)
             registered = svc.agent_register('target-pc')
+            # Windowsでも一時ディレクトリ削除前にDB接続を確実に解放する。
+            stack.callback(svc.agent_server().close)
             spec['target'] = registered['agent_id']
             self.assertEqual(svc.validate_remote_job(spec)
                              ['profile_validation'], 'client_side')

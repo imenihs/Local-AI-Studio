@@ -547,6 +547,7 @@ class ExecutorFailureHandlingTest(unittest.TestCase):
         self.assertEqual(len(transport.calls), 1)
 
 
+@unittest.skipUnless(os.name == 'posix', 'POSIX SSH target integration: must run separately on Linux; not verified on Windows')
 @unittest.skipUnless(shutil.which('git'), 'git not installed')
 class RemoteAgentEndToEndTest(unittest.TestCase):
     """エージェントスクリプトをローカル実走行させる統合テスト。
