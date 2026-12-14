@@ -81,3 +81,10 @@
 - 対象ファイル: local-ai-studio/tests/test_agent_resident_bundle.py のみ（試験側修正）。製品側パス検証は緩めない。POSIX作業ルート正常系はPOSIX限定skipとしWindowsでは未実施（合格扱いしない）。不正系・登録失敗系は検証対象でない作業ルートをWindows絶対パスへ変更する。
 - 解消後、Markdown通貨表記候補73369b4aを安全に再検証・再投入できるか確認し、可能なら反映まで進める。マルチユーザー系ファイルには触れない。
 
+## Muse側 夜間作業続き 完了記録（2026-12-14 深夜）
+
+- test_agent_resident_bundle修正: 準備パッチ単体ではerrors 2→1（test_pyz_is_runnable_zipappのstatus出力がcp932コンソールで読めない問題が残存）。製品側CLIのJSON表示をensure_ascii=Trueに変更し、合わせてtest_agentの8.3短縮パス比較をresolve吸収する試験修正を追加。関係106件pass（skipped=10）で正式反映・コミット済み（候補f9714731）。POSIXルート正常系はWindowsでskip＝未実施。製品パス検証は緩めていない。
+- Markdown通貨表記候補73369b4aの同一差分を再投入し、関係134件pass（skipped=16、新規test_markdown 10件含む）で正式反映・コミット済み（候補6dff422f）。
+- GitHub pushはしていない。未push件数はgit状態を参照。表示側MathJaxの$..$判定は引き続き残課題。
+
+
