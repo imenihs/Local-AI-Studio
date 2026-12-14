@@ -57,3 +57,12 @@
 - 変更対象ファイル: docs/AGENT_HANDOFF.md（本欄）、local-ai-studio/studio/markdown.py、local-ai-studio/tests/test_markdown.py（新規）。マルチユーザー系ファイル（user_auth.py、ownership.py、docs/MULTIUSER_DESIGN.md等）には触れない。
 - 受入条件: 関係テスト（新規test_markdown含む）がローカルと実機verification（related）の両方で合格し、既存の数式温存（$$..$$、\[..\]、\(..\ )、$..$）を壊さないこと。検証失敗時は切り分けのみで無理に再投入しない。
 - ChatGPT側へ: 上記ファイルへの同時変更は避けてほしい。マルチユーザー候補の統合再試験準備は従来どおりお願いする。
+
+## Muse側 v0.11.1回帰基準の確認結果（2026-12-14 夜間）
+
+実機で全件回帰は回さず、既存ジョブ検証結果＋ローカル（Linux）実行で基準を切り分けた。
+
+- 実機（Windows）既存検証: 1e248bbb 関係33件pass（skipped=19、POSIX対象PC模擬2クラス）、f7b5632d 関係57件pass（skipped=15）、a3b9033a 試験実行器3件pass、147adf27 release_guard関係49件pass。いずれもauto_promote・コミット済みで、候補起因の失敗は残っていない。
+- ローカル（Linux、依存は一時環境へ導入）: test_user_auth・test_ownership・test_regression_scope・test_verification_not_applicable・test_login_code の計49件が全合格。マルチユーザー統合再試験の土台（認証・所有者・回帰選定）は現行で壊れていない。
+- ローカル（Linux）: test_ssh_worktree_cleanup・test_idempotent_resume の計33件がskipなしで全合格。Windowsで未実施だった19件はLinuxでは実行でき合格する。ただしローカル作業ツリーは実機HEADと同一保証が無い（未コミット変更多数）ため、実機そのものの合格とは扱わない。統合再試験時は実機候補のverification結果を正とする。
+- 既存不具合の切り分け: Windows skip 19件＋15件は環境起因の未実施であり候補起因ではない。合格扱いはしない。v0.11.1基準として、統合候補は上記関係テスト群を下回らないこと（pass件数・skip理由の一致）を最低条件とする。
