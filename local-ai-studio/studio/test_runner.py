@@ -33,8 +33,8 @@ def select_related_tests(candidate,changed_files,explicit=False):
         path=Path(name)
         if path.suffix.lower() in _DOC_EXTS:continue
         hits=[]
-        if path.name.startswith('test_') and path.suffix=='.py':
-            hits=[path.stem]
+        if path.parent==Path('tests') and path.name.startswith('test_') and path.suffix=='.py':
+            hits=[path.stem] if any(t.stem==path.stem for t in tests) else []
         else:
             module='.'.join(path.with_suffix('').parts) if path.suffix=='.py' else None
             script=path.suffix.lower() in _SCRIPT_EXTS
@@ -149,6 +149,8 @@ def snapshot_self(root,candidate,config):
     # テスト中のアプリが再帰的に開発ジョブ等を起動できないようにするため。
     safe={'num_ctx':4096,'max_context':16384,'model_context_limits':{m:16384 for m in config['models']},'models':config['models'],'max_output_tokens':1024,'ide_max_output_tokens':4096,'ide_memory_tokens':700,'thinking_models':['qwen','gemma'],'profiles':{},'cloud':{'enabled':False},'development':{'enabled':False,'allow_host_test_execution':False,'allow_source_read':False},'vram_management':{'gpu_index':0,'verified_context_limits':{}},'auto_delegate':{'enabled':True}}
     safe['ollama_servers']=servers
+    # 実環境の登録パスは複写しない。候補自身の組込み2資源だけを再構成する。
+    safe['development']['workspaces']={'self':'.','project':'..'}
     (candidate/'config.json').write_text(json.dumps(safe,ensure_ascii=False,indent=2),encoding='utf-8')
 
 # --- Fixed test profiles for any registered workspace -----------------------
