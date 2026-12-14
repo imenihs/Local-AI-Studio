@@ -63,7 +63,7 @@ def _port_listening_any(port):
                 else ['ss', '-ltn'])
     try:
         result = subprocess.run(commands, capture_output=True, text=True,
-                                timeout=15)
+                                errors='replace', timeout=15)
     except (OSError, subprocess.TimeoutExpired):
         return False
     needle = f':{port}'
@@ -84,7 +84,7 @@ def _pid_alive(pid):
     if os.name == 'nt':
         result = subprocess.run(
             ['tasklist', '/FI', f'PID eq {pid}', '/NH'],
-            capture_output=True, text=True)
+            capture_output=True, text=True, errors='replace')
         return str(pid) in result.stdout
     try:
         os.kill(pid, 0)
@@ -128,7 +128,8 @@ def start_studio(studio):
         result = subprocess.run(
             ['powershell.exe', '-NoProfile', '-ExecutionPolicy', 'Bypass',
              '-File', str(script)],
-            cwd=str(studio), capture_output=True, text=True, timeout=120)
+            cwd=str(studio), capture_output=True, text=True,
+            errors='replace', timeout=120)
         return result.returncode, (result.stdout + result.stderr)[-1000:]
     python = studio / '.venv' / 'bin' / 'python'
     executable = str(python) if python.is_file() else sys.executable
@@ -161,7 +162,7 @@ def _run_gateway_script(studio, stop=False):
     if stop:
         command.append('-Stop')
     result = subprocess.run(command, cwd=str(studio), capture_output=True,
-                            text=True, timeout=180)
+                            text=True, errors='replace', timeout=180)
     return result.returncode, (result.stdout + result.stderr)[-1000:]
 
 

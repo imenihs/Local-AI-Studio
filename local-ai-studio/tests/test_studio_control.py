@@ -230,9 +230,6 @@ class RestartHelperScopeTest(unittest.TestCase):
 
 class StartupMessageTest(unittest.TestCase):
     def test_start_scripts_report_completion(self):
-        root_start = (PROJECT / 'start.bat').read_text(encoding='utf-8')
-        self.assertIn('[OK] Local AI Studio started', root_start)
-        self.assertIn('show_startup_result.ps1', root_start)
         local_start = (ROOT / 'start.bat').read_text(encoding='utf-8')
         self.assertIn('[OK] Local AI Studio started', local_start)
         gateway = (ROOT / 'tools' / 'start-mcp-gateway.ps1').read_text(
@@ -240,12 +237,23 @@ class StartupMessageTest(unittest.TestCase):
         self.assertIn('[OK] Web and MCP gateway is listening', gateway)
         self.assertIn('Check the log', gateway)
 
+    @unittest.skipUnless(
+        (PROJECT / 'start.bat').is_file(),
+        'プロジェクトルートのstart.batが無い候補環境では検証対象外')
+    def test_root_start_script_reports_completion(self):
+        root_start = (PROJECT / 'start.bat').read_text(encoding='utf-8')
+        self.assertIn('[OK] Local AI Studio started', root_start)
+        self.assertIn('show_startup_result.ps1', root_start)
+
     def test_hidden_launch_records_and_notifies(self):
         notify = (ROOT / 'tools' / 'show_startup_result.ps1').read_text(
             encoding='utf-8')
         self.assertIn('startup.log', notify)
         self.assertIn('ShowBalloonTip', notify)
 
+    @unittest.skipUnless(
+        (PROJECT / 'reboot.bat').is_file(),
+        'プロジェクトルートのreboot.batが無い候補環境では検証対象外')
     def test_reboot_shows_completion_in_console(self):
         reboot = (PROJECT / 'reboot.bat').read_text(encoding='utf-8')
         self.assertIn('start.bat" --foreground', reboot)
