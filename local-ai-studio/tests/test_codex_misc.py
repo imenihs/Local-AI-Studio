@@ -151,7 +151,7 @@ class RemoteDeletionTest(unittest.TestCase):
                     'github_sources': {'oldsrc': _github_source(base),
                                        'keepsrc': _github_source(base)},
                 }}}), encoding='utf-8')
-            # local 上書きがあるため保存先は config.local.json になる。
+            distributed_before = (base / 'config.json').read_bytes()
             (base / 'config.local.json').write_text(json.dumps(
                 {'development': {'remote': {'allow_ssh': True}}}),
                 encoding='utf-8')
@@ -165,8 +165,7 @@ class RemoteDeletionTest(unittest.TestCase):
                 'github_sources': {'keepsrc': _github_source(base)},
             })
             self.assertEqual(saved['saved_to'], 'config.local.json')
-            self.assertIsNotNone(saved['config_backup'])
-            self.assertTrue((base / saved['config_backup']).is_file())
+            self.assertIsNone(saved['config_backup'])
             # 保存直後の再読込でも、再起動時の local_config 読み込みでも
             # 削除した項目は復活せず、残した項目は残る。
             for merged in (store.load_merged_config(),
@@ -175,11 +174,29 @@ class RemoteDeletionTest(unittest.TestCase):
                 self.assertEqual(sorted(remote['ssh_targets']),
                                  ['keep', 'localonly'])
                 self.assertEqual(sorted(remote['github_sources']), ['keepsrc'])
-            # local 側の追加は git 管理対象の config.json へ書き戻さない。
-            on_disk = json.loads((base / 'config.json').read_text(
-                encoding='utf-8'))['development']['remote']
-            self.assertEqual(sorted(on_disk['ssh_targets']), ['keep'])
-            self.assertEqual(sorted(on_disk['github_sources']), ['keepsrc'])
+            # 配布 config.json は一切書き換えない（削除は墓標で表す）。
+            self.assertEqual((base / 'config.json').read_bytes(),
+                             distributed_before)
+            on_disk_local = json.loads(
+                (base / 'config.local.json').read_text(
+                    encoding='utf-8'))['development']['remote']
+            self.assertIsNone(on_disk_local['ssh_targets']['old'])
+            self.assertIsNone(on_disk_local['github_sources']['oldsrc'])
+            # 削除した名前を再登録すれば墓標は消えて復活する。
+            store.save({
+                'allow_ssh': True,
+                'ssh_targets': {'old': _ssh_target('/srv/back')},
+                'agent': {'enabled': False, 'lease_seconds': 120},
+                'allow_github_source': True,
+                'github_sources': {},
+            })
+            remote = local_config.load(base)['development']['remote']
+            self.assertEqual(sorted(remote['ssh_targets']), ['old'])
+            self.assertEqual(remote['ssh_targets']['old']['project_root'],
+                             '/srv/back')
+            self.assertEqual(remote['github_sources'], {})
+            self.assertEqual((base / 'config.json').read_bytes(),
+                             distributed_before)
 
 
 class MakeDiffFinalNewlineTest(unittest.TestCase):

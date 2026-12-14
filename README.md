@@ -20,7 +20,7 @@ Windows PC の GPU で動かす、単一ユーザー用のローカル AI 作業
 
 ## 設定
 
-- 既定値は [local-ai-studio/config.json](local-ai-studio/config.json)。設置ごとの値は同じフォルダの `config.local.json`（git 管理外）に書くと、キー単位で上書きされる。
+- 既定値は [local-ai-studio/config.json](local-ai-studio/config.json)（読み取り専用。実行時に書き換えない）。設置ごとの値は同じフォルダの `config.local.json`（git 管理外）に書くと、キー単位で上書きされる。Web UI の設定保存も常に `config.local.json` へ書く。旧版で `config.json` へ書かれた設定は `local-ai-studio/migrate_config_local.py` で移行できる（手順は [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)）。
 - 外部（スマホ・外出先・ChatGPT・VS Code）から使うときは、HTTPS のリバースプロキシと自宅PCの中継を使う。手順は [docs/MCP_REMOTE.md](docs/MCP_REMOTE.md)。
 - 操作と機能の説明は [docs/STUDIO.md](docs/STUDIO.md)、VS Code 連携は [docs/VSCODE.md](docs/VSCODE.md)、開発ジョブと MCP は [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 

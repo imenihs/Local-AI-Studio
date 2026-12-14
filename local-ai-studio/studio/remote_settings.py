@@ -18,18 +18,24 @@
 - SSH 秘密鍵はパスだけを扱い、中身は読まない・受け取らない。
 - 入力は保存前にすべて検証する（ホスト形式・ポート・パス・テスト
   プロファイル等）。不正値は明示エラーで、部分保存はしない。
-- 保存先はローカル config.json。既存設定を壊さないよう、ディスク上の
-  現在値を読み直して development.remote だけを差し替え、バックアップを
-  作ってから原子的に書き込む。config.local.json が development.remote を
-  上書きしている場合は、そちらへ書く（書いても効かない状態を作らない）。
-  その場合、config.json 側にだけ定義され UI で削除された SSH対象 /
-  GitHubソースは、深いマージで復活しないよう config.json からも除く
-  （追加・変更は config.json へ書き戻さない）。
+- 保存先は常に config.local.json（git管理外のユーザ設定）だけ。
+  配布 config.json は読み取り専用として扱い、実行時に一切書き換えない
+  （ユーザ設定と配布既定値を分離し、設定保存が git 追跡ファイルを汚して
+  pull を塞いだり、注入された値が配布物へ混ざったりするのを防ぐ）。
+  既存の config.local.json を壊さないよう、ディスク上の現在値を読み直して
+  development.remote だけを差し替え、バックアップを作ってから原子的に
+  書き込む。config.json 側にだけ定義され UI で削除された SSH対象 /
+  GitHubソースは、config.local.json 側に墓標（null）を書いて深いマージで
+  復活しないようにする（config.json は触らない）。
+  書き込み先が config.local.json 以外になる経路はコード上持たず、
+  シンボリックリンク越しの書き込みも拒否する。
 """
 import copy
 import ipaddress
 import json
+import os
 import re
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -359,7 +365,15 @@ def settings_summary(remote):
 
 
 class RemoteSettingsStore:
-    """remote設定の読み書き。保存はマージ＋バックアップ＋原子的置換。"""
+    """remote設定の読み書き。保存先は config.local.json のみ。
+
+    配布 config.json は読み取り専用で、ここから書き込む経路は無い。
+    保存は既存 local 設定へのマージ＋バックアップ＋原子的置換。
+    """
+
+    # ユーザ設定の保存先ファイル名。配布 config.json と混同しないよう固定。
+    LOCAL_CONFIG_NAME = 'config.local.json'
+    DISTRIBUTED_CONFIG_NAME = 'config.json'
 
     def __init__(self, base, audit_retention_days=None):
         self.base = Path(base)
@@ -370,25 +384,13 @@ class RemoteSettingsStore:
                                     'audit_retention_days')
             if audit_retention_days is not None else None)
 
-    # --- 保存先の決定 -----------------------------------------------------
-    def _target_path(self):
-        """実際に効く設定ファイルを選ぶ。
+    @property
+    def _local_path(self):
+        return self.base / self.LOCAL_CONFIG_NAME
 
-        config.local.json が development.remote を上書きしている場合、
-        config.json へ書いても効かないため、そちらへ書く。
-        """
-        local = self.base / 'config.local.json'
-        if local.is_file():
-            try:
-                data = json.loads(local.read_text(encoding='utf-8-sig'))
-            except (OSError, ValueError):
-                data = None
-            if isinstance(data, dict):
-                remote = ((data.get('development') or {}).get('remote')
-                          if isinstance(data.get('development'), dict) else None)
-                if isinstance(remote, dict):
-                    return local
-        return self.base / 'config.json'
+    @property
+    def _distributed_path(self):
+        return self.base / self.DISTRIBUTED_CONFIG_NAME
 
     def _read_json(self, path):
         if not path.is_file():
@@ -406,6 +408,12 @@ class RemoteSettingsStore:
         dev = (merged_config or {}).get('development') or {}
         remote = dev.get('remote') if isinstance(dev, dict) else None
         remote = copy.deepcopy(remote) if isinstance(remote, dict) else {}
+        # 墓標(null)が未マージのまま来ても表示・編集対象にしない。
+        for group in ('ssh_targets', 'github_sources'):
+            entries = remote.get(group)
+            if isinstance(entries, dict):
+                remote[group] = {k: v for k, v in entries.items()
+                                 if v is not None}
         # 表示・編集用に不足キーを補う。既存の未知キーはそのまま見せる。
         remote.setdefault('config_allowed_networks',
                           list(DEFAULT_ALLOWED_NETWORKS))
@@ -420,101 +428,147 @@ class RemoteSettingsStore:
                           DEFAULT_WORKTREE_RETENTION_DAYS)
         return remote
 
-    def _write_json(self, path, data):
-        """バックアップを作ってから原子的に書き込み、バックアップ名を返す。"""
+    def _write_local_json(self, data):
+        """config.local.json へバックアップ＋原子的に書き込み、バックアップ名を返す。
+
+        保存先はこの関数で config.local.json に固定する。配布 config.json
+        へ書く経路は持たない。config.local.json 自体がシンボリックリンク
+        の場合は、リンク先（配布ファイル等）を上書きしないよう拒否する。
+        一時ファイルとバックアップは排他作成し、事前に仕込まれた
+        シンボリックリンクを辿って別ファイルを書き換えることも防ぐ。
+        """
+        path = self._local_path
+        if path.is_symlink():
+            raise SettingsError(
+                'config.local.json がシンボリックリンクのため保存できません'
+                '（リンクを外して実ファイルにしてください）')
         backup = None
         if path.is_file():
             stamp = time.strftime('%Y%m%d%H%M%S')
-            backup = path.with_name(f'{path.name}.bak-{stamp}')
-            suffix = 1
-            while backup.exists():
-                backup = path.with_name(f'{path.name}.bak-{stamp}-{suffix}')
-                suffix += 1
-            backup.write_bytes(path.read_bytes())
+            suffix = 0
+            while True:
+                name = (f'{path.name}.bak-{stamp}' if suffix == 0
+                        else f'{path.name}.bak-{stamp}-{suffix}')
+                candidate = path.with_name(name)
+                try:
+                    # 'xb' 排他作成: 既存ファイル/リンクがあれば失敗する。
+                    with open(candidate, 'xb') as fh:
+                        fh.write(path.read_bytes())
+                except FileExistsError:
+                    suffix += 1
+                    continue
+                backup = candidate
+                break
         # 書き込み途中の破損を避けるため、一時ファイル経由で置き換える。
-        tmp = path.with_name(path.name + '.tmp')
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n',
-                       encoding='utf-8')
-        tmp.replace(path)
+        # mkstemp は排他作成なので、仕込まれたリンクを辿らない。
+        fd, tmp_name = tempfile.mkstemp(
+            dir=str(self.base), prefix=path.name + '.', suffix='.tmp')
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+                fh.write(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
+            os.replace(tmp_name, path)
+        except BaseException:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+            raise
         return backup.name if backup else None
 
-    def _pruned_config_data(self, remote):
-        """config.json 側で削除済み対象/ソースがマージで復活しないよう除く。
+    def _distributed_remote(self):
+        """配布 config.json の development.remote を読むだけ（書き込まない）。
 
-        保存先が config.local.json の場合、保存内容に無い SSH対象 /
-        GitHubソースを config.json に残すと、深いマージ（local_config /
-        load_merged_config）がそれを補って UI で削除したはずの項目が
-        復活する。削除だけを config.json へ反映し、local 側の追加・変更
-        （ホスト名・鍵パス等）を git 管理対象の config.json へは書かない。
-        書き込むべき内容があればその dict、無ければ None を返す。
-        読み取りは書き込み前に済ませ、壊れた config.json は保存前に弾く。
+        壊れた配布ファイルは保存前に弾く。ファイルが無ければ空扱い。
         """
-        path = self.base / 'config.json'
-        if not path.is_file():
-            return None
-        data = self._read_json(path)
+        if not self._distributed_path.is_file():
+            return {}
+        data = self._read_json(self._distributed_path)
         development = data.get('development')
-        base_remote = (development.get('remote')
-                       if isinstance(development, dict) else None)
-        if not isinstance(base_remote, dict):
-            return None
-        changed = False
+        remote = (development.get('remote')
+                  if isinstance(development, dict) else None)
+        return remote if isinstance(remote, dict) else {}
+
+    def _with_tombstones(self, remote):
+        """保存用 remote に、配布側で削除済み項目の墓標(null)を足す。
+
+        config.json 側にだけ定義され保存内容に無い SSH対象 / GitHub
+        ソースは、そのままでは深いマージで復活する。配布ファイルを
+        書き換える代わりに、config.local.json 側へ null を書いて
+        マージ時に消す（local_config.merge / load_merged_config 参照）。
+        戻り値は保存用コピーで、呼び出し側へ返す remote は汚さない。
+        """
+        stored = copy.deepcopy(remote)
+        distributed = self._distributed_remote()
         for group in ('ssh_targets', 'github_sources'):
-            entries = base_remote.get(group)
+            entries = distributed.get(group)
             if not isinstance(entries, dict):
                 continue
-            for name in [n for n in entries if n not in remote[group]]:
-                del entries[name]
-                changed = True
-        return data if changed else None
+            for name in entries:
+                if isinstance(name, str) and name not in stored[group]:
+                    stored[group][name] = None
+        return stored
 
     def save(self, payload, preserve_allowed_networks=None):
-        """検証済み remote 設定を保存し、保存先とバックアップ先を返す。
+        """検証済み remote 設定を config.local.json へ保存する。
 
+        配布 config.json は読み取り専用で、ここでは一切書き換えない。
         config_allowed_networks はローカルconfigでのみ変更できるため、
         preserve_allowed_networks が渡された場合は payload の値を無視して
         現在値を保持する（許可範囲をWeb UIから広げさせない）。
+        config.local.json が壊れている場合は上書きせず明示エラーにする
+        （黙って配布側へ逃がしたり、既存のユーザ設定を消したりしない）。
         """
         remote = validate_remote_settings(payload)
         if preserve_allowed_networks is not None:
             remote['config_allowed_networks'] = validate_allowed_networks(
                 preserve_allowed_networks)
         with self._lock:
-            path = self._target_path()
-            data = self._read_json(path)
-            # 既存設定を壊さないよう、development.remote だけを差し替える。
+            # 読み取りを全部終えてから書く。壊れたファイルがあれば
+            # 何も書かずに弾く。
+            data = self._read_json(self._local_path)
+            stored_remote = self._with_tombstones(remote)
+            # 既存のユーザ設定（remote 以外）を壊さないよう、
+            # development.remote だけを差し替える。
             development = data.get('development')
             if not isinstance(development, dict):
                 development = {}
                 data['development'] = development
-            development['remote'] = remote
-            # 保存先が local のときは、削除した対象/ソースが config.json
-            # 側の定義とマージされて復活しないよう、そちらからも除く。
-            # 両ファイルの読み取りを終えてから書き込む。
-            pruned = (self._pruned_config_data(remote)
-                      if path.name == 'config.local.json' else None)
-            backup = self._write_json(path, data)
-            config_backup = (self._write_json(self.base / 'config.json', pruned)
-                             if pruned is not None else None)
-        return {'remote': remote, 'saved_to': path.name,
-                'backup': backup, 'config_backup': config_backup}
+            development['remote'] = stored_remote
+            backup = self._write_local_json(data)
+        # config_backup は後方互換のため残すが、配布 config.json は
+        # もう書き換えないので常に None。
+        return {'remote': remote, 'saved_to': self.LOCAL_CONFIG_NAME,
+                'backup': backup, 'config_backup': None}
 
     def load_merged_config(self):
         """config.json + config.local.json を local_config と同じ規則で読む。
 
         保存直後に再起動なしで反映するため、ディスクから読み直す。
+        ssh_targets / github_sources の null は墓標として配布側の
+        定義を消す（local_config.merge と同じ規則を保つこと）。
         """
-        def merge(default, override):
+        tombstone_groups = {('development', 'remote', 'ssh_targets'),
+                            ('development', 'remote', 'github_sources')}
+
+        def merge(default, override, path=()):
             if isinstance(default, dict) and isinstance(override, dict):
                 out = dict(default)
                 for key, value in override.items():
-                    out[key] = merge(default[key], value) if key in default else value
+                    if value is None and path in tombstone_groups:
+                        out.pop(key, None)
+                    elif key in default:
+                        out[key] = merge(default[key], value, path + (key,))
+                    elif path + (key,) in tombstone_groups \
+                            and isinstance(value, dict):
+                        out[key] = {k: v for k, v in value.items()
+                                    if v is not None}
+                    else:
+                        out[key] = value
                 return out
             return override
-        config = self._read_json(self.base / 'config.json')
-        local = self.base / 'config.local.json'
-        if local.is_file():
-            config = merge(config, self._read_json(local))
+        config = self._read_json(self._distributed_path)
+        if self._local_path.is_file():
+            config = merge(config, self._read_json(self._local_path))
         return config
 
     # --- 監査ログ -----------------------------------------------------------

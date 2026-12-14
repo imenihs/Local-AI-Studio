@@ -2,7 +2,11 @@
 
 Put values that belong to one installation (public URL, proxy address, private paths) in
 config.local.json next to config.json; it is ignored by git. Objects merge key by key;
-any other value (including lists) replaces the default.
+any other value (including lists) replaces the default. The tracked config.json is
+read-only at runtime: user settings are only ever written to config.local.json.
+Inside development.remote.ssh_targets / github_sources, an entry set to null in
+config.local.json is a tombstone that deletes the tracked entry, so removing a
+target in the Web UI never requires rewriting the tracked defaults.
 
 PowerShell scripts read merged values with:
     .venv\\Scripts\\python.exe -B local_config.py remote.proxy_ip
@@ -18,13 +22,30 @@ from pathlib import Path
 BASE = Path(__file__).resolve().parent
 
 
+# 削除を墓標(null)で表せる辞書。配布config.json側に定義されたSSH対象/
+# GitHubソースをWeb UIで削除しても、配布ファイルを書き換えずに済む。
+# それ以外の場所のnullは従来どおり「値としてのnull」で置き換える。
+_TOMBSTONE_GROUPS = {('development', 'remote', 'ssh_targets'),
+                     ('development', 'remote', 'github_sources')}
+
+
 # 辞書同士だけキー単位で再帰マージし、それ以外(リスト含む)は上書き側で置き換える。
 # リストの部分マージは意図が読みにくいため行わない。
-def merge(default, override):
+def merge(default, override, _path=()):
     if isinstance(default, dict) and isinstance(override, dict):
         out = dict(default)
         for key, value in override.items():
-            out[key] = merge(default[key], value) if key in default else value
+            if value is None and _path in _TOMBSTONE_GROUPS:
+                # 墓標: 配布側の定義を消す。配布側に無い名前でも無害。
+                out.pop(key, None)
+            elif key in default:
+                out[key] = merge(default[key], value, _path + (key,))
+            elif _path + (key,) in _TOMBSTONE_GROUPS \
+                    and isinstance(value, dict):
+                # 配布側にグループ自体が無い場合も墓標は残さない。
+                out[key] = {k: v for k, v in value.items() if v is not None}
+            else:
+                out[key] = value
         return out
     return override
 

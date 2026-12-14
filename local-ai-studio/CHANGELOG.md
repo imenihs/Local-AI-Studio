@@ -25,6 +25,7 @@
 
 ## 0.9.0（候補・未リリース）
 
+- Web UI `/remote` の設定保存先を `config.local.json`（git 管理外）に限定し、配布 `config.json` を実行時に一切書き換えないようにした（従来は local 上書きが無いと配布ファイルへ直接書いていた）。配布側にだけ定義されたSSH対象/GitHubソースの削除は local 側の墓標（`null`）で表し、シンボリックリンク越し・仕込み一時ファイル越しの書き込みも拒否する。設定バックアップ（`config*.json.bak-*`）を git 管理外に追加。旧版で `config.json` へ書かれたユーザ設定は `migrate_config_local.py`（dry-run 既定、`--apply` で local へ差分移行＋有効設定の等価検証）で移してから `git checkout -- local-ai-studio/config.json` で配布を復元する。
 - チャット画面サイドバーに「他PC設定」ボタンを追加し、`/remote` へURL直接入力なしで移動できるようにした。表示は admin/operator のユーザログイン時のみ（`/api/auth/me` の kind/role で判定、APIキー・中継キーセッションと chat ロールでは非表示）。
 - `/remote` 画面をウィザード型に再設計。方式ごとに「登録→有効化して保存→接続確認」の手順と進み具合バッジ、入力例・ヒント、未保存変更バナー、エラー時の「次にやること」表示を追加し、高度な手動操作は折りたたんだ。登録済みSSHターゲット／GitHubソースは一覧の「編集」でフォームへ戻して更新でき、エージェントは名前変更API（`POST /api/v1/remote/agents/{id}/rename`、設定変更ゲート＋confirm必須、トークン・対象PC設定は不変）を追加した。
 - SSH（A）側worktreeの自動破棄を実装。固定操作 `cleanup_expired_worktrees` と作成時自動実行で、既定7日（ターゲット個別→全体設定→既定）を過ぎたcleanな登録済みworktreeだけを消し、dirty/locked/未登録/実行中/現在ジョブは理由付きで残す。削除失敗・判定不能は失敗として明示する。

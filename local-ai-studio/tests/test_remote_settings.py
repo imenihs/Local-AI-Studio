@@ -138,10 +138,20 @@ class StoreTest(unittest.TestCase):
         self.store = RemoteSettingsStore(self.base)
 
     def test_save_merge_backup_and_reload(self):
+        distributed_before = (self.base / 'config.json').read_bytes()
         saved = self.store.save(valid_remote(self.base))
-        self.assertEqual(saved['saved_to'], 'config.json')
+        # 保存先は常に config.local.json。配布 config.json は触らない。
+        self.assertEqual(saved['saved_to'], 'config.local.json')
+        self.assertIsNone(saved['config_backup'])
+        self.assertEqual((self.base / 'config.json').read_bytes(),
+                         distributed_before)
+        # 初回は local が無いのでバックアップ無し、2回目で作られる。
+        self.assertIsNone(saved['backup'])
+        saved = self.store.save(valid_remote(self.base))
         self.assertIsNotNone(saved['backup'])
         self.assertTrue((self.base / saved['backup']).is_file())
+        self.assertEqual((self.base / 'config.json').read_bytes(),
+                         distributed_before)
         merged = self.store.load_merged_config()
         # 既存設定（models等）を壊さず remote だけ差し替わる。
         self.assertEqual(merged['models'], {'qwen': 'x'})
@@ -156,14 +166,58 @@ class StoreTest(unittest.TestCase):
                          'allowed_network_or_admin_session_web_ui')
 
     def test_local_override_target(self):
-        # config.local.json が remote を上書きしている場合はそちらへ書く。
-        (self.base / 'config.local.json').write_text(json.dumps(
-            {'development': {'remote': {'allow_ssh': False}}}),
+        # 既存の config.local.json の remote 以外のユーザ設定は残す。
+        (self.base / 'config.local.json').write_text(json.dumps({
+            'development': {'allow_auto_promote': True,
+                            'remote': {'allow_ssh': False}}}),
             encoding='utf-8')
+        distributed_before = (self.base / 'config.json').read_bytes()
         saved = self.store.save(valid_remote(self.base))
         self.assertEqual(saved['saved_to'], 'config.local.json')
+        self.assertEqual((self.base / 'config.json').read_bytes(),
+                         distributed_before)
         merged = self.store.load_merged_config()
         self.assertTrue(merged['development']['remote']['allow_ssh'])
+        self.assertTrue(merged['development']['allow_auto_promote'])
+
+    def test_broken_local_config_is_not_overwritten(self):
+        # 壊れた config.local.json を黙って上書きしたり、配布側へ
+        # 逃がして書いたりしない。
+        (self.base / 'config.local.json').write_text('{broken',
+                                                     encoding='utf-8')
+        distributed_before = (self.base / 'config.json').read_bytes()
+        with self.assertRaises(SettingsError):
+            self.store.save(valid_remote(self.base))
+        self.assertEqual((self.base / 'config.local.json').read_text(
+            encoding='utf-8'), '{broken')
+        self.assertEqual((self.base / 'config.json').read_bytes(),
+                         distributed_before)
+
+    def test_symlinked_local_config_refused(self):
+        # config.local.json が配布ファイルへのリンクでも上書きしない。
+        try:
+            (self.base / 'config.local.json').symlink_to(
+                self.base / 'config.json')
+        except OSError:
+            self.skipTest('symlink not permitted')
+        distributed_before = (self.base / 'config.json').read_bytes()
+        with self.assertRaises(SettingsError):
+            self.store.save(valid_remote(self.base))
+        self.assertEqual((self.base / 'config.json').read_bytes(),
+                         distributed_before)
+
+    def test_planted_tmp_symlink_cannot_overwrite_distributed(self):
+        # 旧固定名の一時ファイルにリンクを仕込まれても辿らない。
+        try:
+            (self.base / 'config.local.json.tmp').symlink_to(
+                self.base / 'config.json')
+        except OSError:
+            self.skipTest('symlink not permitted')
+        distributed_before = (self.base / 'config.json').read_bytes()
+        saved = self.store.save(valid_remote(self.base))
+        self.assertEqual(saved['saved_to'], 'config.local.json')
+        self.assertEqual((self.base / 'config.json').read_bytes(),
+                         distributed_before)
 
     def test_allowed_networks_not_widened_via_save(self):
         # 許可範囲はローカルconfigでのみ変更可能。保存payloadで広げられない。
@@ -181,6 +235,7 @@ class StoreTest(unittest.TestCase):
         with self.assertRaises(SettingsError):
             self.store.save({'allow_ssh': 'yes'})
         self.assertEqual((self.base / 'config.json').read_bytes(), before)
+        self.assertFalse((self.base / 'config.local.json').exists())
 
     def test_audit_log_has_no_secrets(self):
         self.store.audit('settings_saved', {'allow_ssh': True,
@@ -275,9 +330,15 @@ class SettingsApiTest(unittest.TestCase):
         res = client.put('/api/v1/remote/settings',
                          json={'remote': valid_remote(base)})
         self.assertEqual(res.status_code, 400)
+        distributed_before = (base / 'config.json').read_bytes()
         res = client.put('/api/v1/remote/settings',
                          json={'remote': valid_remote(base), 'confirm': True})
         self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(res.json()['saved_to'], 'config.local.json')
+        # 配布 config.json は不変で、ユーザ設定は local 側に入る。
+        self.assertEqual((base / 'config.json').read_bytes(),
+                         distributed_before)
+        self.assertTrue((base / 'config.local.json').is_file())
         self.assertTrue(config['development']['remote']['allow_ssh'])
         res = client.get('/api/v1/remote/settings')
         self.assertEqual(res.status_code, 200)

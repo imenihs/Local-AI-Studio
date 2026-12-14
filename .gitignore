@@ -9,6 +9,9 @@ __pycache__/
 # Secrets and user data
 api-key.txt
 config.local.json
+# 設定保存・移行時のバックアップ（ユーザ設定・鍵パス等を含むため管理外）
+config.local.json.bak-*
+config.json.bak-*
 start.local.bat
 docs/LOCAL.md
 *.sqlite3

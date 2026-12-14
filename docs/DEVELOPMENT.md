@@ -518,10 +518,31 @@ localhost + LAN `192.168.1.0/24` + OpenVPN `10.8.0.0/24` で、許可範囲は
 `runtime/remote-settings-audit-YYYY-MM-DD.jsonl`（日次分割、保持期間は
 `development.remote.audit_retention_days`、既定14日）へ記録される
 （鍵パス・トークンは記録しない）。日付なしの旧形式ファイルは消さず追記もしない。
-保存先はローカル `config.json`（`config.local.json` が `development.remote` を
-上書きしている場合はそちら）で、既存設定を壊さないようマージし、
-バックアップ（`config.json.bak-日時`）を作ってから原子的に書き込む。
-保存後は再起動なしで反映される。SSH秘密鍵はパスだけを扱い中身は読まない。
+保存先は常に `config.local.json`（git 管理外のユーザ設定）だけで、
+配布 `config.json` は読み取り専用として実行時に一切書き換えない。
+既存の `config.local.json` の他項目を壊さないようマージし、
+バックアップ（`config.local.json.bak-日時`、git 管理外）を作ってから
+原子的に書き込む。配布側にだけ定義された SSH対象 / GitHubソースを
+削除した場合は、`config.local.json` 側に墓標（`null`）を書いて
+マージで復活しないようにする。保存後は再起動なしで反映される。
+SSH秘密鍵はパスだけを扱い中身は読まない。
+
+旧版で `config.json` へ書かれてしまったユーザ設定（`git pull` が
+「Working tree is not clean」で止まる状態）は、移行ツールで
+`config.local.json` へ移してから配布ファイルを復元する。ツールは
+配布既定値との差分だけを移し、有効設定が変わらないことを検証してから
+書き込む（値は表示せずキー名だけ出す）。`config.json` 自体は書かない。
+
+```powershell
+cd local-ai-studio
+.\.venv\Scripts\python.exe migrate_config_local.py          # dry-run
+.\.venv\Scripts\python.exe migrate_config_local.py --apply  # localへ書き込み
+cd ..
+git checkout -- local-ai-studio/config.json                 # 配布既定値を復元
+```
+
+古い `config.json.bak-*` はユーザ設定（鍵パス等）を含むため、移行確認後に
+削除する（git 管理外にしてある）。
 エージェントの登録・失効も同画面からでき、平文トークンは発行時に一度だけ表示される。
 保持期間は同画面で変更できる。監査ログは `audit_retention_days`（既定14日、
 日次ファイルのうち期限切れだけを削除）。GitHub検証用worktreeは
