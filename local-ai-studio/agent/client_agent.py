@@ -427,7 +427,9 @@ def _resident_main(command, argv):
     except (ValueError, OSError, _resident.ResidentError) as exc:
         print('エラー: %s' % exc, file=sys.stderr)
         return 1
-    print(json.dumps(result, ensure_ascii=False, indent=1))
+    # コンソール符号化（Windows cp932等）で落ちないようASCIIで出す。
+    # query_detail等に復号不能な文字が混ざってもJSONとして読める。
+    print(json.dumps(result, ensure_ascii=True, indent=1))
     return 0
 
 
@@ -451,7 +453,7 @@ def main(argv=None):
         return 1
     if args.self_test:
         result = self_test(config)
-        print(json.dumps(result, ensure_ascii=False, indent=1))
+        print(json.dumps(result, ensure_ascii=True, indent=1))
         return 0 if result['ok'] else 1
     if config is None: parser.error('--config is required')
     try:
@@ -461,7 +463,7 @@ def main(argv=None):
         return 1
     agent = ClientAgent(config)
     if args.check_update:
-        print(json.dumps(agent.check_update(), ensure_ascii=False, indent=1)); return 0
+        print(json.dumps(agent.check_update(), ensure_ascii=True, indent=1)); return 0
     if args.once:
         agent.state.reconcile(); agent.flush_unacked(); agent.run_once(wait_seconds=0)
         return 0

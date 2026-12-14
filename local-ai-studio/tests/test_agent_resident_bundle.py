@@ -415,8 +415,18 @@ class ConfigValidationTest(unittest.TestCase):
         config.update(overrides)
         return config
 
-    def test_valid_windows_and_posix_roots(self):
+    def test_valid_windows_root(self):
+        # Windows形式の絶対パスは、対象PCがWindowsの場合の正規形。
+        # 実行ホストによらず受け付ける（agent_common側の明示判定）。
         client_agent.validate_agent_config(self._config())
+
+    @unittest.skipUnless(os.name == 'posix',
+                         'POSIX workspace root: must run separately '
+                         'on Linux; not verified on Windows')
+    def test_valid_posix_root(self):
+        # POSIX形式の絶対パスは対象PCがLinuxの場合の正規形。
+        # Windows上ではドライブ無しパスとして製品側検証が拒否するのが
+        # 正しく、検証を緩めずWindowsでは未実施として明示する。
         client_agent.validate_agent_config(
             self._config(workspaces={'proj': '/home/user/proj'}))
 
@@ -560,14 +570,14 @@ class BundleTest(unittest.TestCase):
 
     def test_invalid_bundle_inputs(self):
         cases = [
-            ('http://example.com', {'p': '/tmp/p'}, None),
+            ('http://example.com', {'p': r'C:\repos\p'}, None),
             ('https://example.com', {'p': 'relative'}, None),
             ('https://example.com', {'p': '/tmp/../etc'}, None),
             ('https://example.com', {}, None),
-            ('https://example.com', {'bad name': '/tmp/p'}, None),
-            ('https://example.com', {'p': '/tmp/p'},
+            ('https://example.com', {'bad name': r'C:\repos\p'}, None),
+            ('https://example.com', {'p': r'C:\repos\p'},
              {'x': {'argv': ['cmd.exe', '/c', 'dir']}}),
-            ('https://example.com', {'p': '/tmp/p'},
+            ('https://example.com', {'p': r'C:\repos\p'},
              {'x': {'argv': []}}),
         ]
         for server_url, workspaces, profiles in cases:
@@ -608,7 +618,7 @@ class RegisterBundleServiceTest(unittest.TestCase):
     def test_invalid_input_registers_nothing(self):
         with self.assertRaises(agent_bundle.BundleError):
             self.service.agent_register_bundle(
-                'office-pc', 'http://example.com', {'proj': '/tmp/proj'})
+                'office-pc', 'http://example.com', {'proj': r'C:\repos\proj'})
         self.assertEqual(self.service.agent_list(), [])
 
     def test_build_failure_revokes_registration(self):
@@ -617,7 +627,7 @@ class RegisterBundleServiceTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.service.agent_register_bundle(
                     'office-pc', 'https://example.com',
-                    {'proj': '/tmp/proj'})
+                    {'proj': r'C:\repos\proj'})
         agents = self.service.agent_list()
         self.assertEqual(len(agents), 1)
         self.assertIsNotNone(agents[0]['revoked_at'])

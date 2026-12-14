@@ -870,8 +870,11 @@ class ClientAgentTest(unittest.TestCase):
             'workspaces': {'proj': str(self.root)}}), encoding='utf-8')
         config = load_config(config_path)
         # state/worktree の既定は設定ファイルの隣（専用フォルダ内）。
-        self.assertEqual(Path(config['state_dir']).parent, self.base)
-        self.assertEqual(Path(config['worktree_root']).parent, self.base)
+        # Windowsの8.3短縮パスと通常パスの表記ゆれを吸収して比較する。
+        self.assertEqual(Path(config['state_dir']).parent.resolve(),
+                         self.base.resolve())
+        self.assertEqual(Path(config['worktree_root']).parent.resolve(),
+                         self.base.resolve())
         result = self_test(config)
         self.assertTrue(result['ok'], result)
         self.assertEqual(result['operation'], 'probe')
