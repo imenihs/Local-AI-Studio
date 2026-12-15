@@ -1,0 +1,174 @@
+"""ユーザー別ワークスペース割当の回帰試験。実環境には触れない。"""
+from contextlib import closing
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from studio.resource_grants import WorkspaceGrants, ResourceGrantError
+
+
+class WorkspaceGrantTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.tmp.cleanup)
+        root = Path(self.tmp.name)
+        self.base = root / 'studio-project' / 'app'
+        self.base.mkdir(parents=True)
+        self.a = root / 'alice'
+        self.b = root / 'bob'
+        (self.a / 'child').mkdir(parents=True)
+        self.b.mkdir()
+        self.database = root / 'grants.sqlite3'
+        self.config = {'development': {'workspaces': {
+            'self': str(self.base), 'project': str(self.base.parent),
+            'alias-studio': str(self.base.parent), 'a': str(self.a),
+            'alias-a': str(self.a), 'a-child': str(self.a / 'child'),
+            'b': str(self.b)}}}
+        self.grants = WorkspaceGrants(self.db, self.base, self.config)
+
+    def db(self):
+        return sqlite3.connect(self.database)
+
+    def test_default_deny_and_independent_users(self):
+        with self.assertRaises(ResourceGrantError):
+            self.grants.require('alice-id', 'a')
+        self.grants.replace('alice-id', ['a'])
+        self.grants.replace('bob-id', ['b'])
+        self.assertEqual(self.grants.list_for('alice-id'), ['a'])
+        self.assertEqual(self.grants.require('alice-id', 'a'), self.a.resolve())
+        for owner, name in [('bob-id', 'a'), ('alice-id', 'b'),
+                            ('new-alice-id', 'a'), (None, 'a')]:
+            with self.assertRaises(ResourceGrantError):
+                self.grants.require(owner, name)
+
+    def test_alias_and_descendant_overlap_rejected_atomically(self):
+        self.grants.replace('alice-id', ['a'])
+        self.grants.replace('bob-id', ['b'])
+        for name in ('a', 'alias-a', 'a-child'):
+            with self.assertRaises(ResourceGrantError):
+                self.grants.replace('bob-id', [name])
+            self.assertEqual(self.grants.list_for('bob-id'), ['b'])
+
+    def test_parent_overlap_rejected(self):
+        self.grants.replace('alice-id', ['a-child'])
+        with self.assertRaises(ResourceGrantError):
+            self.grants.replace('bob-id', ['a'])
+
+    def test_studio_and_its_alias_not_assignable(self):
+        for name in ('self', 'project', 'alias-studio'):
+            with self.assertRaises(ResourceGrantError):
+                self.grants.replace('alice-id', [name])
+            self.assertNotIn(name, self.grants.available())
+
+    def test_changed_registration_fails_closed(self):
+        self.grants.replace('alice-id', ['a'])
+        self.config['development']['workspaces']['a'] = str(self.b)
+        self.assertEqual(self.grants.list_for('alice-id'), [])
+        with self.assertRaises(ResourceGrantError):
+            self.grants.require('alice-id', 'a')
+
+    def test_revoke_preserves_content_and_blocks_other_owners(self):
+        self.grants.replace('alice-id', ['a'])
+        secret = self.a / 'old-owner.txt'
+        secret.write_text('old data', encoding='utf-8')
+        self.grants.replace('alice-id', [])
+        with self.assertRaises(ResourceGrantError):
+            self.grants.require('alice-id', 'a')
+        self.assertEqual(self.grants.list_for('alice-id'), [])
+        for name in ('a', 'alias-a', 'a-child'):
+            with self.assertRaises(ResourceGrantError):
+                self.grants.replace('bob-id', [name])
+        self.assertEqual(self.grants.list_for('bob-id'), [])
+        self.assertEqual(secret.read_text(encoding='utf-8'), 'old data')
+        # 同一の不変IDに対する復旧だけ許可する。
+        self.grants.replace('alice-id', ['a'])
+        self.assertEqual(self.grants.require('alice-id', 'a'), self.a.resolve())
+
+    def test_revoked_history_persists_across_restart_and_remapping(self):
+        self.grants.replace('alice-id', ['a-child'])
+        self.grants.replace('alice-id', [])
+        # 同じDBから復元。親領域や旧資源名の付け替えも別所有者には拒否。
+        grants = WorkspaceGrants(self.db, self.base, self.config)
+        with self.assertRaises(ResourceGrantError):
+            grants.replace('bob-id', ['a'])
+        self.config['development']['workspaces']['a-child'] = str(self.b)
+        with self.assertRaises(ResourceGrantError):
+            grants.replace('bob-id', ['a-child'])
+        self.assertEqual(grants.list_for('bob-id'), [])
+
+    def test_history_migrates_active_grants(self):
+        # 旧スキーマ相当: 有効割当だけが存在し、帰属履歴テーブルが無い。
+        self.grants.replace('alice-id', ['a'])
+        with closing(self.db()) as c:
+            c.execute('DROP TABLE dev_workspace_claim_history')
+            c.commit()
+        grants = WorkspaceGrants(self.db, self.base, self.config)
+        self.assertEqual(grants.require('alice-id', 'a'), self.a.resolve())
+        grants.replace('alice-id', [])
+        with self.assertRaises(ResourceGrantError):
+            grants.replace('bob-id', ['alias-a'])
+
+    def test_conflict_rejects_both_after_revoke_and_restart(self):
+        self.grants.replace('alice-id', ['a'])
+        with closing(self.db()) as c:
+            c.execute("UPDATE dev_workspace_claim_history SET owner_id=? WHERE workspace=?",
+                      ('bob-id', 'a'))
+            c.commit()
+        self.assertEqual(self.grants.list_for('alice-id'), [])
+        with self.assertRaises(ResourceGrantError):
+            self.grants.require('alice-id', 'a')
+        self.assertEqual(self.grants.diagnostics(),
+                         [{'workspace': 'a', 'state': 'history_missing'}])
+        for owner in ('alice-id', 'bob-id'):
+            with self.assertRaises(ResourceGrantError):
+                self.grants.replace(owner, ['a'])
+        self.grants.replace('alice-id', [])
+        grants = WorkspaceGrants(self.db, self.base, self.config)
+        self.assertEqual(grants.diagnostics(),
+                         [{'workspace': 'a', 'state': 'ownership_conflict'}])
+        with closing(self.db()) as c:
+            owners = c.execute("SELECT owner_id FROM dev_workspace_claim_history WHERE workspace='a' ORDER BY owner_id").fetchall()
+        self.assertEqual(owners, [('alice-id',), ('bob-id',)])
+        for owner in ('alice-id', 'bob-id'):
+            for name in ('a', 'alias-a', 'a-child'):
+                with self.subTest(owner=owner, name=name):
+                    with self.assertRaises(ResourceGrantError):
+                        grants.replace(owner, [name])
+            self.assertEqual(grants.list_for(owner), [])
+
+    def test_missing_history_is_not_silently_restored_on_restart(self):
+        self.grants.replace('alice-id', ['a'])
+        with closing(self.db()) as c:
+            c.execute("DELETE FROM dev_workspace_claim_history")
+            c.commit()
+        grants = WorkspaceGrants(self.db, self.base, self.config)
+        self.assertEqual(grants.list_for('alice-id'), [])
+        self.assertEqual(grants.diagnostics(), [{'workspace': 'a', 'state': 'history_missing'}])
+        with self.assertRaises(ResourceGrantError):
+            grants.require('alice-id', 'a')
+        with self.assertRaises(ResourceGrantError):
+            grants.replace('alice-id', ['a'])
+        grants.replace('alice-id', [])
+        with self.assertRaises(ResourceGrantError):
+            grants.replace('bob-id', ['alias-a'])
+
+    def test_legacy_history_primary_key_migration_preserves_conflict(self):
+        self.grants.replace('alice-id', ['a'])
+        with closing(self.db()) as c:
+            c.execute("DROP TABLE dev_workspace_claim_history")
+            c.execute("""CREATE TABLE dev_workspace_claim_history(
+                workspace TEXT NOT NULL, owner_id TEXT NOT NULL,
+                root_identity TEXT NOT NULL, PRIMARY KEY(workspace,root_identity))""")
+            c.execute("""INSERT INTO dev_workspace_claim_history
+                SELECT workspace,'bob-id',root_identity FROM dev_workspace_grants""")
+            c.commit()
+        grants = WorkspaceGrants(self.db, self.base, self.config)
+        self.assertEqual(grants.diagnostics(),
+                         [{'workspace': 'a', 'state': 'ownership_conflict'}])
+        self.assertEqual(grants.list_for('alice-id'), [])
+        with self.assertRaises(ResourceGrantError):
+            grants.require('alice-id', 'a')
+        grants.replace('alice-id', [])
+        for owner in ('alice-id', 'bob-id'):
+            with self.assertRaises(ResourceGrantError):
+                grants.replace(owner, ['alias-a'])

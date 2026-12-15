@@ -1,0 +1,197 @@
+# -*- coding: utf-8 -*-
+"""ユーザー別ローカル開発資源割当の基盤（実行権限とは別）。
+
+登録済みの資源IDと実体パスを両方束縛する。名前の付け替え、
+親子ディレクトリ・別名による別ユーザーの資源共有を禁止する。
+解除はアクセス許可の失効のみ。資源の帰属履歴を消さず、別所有者へ
+再割当しない。既存ファイルの整理を伴う安全な移管は別工程とする。
+このモジュールは割当と読取認可の基盤であり、OSサンドボックスではない。
+"""
+from contextlib import closing
+from pathlib import Path
+import os
+
+
+class ResourceGrantError(ValueError):
+    pass
+
+
+def _overlap(a, b):
+    a, b = Path(a), Path(b)
+    return a == b or a in b.parents or b in a.parents
+
+
+class WorkspaceGrants:
+    def __init__(self, db, base, config):
+        self.db, self.base, self.config = db, Path(base).resolve(), config
+        with closing(db()) as c:
+            c.execute('BEGIN IMMEDIATE')
+            c.execute("""CREATE TABLE IF NOT EXISTS dev_workspace_grants(
+                workspace TEXT PRIMARY KEY,
+                owner_id TEXT NOT NULL,
+                root_identity TEXT NOT NULL
+            )""")
+            c.execute("CREATE INDEX IF NOT EXISTS dev_workspace_grants_owner "
+                      "ON dev_workspace_grants(owner_id)")
+            # 旧候補の履歴は同一名・パスの複数所有者を保持できなかった。
+            # 既存履歴を保全して主キーを移行し、競合を上書きしない。
+            info = c.execute("PRAGMA table_info(dev_workspace_claim_history)").fetchall()
+            migrate = bool(info) and not any(row[1] == 'owner_id' and row[5] for row in info)
+            if migrate:
+                c.execute("ALTER TABLE dev_workspace_claim_history RENAME TO dev_workspace_claim_history_old")
+            c.execute("""CREATE TABLE IF NOT EXISTS dev_workspace_claim_history(
+                workspace TEXT NOT NULL,
+                owner_id TEXT NOT NULL,
+                root_identity TEXT NOT NULL,
+                PRIMARY KEY(workspace, owner_id, root_identity)
+            )""")
+            if migrate:
+                c.execute("""INSERT INTO dev_workspace_claim_history
+                    SELECT workspace, owner_id, root_identity FROM dev_workspace_claim_history_old""")
+                c.execute("DROP TABLE dev_workspace_claim_history_old")
+            c.execute("CREATE INDEX IF NOT EXISTS dev_workspace_claim_owner "
+                      "ON dev_workspace_claim_history(owner_id)")
+            # 初回移行のみ有効割当を履歴へ保全する。通常起動時は不整合を隠さない。
+            if not info or migrate:
+                c.execute("""INSERT OR IGNORE INTO dev_workspace_claim_history
+                    (workspace, owner_id, root_identity)
+                    SELECT workspace, owner_id, root_identity FROM dev_workspace_grants""")
+            c.commit()
+
+    def _root(self, name):
+        roots = self.config.get('development', {}).get('workspaces', {})
+        if not isinstance(name, str) or not isinstance(roots, dict) or name not in roots:
+            raise ResourceGrantError('ワークスペースが登録されていません')
+        if name in ('self', 'project'):
+            raise ResourceGrantError('Studio本体は監督専用です')
+        value = roots[name]
+        if not isinstance(value, str) or not value:
+            raise ResourceGrantError('ワークスペースのパスが不正です')
+        try:
+            p = Path(value)
+            root = (p if p.is_absolute() else self.base / p).resolve(strict=True)
+        except (OSError, RuntimeError, ValueError) as exc:
+            raise ResourceGrantError('ワークスペースを確定できません') from exc
+        if not root.is_dir() or _overlap(root, self.base.parent):
+            raise ResourceGrantError('Studio本体・親子領域は割当できません')
+        return os.path.normcase(str(root))
+
+    def available(self):
+        """管理面の登録済み資源一覧。秘密や実体パスを返さない。"""
+        roots = self.config.get('development', {}).get('workspaces', {})
+        names = []
+        for name in sorted(roots) if isinstance(roots, dict) else ():
+            try:
+                self._root(name)
+            except ResourceGrantError:
+                continue
+            names.append(name)
+        return names
+
+    @staticmethod
+    def _claims(c):
+        return c.execute(
+            "SELECT workspace,owner_id,root_identity FROM dev_workspace_claim_history "
+            "UNION SELECT workspace,owner_id,root_identity FROM dev_workspace_grants"
+        ).fetchall()
+
+    @staticmethod
+    def _conflicts(claims, owner, name, root):
+        return any(other != owner and (name == existing or _overlap(root, identity))
+                   for existing, other, identity in claims)
+
+    def _state(self, c, owner, name, identity, claims):
+        if not c.execute(
+                "SELECT 1 FROM dev_workspace_claim_history WHERE workspace=? AND owner_id=? AND root_identity=?",
+                (name, owner, identity)).fetchone():
+            return 'history_missing'
+        if self._conflicts(claims, owner, name, identity):
+            return 'ownership_conflict'
+        try:
+            if self._root(name) != identity:
+                return 'root_changed'
+        except ResourceGrantError:
+            return 'root_unavailable'
+        return 'active'
+
+    def diagnostics(self):
+        """管理面専用。呼出側で認可し、資源名と状態だけを返す。"""
+        with closing(self.db()) as c:
+            c.execute('BEGIN')
+            claims = self._claims(c)
+            rows = c.execute("SELECT workspace,owner_id,root_identity FROM dev_workspace_grants ORDER BY workspace").fetchall()
+            result = {name: self._state(c, owner, name, identity, claims)
+                      for name, owner, identity in rows}
+            active_names = set(result)
+            for name, owner, identity in claims:
+                if name not in active_names and self._conflicts(claims, owner, name, identity):
+                    result[name] = 'ownership_conflict'
+            return [{'workspace': name, 'state': result[name]} for name in sorted(result)]
+
+    def list_for(self, owner_id):
+        if not isinstance(owner_id, str) or not owner_id:
+            return []
+        with closing(self.db()) as c:
+            c.execute('BEGIN')
+            claims = self._claims(c)
+            rows = c.execute(
+                "SELECT workspace,root_identity FROM dev_workspace_grants "
+                "WHERE owner_id=? ORDER BY workspace", (owner_id,)).fetchall()
+            return [name for name, identity in rows
+                    if self._state(c, owner_id, name, identity, claims) == 'active']
+
+    def require(self, owner_id, name):
+        """不整合・未割当・実体変更は同じ拒否。OS隔離の代替ではない。"""
+        if not isinstance(owner_id, str) or not owner_id or not isinstance(name, str):
+            raise ResourceGrantError('ワークスペースの利用許可がありません')
+        with closing(self.db()) as c:
+            c.execute('BEGIN')
+            row = c.execute(
+                "SELECT owner_id,root_identity FROM dev_workspace_grants "
+                "WHERE workspace=?", (name,)).fetchone()
+            if (row is None or row[0] != owner_id
+                    or self._state(c, owner_id, name, row[1], self._claims(c)) != 'active'):
+                raise ResourceGrantError('ワークスペースの利用許可がありません')
+            return Path(row[1])
+
+    def replace(self, owner_id, names):
+        """管理者から検証済みの不変IDを受け、割当全体を原子的に更新する。
+
+        認証・利用者の存在確認・実行中の失効処理は呼出側で実施する。
+        解除しても帰属履歴を残す。別所有者への移管や既存内容の消去は行わない。
+        """
+        if not isinstance(owner_id, str) or not owner_id:
+            raise ResourceGrantError('ユーザーIDが不正です')
+        if (not isinstance(names, list) or len(names) > 100
+                or any(not isinstance(n, str) for n in names)
+                or len(set(names)) != len(names)):
+            raise ResourceGrantError('重複のないワークスペース一覧が必要です')
+        wanted = {name: self._root(name) for name in names}
+        with closing(self.db()) as c:
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                claims = self._claims(c)
+                current = dict(c.execute(
+                    "SELECT workspace,root_identity FROM dev_workspace_grants WHERE owner_id=?",
+                    (owner_id,)).fetchall())
+                for name, identity in wanted.items():
+                    if self._conflicts(claims, owner_id, name, identity):
+                        raise ResourceGrantError('別ユーザーの帰属履歴と重複します')
+                    if name in current and self._state(
+                            c, owner_id, name, current[name], claims) != 'active':
+                        raise ResourceGrantError('有効割当の帰属が不整合です。解除して確認してください')
+                # 解除は許可するが、現在の帰属も保存し、競合履歴を消さない。
+                c.executemany("""INSERT OR IGNORE INTO dev_workspace_claim_history
+                    (workspace, owner_id, root_identity) VALUES (?,?,?)""",
+                    [(name, owner_id, identity) for name, identity in current.items()]
+                    + [(name, owner_id, identity) for name, identity in wanted.items()])
+                c.execute("DELETE FROM dev_workspace_grants WHERE owner_id=?",
+                          (owner_id,))
+                c.executemany("INSERT INTO dev_workspace_grants VALUES (?,?,?)",
+                              [(name, owner_id, identity)
+                               for name, identity in wanted.items()])
+                c.commit()
+            except BaseException:
+                c.rollback()
+                raise
+        return self.list_for(owner_id)
