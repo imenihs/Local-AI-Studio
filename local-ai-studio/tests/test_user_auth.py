@@ -121,6 +121,109 @@ class UserStoreTest(unittest.TestCase):
         self.assertIsNone(store.verify_credentials('alice', 'alice-password'))
         self.assertIsNone(store.get_role('alice'))
 
+    def test_last_admin_concurrent_removal_both_orders(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        for first, second in (('root', 'root2'), ('root2', 'root')):
+            for operation in ('demote', 'disable', 'delete'):
+                with self.subTest(first=first, operation=operation):
+                    store = memory_store()
+                    self.addCleanup(store._tmp.cleanup)
+                    for name in ('root', 'root2'):
+                        store.create_user(name, name+'-password', 'admin')
+                    tokens = {name: store.create_session(name, 3600)
+                              for name in ('root', 'root2')}
+                    # 一方の検査と書込を未確定状態で保持し、他方を別接続で開始。
+                    started = threading.Event()
+                    def remove_second():
+                        started.set()
+                        try:
+                            if operation == 'delete':
+                                store.delete_user(second)
+                            elif operation == 'disable':
+                                store.update_user(second, disabled=True)
+                            else:
+                                store.update_user(second, role='chat')
+                        except UserAuthError as exc:
+                            return str(exc)
+                        return 'unexpected success'
+                    with closing(store.db_factory()) as c:
+                        c.execute('BEGIN IMMEDIATE')
+                        store._update_user_in_tx(c, first, role='chat')
+                        with ThreadPoolExecutor(max_workers=1) as executor:
+                            future = executor.submit(remove_second)
+                            try:
+                                self.assertTrue(started.wait(3))
+                                # 先行更新の未確定状態は別接続から見えない。
+                                self.assertEqual(store.get_role(first), 'admin')
+                            finally:
+                                c.commit()
+                            self.assertIn('最後の有効な admin', future.result(timeout=10))
+                    self.assertEqual(store.get_role(first), 'chat')
+                    self.assertEqual(store.get_role(second), 'admin')
+                    self.assertIsNone(store.resolve_session(tokens[first]))
+                    self.assertEqual(store.resolve_session(tokens[second])['role'], 'admin')
+
+    def test_user_transaction_rollback_and_public_failure(self):
+        store = memory_store()
+        self.addCleanup(store._tmp.cleanup)
+        store.create_user('root', 'root-password', 'admin')
+        store.create_user('root2', 'root2-password', 'admin')
+        token = store.create_session('root', 3600)
+        original = store.get_user('root')
+        with closing(store.db_factory()) as c:
+            c.execute('BEGIN IMMEDIATE')
+            result = store._update_user_in_tx(c, 'root', role='chat')
+            self.assertEqual(result['role'], 'chat')
+            self.assertTrue(c.in_transaction)
+            self.assertIsNone(c.execute("SELECT 1 FROM auth_sessions WHERE username='root'").fetchone())
+            self.assertEqual(store.get_user('root'), original)
+            c.rollback()
+        self.assertEqual(store.get_user('root'), original)
+        self.assertIsNotNone(store.resolve_session(token))
+        with closing(store.db_factory()) as c:
+            # 更新後のセッション失効失敗と、失効後のユーザ削除失敗。
+            c.execute("""CREATE TRIGGER fail_session BEFORE DELETE ON auth_sessions
+                         WHEN OLD.username='root' BEGIN SELECT RAISE(ABORT,'fixture'); END""")
+            c.commit()
+        with self.assertRaises(sqlite3.IntegrityError):
+            store.update_user('root', role='chat')
+        self.assertEqual(store.get_user('root'), original)
+        self.assertIsNotNone(store.resolve_session(token))
+        with closing(store.db_factory()) as c:
+            c.execute('DROP TRIGGER fail_session')
+            c.execute("""CREATE TRIGGER fail_user BEFORE DELETE ON auth_users
+                         WHEN OLD.username='root' BEGIN SELECT RAISE(ABORT,'fixture'); END""")
+            c.commit()
+        with self.assertRaises(sqlite3.IntegrityError):
+            store.delete_user('root')
+        self.assertEqual(store.get_user('root'), original)
+        self.assertIsNotNone(store.resolve_session(token))
+        with closing(store.db_factory()) as c:
+            c.execute('DROP TRIGGER fail_user')
+            c.commit()
+            c.execute('BEGIN IMMEDIATE')
+            self.assertTrue(store._delete_user_in_tx(c, 'root')['deleted'])
+            self.assertTrue(c.in_transaction)
+            c.rollback()
+        self.assertEqual(store.get_user('root'), original)
+        self.assertIsNotNone(store.resolve_session(token))
+        self.assertTrue(store.delete_user('root')['deleted'])
+        self.assertIsNone(store.get_user('root'))
+        self.assertIsNone(store.resolve_session(token))
+
+    def test_user_internal_transaction_required(self):
+        store = memory_store()
+        self.addCleanup(store._tmp.cleanup)
+        store.create_user('root', 'root-password', 'admin')
+        with closing(store.db_factory()) as c:
+            with self.assertRaises(UserAuthError):
+                store._update_user_in_tx(c, 'root', role='chat')
+            with self.assertRaises(UserAuthError):
+                store._delete_user_in_tx(c, 'root')
+            self.assertFalse(c.in_transaction)
+        self.assertEqual(store.get_role('root'), 'admin')
+
     def test_last_admin_guard(self):
         store = memory_store()
         store.create_user('root', 'root-password', 'admin')

@@ -447,33 +447,67 @@ class UserStore:
             raise UserAuthError('disabled は true / false で指定してください')
         password_hash = hash_password(password) if password is not None else None
         with closing(self.db_factory()) as c:
-            row = c.execute('SELECT * FROM auth_users WHERE username=?',
-                            (username,)).fetchone()
-            if row is None:
-                raise UserAuthError(f'ユーザ {username} は存在しません')
-            removing_admin = (role is not None and role != 'admin') or disabled is True
-            self._guard_last_admin(c, username, removing_admin=removing_admin)
-            c.execute(
-                'UPDATE auth_users SET role=?, disabled=?, password_hash=?,'
-                ' updated=? WHERE username=?',
-                (role if role is not None else row['role'],
-                 int(disabled) if disabled is not None else row['disabled'],
-                 password_hash if password_hash is not None else row['password_hash'],
-                 self.clock(), username))
-            # 権限・資格が変わったユーザの旧セッションは残さない。
-            c.execute('DELETE FROM auth_sessions WHERE username=?', (username,))
-            c.commit()
-        return self.get_user(username)
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                result = self._update_user_in_tx(c, username, role=role,
+                                                 disabled=disabled, password_hash=password_hash)
+                c.commit()
+                return result
+            except BaseException:
+                c.rollback()
+                raise
+
+    def _update_user_in_tx(self, c, username, *, role=None, disabled=None, password_hash=None):
+        """呼出側のBEGIN IMMEDIATEを使用。例外時も確定・取消・closeしない。
+
+        password_hashは公開ラッパーまたは信頼された呼出側が検証・生成する。
+        書込ロック種別の保証は呼出側の責任。
+        """
+        if not c.in_transaction:
+            raise UserAuthError('呼出側のトランザクションが必要です')
+        if role is not None:
+            self._check_role(role)
+        if disabled is not None and not isinstance(disabled, bool):
+            raise UserAuthError('disabled は true / false で指定してください')
+        row = c.execute('SELECT * FROM auth_users WHERE username=?',
+                        (username,)).fetchone()
+        if row is None:
+            raise UserAuthError(f'ユーザ {username} は存在しません')
+        removing_admin = (role is not None and role != 'admin') or disabled is True
+        self._guard_last_admin(c, username, removing_admin=removing_admin)
+        c.execute(
+            'UPDATE auth_users SET role=?, disabled=?, password_hash=?,'
+            ' updated=? WHERE username=?',
+            (role if role is not None else row['role'],
+             int(disabled) if disabled is not None else row['disabled'],
+             password_hash if password_hash is not None else row['password_hash'],
+             self.clock(), username))
+        # 権限変更と旧セッション失効を同じ接続で確定する。
+        c.execute('DELETE FROM auth_sessions WHERE username=?', (username,))
+        return self._public(c.execute('SELECT * FROM auth_users WHERE username=?',
+                                      (username,)).fetchone())
 
     def delete_user(self, username):
         with closing(self.db_factory()) as c:
-            if not c.execute('SELECT 1 FROM auth_users WHERE username=?',
-                             (username,)).fetchone():
-                raise UserAuthError(f'ユーザ {username} は存在しません')
-            self._guard_last_admin(c, username, removing_admin=True)
-            c.execute('DELETE FROM auth_sessions WHERE username=?', (username,))
-            c.execute('DELETE FROM auth_users WHERE username=?', (username,))
-            c.commit()
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                result = self._delete_user_in_tx(c, username)
+                c.commit()
+                return result
+            except BaseException:
+                c.rollback()
+                raise
+
+    def _delete_user_in_tx(self, c, username):
+        """呼出側のBEGIN IMMEDIATE内で最終admin検査と削除を行う。"""
+        if not c.in_transaction:
+            raise UserAuthError('呼出側のトランザクションが必要です')
+        if not c.execute('SELECT 1 FROM auth_users WHERE username=?',
+                         (username,)).fetchone():
+            raise UserAuthError(f'ユーザ {username} は存在しません')
+        self._guard_last_admin(c, username, removing_admin=True)
+        c.execute('DELETE FROM auth_sessions WHERE username=?', (username,))
+        c.execute('DELETE FROM auth_users WHERE username=?', (username,))
         return {'username': username, 'deleted': True}
 
     # --- セッション。トークン平文は Cookie にだけ置き、DB にはハッシュのみ。 ---
