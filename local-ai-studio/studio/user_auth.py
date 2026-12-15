@@ -519,11 +519,33 @@ class UserStore:
         token = secrets.token_urlsafe(32)
         now = self.clock()
         with closing(self.db_factory()) as c:
-            c.execute('DELETE FROM auth_sessions WHERE expires<=?', (now,))
-            c.execute('INSERT INTO auth_sessions VALUES (?,?,?,?)',
-                      (self._token_hash(token), username, now, now + ttl_seconds))
-            c.commit()
+            # 有効性確認と発行を書込ロック内で直列化し、無効化・削除と
+            # 並行しても無効ユーザのセッションが残らないようにする。
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                self._create_session_in_tx(c, username, token, ttl_seconds, now)
+                c.commit()
+            except BaseException:
+                c.rollback()
+                raise
         return token
+
+    def _create_session_in_tx(self, c, username, token, ttl_seconds, now=None):
+        """呼出側のBEGIN IMMEDIATE内で有効性確認とセッション発行を行う。
+
+        ユーザが存在しない・無効化済みの場合は発行せず UserAuthError。
+        例外時も確定・取消・closeしない（呼出側の責任）。
+        """
+        if not c.in_transaction:
+            raise UserAuthError('呼出側のトランザクションが必要です')
+        row = c.execute('SELECT disabled FROM auth_users WHERE username=?',
+                        (username,)).fetchone() if isinstance(username, str) else None
+        if row is None or row['disabled']:
+            raise UserAuthError('有効なユーザではありません')
+        now = self.clock() if now is None else now
+        c.execute('DELETE FROM auth_sessions WHERE expires<=?', (now,))
+        c.execute('INSERT INTO auth_sessions VALUES (?,?,?,?)',
+                  (self._token_hash(token), username, now, now + ttl_seconds))
 
     def resolve_session(self, token):
         """セッショントークンから有効ユーザを引く。期限切れは掃除して None。"""
@@ -630,7 +652,12 @@ def install(S):
             # ユーザ不在・パスワード違い・無効化を区別しない。
             raise HTTPException(401, 'ユーザ名かパスワードが違います')
         ttl = session_ttl()
-        token = store.create_session(user['username'], ttl)
+        try:
+            token = store.create_session(user['username'], ttl)
+        except UserAuthError:
+            # 照合後に無効化・削除された場合も理由を区別しない。
+            limiter.record(key)
+            raise HTTPException(401, 'ユーザ名かパスワードが違います') from None
         response = JSONResponse({**user, 'categories': sorted(
             ROLE_CATEGORIES[user['role']])})
         response.set_cookie(SESSION_COOKIE, token, max_age=ttl, path='/',
@@ -672,7 +699,10 @@ def install(S):
         except UserAuthError as e:
             raise HTTPException(400, str(e)) from None
         ttl = session_ttl()
-        token = store.create_session(who['username'], ttl)
+        try:
+            token = store.create_session(who['username'], ttl)
+        except UserAuthError:
+            raise HTTPException(401, 'ユーザが有効ではありません') from None
         response = JSONResponse({'ok': True})
         response.set_cookie(SESSION_COOKIE, token, max_age=ttl, path='/',
                             httponly=True, samesite='strict',

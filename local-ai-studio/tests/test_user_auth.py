@@ -224,6 +224,71 @@ class UserStoreTest(unittest.TestCase):
             self.assertFalse(c.in_transaction)
         self.assertEqual(store.get_role('root'), 'admin')
 
+    def test_session_issuance_requires_active_user(self):
+        # 無効化・削除後と不存在ユーザには発行せず、残存セッションもない。
+        store = memory_store()
+        self.addCleanup(store._tmp.cleanup)
+        store.create_user('alice', 'alice-password', 'chat')
+        store.update_user('alice', disabled=True)
+        with self.assertRaises(UserAuthError):
+            store.create_session('alice', 3600)
+        with self.assertRaises(UserAuthError):
+            store.create_session('ghost', 3600)
+        store.create_user('bob', 'bob-password', 'chat')
+        store.delete_user('bob')
+        with self.assertRaises(UserAuthError):
+            store.create_session('bob', 3600)
+        with closing(store.db_factory()) as c:
+            self.assertEqual(c.execute(
+                'SELECT COUNT(*) FROM auth_sessions').fetchone()[0], 0)
+        with closing(store.db_factory()) as c:
+            with self.assertRaises(UserAuthError):
+                store._create_session_in_tx(c, 'alice', 'x', 3600)
+            self.assertFalse(c.in_transaction)
+
+    def test_session_issuance_race_with_disable_and_delete_both_orders(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        for operation in ('disable', 'delete'):
+            with self.subTest(operation=operation):
+                store = memory_store()
+                self.addCleanup(store._tmp.cleanup)
+                store.create_user('alice', 'alice-password', 'chat')
+                # 発行を未確定で保持し、無効化・削除を別接続で開始する。
+                # 後段操作が確定した時点で発行済みセッションも失効する。
+                started = threading.Event()
+                def remove_user():
+                    started.set()
+                    if operation == 'delete':
+                        store.delete_user('alice')
+                    else:
+                        store.update_user('alice', disabled=True)
+                    return 'removed'
+                with closing(store.db_factory()) as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    store._create_session_in_tx(c, 'alice', 'race-token', 3600)
+                    with ThreadPoolExecutor(max_workers=1) as executor:
+                        future = executor.submit(remove_user)
+                        try:
+                            self.assertTrue(started.wait(3))
+                            # 未確定セッションは別接続から見えない（読取のみで確認。
+                            # resolve_sessionは期限切れ掃除で書くためロックに当たる）。
+                            with closing(store.db_factory()) as other:
+                                self.assertIsNone(other.execute(
+                                    'SELECT 1 FROM auth_sessions'
+                                    " WHERE username='alice'").fetchone())
+                        finally:
+                            c.commit()
+                        self.assertEqual(future.result(timeout=10), 'removed')
+                self.assertIsNone(store.resolve_session('race-token'))
+                with closing(store.db_factory()) as c:
+                    self.assertEqual(c.execute(
+                        "SELECT COUNT(*) FROM auth_sessions"
+                        " WHERE username='alice'").fetchone()[0], 0)
+                # 逆順（無効化・削除が先）では発行自体が拒否される。
+                with self.assertRaises(UserAuthError):
+                    store.create_session('alice', 3600)
+
     def test_last_admin_guard(self):
         store = memory_store()
         store.create_user('root', 'root-password', 'admin')
