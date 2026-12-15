@@ -199,11 +199,15 @@ class StudioAppAuthTest(unittest.TestCase):
         self.assertEqual(alice.post('/api/auth/login', json={
             'username': 'ghost', 'password': 'nope-nope'}).status_code, 401)
 
-        # operator: 他PC操作の入口（status）可、設定系は403
+        # operator: 第1段階では他PC操作も含め個別開発経路は閉鎖（403）、
+        # 設定系も403。チャットは従来どおり可。
         ops = self.client()
         self.assertEqual(ops.post('/api/auth/login', json={
             'username': 'ops', 'password': 'ops-password'}).status_code, 200)
-        self.assertEqual(ops.get('/api/v1/remote/status').status_code, 200)
+        self.assertEqual(ops.get('/api/chats').status_code, 200)
+        r = ops.get('/api/v1/remote/status')
+        self.assertEqual(r.status_code, 403)
+        self.assertEqual(r.json()['code'], 'EXECUTION_NOT_AVAILABLE')
         self.assertEqual(ops.get('/api/v1/remote/settings').status_code, 403)
         self.assertEqual(ops.get('/api/auth/users').status_code, 403)
 
@@ -228,10 +232,11 @@ class StudioAppAuthTest(unittest.TestCase):
         r = root.put('/api/v1/remote/settings', headers=proxy, json={
             'remote': {'allow_ssh': False}, 'confirm': True})
         self.assertEqual(r.status_code, 200, r.text)
-        # git操作・正式反映はゲートを通る（対象が無いので403以外になる）。
-        self.assertNotEqual(root.get(
+        # 第1段階: admin個別セッションでもgit操作・正式反映は閉鎖する
+        # （共有保守資格の経路だけが残る）。設定変更は上のとおり可。
+        self.assertEqual(root.get(
             '/api/v1/dev/git/status', headers=proxy).status_code, 403)
-        self.assertNotEqual(root.post(
+        self.assertEqual(root.post(
             '/api/v1/dev/jobs/no-such-job/promote', headers=proxy,
             json={'confirm': True}).status_code, 403)
         # ユーザ管理だけは従来どおりローカル管理のみ（admin経由でも不可）。
@@ -248,13 +253,14 @@ class StudioAppAuthTest(unittest.TestCase):
         self.assertEqual(ops.post(
             '/api/v1/dev/jobs/no-such-job/promote', headers=proxy,
             json={'confirm': True}).status_code, 403)
-        # operator の許可ネットワーク直接アクセスは従来どおり通る。
+        # operator の許可ネットワーク直接アクセスでも第1段階は閉鎖のまま
+        # （ネットワークは個別主体の実行許可の代用にしない）。
         ops_lan = self.client(host='192.168.1.20')
         self.assertEqual(ops_lan.post('/api/auth/login', json={
             'username': 'ops', 'password': 'ops-password'}).status_code, 200)
-        self.assertNotEqual(ops_lan.get(
+        self.assertEqual(ops_lan.get(
             '/api/v1/dev/git/status').status_code, 403)
-        self.assertNotEqual(ops_lan.post(
+        self.assertEqual(ops_lan.post(
             '/api/v1/dev/jobs/no-such-job/promote',
             json={'confirm': True}).status_code, 403)
 
@@ -296,7 +302,8 @@ class StudioAppAuthTest(unittest.TestCase):
 
         self.assertEqual(relayed('root').get(
             '/api/v1/remote/settings').status_code, 200)
-        self.assertNotEqual(relayed('root').get(
+        # 第1段階: 中継申告のadminでも開発経路は閉鎖する。
+        self.assertEqual(relayed('root').get(
             '/api/v1/dev/git/status').status_code, 403)
         self.assertEqual(relayed('ops').get(
             '/api/v1/dev/git/status').status_code, 403)
@@ -410,9 +417,12 @@ class GatewayUserLoginTest(unittest.TestCase):
         self.assertEqual(len(self.upstream), before)
 
         self.assertEqual(self.login('ops', 'ops-password').status_code, 204)
+        # 第1段階: operatorの他PC操作は中継前で403、上流へ届かない。
+        before = len(self.upstream)
         self.assertEqual(self.c.get(
             self.prefix + '/api/v1/remote/status',
-            headers=self.origin).status_code, 200)
+            headers=self.origin).status_code, 403)
+        self.assertEqual(len(self.upstream), before)
         before = len(self.upstream)
         self.assertEqual(self.c.get(
             self.prefix + '/api/v1/remote/settings',
@@ -444,11 +454,15 @@ class GatewayUserLoginTest(unittest.TestCase):
             sent.headers['x-localai-gateway-sig']))
 
     def test_admin_user_and_key_session_still_work(self):
+        # 第1段階: admin個別ユーザは開発経路もログインコード発行も不可。
+        # 共有保守資格（Web UIキーセッション）は従来どおり使える。
         self.assertEqual(self.login('root', 'root-password').status_code, 204)
+        before = len(self.upstream)
         self.assertEqual(self.c.get(
-            self.prefix + '/api/v1/dev/jobs', headers=self.origin).status_code, 200)
+            self.prefix + '/api/v1/dev/jobs', headers=self.origin).status_code, 403)
+        self.assertEqual(len(self.upstream), before)
         self.assertEqual(self.c.get(
-            self.prefix + '/session/code', headers=self.origin).status_code, 200)
+            self.prefix + '/session/code', headers=self.origin).status_code, 401)
         # 従来の Web UI キーセッションもそのまま使える
         r = self.c.post(self.prefix + '/session',
                         headers={**self.origin,
