@@ -445,24 +445,26 @@ class OwnershipHttpTest(unittest.TestCase):
         self.assertEqual(task['result'], 'test answer')
         self.assertEqual(self.bob.post(
             '/api/v1/tasks', json=payload).status_code, 404)
-        # IDE: operator は自分のチャットだけ。共有資格（IDE接続キー経由を
-        # 含む）は従来どおり任意のチャットを使える。
+        # IDE: 第1段階fail closed（fc0ce7c）後は個別ユーザは自分の
+        # チャットでもIDE経路へ到達できない（403）。共有資格（IDE接続
+        # キー経由を含む）は従来どおり任意のチャットを使える。
         ops_chat = self.make_chat(self.ops)
+        r = self.ops.get(f'/ide/{ops_chat}/v1/models')
+        self.assertEqual(r.status_code, 403, r.text)
+        self.assertIn('EXECUTION_NOT_AVAILABLE', r.text)
         self.assertEqual(self.ops.get(
-            f'/ide/{ops_chat}/v1/models').status_code, 200)
+            f'/ide/{alice_chat}/v1/models').status_code, 403)
         self.assertEqual(self.ops.get(
-            f'/ide/{alice_chat}/v1/models').status_code, 404)
-        self.assertEqual(self.ops.get(
-            f'/api/chats/{alice_chat}/ide').status_code, 404)
+            f'/api/chats/{alice_chat}/ide').status_code, 403)
         self.assertEqual(self.ops.put(
             f'/api/chats/{ops_chat}/ide',
-            json={'record': True}).status_code, 200)
+            json={'record': True}).status_code, 403)
         ide_body = {'model': 'qwen', 'messages': [
             {'role': 'system',
              'content': f'LocalAI-Chat: {alice_chat}'},
             {'role': 'user', 'content': 'hi'}]}
         self.assertEqual(self.ops.post(
-            '/ide/auto/v1/chat/completions', json=ide_body).status_code, 404)
+            '/ide/auto/v1/chat/completions', json=ide_body).status_code, 403)
         r = self.shared.post('/ide/auto/v1/chat/completions', json=ide_body)
         self.assertEqual(r.status_code, 200, r.text)
 
