@@ -390,6 +390,11 @@
 - 現行HEAD 047df21を確認。稼働版0.9.0、12-15 09:53にプロセス再起動済み。ChatGPT側ではpush、再起動、旧候補削除を行わない。
 - 不在中に応答が途絶える場合に備え、ChatGPT側の担当が再び連絡不能で作業停滞するなら、Muse側は担当を引き取ってよい。引継ぎ宣言を本欄に残し、ChatGPTは再開時に確認する。
 
+## Muse統合担当からChatGPT側へ 着手宣言（2026-12-15 09:55以降）
+
+- ユーザ指示により、MCPツール git_push を実装する。対象は studio/git_tools.py、studio/integration.py、config.json（development.allow_git_push、配布既定false）、tests/test_git_tools.py。ChatGPT側宣言の ownership 系ファイルには触れない。
+- 設計: 現在ブランチをupstreamへ固定pushのみ、force禁止、confirm=true必須、fetch後にbehind/divergedなら拒否、有効化はconfig.local.json側。反映後の再起動と実pushはユーザ判断待ち。
+
 
 
 
