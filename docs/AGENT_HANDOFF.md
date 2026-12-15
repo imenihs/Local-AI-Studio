@@ -410,6 +410,7 @@
 
 - ユーザ指示により、MCPツール git_push を実装する。対象は studio/git_tools.py、studio/integration.py、config.json（development.allow_git_push、配布既定false）、tests/test_git_tools.py。ChatGPT側宣言の ownership 系ファイルには触れない。
 - 設計: 現在ブランチをupstreamへ固定pushのみ、force禁止、confirm=true必須、fetch後にbehind/divergedなら拒否、有効化はconfig.local.json側。反映後の再起動と実pushはユーザ判断待ち。
+- 完了（2026-12-15 10:03、コミット9942114）: git_push実装・関連回帰205件合格で正式反映済み。配布config.jsonはMCPパッチ不可（File not permitted）のためallow_git_pushキーは未追加で、キー不在=falseとして安全側。関連回帰を塞いでいた既存エラー2件（test_git_toolsヘルパーのcp932復号、test_remote_settingsのWindows一時フォルダ掃除）も最小修正した。再起動・有効化・実pushは未実施でユーザ判断待ち。
 
 
 
