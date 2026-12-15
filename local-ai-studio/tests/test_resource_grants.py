@@ -136,6 +136,54 @@ class WorkspaceGrantTest(unittest.TestCase):
                         grants.replace(owner, [name])
             self.assertEqual(grants.list_for(owner), [])
 
+    def test_alias_cannot_bypass_missing_history(self):
+        self.grants.replace('alice-id', ['a', 'b'])
+        with closing(self.db()) as c:
+            c.execute("DELETE FROM dev_workspace_claim_history WHERE workspace='a'")
+            c.commit()
+        for name in ('a', 'alias-a', 'a-child'):
+            with self.subTest(name=name):
+                with self.assertRaises(ResourceGrantError):
+                    self.grants.replace('alice-id', [name, 'b'])
+                self.assertEqual(self.grants.list_for('alice-id'), ['b'])
+                self.assertEqual(self.grants.diagnostics(), [
+                    {'workspace': 'a', 'state': 'history_missing'},
+                    {'workspace': 'b', 'state': 'active'}])
+        # 解除は明示的に許可し、旧帰属は保持する。
+        self.grants.replace('alice-id', ['b'])
+        with self.assertRaises(ResourceGrantError):
+            self.grants.replace('bob-id', ['alias-a'])
+        self.assertEqual(self.grants.replace('alice-id', ['alias-a', 'b']),
+                         ['alias-a', 'b'])
+
+    def test_alias_cannot_bypass_changed_root(self):
+        self.grants.replace('alice-id', ['a'])
+        self.config['development']['workspaces']['a'] = str(self.b)
+        self.config['development']['workspaces']['alias-b'] = str(self.b)
+        for name in ('a', 'alias-a', 'a-child', 'alias-b', 'b'):
+            with self.subTest(name=name):
+                with self.assertRaises(ResourceGrantError):
+                    self.grants.replace('alice-id', [name])
+                self.assertEqual(self.grants.list_for('alice-id'), [])
+                self.assertEqual(self.grants.diagnostics(),
+                                 [{'workspace': 'a', 'state': 'root_changed'}])
+        with closing(self.db()) as c:
+            self.assertEqual(c.execute(
+                "SELECT workspace, owner_id FROM dev_workspace_grants").fetchall(),
+                [('a', 'alice-id')])
+        self.grants.replace('alice-id', [])
+        with self.assertRaises(ResourceGrantError):
+            self.grants.replace('bob-id', ['alias-a'])
+        self.assertEqual(self.grants.replace('alice-id', ['alias-a']), ['alias-a'])
+
+    def test_healthy_alias_replace_is_not_rejected(self):
+        self.grants.replace('alice-id', ['a'])
+        self.assertEqual(self.grants.replace('alice-id', ['alias-a']), ['alias-a'])
+        self.assertEqual(self.grants.diagnostics(),
+                         [{'workspace': 'alias-a', 'state': 'active'}])
+        self.grants.replace('alice-id', [])
+        self.assertEqual(self.grants.replace('alice-id', ['a']), ['a'])
+
     def test_missing_history_is_not_silently_restored_on_restart(self):
         self.grants.replace('alice-id', ['a'])
         with closing(self.db()) as c:

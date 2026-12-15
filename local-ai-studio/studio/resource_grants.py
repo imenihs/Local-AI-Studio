@@ -174,11 +174,23 @@ class WorkspaceGrants:
                 current = dict(c.execute(
                     "SELECT workspace,root_identity FROM dev_workspace_grants WHERE owner_id=?",
                     (owner_id,)).fetchall())
+                # 同名だけでなく、不整合割当の旧実体と現在の登録先の両方を
+                # 検査する。別名・親子パスへの付け替えで解除確認を迂回させない。
+                invalid = []
+                for existing, previous in current.items():
+                    if self._state(c, owner_id, existing, previous, claims) == 'active':
+                        continue
+                    try:
+                        registered = self._root(existing)
+                    except ResourceGrantError:
+                        registered = None
+                    invalid.append((existing, previous, registered))
                 for name, identity in wanted.items():
                     if self._conflicts(claims, owner_id, name, identity):
                         raise ResourceGrantError('別ユーザーの帰属履歴と重複します')
-                    if name in current and self._state(
-                            c, owner_id, name, current[name], claims) != 'active':
+                    if any(name == existing or _overlap(identity, previous)
+                           or (registered is not None and _overlap(identity, registered))
+                           for existing, previous, registered in invalid):
                         raise ResourceGrantError('有効割当の帰属が不整合です。解除して確認してください')
                 # 解除は許可するが、現在の帰属も保存し、競合履歴を消さない。
                 c.executemany("""INSERT OR IGNORE INTO dev_workspace_claim_history
