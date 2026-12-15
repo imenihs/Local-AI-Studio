@@ -35,7 +35,7 @@
 
 static/remote.html、remote.css、remote.js、remote-settings.js、tests/test_remote_ux.py。既存APIや認可を変更しない。既存のDOM操作IDとの整合、状態の明示、フォーム未反映の保存防止、名前重複、サブパス配信、閲覧権限だけの表示、端末別状態とジョブ、実行前確認、エラーの表示、スマートフォンの横方向はみ出し防止を受入条件とする。
 
-第1候補 d2249b16c7b44d568fc64ec2c3446e07、第2候補 70f9049feb1243b4a7dcdf90826b2caf。関連回帰、構文確認、実ブラウザ検証結果は別途記録する。
+第1候補 d2249b16c7b44d568fc64ec2c3446e07、第2候補 70f9049feb1243b4a7dcdf90826b2caf、第3候補 84e53f013e654bcc8861f3bceb9da3c7（最新）。第3候補は既存詳細設定を保持し、設定破棄・個別有効化・固定試験許可の表示・読取権限への切替・重複投入防止を追加。tests/test_remote_browser.py は一時サーバーと固定API fixtureを使用し、候補HTML/CSS/JSを実ブラウザで操作する。検証結果は VERIFICATION.md。ユーザーの実装指示を受けてMuseに正式反映依頼済み。
 
 ## 未完了事項
 
