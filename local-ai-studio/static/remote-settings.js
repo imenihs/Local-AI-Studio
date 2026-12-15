@@ -8,13 +8,60 @@ let currentRemote = null;
 // 未保存変更の表示。「一覧へ追加」しただけでは保存されないため、
 // 保存が済むまで上部バナーで明示する。
 let settingsDirty = false;
-function setDirty(dirty) {
-  settingsDirty = dirty;
-  $("dirty-banner").hidden = !dirty;
+let savingSettings = false;
+let configEditable = false;
+const pendingEditors = new Set();
+function refreshDirty() {
+  $("dirty-banner").hidden = !settingsDirty && !pendingEditors.size;
+  $("dirty-message").textContent = pendingEditors.size
+    ? "登録・編集フォームに未反映の入力があります。先に一覧へ反映するか、入力を取り消してください。"
+    : "未保存の設定変更があります。";
+  $("settings-save").disabled = !configEditable || savingSettings || !settingsDirty || pendingEditors.size > 0;
+  $("settings-discard").disabled = savingSettings || (!settingsDirty && !pendingEditors.size);
 }
-// 設定フォームの入力変更はすべて未保存扱いにする。
-document.addEventListener("change", (e) => {
-  if (e.target.id && e.target.id.startsWith("set-")) setDirty(true);
+function setDirty(dirty) {
+  settingsDirty = dirty; refreshDirty();
+}
+function setConfigEditable(value) {
+  configEditable = value;
+  document.querySelectorAll("[data-config-only]").forEach(el => { el.hidden = !value; });
+  $("settings-agents").hidden = !value;
+  $("agents").hidden = value;
+  $("common-readonly").hidden = value;
+  if (!value) {
+    $("ssh-target-list").textContent = lastStatus ? (lastStatus.ssh_targets.join("、") || "登録なし") : "取得中…";
+    $("github-source-list").textContent = lastStatus ? (lastStatus.github_sources.join("、") || "登録なし") : "取得中…";
+  } else if (currentRemote) renderSettings(false);
+  refreshDirty();
+}
+setConfigEditable(false);
+function editorChanged(e) {
+  const el = e.target;
+  if (!el.id || !el.id.startsWith("set-")) return;
+  const editor = el.closest("#ssh-editor, #gh-editor");
+  if (editor) { pendingEditors.add(editor.id); refreshDirty(); }
+  else if (!el.closest("#agent-editor")) setDirty(true);
+}
+document.addEventListener("input", editorChanged);
+document.addEventListener("change", editorChanged);
+window.addEventListener("beforeunload", e => {
+  if (settingsDirty || pendingEditors.size) { e.preventDefault(); e.returnValue = ""; }
+});
+function resetEditor(kind) {
+  const editor = $(kind + "-editor");
+  editor.querySelectorAll("input,textarea").forEach(el => {
+    if (el.type === "checkbox") el.checked = el.defaultChecked;
+    else el.value = el.defaultValue;
+    el.readOnly = false;
+    el.classList.remove("invalid");
+  });
+  pendingEditors.delete(editor.id);
+  $(kind === "ssh" ? "set-ssh-add" : "set-gh-add").textContent = "保存";
+  editor.open = false;
+  refreshDirty();
+}
+document.querySelectorAll("[data-discard-editor]").forEach(b => {
+  b.onclick = () => resetEditor(b.dataset.discardEditor);
 });
 
 // 必須項目の不足をまとめて示し、最初の不足欄へフォーカスする。
@@ -39,14 +86,16 @@ function esc(value) {
   }[c]));
 }
 
-function renderSettings() {
+function renderSettings(syncFields = true) {
   const r = currentRemote;
+  if (syncFields) {
   $("set-allow-ssh").checked = !!r.allow_ssh;
   $("set-agent-enabled").checked = !!(r.agent && r.agent.enabled);
   $("set-agent-lease").value = (r.agent && r.agent.lease_seconds) || 120;
   $("set-allow-github").checked = !!r.allow_github_source;
   $("set-audit-retention").value = r.audit_retention_days || 14;
   $("set-worktree-retention").value = r.worktree_retention_days || 7;
+  }
   const sshNames = Object.keys(r.ssh_targets || {});
   $("ssh-target-list").innerHTML = sshNames.length
     ? "<table><tr><th>名前</th><th>接続先</th><th>許可</th><th>worktree保持</th><th></th></tr>" +
@@ -79,7 +128,7 @@ function renderSettings() {
       if (!confirm(`SSHターゲット「${b.dataset.sshDel}」を削除しますか？（保存で反映）`)) return;
       delete currentRemote.ssh_targets[b.dataset.sshDel];
       setDirty(true);
-      renderSettings();
+      renderSettings(false);
     };
   });
   document.querySelectorAll("[data-gh-del]").forEach((b) => {
@@ -87,15 +136,19 @@ function renderSettings() {
       if (!confirm(`GitHubソース「${b.dataset.ghDel}」を削除しますか？（保存で反映）`)) return;
       delete currentRemote.github_sources[b.dataset.ghDel];
       setDirty(true);
-      renderSettings();
+      renderSettings(false);
     };
   });
   // 編集: 登録済みの値をフォームへ戻し、書き換えて「一覧へ追加」で上書きする。
   // 名前を変えた場合は別名として追加されるため、旧名は削除で消す。
   document.querySelectorAll("[data-ssh-edit]").forEach((b) => {
     b.onclick = () => {
+      if (pendingEditors.has("ssh-editor") && !confirm("編集中の入力を取り消して別の接続先を編集しますか？")) return;
+      resetEditor("ssh");
+      $("ssh-editor").open = true;
       const n = b.dataset.sshEdit, t = currentRemote.ssh_targets[n] || {};
       $("set-ssh-name").value = n;
+      $("set-ssh-name").readOnly = true;
       $("set-ssh-host").value = t.host || "";
       $("set-ssh-port").value = t.port || 22;
       $("set-ssh-user").value = t.user || "";
@@ -104,28 +157,34 @@ function renderSettings() {
       $("set-ssh-retention").value = t.worktree_retention_days ?? "";
       $("set-ssh-allowed").checked = !!t.allowed;
       $("set-ssh-profiles").value = JSON.stringify(t.test_profiles || {});
-      $("set-ssh-add").textContent = `ターゲット「${n}」を更新（一覧へ反映）`;
+      $("set-ssh-add").textContent = `ターゲット「${n}」を更新して保存`;
       $("ssh-step1").scrollIntoView({ behavior: "smooth" });
       show("settings-result",
-        `「${n}」を編集中です。書き換えて更新ボタン→手順2で保存してください。`);
+        `「${n}」を編集中です。内容を変更して保存してください。`);
     };
   });
   document.querySelectorAll("[data-gh-edit]").forEach((b) => {
     b.onclick = () => {
+      if (pendingEditors.has("gh-editor") && !confirm("編集中の入力を取り消して別のリポジトリを編集しますか？")) return;
+      resetEditor("gh");
+      $("gh-editor").open = true;
       const n = b.dataset.ghEdit, g = currentRemote.github_sources[n] || {};
       $("set-gh-name").value = n;
+      $("set-gh-name").readOnly = true;
       $("set-gh-repo").value = g.repository_root || "";
       $("set-gh-worktree").value = g.worktree_root || "";
       $("set-gh-branch").value = g.branch || "";
       $("set-gh-base-branch").value = g.base_branch || "main";
       $("set-gh-remote").value = g.remote || "origin";
       $("set-gh-repo-slug").value = g.github_repo || "";
+      $("set-gh-enabled").checked = g.enabled !== false;
+      $("set-gh-check").checked = !!g.allow_check_execution;
       $("set-gh-write").checked = !!g.allow_github_write;
       $("set-gh-profiles").value = JSON.stringify(g.test_profiles || {});
-      $("set-gh-add").textContent = `ソース「${n}」を更新（一覧へ反映）`;
+      $("set-gh-add").textContent = `ソース「${n}」を更新して保存`;
       $("gh-step1").scrollIntoView({ behavior: "smooth" });
       show("settings-result",
-        `「${n}」を編集中です。書き換えて更新ボタン→手順2で保存してください。`);
+        `「${n}」を編集中です。内容を変更して保存してください。`);
     };
   });
   $("settings-body").textContent =
@@ -135,9 +194,9 @@ function renderSettings() {
 
 function renderSettingsAgents(agents) {
   $("settings-agents").innerHTML = agents.length
-    ? "<table><tr><th>ID</th><th>名前</th><th>状態</th><th></th></tr>" +
-      agents.map((a) => `<tr><td>${esc(a.agent_id)}</td><td>${esc(a.name)}</td>` +
-        `<td>${a.revoked_at ? "失効済み" : "有効"}</td>` +
+    ? "<table><tr><th>名前 / ID</th><th>接続状態</th><th>最終通信</th><th>管理</th></tr>" +
+      agents.map((a) => `<tr><td>${esc(a.name)}<br><small class="note">${esc(a.agent_id)}</small></td>` +
+        `<td>${esc(agentLabel(a))}</td><td>${esc(agentLastSeen(a))}</td>` +
         `<td><button data-agent-edit="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}">名前を変更</button>` +
         `${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}">失効</button>`}</td></tr>`
       ).join("") + "</table>"
@@ -162,7 +221,8 @@ function renderSettingsAgents(agents) {
       try {
         show("settings-result", await post(
           "/api/v1/remote/agents/" + b.dataset.revoke + "/revoke", { confirm: true }));
-        loadSettings();
+        await loadSettings();
+        await loadStatus();
       } catch (e) { showError("settings-result", e); }
     };
   });
@@ -171,11 +231,16 @@ function renderSettingsAgents(agents) {
 async function loadSettings() {
   try {
     const data = await api("/api/v1/remote/settings");
-    currentRemote = data.remote;
-    renderSettings();
+    // 即時操作（端末名変更・失効・登録）後の再取得で、他方式の未保存入力を消さない。
+    if (!settingsDirty && !pendingEditors.size) {
+      currentRemote = data.remote;
+      renderSettings();
+      setDirty(false);
+    }
     renderSettingsAgents(data.agents || []);
-    setDirty(false);
+    setConfigEditable(true);
   } catch (e) {
+    setConfigEditable(false);
     // 権限が無い場合は設定APIが403になる。次にやることを明示する。
     $("settings-body").textContent =
       "設定を表示できません（" + String(e) + "）。次にやること: " +
@@ -183,14 +248,17 @@ async function loadSettings() {
   }
 }
 
-$("set-ssh-add").onclick = () => {
+$("set-ssh-add").onclick = async () => {
   try {
-    if (!currentRemote) throw new Error("設定が読み込めていません。再読み込みしてください");
+    if (!configEditable || savingSettings || !currentRemote) throw new Error("設定が編集できません。状態を更新してください");
     requireFields([["set-ssh-name", "名前"], ["set-ssh-host", "ホスト"],
       ["set-ssh-user", "ユーザー"], ["set-ssh-key", "鍵ファイルパス"],
       ["set-ssh-root", "プロジェクトルート"]]);
     const name = $("set-ssh-name").value.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) throw new Error("名前は英数字で開始し、英数字・.・_・-で64文字以内にしてください");
+    if (!$("set-ssh-name").readOnly && Object.hasOwn(currentRemote.ssh_targets, name) && !confirm("同名の接続先を更新しますか？")) return;
     const target = {
+      ...(Object.hasOwn(currentRemote.ssh_targets, name) ? currentRemote.ssh_targets[name] : {}),
       host: $("set-ssh-host").value.trim(),
       port: Number($("set-ssh-port").value || 22),
       user: $("set-ssh-user").value.trim(),
@@ -203,22 +271,27 @@ $("set-ssh-add").onclick = () => {
     // サーバー側検証で明示エラーになり、部分保存はされない。
     const retention = $("set-ssh-retention").value.trim();
     if (retention !== "") target.worktree_retention_days = Number(retention);
+    else delete target.worktree_retention_days;
     currentRemote.ssh_targets[name] = target;
     setDirty(true);
-    renderSettings();
-    $("set-ssh-add").textContent = "ターゲットを一覧へ追加";
+    renderSettings(false);
+    resetEditor("ssh");
     show("settings-result",
-      `ターゲット ${name} を一覧へ反映しました。次にやること: 手順2で「SSH方式を有効化」にチェックを入れて「設定を保存」を押してください。`);
+      `ターゲット ${name} を一覧へ反映しました。次にやること: 必要ならSSH方式を有効化し、上部の「設定を保存」で確定してください。`);
+    await saveSettings();
   } catch (e) { showError("settings-result", e); }
 };
 
-$("set-gh-add").onclick = () => {
+$("set-gh-add").onclick = async () => {
   try {
-    if (!currentRemote) throw new Error("設定が読み込めていません。再読み込みしてください");
+    if (!configEditable || savingSettings || !currentRemote) throw new Error("設定が編集できません。状態を更新してください");
     requireFields([["set-gh-name", "名前"], ["set-gh-repo", "リポジトリルート"],
       ["set-gh-worktree", "worktreeルート"], ["set-gh-branch", "固定作業ブランチ"]]);
     const name = $("set-gh-name").value.trim();
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) throw new Error("名前は英数字で開始し、英数字・.・_・-で64文字以内にしてください");
+    if (!$("set-gh-name").readOnly && Object.hasOwn(currentRemote.github_sources, name) && !confirm("同名のリポジトリを更新しますか？")) return;
     currentRemote.github_sources[name] = {
+      ...(Object.hasOwn(currentRemote.github_sources, name) ? currentRemote.github_sources[name] : {}),
       repository_root: $("set-gh-repo").value.trim(),
       worktree_root: $("set-gh-worktree").value.trim(),
       // 作業ブランチはプロジェクト固定の1本（例 feat/work）。
@@ -227,23 +300,63 @@ $("set-gh-add").onclick = () => {
       remote: $("set-gh-remote").value.trim() || "origin",
       github_repo: $("set-gh-repo-slug").value.trim() || null,
       allow_github_write: $("set-gh-write").checked,
-      enabled: true,
+      enabled: $("set-gh-enabled").checked,
+      allow_check_execution: $("set-gh-check").checked,
       test_profiles: JSON.parse($("set-gh-profiles").value || "{}"),
     };
     setDirty(true);
-    renderSettings();
-    $("set-gh-add").textContent = "ソースを一覧へ追加";
+    renderSettings(false);
+    resetEditor("gh");
     show("settings-result",
-      `ソース ${name} を一覧へ反映しました。次にやること: 手順2で「GitHub方式を有効化」にチェックを入れて「設定を保存」を押してください。`);
+      `ソース ${name} を一覧へ反映しました。次にやること: 必要ならGitHub方式を有効化し、上部の「設定を保存」で確定してください。`);
+    await saveSettings();
   } catch (e) { showError("settings-result", e); }
 };
 
 // サーバーURLの初期値はこの画面のオリジン（対象PCから届くURLへ編集可能）。
 if (!$("set-agent-server-url").value) {
-  $("set-agent-server-url").value = location.origin;
+  $("set-agent-server-url").value = location.origin + appBase.replace(/\/$/, "");
 }
 
+// 作業フォルダーは通常の入力欄で編集し、送信直前だけJSONに変換する。
+function addAgentWorkspace(name = "", path = "") {
+  const row = document.createElement("div");
+  row.className = "workspace-row";
+  const nameLabel = document.createElement("label"), pathLabel = document.createElement("label");
+  nameLabel.textContent = "作業名"; pathLabel.textContent = "対象PC上の絶対パス";
+  const n = document.createElement("input"), p = document.createElement("input");
+  n.value = name; n.placeholder = "project"; n.dataset.workspaceName = "";
+  p.value = path; p.placeholder = "C:/repos/project または /srv/project"; p.dataset.workspacePath = "";
+  nameLabel.append(n); pathLabel.append(p);
+  const remove = document.createElement("button");
+  remove.type = "button"; remove.textContent = "削除"; remove.setAttribute("aria-label", "作業フォルダー行を削除");
+  remove.onclick = () => row.remove();
+  row.append(nameLabel, pathLabel, remove);
+  $("agent-workspace-rows").append(row);
+}
+function collectAgentWorkspaces() {
+  const result = Object.create(null);
+  const rows = $("agent-workspace-rows").querySelectorAll(".workspace-row");
+  for (const row of rows) {
+    const name = row.querySelector("[data-workspace-name]").value.trim();
+    const path = row.querySelector("[data-workspace-path]").value.trim();
+    if (!name || !path) throw new Error("作業名と対象PC上の絶対パスを入力してください");
+    if (!/^[A-Za-z0-9_-]+$/.test(name) || Object.hasOwn(result, name)) throw new Error("作業名は英数字・-・_で重複しない名前を指定してください");
+    result[name] = path;
+  }
+  if (!Object.keys(result).length) throw new Error("作業フォルダーを1件以上登録してください");
+  return result;
+}
+$("agent-workspace-add").onclick = () => addAgentWorkspace();
+addAgentWorkspace("project");
+function updateAgentBundleFields() {
+  $("agent-workspace-fields").hidden = !$("set-agent-bundle").checked;
+}
+$("set-agent-bundle").addEventListener("change", updateAgentBundleFields);
+updateAgentBundleFields();
+
 $("set-agent-register").onclick = async () => {
+  if (!configEditable || savingSettings || $("set-agent-register").disabled) return;
   const name = $("set-agent-name").value.trim();
   if (!name) { showError("settings-result", new Error("登録名が未入力です")); return; }
   const wantBundle = $("set-agent-bundle").checked;
@@ -252,11 +365,11 @@ $("set-agent-register").onclick = async () => {
     try {
       bundle = {
         server_url: $("set-agent-server-url").value.trim(),
-        workspaces: JSON.parse($("set-agent-workspaces").value || "{}"),
+        workspaces: collectAgentWorkspaces(),
         test_profiles: JSON.parse($("set-agent-profiles").value || "{}"),
       };
     } catch (e) {
-      showError("settings-result", new Error("作業ルート/テストプロファイルのJSONが不正です: " + String(e)));
+      showError("settings-result", new Error("作業フォルダーまたはテスト設定を確認してください: " + String(e)));
       return;
     }
     if (!bundle.server_url) {
@@ -265,6 +378,7 @@ $("set-agent-register").onclick = async () => {
   }
   if (!confirm(`エージェント「${name}」を登録し、トークンを発行しますか？` +
       (wantBundle ? "\n配置バンドルも同時に生成してダウンロードします。" : ""))) return;
+  $("set-agent-register").disabled = true;
   try {
     const r = await post("/api/v1/remote/agents",
       bundle ? { name, confirm: true, bundle } : { name, confirm: true });
@@ -290,12 +404,15 @@ $("set-agent-register").onclick = async () => {
         `agent_id: ${r.agent_id}\ntoken: ${r.token}\n` +
         "※トークンはこの一度だけ表示されます。対象PCのエージェント設定へ控えてください。");
     }
-    loadSettings();
-    loadStatus().catch(() => {});
+    await loadSettings();
+    await loadStatus();
   } catch (e) { showError("settings-result", e); }
+  finally { $("set-agent-register").disabled = false; }
 };
 
 async function saveSettings() {
+  if (savingSettings || !configEditable) return;
+  if (pendingEditors.size) { showError("settings-result", new Error("登録・編集フォームの入力を先に一覧へ反映してください")); return; }
   if (!currentRemote) { showError("settings-result", new Error("設定が読み込めていません")); return; }
   currentRemote.allow_ssh = $("set-allow-ssh").checked;
   currentRemote.agent = {
@@ -313,6 +430,11 @@ async function saveSettings() {
     `GitHub: ${currentRemote.allow_github_source ? "有効" : "無効"} / ソース ${Object.keys(currentRemote.github_sources).join(", ") || "なし"}\n` +
     `保持期間: 監査ログ ${currentRemote.audit_retention_days}日 / worktree ${currentRemote.worktree_retention_days}日`;
   if (!confirm("以下の設定で保存しますか？\n\n" + summary)) return;
+  savingSettings = true;
+  refreshDirty();
+  const controls = [...document.querySelectorAll("[data-config-only] input,[data-config-only] textarea,[data-config-only] button,[data-ssh-edit],[data-ssh-del],[data-gh-edit],[data-gh-del],[data-agent-edit],[data-revoke]")];
+  const wasDisabled = controls.map(el => el.disabled);
+  controls.forEach(el => { el.disabled = true; });
   try {
     const r = await api("/api/v1/remote/settings", {
       method: "PUT",
@@ -324,10 +446,29 @@ async function saveSettings() {
       "次にやること: 各方式の手順3で接続確認を実行してください。");
     currentRemote = r.remote;
     renderSettings();
+    sshProbeTarget = agentProbeTarget = githubVerification = null;
     setDirty(false);
-    loadStatus().catch(() => {});
+    loadStatus().catch((e) => showError("settings-result", e));
   } catch (e) { showError("settings-result", e); }
+  finally {
+    savingSettings = false;
+    controls.forEach((el,i) => { el.disabled = wasDisabled[i]; });
+    refreshDirty();
+  }
 }
+$("settings-discard").onclick = async () => {
+  if (savingSettings || !confirm("保存していない設定変更と編集入力を破棄しますか？")) return;
+  // 再取得が成功するまでは編集中の状態を捨てない。
+  try {
+    const data = await api("/api/v1/remote/settings");
+    currentRemote = data.remote;
+    resetEditor("ssh"); resetEditor("gh");
+    renderSettings(); renderSettingsAgents(data.agents || []);
+    setDirty(false); setConfigEditable(true);
+    show("settings-result", "未保存の変更を破棄し、保存済み設定を読み込みました。");
+    await loadStatus();
+  } catch (e) { showError("settings-result", e); }
+};
 document.querySelectorAll(".settings-save-btn").forEach((b) => {
   b.onclick = saveSettings;
 });

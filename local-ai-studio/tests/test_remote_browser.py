@@ -1,0 +1,180 @@
+"""隔離ブラウザで /remote の画面操作を検証する。実設定、鍵、実ネットワークは使わない。"""
+import functools
+import http.server
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tempfile
+import threading
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1] / "static"
+
+# 実ブラウザで既存UIのスクリプトを実行する。APIのみ固定fixtureに差し替える。
+MOCK = r"""
+window.errors = [];
+window.addEventListener('error', e => errors.push(e.message));
+window.addEventListener('unhandledrejection', e => errors.push(String(e.reason)));
+const fixtureRole = new URL(location.href).searchParams.get('role');
+let fixtureRemote = {
+ allow_ssh:true, ssh_targets:{alpha:{host:'192.168.1.1',user:'tester',port:22,
+ key_file:'C:/test/key',project_root:'/test',allowed:true,test_profiles:{},known_hosts_path:'C:/test/hosts',worktree_retention_days:9},
+ beta:{host:'192.168.1.2',user:'tester',port:22,key_file:'C:/test/key',project_root:'/test',allowed:true,test_profiles:{}}},
+ agent:{enabled:true,lease_seconds:120}, allow_github_source:true,
+ github_sources:{repo:{repository_root:'C:/test/repo',worktree_root:'C:/test/work',branch:'feat/test',
+ base_branch:'main',remote:'origin',enabled:true,allow_check_execution:true,allow_github_write:false,test_profiles:{},git_timeout_seconds:45}},
+ audit_retention_days:14,worktree_retention_days:7
+};
+const fixtureAgents = [{agent_id:'a1',name:'Online PC',online:true,last_seen_at:1700000000},
+ {agent_id:'a2',name:'Offline PC',online:false,last_seen_at:1600000000}];
+let calls=[], approvals=true, jobs=[{job_id:'p1',agent_id:'a1',operation:'probe',status:'done',result:{ok:true}}];
+window.confirm = () => approvals;
+window.fetch = async (url, opts={}) => {
+ const path=new URL(url,location.href).pathname, method=opts.method||'GET';
+ const payload=opts.body?JSON.parse(opts.body):null;
+ calls.push({path,method,payload});
+ const respond=(data,status=200)=>({ok:status<400,status,statusText:String(status),json:async()=>structuredClone(data)});
+ if(path.endsWith('/remote/status')) return respond({
+ ssh_enabled:fixtureRemote.allow_ssh,ssh_targets:Object.keys(fixtureRemote.ssh_targets),
+ agent_enabled:fixtureRemote.agent.enabled,agents:fixtureAgents,github_enabled:fixtureRemote.allow_github_source,
+ github_sources:Object.keys(fixtureRemote.github_sources),host_test_execution_enabled:true});
+ if(path.endsWith('/remote/settings')){
+   if(fixtureRole==='reader')return respond({detail:'Forbidden'},403);
+   if(method==='PUT'){
+     if(!payload.confirm)throw Error('missing confirm');
+     fixtureRemote=structuredClone(payload.remote);
+     return respond({remote:fixtureRemote,saved_to:'fixture'});
+   }
+   return respond({remote:fixtureRemote,agents:fixtureAgents});
+ }
+ if(path.endsWith('/remote/ssh/operation'))return respond({status:'succeeded'});
+ if(path.endsWith('/remote/agent/jobs'))return respond({jobs});
+ if(path.endsWith('/remote/github/verify'))return respond({verification:{passed:true,status:'pass'}});
+ throw Error('unexpected API: '+path);
+};
+"""
+CHECK = r"""
+(async()=>{
+ const el=id=>document.getElementById(id);
+ const assert=(condition,msg)=>{if(!condition)throw Error(msg)};
+ const tick=()=>new Promise(r=>setTimeout(r,40));
+ const nav=async id=>{location.hash=id;await tick();
+   assert([...document.querySelectorAll('.remote-panel')].filter(x=>!x.hidden).map(x=>x.id).join()===id,'panel '+id);
+   assert(document.querySelector('[data-panel="'+id+'"]').getAttribute('aria-current')==='page','current nav '+id);
+ };
+ const input=(id,v)=>{el(id).value=v;el(id).dispatchEvent(new Event('input',{bubbles:true}));};
+ const badge=step=>document.querySelector('[data-step="'+step+'"] .badge').textContent;
+ try {
+  await tick(); await tick();
+  for(const id of ['status','flow-ssh','flow-agent','flow-github','settings']) await nav(id);
+  await nav('flow-ssh');
+  if(fixtureRole==='reader'){
+   assert(el('ssh-editor').hidden,'reader editor hidden');
+   assert(!document.querySelector('[data-ssh-edit]'),'reader no edit');
+   assert(el('ssh-target').options.length===2,'reader operational list');
+  } else {
+   assert(!el('ssh-editor').hidden,'editor permission');
+   document.querySelector('[data-ssh-edit="alpha"]').click();
+   assert(el('ssh-editor').open && el('set-ssh-name').readOnly,'editor opened');
+   input('set-ssh-host','192.168.1.9');
+   assert(!el('dirty-banner').hidden && el('settings-save').disabled,'unapplied state');
+   await nav('flow-agent'); await nav('flow-ssh');
+   assert(el('set-ssh-host').value==='192.168.1.9','draft survives nav');
+   approvals=false;el('set-ssh-add').click();await tick();
+   assert(!el('dirty-banner').hidden,'cancelled confirm preserves dirty');
+   assert(!calls.some(c=>c.method==='PUT'),'cancelled no PUT');
+   approvals=true;el('settings-save').click();await tick();
+   assert(fixtureRemote.ssh_targets.alpha.host==='192.168.1.9','saved');
+   assert(fixtureRemote.ssh_targets.alpha.known_hosts_path==='C:/test/hosts','preserved hidden settings');
+   assert(el('dirty-banner').hidden,'saved clears dirty');
+   await nav('flow-github');
+   document.querySelector('[data-gh-edit="repo"]').click();
+   input('set-gh-branch','feat/changed');
+   el('set-gh-add').click();await tick();
+   assert(fixtureRemote.github_sources.repo.allow_check_execution===true,'check permission preserved');
+   assert(fixtureRemote.github_sources.repo.git_timeout_seconds===45,'timeout preserved');
+   await nav('flow-ssh');
+   document.querySelector('[data-ssh-edit="alpha"]').click();
+   input('set-ssh-host','not-saved'); el('settings-discard').click();await tick();
+   assert(fixtureRemote.ssh_targets.alpha.host==='192.168.1.9','discard no write');
+   assert(el('dirty-banner').hidden,'discard clears dirty');
+  }
+  await nav('flow-ssh');
+  el('ssh-target').value='alpha';el('ssh-probe').click();await tick();
+  assert(badge('ssh-3')==='確認済','probe alpha');
+  el('ssh-target').value='beta';el('ssh-target').dispatchEvent(new Event('change'));
+  assert(badge('ssh-3')!=='確認済','probe not shared');
+  await nav('flow-agent');
+  el('agent-probe-target').value='a1';el('agent-jobs-refresh').click();await tick();
+  assert(badge('agent-3')==='確認済','agent a1 probe');
+  el('agent-probe-target').value='a2';el('agent-probe-target').dispatchEvent(new Event('change'));await tick();
+  assert(badge('agent-3')!=='確認済','agent not shared');
+  await nav('flow-github');
+  input('github-sha','a'.repeat(40));input('github-job','test-job');
+  el('github-verify').click();await tick();
+  assert(badge('gh-3')==='確認済','sha pass');
+  input('github-sha','b'.repeat(40));assert(badge('gh-3')!=='確認済','sha changed');
+  assert(document.documentElement.scrollWidth<=innerWidth+2,'horizontal overflow');
+  assert(errors.length===0,'JS errors '+errors.join(';'));
+  document.body.dataset.browserTest='PASS';
+ } catch(e) {document.body.dataset.browserTest='FAIL';document.body.append(document.createTextNode(String(e.stack||e)));}
+})();
+"""
+
+def browser_path():
+    candidates = [shutil.which(n) for n in ('msedge','chrome','chromium','chromium-browser','google-chrome')]
+    if os.name == 'nt':
+        drive = os.environ.get('SystemDrive','C:')
+        for folder in ('Program Files','Program Files (x86)'):
+            for tail in ('Microsoft/Edge/Application/msedge.exe','Google/Chrome/Application/chrome.exe'):
+                candidates.append(str(Path(drive + '/') / folder / tail))
+    return next((p for p in candidates if p and Path(p).is_file()), None)
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+
+class RemoteBrowserTest(unittest.TestCase):
+    def test_browser_admin_and_readonly(self):
+        browser = browser_path()
+        if not browser:
+            self.skipTest('Chromium/Edge not installed; browser operation unverified')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            static = root / 'static'
+            static.mkdir()
+            for name in ('remote.css','remote.js','remote-settings.js'):
+                shutil.copyfile(ROOT / name, static / name)
+            html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+            html = html.replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\' \'unsafe-inline\'; style-src \'self\'; connect-src \'none\'">',1)
+            html = html.replace('<script src="static/remote.js">','<script>'+MOCK+'</script><script src="static/remote.js">',1)
+            html = html.replace('</body>', '<script>'+CHECK+'</script></body>',1)
+            (root/'remote').write_text(html,encoding='utf-8')
+            # 拡張子でtext/htmlを返し、本物のHTMLとして読み込ませる。
+            (root/'remote.html').write_text(html,encoding='utf-8')
+            handler=functools.partial(QuietHandler,directory=str(root))
+            server=http.server.ThreadingHTTPServer(('127.0.0.1',0),handler)
+            thread=threading.Thread(target=server.serve_forever,daemon=True)
+            thread.start()
+            try:
+                for role,width in (('admin',1280),('reader',430)):
+                    with self.subTest(role=role):
+                        profile=root/('profile-'+role)
+                        args=[browser,'--headless','--disable-gpu','--no-first-run',
+                              '--no-default-browser-check','--disable-background-networking',
+                              '--disable-component-update','--disable-sync','--no-proxy-server',
+                              '--disable-extensions','--disable-crash-reporter',
+                              '--user-data-dir='+str(profile),'--window-size='+str(width)+',900',
+                              '--dump-dom','--virtual-time-budget=5000',
+                              'http://127.0.0.1:'+str(server.server_port)+'/remote.html?role='+role]
+                        if os.name != 'nt' and os.geteuid()==0:
+                            args.insert(1,'--no-sandbox')
+                        run=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=45)
+                        out=run.stdout.decode('utf-8',errors='replace')
+                        self.assertEqual(run.returncode,0,run.stderr.decode('utf-8',errors='replace')[-1500:])
+                        self.assertIn('data-browser-test="PASS"',out, out[-2500:])
+            finally:
+                server.shutdown();server.server_close();thread.join(timeout=5)

@@ -1,0 +1,52 @@
+"""外部開発画面の情報構造と既存操作のDOM契約。ブラウザ実機検証は別途。"""
+import re
+import unittest
+from collections import Counter
+from html.parser import HTMLParser
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] / 'static'
+
+
+class RemoteUXTest(unittest.TestCase):
+    def test_navigation_and_dom_contract(self):
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        ids = re.findall(r'\bid="([^"]+)"', html)
+        self.assertFalse([key for key, n in Counter(ids).items() if n > 1])
+        for panel in ('status', 'flow-ssh', 'flow-agent', 'flow-github', 'settings'):
+            self.assertIn(f'data-panel="{panel}"', html)
+            self.assertRegex(html, rf'<section id="{panel}" class="remote-panel"')
+        for script in ('remote.js', 'remote-settings.js'):
+            js = (ROOT / script).read_text(encoding='utf-8')
+            for key in re.findall(r'\$\("([^"]+)"\)', js):
+                self.assertIn(key, ids, f'{script}: {key}')
+
+    def test_management_before_edit_and_advanced(self):
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        for listing, editor in (('ssh-target-list', 'ssh-editor'),
+                                ('settings-agents', 'agent-editor'),
+                                ('github-source-list', 'gh-editor')):
+            self.assertLess(html.index(f'id="{listing}"'), html.index(f'id="{editor}"'))
+            self.assertRegex(html, rf'<details id="{editor}"')
+        self.assertIn('id="settings-result"', html)
+        self.assertIn('aria-live="polite"', html)
+        self.assertEqual(html.count('class="settings-save-btn primary"'), 1)
+
+    def test_saved_and_unsaved_states_are_distinct(self):
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        self.assertIn('pendingEditors.add(editor.id)', js)
+        self.assertIn('if (pendingEditors.size)', js)
+        self.assertIn('beforeunload', js)
+        self.assertIn('renderSettings(false)', js)
+        self.assertIn('if (!settingsDirty && !pendingEditors.size)', js)
+        self.assertIn('location.origin + appBase', js)
+
+    def test_agent_workspace_fields_and_direct_save(self):
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        self.assertIn('id="agent-workspace-rows"', html)
+        self.assertNotIn('id="set-agent-workspaces"', html)
+        self.assertIn('workspaces: collectAgentWorkspaces()', js)
+        self.assertIn('Object.hasOwn(result, name)', js)
+        self.assertIn('await saveSettings()', js)
+        self.assertIn('readOnly = true', js)
