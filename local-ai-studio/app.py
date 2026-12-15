@@ -173,6 +173,11 @@ async def protect(request: Request, call_next):
                                        'username': forwarded_user,
                                        'user_id': forwarded['user_id'],
                                        'role': role}
+            denial = user_auth.stage1_denial(
+                request.state.principal, request.method, path)
+            if denial:
+                return finish(JSONResponse(
+                    {'error': 'Forbidden', 'code': denial}, 403))
             if not user_auth.role_allows(role, path):
                 return finish(JSONResponse(
                     {'error': 'Forbidden', 'role': role,
@@ -205,6 +210,11 @@ async def protect(request: Request, call_next):
     request.state.principal = {'kind': 'user', 'username': user['username'],
                                'user_id': user['user_id'],
                                'role': user['role']}
+    denial = user_auth.stage1_denial(
+        request.state.principal, request.method, path)
+    if denial:
+        return finish(JSONResponse(
+            {'error': 'Forbidden', 'code': denial}, 403))
     if not user_auth.role_allows(user['role'], path):
         return finish(JSONResponse(
             {'error': 'Forbidden', 'role': user['role'],

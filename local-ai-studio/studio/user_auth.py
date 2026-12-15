@@ -243,6 +243,43 @@ def is_admin_session(principal):
             and principal.get('role') == 'admin')
 
 
+# 第1段階（docs/MULTIUSER_DESIGN.md 第6.1節）: 実行隔離と個別資格が
+# 成立するまで、個別ユーザ主体の開発実行経路と共有資格の発行を閉じる。
+# 共有保守資格（api_key / mcp_key / gateway_key）は従来経路を維持し、
+# 主体を区別できない場合は fail closed（拒否）に倒す。
+INDIVIDUAL_KINDS = frozenset({'user', 'gateway_user'})
+SHARED_KINDS = frozenset({'api_key', 'mcp_key', 'gateway_key'})
+# 渡すと共有資格そのものになる発行・配布経路（IDE接続キー、ログインコード）。
+SHARED_CREDENTIAL_PATHS = frozenset(
+    {'/api/continue-config', '/api/remote-login-code'})
+
+
+def stage1_denial(principal, method, path):
+    """第1段階で拒否すべき要求なら状態コードを、通してよければ None を返す。
+
+    個別ユーザ（直接ログイン・中継申告とも）は、ロールによらず
+    開発系（dev / delegate / VRAM / IDE）、他PC操作系（remote）、
+    MCP と未知経路（admin カテゴリ）へ到達できない。チャット系と
+    管理面の設定系（ユーザ管理・remote設定・エージェント失効等）は
+    従来のロール判定と各ハンドラのゲートに委ねる。ただし共有資格の
+    発行（Continue設定・ログインコード・エージェント登録トークン）は
+    設定系でも個別ユーザには開かない。
+    """
+    kind = principal.get('kind') if isinstance(principal, dict) else None
+    if kind in SHARED_KINDS:
+        return None
+    if kind not in INDIVIDUAL_KINDS:
+        # 主体不明・未分類は安全側に倒す（公開ページとエージェント面は
+        # ミドルウェアがこの判定より前に分離している）。
+        return 'EXECUTION_NOT_AVAILABLE'
+    if path in SHARED_CREDENTIAL_PATHS or (
+            method == 'POST' and path == '/api/v1/remote/agents'):
+        return 'SHARED_CREDENTIAL_ISSUANCE_CLOSED'
+    if required_category(path) in ('dev', 'remote', 'admin'):
+        return 'EXECUTION_NOT_AVAILABLE'
+    return None
+
+
 class LoginLimiter:
     """ログイン失敗の回数制限（ユーザ名+送信元単位、全体上限付き）。
 

@@ -215,7 +215,10 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
         def password_ok(key):
             return any(hmac.compare_digest(key, known) for known in (remote_key, web_key))
         oauth = add_oauth_routes(app, PREFIX, web_origin, oauth_key, password_ok,
-                                 lambda request: session_role(request) == 'admin')
+                                 # 個別ユーザのadminセッションでは共有MCP資格を
+                                 # 発行しない（第1段階）。キーセッションのみ。
+                                 lambda request: not session_user(request)
+                                 and session_role(request) == 'admin')
 
     # OpenAI-compatible IDE API (not MCP); must precede the Web UI catch-all route.
     add_ide_routes(app, PREFIX, ide_key, studio_web_key, relay, authorized, unauthorized)
@@ -280,7 +283,11 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
     async def session_code(request: Request):
         # コードで入ると全権限セッションになるため、発行は Web UI キーか
         # admin 相当セッションだけに限る（chat/operator ユーザには出さない）。
-        if not (authorized(request, web_key) or session_role(request) == 'admin'):
+        # 個別ユーザ（admin含む）には発行しない。Web UIキーか、ユーザ
+        # ログインでないキーセッションだけが共有資格を発行できる。
+        if not (authorized(request, web_key)
+                or (not session_user(request)
+                    and session_role(request) == 'admin')):
             return JSONResponse({'detail': 'Web UI にログインしてから表示してください。'},
                                 status_code=401, headers={'Cache-Control': 'no-store'})
         code, until = codes.issue()
@@ -310,7 +317,7 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
             if user:
                 # ユーザセッションはロールで絞る。Studio 側でも同じ判定を
                 # 行う（二重化）が、ここで止めれば上流へ届かない。
-                from studio.user_auth import role_allows
+                from studio.user_auth import role_allows, stage1_denial
                 role = session_role(request)
                 if role is None:
                     return JSONResponse({'detail': 'ユーザが無効化されています。ログインし直してください。'},
@@ -318,6 +325,16 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
                 if not role_allows(role, path):
                     return JSONResponse({'detail': 'このロールでは利用できません。'},
                                         status_code=403, headers={'Cache-Control': 'no-store'})
+                # 第1段階: 個別ユーザの開発実行・共有資格発行は中継前にも止める
+                # （Studio側でも同じ判定を行う二重化）。
+                denial = stage1_denial(
+                    {'kind': 'gateway_user', 'role': role},
+                    request.method, path)
+                if denial:
+                    return JSONResponse(
+                        {'detail': 'この経路は現在利用できません。',
+                         'code': denial},
+                        status_code=403, headers={'Cache-Control': 'no-store'})
         return await relay(request, path, studio_web_key, 21 * 1024 * 1024, user=user)
 
     return app
