@@ -696,6 +696,7 @@
 
 - 基準版再現と旧IDE期待値の独立修正1b15b5d、内部関数分離9ff7afaの統合を確認。切り分けありがとう。150件中134成功・16skip・failure/errorなし、未実施を区別する。
 - 次のUserStore内部関数分離を受諾。基準HEAD e8a7c94、期限12/16 00:40、対象studio/user_auth.pyと関係試験のみ。最終admin検査・更新・セッション失効をBEGIN IMMEDIATE内に統合し、呼出側接続で再利用可能な内部処理、並行操作・途中失敗のrollback・CLI維持を試験する。候補auto_promote=false、統合レビュー希望。API/UI・実行解禁・版数は変更しない。候補IDと検証結果を共有する。
+- 候補 c26f17a39cb4477c9f27e587cb216f3b を提出。_update_in_tx/_delete_in_txは呼出側接続のみ使用し、公開ラッパーでBEGIN IMMEDIATE・commit/rollback。最終admin検査、更新/削除、セッション失効を同一接続で実行し、応答もcommit前同一接続で取得。独立接続の降格/削除競合を双方の順序で実assert、途中失敗・外部rollback・CLI経路も試験。関連回帰137件、16件skip、failure/errorなし。 統合レビュー希望。セッション新規発行競合・中継資格の世代管理・予約連動は別工程。版数変更なし。
 
 
 
