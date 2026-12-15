@@ -39,12 +39,16 @@ from studio.user_auth import UserStore
 class ScopeUnitTest(unittest.TestCase):
     def test_scope_matrix(self):
         alice = Scope('user', owner_id='u1', username='alice', role='chat')
-        admin = Scope('admin', owner_id='u9', username='root', role='admin')
+        admin = scope_from_principal({'kind':'user','user_id':'u9',
+                                      'username':'root','role':'admin'})
         self.assertTrue(alice.can_access('u1'))
         self.assertFalse(alice.can_access('u2'))
-        self.assertFalse(alice.can_access(None))  # 所有者なしは非admin不可
-        self.assertTrue(admin.can_access('u2'))
-        self.assertTrue(admin.can_access(None))
+        self.assertFalse(alice.can_access(None))
+        self.assertTrue(admin.can_access('u9'))
+        self.assertFalse(admin.can_access('u2'))
+        self.assertFalse(admin.can_access(None))
+        self.assertFalse(admin.unrestricted)
+        self.assertFalse(Scope('admin', owner_id='u9').unrestricted)
         self.assertEqual(admin.new_owner_id, 'u9')
         self.assertIsNone(ownership.SHARED.new_owner_id)
         self.assertTrue(ownership.SHARED.can_access(None))
@@ -209,16 +213,18 @@ class OwnershipHttpTest(unittest.TestCase):
             ).fetchone()[0], alice_id)
         self.assertEqual(self.alice.get('/api/auth/me').json()['user_id'],
                          alice_id)
-        # 所有者なし既存データは非adminに見えず、admin/共有資格だけ見える。
+        # 所有者なし既存データは管理者を含む個別ユーザには見せない。
         self.assertNotIn('old-chat', self.chat_ids(self.alice))
         self.assertNotIn('old-chat', self.chat_ids(self.ops))
-        self.assertIn('old-chat', self.chat_ids(self.root))
+        self.assertNotIn('old-chat', self.chat_ids(self.root))
         self.assertIn('old-chat', self.chat_ids(self.shared))
         self.assertEqual(self.alice.get('/api/chats/old-chat').status_code,
                          404)
         self.assertEqual(self.root.get('/api/chats/old-chat').status_code,
+                         404)
+        self.assertEqual(self.shared.get('/api/chats/old-chat').status_code,
                          200)
-        old = next(x for x in self.root.get('/api/chats').json()
+        old = next(x for x in self.shared.get('/api/chats').json()
                    if x['id'] == 'old-chat')
         self.assertIsNone(old['owner_id'])
         self.assertIsNone(old['owner_username'])
@@ -468,17 +474,18 @@ class OwnershipHttpTest(unittest.TestCase):
         rows = {x['id']: x for x in self.root.get('/api/chats').json()}
         self.assertEqual(rows[root_chat]['owner_username'], 'root')
         self.assertTrue(rows[root_chat]['owner_is_self'])
-        self.assertIsNone(rows[shared_chat]['owner_id'])
-        self.assertEqual(rows[alice_chat]['owner_username'], 'alice')
-        # admin/共有資格は全件、非adminは自分の分だけ
-        for client in (self.root, self.shared):
-            self.assertTrue({alice_chat, root_chat, shared_chat}
-                            <= self.chat_ids(client))
+        self.assertNotIn(shared_chat, rows)
+        self.assertNotIn(alice_chat, rows)
+        shared_rows = {x['id']: x for x in self.shared.get('/api/chats').json()}
+        self.assertIsNone(shared_rows[shared_chat]['owner_id'])
+        self.assertEqual(shared_rows[alice_chat]['owner_username'], 'alice')
+        self.assertTrue({alice_chat, root_chat, shared_chat}
+                        <= self.chat_ids(self.shared))
         self.assertNotIn(shared_chat, self.chat_ids(self.alice))
         self.assertEqual(self.alice.get(
             f'/api/chats/{shared_chat}').status_code, 404)
         self.assertEqual(self.root.get(
-            f'/api/chats/{alice_chat}').status_code, 200)
+            f'/api/chats/{alice_chat}').status_code, 404)
         # 中継署名付きユーザ申告でも同じ分離が効く
         def relayed(username=None):
             stamp = str(int(time.time()))
@@ -503,7 +510,11 @@ class OwnershipHttpTest(unittest.TestCase):
         self.assertEqual(relay_alice.get(
             f'/api/chats/{root_chat}').status_code, 404)
         relay_root = relayed('root')
-        self.assertIn(alice_chat, self.chat_ids(relay_root))
+        self.assertIn(root_chat, self.chat_ids(relay_root))
+        self.assertNotIn(alice_chat, self.chat_ids(relay_root))
+        self.assertNotIn(shared_chat, self.chat_ids(relay_root))
+        self.assertEqual(relay_root.get(
+            f'/api/chats/{alice_chat}').status_code, 404)
         # ユーザログインでない中継キーセッションは共有資格として全件
         relay_key = relayed()
         self.assertIn(alice_chat, self.chat_ids(relay_key))
@@ -587,8 +598,9 @@ class OwnershipHttpTest(unittest.TestCase):
         self.assertNotIn('old-chat', self.chat_ids(new_alice))
         self.assertEqual(new_alice.get(
             f'/api/chats/{alice_chat}').status_code, 404)
-        # admin からは旧データが残って見え、所有者は削除済み表示になる
-        rows = {x['id']: x for x in self.root.get('/api/chats').json()}
+        # 個別管理者には旧データを見せない。保守資格では削除済み表示。
+        self.assertNotIn(alice_chat, self.chat_ids(self.root))
+        rows = {x['id']: x for x in self.shared.get('/api/chats').json()}
         self.assertEqual(rows[alice_chat]['owner_id'], old_user_id)
         self.assertIsNone(rows[alice_chat]['owner_username'])
 

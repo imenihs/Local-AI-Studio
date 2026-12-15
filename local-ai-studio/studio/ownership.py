@@ -6,14 +6,13 @@
 user_id は変わるため、旧データへはアクセスできない。
 
 主体（principal）から作る Scope の種類:
-  user   … 非adminユーザ（chat / operator）。自分の所有データだけ見える。
-  admin  … adminユーザ。全データ（所有者なし含む）を見られ、新規作成分は
-           自分が所有者になる（降格後も自分のデータとして残る）。
+  user   … 個別ユーザ（管理者を含む）。本人の所有データだけ見える。
+           管理操作の許可は user_auth の機能権限で判定する。
   shared … APIキー／MCPキー／中継キーセッション／IDE接続キー経由などの
            共有資格。従来どおり admin 相当で全データを見られ、新規作成分は
            所有者なし（NULL）になる。ユーザを特定できない資格に特定ユーザの
-           所有を付けないためで、所有者なしデータは admin／共有資格だけが
-           見られる（非adminには見せない安全側）。
+           所有を付けないためで、所有者なしデータは共有保守資格だけが
+           見られる（個別ユーザには見せない安全側）。共有資格の分離は別工程。
   denied … 公開ページ・エージェント面など、データへ触れてはいけない主体。
   internal … HTTP を経由しない内部呼び出し用。HTTP ハンドラは必ず
            request_scope() の結果を渡すこと（渡し忘れは内部扱いになるため、
@@ -32,18 +31,18 @@ from dataclasses import dataclass
 class Scope:
     """1リクエスト分のデータアクセス範囲。"""
 
-    kind: str  # user / admin / shared / denied / internal
+    kind: str  # user / shared / denied / internal
     owner_id: str | None = None
     username: str | None = None
     role: str | None = None
 
     @property
     def unrestricted(self):
-        # admin・共有資格・内部呼び出しは所有者なし含め全件に触れる。
-        return self.kind in ('admin', 'shared', 'internal')
+        # 共有資格・内部呼び出しだけが所有者なし含め全件に触れる。
+        return self.kind in ('shared', 'internal')
 
     def can_access(self, owner_id):
-        """その所有者のデータに触れてよいか。所有者なしは非admin不可。"""
+        """その所有者のデータに触れてよいか。所有者なしは個別ユーザ不可。"""
         if self.unrestricted:
             return True
         return (self.kind == 'user' and self.owner_id is not None
@@ -52,9 +51,9 @@ class Scope:
     def can_access_run(self, run):
         """生成ラン購読／キャンセル可否。開始者か所有チャットの所有者だけ。
 
-        admin／共有資格が他人のチャットで開始したランは、そのチャットの
+        共有資格が他人のチャットで開始したランは、そのチャットの
         所有者も購読できる（自分のチャットへの回答だから）。逆に所有者なし
-        チャットのランは非adminには見せない。
+        チャットのランは個別ユーザには見せない。
         """
         if self.unrestricted:
             return True
@@ -66,13 +65,13 @@ class Scope:
     @property
     def new_owner_id(self):
         """新規作成データの所有者。共有資格・内部は所有者なし（NULL）。"""
-        return self.owner_id if self.kind in ('user', 'admin') else None
+        return self.owner_id if self.kind == 'user' else None
 
     def sql_filter(self, column):
-        """一覧取得用の WHERE 断片と引数。非adminは自分の行だけに絞る。
+        """一覧取得用の WHERE 断片と引数。個別ユーザは自分の行だけに絞る。
 
         owner_id が NULL の行は `= ?` に一致しないため、所有者なしデータは
-        自動的に非adminの一覧から外れる。
+        自動的に個別ユーザの一覧から外れる。
         """
         if self.unrestricted:
             return '1=1', ()
@@ -97,12 +96,10 @@ def scope_from_principal(principal):
     kind = principal.get('kind')
     if kind in ('user', 'gateway_user'):
         user_id = principal.get('user_id')
-        if not user_id:
+        if not isinstance(user_id, str) or not user_id:
             return DENIED
-        role = principal.get('role')
-        return Scope('admin' if role == 'admin' else 'user',
-                     owner_id=user_id, username=principal.get('username'),
-                     role=role)
+        return Scope('user', owner_id=user_id, username=principal.get('username'),
+                     role=principal.get('role'))
     if kind in ('api_key', 'mcp_key', 'gateway_key'):
         return SHARED
     return DENIED

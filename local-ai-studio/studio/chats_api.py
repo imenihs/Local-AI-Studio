@@ -5,9 +5,9 @@
 バックグラウンド生成（chat_runs）への接続だけを行う。
 
 所有者分離（studio/ownership.py）: 全ハンドラが request の principal から
-Scope を作り、get_chat / get_project の関所を通す。非adminユーザには自分
-のデータだけが見え、他人の ID を指定しても存在しない場合と同じ 404 に
-なる。admin と共有資格（APIキー等）は全件（所有者なし含む）に触れる。
+Scope を作り、get_chat / get_project の関所を通す。個別ユーザは管理者も
+本人のデータだけが見え、他人の ID は存在しない場合と同じ 404 になる。
+共有保守資格（APIキー等）の従来互換は別工程で整理する。
 """
 import uuid
 from contextlib import closing
@@ -311,10 +311,10 @@ def install(S):
                     (id, project['owner_id'])).fetchone():
                 # 自分のプロジェクトに他人のチャットが入っている場合、
                 # 削除の副作用（未分類化・リンク解除）を他人へ及ぼさない。
-                # admin が所有を整理してから削除する。
+                # ローカル管理CLIで所有を整理してから削除する。
                 raise HTTPException(
                     409, '他の所有者のチャットが含まれるため削除できません'
-                         '（admin に所有の整理を依頼してください）')
+                         '（ローカル管理CLIで所有を整理してください）')
         if S.lock.locked():
             raise HTTPException(409, '推論中')
         with closing(S.db()) as c:
@@ -326,7 +326,7 @@ def install(S):
                     (id, project['owner_id'])).fetchone():
                 raise HTTPException(
                     409, '他の所有者のチャットが含まれるため削除できません'
-                         '（admin に所有の整理を依頼してください）')
+                         '（ローカル管理CLIで所有を整理してください）')
             c.execute(
                 "UPDATE attachments SET scope='chat' WHERE chat_id IN"
                 ' (SELECT id FROM chats WHERE project_id=?)', (id,))
