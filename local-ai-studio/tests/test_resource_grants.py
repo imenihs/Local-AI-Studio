@@ -29,6 +29,85 @@ class WorkspaceGrantTest(unittest.TestCase):
     def db(self):
         return sqlite3.connect(self.database)
 
+    def test_external_transaction_rollback_and_commit(self):
+        self.grants.replace('alice-id', ['a'])
+        with closing(self.db()) as c:
+            c.execute("CREATE TABLE fixture_revision(value INTEGER NOT NULL)")
+            c.execute("INSERT INTO fixture_revision VALUES (1)")
+            c.commit()
+            for commit in (False, True):
+                with self.subTest(commit=commit):
+                    c.execute('BEGIN IMMEDIATE')
+                    c.execute("UPDATE fixture_revision SET value=2")
+                    self.assertEqual(self.grants._replace_in_tx(c, 'alice-id', ['b']), ['b'])
+                    self.assertTrue(c.in_transaction)
+                    self.assertEqual(self.grants._list_in_tx(c, 'alice-id'), ['b'])
+                    self.assertEqual(self.grants._require_in_tx(c, 'alice-id', 'b'),
+                                     self.b.resolve())
+                    with self.assertRaises(ResourceGrantError):
+                        self.grants._require_in_tx(c, 'alice-id', 'a')
+                    # 別接続は未確定変更を観測しない。
+                    self.assertEqual(self.grants.list_for('alice-id'), ['a'])
+                    if commit:
+                        c.commit()
+                    else:
+                        c.rollback()
+                    with closing(self.db()) as check:
+                        self.assertEqual(check.execute("SELECT value FROM fixture_revision").fetchone(),
+                                         (2 if commit else 1,))
+                        self.assertEqual(check.execute(
+                            "SELECT workspace FROM dev_workspace_claim_history ORDER BY workspace"
+                        ).fetchall(), [('a',), ('b',)] if commit else [('a',)])
+                    self.assertEqual(self.grants.list_for('alice-id'), ['b'] if commit else ['a'])
+        with self.assertRaises(ResourceGrantError):
+            self.grants.replace('bob-id', ['a'])
+
+    def test_external_transaction_failure_requires_caller_rollback(self):
+        self.grants.replace('alice-id', ['a'])
+        with closing(self.db()) as c:
+            c.execute("CREATE TABLE fixture_revision(value INTEGER NOT NULL)")
+            c.execute("INSERT INTO fixture_revision VALUES (1)")
+            # 履歴追加・旧割当DELETE後、新割当INSERT時の失敗。
+            c.execute("""CREATE TRIGGER fixture_fail BEFORE INSERT ON dev_workspace_grants
+                         WHEN NEW.workspace='b' BEGIN SELECT RAISE(ABORT, 'fixture failure'); END""")
+            c.commit()
+            c.execute('BEGIN IMMEDIATE')
+            c.execute("UPDATE fixture_revision SET value=2")
+            with self.assertRaises(sqlite3.IntegrityError):
+                self.grants._replace_in_tx(c, 'alice-id', ['b'])
+            self.assertTrue(c.in_transaction)
+            self.assertEqual(self.grants._list_in_tx(c, 'alice-id'), [])
+            self.assertEqual(c.execute("SELECT value FROM fixture_revision").fetchone(), (2,))
+            c.rollback()
+            self.assertEqual(c.execute("SELECT value FROM fixture_revision").fetchone(), (1,))
+            self.assertEqual(c.execute("SELECT workspace FROM dev_workspace_claim_history").fetchall(),
+                             [('a',)])
+        self.assertEqual(self.grants.list_for('alice-id'), ['a'])
+        # 公開ラッパーは自らrollbackを所有する。
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.grants.replace('alice-id', ['b'])
+        self.assertEqual(self.grants.list_for('alice-id'), ['a'])
+        with closing(self.db()) as c:
+            self.assertEqual(c.execute("SELECT workspace FROM dev_workspace_claim_history").fetchall(),
+                             [('a',)])
+            c.execute("DROP TRIGGER fixture_fail")
+            c.commit()
+        self.assertEqual(self.grants.replace('alice-id', ['b']), ['b'])
+
+    def test_internal_functions_require_caller_transaction(self):
+        with closing(self.db()) as c:
+            for method, args in (
+                (self.grants._list_in_tx, ('alice-id',)),
+                (self.grants._require_in_tx, ('alice-id', 'a')),
+                (self.grants._replace_in_tx, ('alice-id', ['a'])),
+            ):
+                with self.subTest(method=method.__name__):
+                    with self.assertRaises(ResourceGrantError):
+                        method(c, *args)
+                    self.assertFalse(c.in_transaction)
+        self.assertEqual(self.grants.list_for('alice-id'), [])
+
+
     def test_default_deny_and_independent_users(self):
         with self.assertRaises(ResourceGrantError):
             self.grants.require('alice-id', 'a')

@@ -128,17 +128,31 @@ class WorkspaceGrants:
                     result[name] = 'ownership_conflict'
             return [{'workspace': name, 'state': result[name]} for name in sorted(result)]
 
+    @staticmethod
+    def _require_transaction(c):
+        # 呼出側が開始したトランザクションを必須とする。
+        # 書込時の BEGIN IMMEDIATE は呼出側の責任（in_transactionでは
+        # ロック種別まで判別できない）。内部処理では確定・解放しない。
+        if not c.in_transaction:
+            raise ResourceGrantError('呼出側のトランザクションが必要です')
+
+    def _list_in_tx(self, c, owner_id):
+        self._require_transaction(c)
+        if not isinstance(owner_id, str) or not owner_id:
+            return []
+        claims = self._claims(c)
+        rows = c.execute(
+            "SELECT workspace,root_identity FROM dev_workspace_grants "
+            "WHERE owner_id=? ORDER BY workspace", (owner_id,)).fetchall()
+        return [name for name, identity in rows
+                if self._state(c, owner_id, name, identity, claims) == 'active']
+
     def list_for(self, owner_id):
         if not isinstance(owner_id, str) or not owner_id:
             return []
         with closing(self.db()) as c:
             c.execute('BEGIN')
-            claims = self._claims(c)
-            rows = c.execute(
-                "SELECT workspace,root_identity FROM dev_workspace_grants "
-                "WHERE owner_id=? ORDER BY workspace", (owner_id,)).fetchall()
-            return [name for name, identity in rows
-                    if self._state(c, owner_id, name, identity, claims) == 'active']
+            return self._list_in_tx(c, owner_id)
 
     def require(self, owner_id, name):
         """不整合・未割当・実体変更は同じ拒否。OS隔離の代替ではない。"""
@@ -146,13 +160,19 @@ class WorkspaceGrants:
             raise ResourceGrantError('ワークスペースの利用許可がありません')
         with closing(self.db()) as c:
             c.execute('BEGIN')
-            row = c.execute(
-                "SELECT owner_id,root_identity FROM dev_workspace_grants "
-                "WHERE workspace=?", (name,)).fetchone()
-            if (row is None or row[0] != owner_id
-                    or self._state(c, owner_id, name, row[1], self._claims(c)) != 'active'):
-                raise ResourceGrantError('ワークスペースの利用許可がありません')
-            return Path(row[1])
+            return self._require_in_tx(c, owner_id, name)
+
+    def _require_in_tx(self, c, owner_id, name):
+        self._require_transaction(c)
+        if not isinstance(owner_id, str) or not owner_id or not isinstance(name, str):
+            raise ResourceGrantError('ワークスペースの利用許可がありません')
+        row = c.execute(
+            "SELECT owner_id,root_identity FROM dev_workspace_grants "
+            "WHERE workspace=?", (name,)).fetchone()
+        if (row is None or row[0] != owner_id
+                or self._state(c, owner_id, name, row[1], self._claims(c)) != 'active'):
+            raise ResourceGrantError('ワークスペースの利用許可がありません')
+        return Path(row[1])
 
     def replace(self, owner_id, names):
         """管理者から検証済みの不変IDを受け、割当全体を原子的に更新する。
@@ -160,6 +180,23 @@ class WorkspaceGrants:
         認証・利用者の存在確認・実行中の失効処理は呼出側で実施する。
         解除しても帰属履歴を残す。別所有者への移管や既存内容の消去は行わない。
         """
+        with closing(self.db()) as c:
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                result = self._replace_in_tx(c, owner_id, names)
+                c.commit()
+                return result
+            except BaseException:
+                c.rollback()
+                raise
+
+    def _replace_in_tx(self, c, owner_id, names):
+        """呼出側のBEGIN IMMEDIATE内で置換する。例外時は呼出側が全体をrollback。
+
+        接続を開かず、commit/rollback/closeもしない。応答用一覧は
+        同じ接続から取得し、呼出側はcommit成功後にのみ返すこと。
+        """
+        self._require_transaction(c)
         if not isinstance(owner_id, str) or not owner_id:
             raise ResourceGrantError('ユーザーIDが不正です')
         if (not isinstance(names, list) or len(names) > 100
@@ -167,43 +204,36 @@ class WorkspaceGrants:
                 or len(set(names)) != len(names)):
             raise ResourceGrantError('重複のないワークスペース一覧が必要です')
         wanted = {name: self._root(name) for name in names}
-        with closing(self.db()) as c:
-            c.execute('BEGIN IMMEDIATE')
+        claims = self._claims(c)
+        current = dict(c.execute(
+            "SELECT workspace,root_identity FROM dev_workspace_grants WHERE owner_id=?",
+            (owner_id,)).fetchall())
+        # 同名だけでなく、不整合割当の旧実体と現在の登録先の両方を
+        # 検査する。別名・親子パスへの付け替えで解除確認を迂回させない。
+        invalid = []
+        for existing, previous in current.items():
+            if self._state(c, owner_id, existing, previous, claims) == 'active':
+                continue
             try:
-                claims = self._claims(c)
-                current = dict(c.execute(
-                    "SELECT workspace,root_identity FROM dev_workspace_grants WHERE owner_id=?",
-                    (owner_id,)).fetchall())
-                # 同名だけでなく、不整合割当の旧実体と現在の登録先の両方を
-                # 検査する。別名・親子パスへの付け替えで解除確認を迂回させない。
-                invalid = []
-                for existing, previous in current.items():
-                    if self._state(c, owner_id, existing, previous, claims) == 'active':
-                        continue
-                    try:
-                        registered = self._root(existing)
-                    except ResourceGrantError:
-                        registered = None
-                    invalid.append((existing, previous, registered))
-                for name, identity in wanted.items():
-                    if self._conflicts(claims, owner_id, name, identity):
-                        raise ResourceGrantError('別ユーザーの帰属履歴と重複します')
-                    if any(name == existing or _overlap(identity, previous)
-                           or (registered is not None and _overlap(identity, registered))
-                           for existing, previous, registered in invalid):
-                        raise ResourceGrantError('有効割当の帰属が不整合です。解除して確認してください')
-                # 解除は許可するが、現在の帰属も保存し、競合履歴を消さない。
-                c.executemany("""INSERT OR IGNORE INTO dev_workspace_claim_history
-                    (workspace, owner_id, root_identity) VALUES (?,?,?)""",
-                    [(name, owner_id, identity) for name, identity in current.items()]
-                    + [(name, owner_id, identity) for name, identity in wanted.items()])
-                c.execute("DELETE FROM dev_workspace_grants WHERE owner_id=?",
-                          (owner_id,))
-                c.executemany("INSERT INTO dev_workspace_grants VALUES (?,?,?)",
-                              [(name, owner_id, identity)
-                               for name, identity in wanted.items()])
-                c.commit()
-            except BaseException:
-                c.rollback()
-                raise
-        return self.list_for(owner_id)
+                registered = self._root(existing)
+            except ResourceGrantError:
+                registered = None
+            invalid.append((existing, previous, registered))
+        for name, identity in wanted.items():
+            if self._conflicts(claims, owner_id, name, identity):
+                raise ResourceGrantError('別ユーザーの帰属履歴と重複します')
+            if any(name == existing or _overlap(identity, previous)
+                   or (registered is not None and _overlap(identity, registered))
+                   for existing, previous, registered in invalid):
+                raise ResourceGrantError('有効割当の帰属が不整合です。解除して確認してください')
+        # 解除は許可するが、現在の帰属も保存し、競合履歴を消さない。
+        c.executemany("""INSERT OR IGNORE INTO dev_workspace_claim_history
+            (workspace, owner_id, root_identity) VALUES (?,?,?)""",
+            [(name, owner_id, identity) for name, identity in current.items()]
+            + [(name, owner_id, identity) for name, identity in wanted.items()])
+        c.execute("DELETE FROM dev_workspace_grants WHERE owner_id=?",
+                  (owner_id,))
+        c.executemany("INSERT INTO dev_workspace_grants VALUES (?,?,?)",
+                      [(name, owner_id, identity)
+                       for name, identity in wanted.items()])
+        return self._list_in_tx(c, owner_id)
