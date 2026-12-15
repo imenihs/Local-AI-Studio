@@ -4,8 +4,10 @@ The default instance serves the Local AI Studio repository itself; other
 instances serve workspaces registered locally in development.workspaces.
 
 Read (status, log, diff), commit of explicitly listed changed files, and fetch /
-fast-forward-only pull of the configured upstream. No push, reset, checkout, branch
-or amend. Fetch and pull need their own opt-in (development.allow_git_pull). Secret files are refused by path, and the content of
+fast-forward-only pull of the configured upstream, and push of the current
+branch to that upstream. No reset, checkout, branch or amend, and never a
+force push. Fetch/pull need development.allow_git_pull; push needs the
+separate development.allow_git_push plus confirm=true. Secret files are refused by path, and the content of
 files to be committed is checked for the actual key values before anything is staged.
 Every output is redacted for those key values as well.
 
@@ -18,10 +20,12 @@ directly (that mismatch was the git_commit path-resolution bug).
 """
 # 登録済みワークスペースのリポジトリに対する、範囲を絞ったGit操作。
 # 読み取り（status/log/diff）、明示列挙ファイルだけのcommit、設定済み
-# upstreamへのfetchとfast-forward限定pullのみを提供する。
-# push・reset・checkout・branch操作・amend は意図的に持たない。
+# upstreamへのfetchとfast-forward限定pull、現在ブランチのupstreamへの
+# push（force禁止・confirm必須）を提供する。
+# reset・checkout・branch操作・amend は意図的に持たない。
 # 各操作はローカル設定の個別許可（権限ゲート）を通過した場合だけ動く。
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -106,10 +110,15 @@ class GitTools:
     def pull_enabled(self):
         return bool(self.config.get('development', {}).get('allow_git_pull', False))
 
+    # pushは外向きのためpullとは別ゲート。キー不在（配布configに
+    # 未記載）も含め、明示的にtrueでなければ無効として扱う。
+    def push_enabled(self):
+        return bool(self.config.get('development', {}).get('allow_git_push', False))
+
     # 全操作の共通ゲート。fetch/pull はさらに専用許可を要求する
     # （外部ネットワークと作業ツリー更新を伴うため）。
     # git実行ファイルが無ければ、失敗を装わず明示的にエラーにする。
-    def require(self, commit=False, pull=False):
+    def require(self, commit=False, pull=False, push=False):
         enabled, allow_commit = self.settings()
         if not enabled:
             raise ValueError('Git tools are disabled (config.json development.git_tools)')
@@ -117,6 +126,8 @@ class GitTools:
             raise ValueError('Git commit is disabled (config.json development.allow_git_commit)')
         if pull and not self.pull_enabled():
             raise ValueError('Git fetch/pull is disabled (config.json development.allow_git_pull)')
+        if push and not self.push_enabled():
+            raise ValueError('Git push is disabled (config.json development.allow_git_push)')
         if not self.exe:
             raise ValueError('git executable not found')
 
@@ -405,6 +416,74 @@ class GitTools:
         return {'workspace': self.workspace, 'repository': str(self.root), 'upstream': upstream,
                 'before': before, 'after': after, 'updated': before != after,
                 'pull': self.redact(out)[:4000], 'status': self.redact(status)[:20000]}
+
+    # pushは外向き操作のためpullより一段厳しくする。現在ブランチを
+    # 設定済みupstreamへ送る固定操作のみで、remote・ref・オプションの
+    # 引数は受け付けず、force pushの経路を持たない。confirm=trueが
+    # 無ければ実行せず理由を返す。push前にfetchしてbehind/divergedを
+    # 検出し、リモート側の新しいコミットを上書き・競合させる前に止める。
+    # 認証情報はgit側の設定（資格情報ヘルパー等）に委ね、remote URLや
+    # トークンを結果・エラーへ出さない（URL内資格情報は伏せる）。
+    def push(self, confirm=False):
+        """Push the current branch to its configured upstream.
+
+        Fixed operation only: no remote, ref or option arguments, never
+        force. Requires confirm=True and development.allow_git_push.
+        Fetches first and refuses when behind or diverged.
+        """
+        self.require(push=True)
+        if confirm is not True:
+            raise ValueError('Git push requires confirm=true; nothing was pushed')
+        with self.lock:
+            branch = self.run('branch', '--show-current', check=False).strip()
+            if not branch:
+                raise ValueError('Detached HEAD; refusing to push')
+            upstream = self.run('rev-parse', '--abbrev-ref', '--symbolic-full-name',
+                                '@{upstream}', check=False).strip()
+            if not upstream or upstream.startswith('@{'):
+                raise ValueError('Current branch has no upstream; refusing to push')
+            # 送り先はブランチ設定から確定する。呼び出し側の引数では
+            # 変えられない。remote名とmerge refの形式も検証する。
+            remote = self.run('config', f'branch.{branch}.remote',
+                              check=False).strip()
+            merge_ref = self.run('config', f'branch.{branch}.merge',
+                                 check=False).strip()
+            if not re.fullmatch(r'[A-Za-z0-9._-]+', remote or ''):
+                raise ValueError('Upstream remote is not a plain remote name; refusing to push')
+            if not merge_ref.startswith('refs/heads/') or '..' in merge_ref:
+                raise ValueError('Upstream merge ref is not a branch ref; refusing to push')
+            try:
+                self.run('fetch', '--prune', remote, timeout=120)
+                counts = self.run('rev-list', '--left-right', '--count',
+                                  '@{upstream}...HEAD').split()
+                behind, ahead = int(counts[0]), int(counts[1])
+                if behind:
+                    raise ValueError(
+                        f'Upstream is ahead by {behind} commit(s) '
+                        f'({"diverged" if ahead else "behind"}); '
+                        'refusing to push. Fetch/pull first.')
+                before = self.run('rev-parse', '@{upstream}').strip()
+                head = self.run('rev-parse', 'HEAD').strip()
+                if not ahead:
+                    return {'workspace': self.workspace,
+                            'repository': str(self.root), 'branch': branch,
+                            'upstream': upstream, 'pushed': False,
+                            'nothing_to_push': True, 'commits': 0,
+                            'before': before, 'after': before, 'head': head}
+                out = self.run('push', remote, f'HEAD:{merge_ref}', timeout=180)
+            except ValueError as e:
+                # remote URLに資格情報が埋まっている場合に備え、
+                # エラー文中のURL資格情報を伏せてから返す。
+                raise ValueError(re.sub(r'://[^/@\s]+@', '://<redacted>@',
+                                        str(e))) from e
+            after = self.run('rev-parse', '@{upstream}').strip()
+            status = self._status_text()
+        return {'workspace': self.workspace, 'repository': str(self.root),
+                'branch': branch, 'upstream': upstream, 'pushed': True,
+                'nothing_to_push': False, 'commits': ahead,
+                'before': before, 'after': after, 'head': head,
+                'push': self.redact(out)[:4000],
+                'status': self.redact(status)[:20000]}
 
     # commitは明示列挙され、実際に変更のあるファイルだけが対象。
     # paths はワークスペース相対。変更有無の検証も秘密スキャンも

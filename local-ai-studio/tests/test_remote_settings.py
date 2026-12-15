@@ -250,7 +250,9 @@ class StoreTest(unittest.TestCase):
 
 class AgentAdminTest(unittest.TestCase):
     def test_register_and_revoke_via_service(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        # WindowsではRemoteServiceが開いたsqliteのハンドルが残り、
+        # 一時フォルダ削除がWinError 32で失敗するため掃除失敗を許容する。
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             base = Path(tmp) / 'local-ai-studio'
             base.mkdir()
             # エージェント無効でも登録・失効の準備はできる（実行系は無効のまま）。

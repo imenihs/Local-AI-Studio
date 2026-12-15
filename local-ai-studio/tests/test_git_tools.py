@@ -11,7 +11,9 @@ KEY = 'k' * 20 + '-secret-key-value'
 
 
 def git(root, *args):
-    return subprocess.run(['git', '-C', str(root), *args], capture_output=True, text=True, check=True).stdout
+    # Windowsの既定cp932復号では日本語ファイル名のUTF-8出力で落ちて
+    # stdoutがNoneになるため、encodingを明示する。
+    return subprocess.run(['git', '-C', str(root), *args], capture_output=True, text=True, encoding='utf-8', errors='replace', check=True).stdout
 
 
 @unittest.skipUnless(shutil.which('git'), 'git not installed')
@@ -31,7 +33,7 @@ class GitToolsTest(unittest.TestCase):
         git(self.root, 'commit', '-qm', 'init')
         key_file = Path(tmp.name) / 'key.txt'
         key_file.write_text(KEY + '\n')
-        self.config = {'development': {'git_tools': True, 'allow_git_commit': True, 'allow_git_pull': True}}
+        self.config = {'development': {'git_tools': True, 'allow_git_commit': True, 'allow_git_pull': True, 'allow_git_push': True}}
         self.g = GitTools(self.root, self.config, lambda: [key_file])
 
     def test_disabled_by_default(self):
@@ -250,6 +252,56 @@ class GitToolsTest(unittest.TestCase):
             self.g.fetch()
         with self.assertRaisesRegex(ValueError, 'allow_git_pull'):
             self.g.pull()
+
+    def test_push_normal_and_nothing_to_push(self):
+        # 正常系: bareリポジトリへ現在ブランチをupstreamへ送る。
+        self.make_remote()
+        (self.root / 'a.py').write_text('print(2)\n')
+        git(self.root, 'commit', '-qam', 'local change')
+        head = git(self.root, 'rev-parse', 'HEAD').strip()
+        branch = git(self.root, 'branch', '--show-current').strip()
+        result = self.g.push(confirm=True)
+        self.assertTrue(result['pushed'])
+        self.assertEqual(result['commits'], 1)
+        self.assertEqual(result['branch'], branch)
+        self.assertEqual(result['after'], head)
+        self.assertNotEqual(result['before'], result['after'])
+        bare = Path(self.root).parent / 'remote.git'
+        self.assertEqual(git(bare, 'rev-parse', branch).strip(), head)
+        # ahead 0 は正常系として区別して返す。
+        again = self.g.push(confirm=True)
+        self.assertFalse(again['pushed'])
+        self.assertTrue(again['nothing_to_push'])
+        self.assertEqual(again['commits'], 0)
+
+    def test_push_requires_confirm_and_gate(self):
+        self.make_remote()
+        (self.root / 'a.py').write_text('print(2)\n')
+        git(self.root, 'commit', '-qam', 'local change')
+        with self.assertRaisesRegex(ValueError, 'confirm=true'):
+            self.g.push()
+        self.config['development']['allow_git_push'] = False
+        with self.assertRaisesRegex(ValueError, 'allow_git_push'):
+            self.g.push(confirm=True)
+
+    def test_push_refuses_detached_and_no_upstream(self):
+        self.make_remote()
+        git(self.root, 'checkout', '-q', '--detach', 'HEAD')
+        with self.assertRaisesRegex(ValueError, 'Detached'):
+            self.g.push(confirm=True)
+        git(self.root, 'checkout', '-q', '-b', 'feature-no-upstream')
+        with self.assertRaisesRegex(ValueError, 'no upstream'):
+            self.g.push(confirm=True)
+
+    def test_push_refuses_behind_or_diverged(self):
+        other = self.make_remote()
+        self.push_from_other(other, 'print(2)\n')
+        # ローカルにも別コミットを積んでdivergedにする。
+        (self.root / 'b.py').write_text('print(3)\n')
+        git(self.root, 'add', 'b.py')
+        git(self.root, 'commit', '-qm', 'local divergent change')
+        with self.assertRaisesRegex(ValueError, 'refusing to push'):
+            self.g.push(confirm=True)
 
 
 if __name__ == '__main__':
