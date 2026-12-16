@@ -52,8 +52,51 @@ def apply_edits(text,edits,max_edits=12,max_new=24000):
 
 # 委任（delegate_*）失敗の原因分類。deadline超過・モデル無通信・生成上限・
 # 空応答・上流切断を区別し、呼び出し側が次の一手（短縮/thinking=false/
-# 開発ジョブ化）を選べる文言にする。部分回答は保持されないことも明示する
-# （complete() がバッファするため、失敗時に途中経過は返らない）。
+# 開発ジョブ化）を選べる文言にする。
+#
+# 部分結果保持（担当Z）: complete() はバッファ方式のため、従来は deadline
+# 取消や上流失敗で生成途中の回答が丸ごと消えていた。呼び出し側が作る
+# partial_sink（下記 dict）を engine.checked まで通し、content フレームが
+# 届くたびに上限付きで追記する。取消はタスク終了後に sink を読む形になる
+# （asyncio 単一スレッドで、wait_for が例外を返す時点で書込み側は停止済み）。
+# thinking は回答ではないため含めない。再試行時は試行開始時にリセットし、
+# 旧試行と新試行の本文が混ざらないようにする。
+PARTIAL_ANSWER_MAX_CHARS = 65536
+
+class DelegateFailure(ValueError):
+    """delegate 失敗。文言に加え原因コードと部分回答を構造化して運ぶ。
+
+    MCP 入口は str(e) を秘匿処理後 2000 字で切るため、部分回答を文言へ
+    埋めると大半が切り捨てられる。属性として分け、入口で partial_answer
+    フィールドへそのまま（秘匿処理・上限付きで）載せる。
+    """
+    def __init__(self, message, code, partial_answer='', partial_truncated=False):
+        super().__init__(message)
+        self.code = code
+        self.partial_answer = partial_answer
+        self.partial_truncated = bool(partial_truncated)
+
+def new_partial_sink():
+    return {'parts': [], 'chars': 0, 'truncated': False}
+
+def reset_partial_answer(sink):
+    if sink is not None:
+        sink['parts'].clear(); sink['chars'] = 0; sink['truncated'] = False
+
+def record_partial_answer(sink, text):
+    if sink is None or not isinstance(text, str) or not text:
+        return
+    room = PARTIAL_ANSWER_MAX_CHARS - sink['chars']
+    if room <= 0:
+        sink['truncated'] = True; return
+    if len(text) > room:
+        text = text[:room]; sink['truncated'] = True
+    sink['parts'].append(text); sink['chars'] += len(text)
+
+def partial_answer_of(sink):
+    if sink is None:
+        return '', False
+    return ''.join(sink['parts']), bool(sink['truncated'])
 def classify_delegate_failure(error):
     """例外から (原因コード, 再試行案内) を返す。未知は model_error。"""
     text=str(error);low=text.lower();name=type(error).__name__
@@ -67,7 +110,7 @@ def classify_delegate_failure(error):
         return ('upstream_ended','上流ストリームが異常終了しました。少し待って再試行し、繰り返す場合はモデル状態を確認してください。')
     return ('model_error','モデル呼び出しが失敗しました。プロンプトを短縮して再試行し、繰り返す場合は有界な開発ジョブ（submit_development_job）を使ってください。')
 
-def delegate_failure_message(role,model,thinking,deadline_seconds,prompt_chars,elapsed_seconds,error=None):
+def delegate_failure_message(role,model,thinking,deadline_seconds,prompt_chars,elapsed_seconds,error=None,partial_chars=0):
     """deadline超過（error=None）とその他失敗を、記録可能な1行文言にする。
 
     役割・モデル・thinking・期限・経過・プロンプト長を含め、後から
@@ -89,5 +132,7 @@ def delegate_failure_message(role,model,thinking,deadline_seconds,prompt_chars,e
             +' deadline_seconds='+str(deadline_seconds)
             +' elapsed_seconds='+format(float(elapsed_seconds),'.1f')
             +' prompt_chars='+str(prompt_chars)
-            +' partial_answer_retained=false. '+guidance
+            +' partial_answer_retained='+('true' if partial_chars else 'false')
+            +' partial_chars='+str(int(partial_chars or 0))+'. '+guidance
+            +(' partial_answerに途中までの回答を保持しています。' if partial_chars else '')
             +(' '+' '.join(hints) if hints else ''))

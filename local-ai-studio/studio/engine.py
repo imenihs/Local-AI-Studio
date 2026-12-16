@@ -17,7 +17,7 @@ import httpx
 from fastapi import HTTPException
 
 from .context import ceiling as _context_ceiling, plan as _context_plan
-from .delegation import model_for as specialist_model, validate_override
+from .delegation import model_for as specialist_model, record_partial_answer, reset_partial_answer, validate_override
 from .ide_protocol import context_cost
 from .inference import native_chat
 from .ollama_servers import OllamaServers
@@ -61,7 +61,7 @@ def install(S):
 
     # 推論ストリームの検品。length 到達・異常終了・空応答は Incomplete にする。
     # 再試行はユーザーに見える出力が出る前だけ（見えた後の再試行は二重表示になるため）。
-    async def checked(h,model,messages,stage='answer',request=None,buffered=False,allow_length=False,generation_cap=None,resolved_plan=None,**extra):
+    async def checked(h,model,messages,stage='answer',request=None,buffered=False,allow_length=False,generation_cap=None,resolved_plan=None,partial_sink=None,**extra):
         # Retry only before user-visible answer content or tool calls have escaped.
         request=request or Policy()
         last_length=None
@@ -77,6 +77,8 @@ def install(S):
             if trace:trace.set_plan(plan,attempt)
             yield {'progress':'plan','plan':plan,'attempt':attempt}
             done=False; visible=False; thought=False; pending=[]
+            # 再試行時は前試行の部分回答を捨てる（新旧本文の混在・二重化防止）。
+            reset_partial_answer(partial_sink)
             async for d in S.infer(h,model,messages,True,**opts,**extra):
                 if trace:trace.frame(d)
                 msg=d.get('message',{}); thought=thought or bool(msg.get('thinking'))
@@ -84,6 +86,9 @@ def install(S):
                     yield {'progress':'thinking','chars':len(msg['thinking']),'text':msg['thinking'],'attempt':attempt+1}
                 if msg.get('content') or msg.get('tool_calls'):
                     visible=True
+                    # buffered でも到着時点で保持する。done 前の取消・失敗で
+                    # pending ごと消えないようにするため（thinking は除く）。
+                    record_partial_answer(partial_sink,msg.get('content'))
                     if buffered:pending.append(d)
                     else:yield d
                 if d.get('done'):
@@ -103,9 +108,10 @@ def install(S):
         raise Incomplete(f'{stage}: retry exhausted')
 
     # バッファして全文を受け取る短い中間処理用（分類・要約など）。空応答は失敗として扱う。
-    async def complete(h,model,messages,stage='answer',request=None,**extra):
+    # partial_sink を渡すと、取消・失敗時にも生成途中の本文が sink に残る。
+    async def complete(h,model,messages,stage='answer',request=None,partial_sink=None,**extra):
         out=''
-        async for d in S.checked(h,model,messages,stage,request,buffered=True,**extra):out+=d.get('message',{}).get('content','')
+        async for d in S.checked(h,model,messages,stage,request,buffered=True,partial_sink=partial_sink,**extra):out+=d.get('message',{}).get('content','')
         if not out.strip():raise Incomplete('Empty response')
         return out
 
@@ -272,7 +278,7 @@ def install(S):
     # 次の専門モデルはオーケストレータ（run_engine / 開発ジョブ側）が開始する。
 
     # 専門モデル呼び出し。役割ごとに thinking／回答予算を固定し、GPU ロック内で実行する。
-    async def ask_specialist(role,prompt,model=None,thinking=None):
+    async def ask_specialist(role,prompt,model=None,thinking=None,partial_sink=None):
         # 上書き指定時のみ役割固定モデル・thinking設定を変える。既定は現行維持。
         validate_override(S.CONFIG,model,thinking,role=role)
         alias=model or specialist_model(role,S.CONFIG)
@@ -291,7 +297,7 @@ def install(S):
         async with S.lock:
             if trace:trace.emit('gpu_acquired')
             async with S.ide_client() as h:
-                return await S.complete(h,alias,messages,stage='specialist',request=pol,**({'format':'json'} if trace and trace.structured else {}))
+                return await S.complete(h,alias,messages,stage='specialist',request=pol,partial_sink=partial_sink,**({'format':'json'} if trace and trace.structured else {}))
     # VRAM・速度計測用プローブ。計測エンドポイント側が GPU ロックを保持する前提で、他推論と競合させない。
     async def benchmark_probe(alias,ctx,kind='short'):
         # The measurement endpoint owns the GPU lock for the entire probe.

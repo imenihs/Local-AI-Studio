@@ -4,7 +4,7 @@
 # RemoteService 等へ委譲し、ここでは入出力変換と入口確認に徹する。
 # 権限設定そのものはMCPからは変更できず、ローカル設定と、許可ネットワーク
 # 直接アクセスまたは admin ユーザセッションの Web UI だけが変更経路になる。
-import asyncio, json, time
+import asyncio, inspect, json, time
 from pathlib import Path, PurePosixPath
 from contextlib import closing
 from fastapi import HTTPException,Request
@@ -29,7 +29,7 @@ from .studio_control import StudioControl
 from .user_auth import is_admin_session
 from .resource_grants_api import install_resource_grants
 from .context import ceiling
-from .delegation import ROLES as DELEGATION_ROLES, delegate_failure_message, model_for as delegation_model, validate_override
+from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure, ROLES as DELEGATION_ROLES, classify_delegate_failure, delegate_failure_message, model_for as delegation_model, new_partial_sink, partial_answer_of, validate_override)
 from fastapi.responses import FileResponse
 
 
@@ -152,6 +152,26 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 含む）を収集してプロンプトへ注入し、SHA-256 を結果に記録する。
     # 取得できない・矛盾する場合はモデルを呼ばずに停止する
     # （require_instructions）。workspace 省略時は従来どおり規約注入なし。
+    # delegate 失敗の構造化結果。部分回答は成功時の answer と同じ呼び出し側へ
+    # 返すものだが、エラー経路の秘匿処理（鍵の伏せ字）と上限は必ず通す。
+    # partial_answer_retained は「この結果に partial_answer が入っている」意。
+    def _delegate_failure_result(error):
+        partial=jobs.events_store.clean(error.partial_answer)
+        truncated=error.partial_truncated or len(partial)>PARTIAL_ANSWER_MAX_CHARS
+        return {'error':jobs.events_store.clean(str(error))[:2000],
+                'failure_code':error.code,
+                'partial_answer':partial[:PARTIAL_ANSWER_MAX_CHARS],
+                'partial_answer_retained':bool(partial),
+                'partial_answer_truncated':truncated}
+    # ask は注入可能な呼び出し可能オブジェクトで、partial_sink を知らない
+    # 旧来の実装（テスト用フェイク等）もあり得る。受け付ける場合だけ渡し、
+    # 受け付けない場合は従来動作（partial_answer_retained=false）に倒す。
+    def _ask_partial_kwargs(sink):
+        try:params=inspect.signature(ask).parameters
+        except (TypeError,ValueError):return {}
+        if 'partial_sink' in params or any(p.kind==inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            return {'partial_sink':sink}
+        return {}
     def _role_model_ok(role,config):
         try:delegation_model(role,config);return True
         except ValueError:return False
@@ -186,14 +206,21 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                     +'\n\n【依頼】\n'+prompt)
         # 期限・経過・プロンプト長を成功/失敗の両方に記録し、deadline超過と
         # モデル無通信・生成上限等を区別した再試行案内を返す（担当M）。
-        # 部分回答は保持されないため、その旨も文言に明示する。
+        # 部分回答は partial_sink に保持し、失敗時に partial_answer として
+        # 返す（担当Z）。wait_for の取消完了後に sink を読むため競合しない。
+        # 呼び出し側都合の CancelledError は従来通りそのまま伝播させる。
         deadline=jobs.step_deadline(role);started=time.monotonic()
         try:resolved_model=model or (delegation_model(role,config) if role in DELEGATION_ROLES else None)
         except ValueError:resolved_model=model
-        try:answer=await asyncio.wait_for(ask(role,prompt) if model is None and thinking is None else ask(role,prompt,model=model,thinking=thinking),deadline)
-        except asyncio.TimeoutError:raise ValueError(delegate_failure_message(role,resolved_model,thinking,deadline,len(prompt),time.monotonic()-started)) from None
+        sink=new_partial_sink()
+        try:answer=await asyncio.wait_for(ask(role,prompt,**_ask_partial_kwargs(sink)) if model is None and thinking is None else ask(role,prompt,model=model,thinking=thinking,**_ask_partial_kwargs(sink)),deadline)
+        except asyncio.TimeoutError:
+            partial,truncated=partial_answer_of(sink)
+            raise DelegateFailure(delegate_failure_message(role,resolved_model,thinking,deadline,len(prompt),time.monotonic()-started,partial_chars=len(partial)),'deadline_exceeded',partial,truncated) from None
         except asyncio.CancelledError:raise
-        except RuntimeError as e:raise ValueError(delegate_failure_message(role,resolved_model,thinking,deadline,len(prompt),time.monotonic()-started,error=e)+' Cause: '+str(e)[:500]) from None
+        except RuntimeError as e:
+            partial,truncated=partial_answer_of(sink)
+            raise DelegateFailure(delegate_failure_message(role,resolved_model,thinking,deadline,len(prompt),time.monotonic()-started,error=e,partial_chars=len(partial))+' Cause: '+str(e)[:500],classify_delegate_failure(e)[0],partial,truncated) from None
         result={'role':role,'model':resolved_model,'thinking':thinking,'answer':answer,'elapsed_seconds':round(time.monotonic()-started,3),'deadline_seconds':deadline,'prompt_chars':len(prompt),**({'web_sources':status} if status else {})}
         if instructions is not None:
             # どの規約（パスとSHA-256）を見て回答したかを呼び出し側へ残す。
@@ -293,6 +320,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if p.get('workspace') is not None:_require_grant(request,p.get('workspace'))
         elif _individual(request) is not None and p.get('files'):_require_grant(request,'self')
         try:return await specialist(p.get('role'),p.get('prompt'),workspace=p.get('workspace'),files=p.get('files'),model=p.get('model'),thinking=p.get('thinking'))
+        except DelegateFailure as e:raise HTTPException(400,_delegate_failure_result(e))
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/verify')
     async def verify(p:dict):
@@ -733,6 +761,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 else:raise ValueError('Unknown tool')
             # 例外は秘匿処理（clean）を通してから返す。エラーメッセージ経由で
             # 鍵や本文が外部へ漏れる経路を塞ぎ、長さにも上限を置く。
+            except DelegateFailure as e:result=_delegate_failure_result(e);error=True
             except Exception as e:result={'error':jobs.events_store.clean(str(e))[:2000]};error=True
             return reply({'content':[{'type':'text','text':json.dumps(result,ensure_ascii=False)}],'isError':error})
         return {'jsonrpc':'2.0','id':id,'error':{'code':-32601,'message':'Method not found'}}

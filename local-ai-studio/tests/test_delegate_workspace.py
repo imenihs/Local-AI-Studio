@@ -14,7 +14,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from studio.delegation import classify_delegate_failure, delegate_failure_message
+from studio.delegation import (classify_delegate_failure,
+                               delegate_failure_message,
+                               record_partial_answer)
 from studio.project_instructions import collect_instructions, require_instructions
 
 
@@ -86,10 +88,18 @@ class DelegateWorkspaceTest(unittest.TestCase):
         self.seen = []
         self.ask_mode = 'ok'
 
-        async def ask(role, prompt, model=None, thinking=None):
+        async def ask(role, prompt, model=None, thinking=None,
+                      partial_sink=None):
             self.seen.append((role, prompt, model, thinking))
             if self.ask_mode == 'slow':
                 await asyncio.sleep(30)
+            if self.ask_mode == 'partial_slow':
+                record_partial_answer(partial_sink, '途中までの計画')
+                await asyncio.sleep(30)
+            if self.ask_mode == 'partial_idle':
+                record_partial_answer(partial_sink, '途中までのレビュー')
+                raise RuntimeError(
+                    'Ollama stream idle timeout: no frame for 90 seconds')
             if self.ask_mode == 'idle':
                 raise RuntimeError(
                     'Ollama stream idle timeout: no frame for 90 seconds')
@@ -228,6 +238,27 @@ class DelegateWorkspaceTest(unittest.TestCase):
         self.assertIn('thinking=false', text)
         self.assertIn('分割・短縮', text)
 
+    def test_deadline_error_returns_partial_answer(self):
+        self.ask_mode = 'partial_slow'
+        result, error = self.call('delegate_planning',
+                                  {'prompt': '計画', 'thinking': False})
+        self.assertTrue(error, result)
+        self.assertEqual(result['failure_code'], 'deadline_exceeded')
+        self.assertEqual(result['partial_answer'], '途中までの計画')
+        self.assertTrue(result['partial_answer_retained'])
+        self.assertFalse(result['partial_answer_truncated'])
+        self.assertIn('partial_answer_retained=true', result['error'])
+        self.assertIn('partial_chars=7', result['error'])
+
+    def test_model_idle_error_returns_partial_answer(self):
+        self.ask_mode = 'partial_idle'
+        result, error = self.call('delegate_review',
+                                  {'prompt': 'レビュー', 'thinking': False})
+        self.assertTrue(error, result)
+        self.assertEqual(result['failure_code'], 'model_idle')
+        self.assertEqual(result['partial_answer'], '途中までのレビュー')
+        self.assertTrue(result['partial_answer_retained'])
+
     def test_model_idle_error_is_classified_not_deadline(self):
         self.ask_mode = 'idle'
         result, error = self.call('delegate_review',
@@ -250,6 +281,13 @@ class DelegateFailureMessageTest(unittest.TestCase):
         ]
         for error, code in cases:
             self.assertEqual(classify_delegate_failure(error)[0], code)
+
+    def test_failure_message_records_partial_chars(self):
+        text = delegate_failure_message(
+            'planning', 'qwen', False, 120, 100, 120.0, partial_chars=42)
+        self.assertIn('partial_answer_retained=true', text)
+        self.assertIn('partial_chars=42', text)
+        self.assertIn('partial_answerに途中までの回答', text)
 
     def test_deadline_message_without_hints_when_thinking_false(self):
         text = delegate_failure_message(

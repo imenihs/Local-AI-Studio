@@ -37,6 +37,7 @@
 - アクセシビリティ・表示品質（担当U）: 記号のみボタン等へのaria属性、:focus-visible、モバイルでのタップ領域・入力欄ズーム回避・prefers-reduced-motion対応を追加した（コントラストは実測でAA合格のため色変更なし）。
 - バックアップ・復旧（担当V）: DB online backup＋integrity確認、config・needs_review候補の退避（鍵は除外）、manifest検証、保持14日/最新3件のprune、dry-run既定＋退避付き復旧を実装し、手順をdocs/BACKUP_RESTORE.mdへ記録した。
 - 全回帰728件OKを確認した（skipは未実施であり合格扱いしない）。認証後本番画面の通し確認とmain統合は未実施。
+- delegate部分結果保持（担当Z）: engineが生成途中のcontentを上限65536字で保持し（thinking除外・再試行時リセット）、deadline超過・モデル無通信等の失敗時にMCP/RESTのエラー結果へpartial_answer（秘匿処理済み・切捨てフラグ・failure_code付き）として返す。
 
 ## 0.10.0（候補・未リリース）
 
