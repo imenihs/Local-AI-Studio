@@ -8,7 +8,7 @@ allow_source_read の明示許可が前提。親候補の引き継ぎ判定（pa
 """
 import json, os
 from pathlib import Path
-from .paths import DENY, MAX_FILE, digest, safe_name, source_path
+from .paths import DENY, MAX_FILE, digest, require_editable_file, safe_name, source_path
 
 
 class JobWorkspaceMixin:
@@ -112,7 +112,7 @@ class JobWorkspaceMixin:
         root=self.workspace_root(workspace)
         if not self.config.get('development',{}).get('allow_source_read',False):raise ValueError('Source reading disabled; enable locally')
         path=source_path(root,name)
-        if not path.is_file() or path.stat().st_size>MAX_FILE:raise ValueError('File missing or too large')
+        require_editable_file(path,name)
         if type(start)!=int or type(end)!=int or not 1<=start<=end or end-start>399:raise ValueError('Read at most 400 lines')
         lines=path.read_text(encoding='utf-8').splitlines(keepends=True);text=''.join(lines[start-1:end])
         if len(text)>24000:raise ValueError('Line range too large; narrow the request')

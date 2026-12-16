@@ -21,6 +21,19 @@ SPECIAL_NAMES={'Makefile','Dockerfile'}
 DENY={'.git','.venv','venv','node_modules','__pycache__','.localai-work','api-key.txt','config.json','config.local.json','start.local.bat','chats.sqlite3','ollama','data','secrets','credentials','.env','uploads','attachments'}
 MAX_FILE=200_000
 
+# 存在しないファイルと上限超過を同一文言で返すと、workspace取り違え
+# （例: project側docs/をself側で読む）を「肥大化」と誤認する事故になる
+# （2026-12-17タスクJで実際に発生）。判定をここに集約し、原因と次アクションを
+# 分けて返す。上限そのものは維持し、docsは分割して上限未満に保つ運用とする。
+def require_editable_file(path,name):
+    if not path.is_file():
+        raise ValueError('File not found in this workspace: '+name
+            +' (check the workspace: app files use self, project-root files such as docs/ use project)')
+    size=path.stat().st_size
+    if size>MAX_FILE:
+        raise ValueError(f'File too large: {name} is {size} bytes, limit is {MAX_FILE} bytes; split the file or archive old sections')
+    return size
+
 # パス検証の第一関門。絶対パス・親参照・隠し要素・Windows予約名・
 # 秘密情報を示す名前（secret/token/password 等）をすべて拒否する。
 # ここを通らない名前は、読み取りでも書き込みでも一切扱わない。

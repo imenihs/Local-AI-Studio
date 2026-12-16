@@ -11,7 +11,7 @@ from ..delegation import apply_edits
 from ..test_runner import resolve_test_profile
 from ..remote_ops.protocol import MAX_FILES_PER_OP
 from .paths import (DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
-                    is_regression_test, safe_name, source_path)
+                    is_regression_test, require_editable_file, safe_name, source_path)
 from .remote_verify import normalize_remote_spec
 
 
@@ -119,7 +119,7 @@ class JobSubmitMixin:
             base_hashes[name]=None
         for name in files:
             p=base_path(name)
-            if not p.is_file() or p.stat().st_size>MAX_FILE:raise ValueError('File missing or too large: '+name)
+            require_editable_file(p,name)
             # 自プロジェクトの既存回帰テスト編集は、明示許可が無い限り拒否する。
             # 親候補で新規作成されたテストだけは引き継ぎ編集を許す例外扱い。
             if root==self.base.resolve() and is_regression_test(name) and (name not in inherited or inherited[name] is not None) and not cfg.get('allow_existing_test_edits',False):raise ValueError('Existing regression tests protected: '+name)

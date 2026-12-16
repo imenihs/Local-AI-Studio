@@ -33,6 +33,7 @@
 - チャットエージェント段階3（担当G、63e43b1）: SSH固定操作（`ssh_operation`／`ssh_plan`、既存remote_opsの固定操作のみで任意コマンド・未知paramsは拒否）とgit実行系（`git_commit`／`git_fetch`／`git_pull`／`git_push`、既存git_tools経由のみでforce・remote・ref指定の経路なし）をチャットエージェントへ公開した。読み取り系SSHは即時実行し、実行系SSHとgit実行系は保留記録方式でユーザーの明示承認がある次ターンでのみ実行する（同一ターン自己確認・引数を変えたconfirmは拒否）。admin／共有資格のみで、operatorはgit／remote閉鎖を維持し、chatロールにはツールを開かない。実行系は背景実行で`execution_id`を返し、結果取得と完了通知ポーリングで成否・失敗理由を返す。エージェント固定操作（C方式）は有効化が範囲外のため未公開。設計は `docs/CHAT_AGENT_DESIGN.md` を段階1〜3実装済みに更新した。
 - 本版上げは全回帰（verification_level full）を実施したうえで正式反映する。認証後本番画面の通し確認とmain統合は未実施。skipは未実施であり合格扱いしない。
 - 品質改善継続（タスクI、fd5a51fほか）: チャット削除確認に対象チャット名と取消不可を明示し削除ボタンへtitleを追加、資料管理と関連チャット参照の空状態へ次アクション案内を追加した。検証記録は `docs/VERIFICATION_018.md` に置いた（`docs/VERIFICATION.md` 本体がファイル上限200,000バイト超過でMCP経由編集不可のため。本体の分割と統合が次作業）。未確認項目5件・needs_review候補棚卸し・skip49分類再確認は同書参照。
+- docs肥大化対応と前提訂正（タスクJ）: `docs/VERIFICATION.md`／`docs/AGENT_HANDOFF.md` の正本はプロジェクトルート側（workspace=project、39,836／101,211バイト）で上限200,000バイト未満であり、超過前提はworkspace=selfの存在しない同名ファイルへの同一エラー文言（`File missing or too large`）による誤認だった。VERIFICATION_018の記録を本体へ統合し、旧節を `docs/archive/` へ原文のまま分割して本体を約34KB／約38KBにした。未照合needs_review候補28件の個別差分照合（削除はしていない）とMAX_FILE維持の設計判断も本体へ記録した。再発防止として読み取り・投入時のエラーを「存在しない（workspace確認案内付き）」と「上限超過（実サイズと上限を明示）」に分離し、回帰テストを追加した。認証後本番画面の通し確認とmain統合は未実施。skipは未実施であり合格扱いしない。
 
 ## 0.17.0（候補・未リリース）
 

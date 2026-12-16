@@ -1,5 +1,7 @@
 # 検証記録（v0.18.0時点、タスクI）
 
+> **統合済み（2026-12-17、タスクJ）**: 本書の内容はプロジェクトルート側 `docs/VERIFICATION.md` 本体へ統合した。以後の正本は本体であり、本書は経緯参照用に残す。「本体がMAX_FILE超過で編集不可」という下記の前提は誤認だった（本体はproject側で39,836バイト、上限未満。workspace=selfの存在しない同名ファイルへの同一エラー文言が原因）。訂正と設計判断は本体の「タスクJ訂正」「MAX_FILE上限の設計判断」節を参照。
+
 本書は `docs/VERIFICATION.md` の続きとして2026-12-17に作成した。理由は、`docs/VERIFICATION.md` 本体が開発ジョブのファイル上限 `MAX_FILE=200,000` バイト（`studio/jobs/paths.py`）を超えており、MCP経由の読み取り（read_workspace_source）・決定的パッチ（submit_supervisor_patch）・開発ジョブ投入のいずれでも編集できないためである（2026-12-17に実測で拒否を確認。`docs/AGENT_HANDOFF.md` も同様に上限超過で読み取り不可）。
 
 次作業として、実機ローカルで `docs/VERIFICATION.md` の旧節を `docs/archive/verification/` へ移して本体を上限未満へ分割し、本書の内容を本体冒頭へ統合すること。分割が済むまで、検証記録の最新分は本書を正とする。
