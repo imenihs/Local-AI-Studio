@@ -381,6 +381,7 @@
 ## 担当AT宣言（2026-12-17、第13波・0.14.0版上げとfull回帰）
 
 - 担当AT: 第12波（担当AQ通知・状態表示改善 c1e66a1、担当ARチャット書出/読込 d32d954、担当AS UI文言整合 410f0d1）の統合確認後、0.13.0→0.14.0版上げとCHANGELOG整理（担当AQ・AS記録の補完、0.13.0節へ追記されていた担当AR記録を0.14.0節へ移す）、関係回帰、統合、push、再起動、health確認、full回帰完走とdocs/VERIFICATION.mdへの記録・pushを行う。対象ファイルは local-ai-studio/studio/version.py・local-ai-studio/CHANGELOG.md・local-ai-studio/tests/test_v074_version.py・docs/VERIFICATION.md・本欄のみ。同時編集回避を依頼する。競合したら待つ。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
+- 担当AT完了: 0.14.0版上げを統合（b277cb4、候補f0a5ac3b、関係224件pass・skipped=18、差分3ファイルのみ）、push・再起動後health version 0.14.0確認。CHANGELOG 0.14.0節へ第12波（担当AQ・AR・AS）を整理し、AR記録を0.13.0節から移動、AQ・AS記録を補完した。full回帰は文書のみ候補e0a4d5c7で842件・336.375秒・OK（skipped=49、失敗0）で完走し、結果をdocs/VERIFICATION.mdへ記録した。skip49件は未実施であり合格扱いしない。認証後本番画面通し確認とmain統合は未実施。
 
 ## 担当AU宣言（2026-12-17、第13波・プロジェクト管理UX改善）
 
