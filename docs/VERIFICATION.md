@@ -194,4 +194,6 @@
 | 2026-12-16 | f55b207 | 実機Windows関係回帰 | 第2段階(4) 実行隔離検証 | tests/test_execution_isolation.py 2件合格・skipなし・failure/error 0。親終了後も孫残存で証拠不完全・解放拒否・解除RESOURCE_BUSY、guard停止で孫heartbeat停止・active=0・証拠付き解放、予約通しを実assert | OSアカウント/ACL・ネットワーク・資源上限の隔離は未成立のため実行入口解禁なし。認証後本番画面通し確認は未実施 |
 | 2026-12-16 | 549517b | 実機Windows関係回帰 | 第2段階(5) 予約と実ジョブ投入の所有者付き原子接続・再起動時running予約終了照合 | 316件合格・skip24 | skipは未実施で合格扱いしない。当時は実行入口閉鎖、認証後本番画面通し確認未実施 |
 | 2026-12-16 | d9a800f/49b7dd2/00107b4 | 実機Windows関係回帰 | 第2段階(6) 家族限定・事故防止前提の実行解禁 | 経路許可142件・割当183件・資源上限251件合格と記録。12:03:26再起動・version 0.10.0・active_jobs 0 | 専用OSアカウント/ACL・送信遮断は家族限定方針で対象外。認証後本番画面通し確認（家族ユーザー実行入口含む）・skip16 Linux実行は未実施で合格扱いしない |
+| 2026-12-16 | a0d5ada | Linux（Muse環境、複製リポジトリ、ユーザ承認済み） | skip16 Linux実行 | 対象6モジュール163件合格・skip0・failure/error 0（test_remote_ssh/test_codex_remote/test_agent/test_ssh_worktree_cleanup/test_idempotent_resume/test_agent_resident_bundle）。POSIX専用統合・権限・パス・symlink系を含む | 初回はfastapi不足とpythonコマンド不在で失敗し、venv構築とPATH整備後に合格。認証後本番画面通し確認は未実施 |
+| 2026-12-16 | 0.10.0候補 | 設計確定・実機関係回帰 | 最終管理者保守復旧契約・監査保持期間 | 最後の管理者は削除・無効化・降格不可、復旧はローカルCLIのみ（Web UI/MCP不可）。監査保持は90日・期限切れ自動削除・拒否監査も90日、既定値を14日から90日へ変更し関係回帰152件合格 | 配布config.jsonの明示値14が残る場合はそちらが優先されるため、実効値の確認が必要 |
 |  |  |  |  |  |  |
