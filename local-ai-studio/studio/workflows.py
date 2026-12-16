@@ -43,15 +43,31 @@ class Workflows:
     def _validate_job(spec):
         if not isinstance(spec,dict) or set(spec)-REQUEST_FIELDS:
             raise ValueError('Invalid workflow stage fields')
-        if not isinstance(spec.get('goal'),str) or not 1<=len(spec['goal'])<=8000:
+        if not isinstance(spec.get('goal'),str) or not spec['goal'].strip() or len(spec['goal'])>8000:
             raise ValueError('Every stage requires a bounded goal')
         files=spec.get('files',[]);new=spec.get('new_files',[])
         if not isinstance(files,list) or not isinstance(new,list) or not 1<=len(files)+len(new)<=8:
             raise ValueError('Every stage requires 1–8 explicit files')
+        if any(not isinstance(n,str) or not n.strip() for n in files+new):
+            raise ValueError('Stage files must be non-empty paths')
         names=[safe_name(n) for n in files+new]
         if len(set(n.casefold() for n in names))!=len(names):raise ValueError('Duplicate stage file')
         mode=spec.get('mode','auto')
         if mode not in ('auto','direct','patch'):raise ValueError('Invalid stage mode')
+        # 任意フィールドも投入時点で型を固定する。型違いをDBへ入れて
+        # 段階実行時（モデル呼出後）に初めて落ちる形にしない。
+        if 'workspace' in spec and (not isinstance(spec['workspace'],str) or not 1<=len(spec['workspace'].strip())<=64):
+            raise ValueError('Invalid stage workspace')
+        if 'local_review' in spec and not isinstance(spec['local_review'],bool):
+            raise ValueError('local_review must be a boolean')
+        if spec.get('test_profile') is not None and (not isinstance(spec['test_profile'],str) or len(spec['test_profile'])>64):
+            raise ValueError('Invalid test_profile')
+        for k in ('plan','acceptance'):
+            if spec.get(k) is not None and (not isinstance(spec[k],str) or len(spec[k])>8000):
+                raise ValueError('Plan and acceptance must be bounded text')
+        for k in ('ranges','patches'):
+            if spec.get(k) is not None and not isinstance(spec[k],dict):
+                raise ValueError(f'{k} must be an object')
         if mode!='auto' and any(not isinstance(spec.get(k),str) or not 1<=len(spec[k])<=8000 for k in ('plan','acceptance')):
             raise ValueError('Direct and patch stages require a plan and acceptance criteria')
         if mode=='patch' and (not isinstance(spec.get('patches'),dict) or set(spec['patches'])!=set(files+new)):
@@ -65,7 +81,7 @@ class Workflows:
         if not self.jobs.config.get('development',{}).get('enabled',False):raise ValueError('Development disabled locally')
         if not isinstance(request,dict) or set(request)-{'title','steps','parent_job_id'}:raise ValueError('Invalid workflow fields')
         title=request.get('title');steps=request.get('steps')
-        if not isinstance(title,str) or not 1<=len(title)<=200 or not isinstance(steps,list) or not 1<=len(steps)<=12:
+        if not isinstance(title,str) or not title.strip() or len(title)>200 or not isinstance(steps,list) or not 1<=len(steps)<=12:
             raise ValueError('Title and 1–12 explicit stages required')
         if len(json.dumps(request,ensure_ascii=False).encode('utf-8'))>1_500_000:raise ValueError('Workflow request too large')
         if len(self.active)>=2:raise ValueError('Workflow limit reached')
@@ -93,6 +109,8 @@ class Workflows:
                 combined={**main,**fallback};self._validate_job(combined)
                 if combined.get('mode','auto')=='auto':raise ValueError('Fallback must be direct or patch')
         parent=request.get('parent_job_id')
+        if parent is not None and (not isinstance(parent,str) or not 1<=len(parent.strip())<=128):
+            raise ValueError('Invalid parent_job_id')
         # 親候補が指定された場合は投入時点で検証し、引き継げない候補を
         # 抱えたまま段階実行へ進まないようにする。
         if parent:self.jobs.parent(parent,self.jobs.workspace_root(workspace))
@@ -108,21 +126,39 @@ class Workflows:
         if not row:raise KeyError('Unknown workflow')
         out=dict(row);out['request']=json.loads(out['request']);out['state']=json.loads(out['state']);return out
 
+    # 表示用読み取り。壊れたrequest/state JSONで照会・一覧全体を
+    # 落とさず、data_corruptを明示して劣化表示する（ジョブ表示と同方針）。
+    # 実行系（_run/resume/cancel）は従来通り_rawの明示エラーで止まる。
+    def _raw_display(self,id):
+        with closing(self.db()) as c:row=c.execute('SELECT * FROM dev_workflows WHERE id=?',(id,)).fetchone()
+        if not row:raise KeyError('Unknown workflow')
+        out=dict(row);corrupt=[]
+        for key,fallback in (('request',{}),('state',{'index':0,'parent_job_id':None,'stages':[]})):
+            try:value=json.loads(out[key])
+            except (TypeError,ValueError):value=None
+            if not isinstance(value,dict):corrupt.append(key);value=fallback
+            out[key]=value
+        if corrupt:out['data_corrupt']=corrupt
+        return out
+
     # 状態照会ではパッチ本文とフォールバック本文を返さない。
     # 構造と進捗だけを示し、大きな本文や秘密の再送を避ける。
     def get(self,id):
-        out=self._raw(id);req=out.pop('request');state=out['state']
+        out=self._raw_display(id);req=out.pop('request');state=out['state']
+        steps=req.get('steps') if isinstance(req.get('steps'),list) else []
+        stages=state.get('stages') if isinstance(state.get('stages'),list) else []
+        state['stages']=stages
         # Return structure and conditions, not full patch bodies.
-        out['steps']=[{**{k:v for k,v in s.items() if k not in ('patches','fallback')},'fallback_available':'fallback' in s} for s in req['steps']]
-        out['completed_steps']=sum(s['status']=='completed' for s in state['stages']);out['total_steps']=len(req['steps']);out['final_candidate_job_id']=state['parent_job_id'] if out['status']=='completed' else None
+        out['steps']=[{**{k:v for k,v in s.items() if k not in ('patches','fallback')},'fallback_available':'fallback' in s} if isinstance(s,dict) else {'invalid_stage':True,'fallback_available':False} for s in steps]
+        out['completed_steps']=sum(isinstance(s,dict) and s.get('status')=='completed' for s in stages);out['total_steps']=len(steps);out['final_candidate_job_id']=state.get('parent_job_id') if out['status']=='completed' else None
         out['active_in_process']=id in self.active
-        out['next_action']={'queued':'Waiting for workflow worker','running':'Inspect current stage and child job','completed':'Review final cumulative diff and required tests; approve locally','blocked':'Inspect failed child; resume explicitly or supply a corrected new workflow','interrupted':'Inspect recorded child jobs and resume explicitly','cancelled':'Inspect retained candidates; no live source changed'}[out['status']]
+        out['next_action']={'queued':'Waiting for workflow worker','running':'Inspect current stage and child job','completed':'Review final cumulative diff and required tests; approve locally','blocked':'Inspect failed child; resume explicitly or supply a corrected new workflow','interrupted':'Inspect recorded child jobs and resume explicitly','cancelled':'Inspect retained candidates; no live source changed'}.get(out['status'],'Unknown workflow status; inspect the stored record before resuming')
         return out
 
     def list(self,limit=30,offset=0):
         if type(limit)!=int or type(offset)!=int or not 1<=limit<=100 or offset<0:raise ValueError('Invalid workflow page')
         with closing(self.db()) as c:rows=c.execute('SELECT id FROM dev_workflows ORDER BY created DESC LIMIT ? OFFSET ?',(limit,offset)).fetchall()
-        return [{k:v for k,v in self.get(r[0]).items() if k in ('id','title','status','error','created','updated','completed_steps','total_steps','final_candidate_job_id')} for r in rows]
+        return [{k:v for k,v in self.get(r[0]).items() if k in ('id','title','status','error','created','updated','completed_steps','total_steps','final_candidate_job_id','data_corrupt')} for r in rows]
 
     # 状態遷移のたびにDBへ保存する。再起動や異常終了の後でも、
     # どの段階のどの試行まで進んだかを正確に復元できるようにするため。
@@ -134,16 +170,34 @@ class Workflows:
         with closing(self.db()) as c:
             cur=c.execute('UPDATE dev_workflows SET status=?,state=?,error=?,updated=? WHERE id=? AND status IN ('+','.join('?'*len(from_statuses))+')',(status,json.dumps(state,ensure_ascii=False),error,time.time(),id,*from_statuses));c.commit();return cur.rowcount==1
 
+    # state列（証跡）は保持したままstatus/errorだけをblockedへ遷移する。
+    # state自体が壊れていて_saveで書き戻せない場合の出口。
+    def _mark_blocked(self,id,error):
+        with closing(self.db()) as c:
+            cur=c.execute("UPDATE dev_workflows SET status='blocked',error=?,updated=? WHERE id=? AND status IN ('queued','running')",(error,time.time(),id));c.commit();return cur.rowcount==1
+
     def _launch(self,id):
-        task=asyncio.create_task(self._run(id));self.active[id]=task;task.add_done_callback(lambda _:self.active.pop(id,None))
+        # 起動失敗（実行中ループなし等）でqueuedのまま詰まらせない。
+        # blockedへ落としてから例外を返し、一覧・照会で発見可能にする。
+        try:task=asyncio.create_task(self._run(id))
+        except RuntimeError as e:
+            self._mark_blocked(id,f'Workflow worker could not start: {e}'[:2000]);raise
+        self.active[id]=task;task.add_done_callback(lambda _:self.active.pop(id,None))
 
     # 実行ループ。子ジョブの終端を待ってから次段階へ進む直列実行で、
     # needs_review（検証通過）だけが成功として親候補を更新する。
     async def _run(self,id):
-        data=self._raw(id);req=data['request'];state=data['state'];steps=req['steps']
-        # 開始前に終端化（キャンセル等）されていたら子ジョブを
-        # 投入せずに戻る。queued/running からの遷移だけが実行権。
-        if not self._save(id,state):return
+        # 冒頭の読み取り・claim失敗でもqueuedのまま残さない。
+        # stateが壊れている場合は証跡を保持してblockedへ落とす。
+        try:
+            data=self._raw(id);req=data['request'];state=data['state'];steps=req['steps']
+            if not isinstance(steps,list) or not isinstance(state.get('stages'),list):raise ValueError('Corrupt workflow record')
+            # 開始前に終端化（キャンセル等）されていたら子ジョブを
+            # 投入せずに戻る。queued/running からの遷移だけが実行権。
+            if not self._save(id,state):return
+        except asyncio.CancelledError:raise
+        except Exception as e:
+            self._mark_blocked(id,self.jobs.events_store.clean(str(e))[:2000]);return
         try:
             while state['index']<len(steps):
                 i=state['index'];spec=steps[i];stage=state['stages'][i];stage['status']='running'
@@ -183,14 +237,14 @@ class Workflows:
         # キャンセル時は実行中の子ジョブへも伝播し、親だけ止まって
         # 子が裏で走り続ける状態を作らない。候補自体は残す。
         except asyncio.CancelledError:
-            if state['index']<len(steps):
+            if isinstance(state.get('index'),int) and state['index']<len(steps) and state['index']<len(state['stages']):
                 stage=state['stages'][state['index']]
                 for a in stage['attempts'][-1:]:
                     if a['status'] in ('queued','running'):self.jobs.cancel(a['id']);a['status']='cancelled'
                 stage['status']='cancelled'
             self._save(id,state,'cancelled',from_statuses=('queued','running','cancelled'));raise
         except Exception as e:
-            if state['index']<len(steps):state['stages'][state['index']]['status']='blocked'
+            if isinstance(state.get('index'),int) and state['index']<len(state['stages']) and isinstance(state['stages'][state['index']],dict):state['stages'][state['index']]['status']='blocked'
             self._save(id,state,'blocked',self.jobs.events_store.clean(str(e))[:2000])
 
     # 再開は blocked / interrupted からの明示操作のみ。再開は新たな
