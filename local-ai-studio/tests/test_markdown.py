@@ -204,8 +204,10 @@ class MarkdownDisplayTest(unittest.TestCase):
         self.assertIn('.rendered h1{font-size:1.5em}', css)
         self.assertIn('.codeLang{', css)
         # コードブロックの言語ラベルと、コピー後ラベルの復帰。
+        # 復帰時は読み上げ名（言語・行数入り）も元へ戻す（タスクP）。
         self.assertIn("label.className='codeLang'", render)
-        self.assertIn("setTimeout(()=>b.textContent='コードをコピー',2000)", render)
+        self.assertIn("setTimeout(()=>{b.textContent='コードをコピー';"
+                      "b.ariaLabel=codeDesc+'をコピー'},2000)", render)
 
 
 if __name__ == '__main__':

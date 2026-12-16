@@ -189,6 +189,27 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("コードを選択して手動でコピーしてください。",
                       self.js["index-render.js"])
 
+    def test_chat_delete_create_failures_are_reported(self):
+        # 削除・新規作成の失敗を黙って握り潰さず、対象名と残る状態を示す。
+        # 削除は実行中に二重押しできない（タスクP）。
+        core = self.js["index-core.js"]
+        self.assertIn("を削除できませんでした: '+e.message+'。一覧はそのままです。", core)
+        self.assertIn("del.disabled=true;ren.disabled=true", core)
+        self.assertIn("の名前を変更できませんでした: ", core)
+        history = self.js["index-history.js"]
+        self.assertIn("新規チャットを作成できませんでした: ", history)
+        self.assertIn("入力中の下書きは残っています。", history)
+        self.assertIn("$('new').disabled=true", history)
+
+    def test_code_block_buttons_name_language_and_lines(self):
+        # コードブロックが複数並んでも、コピー/ダウンロードの対象を
+        # 言語と行数で判別できる（タスクP）。
+        render = self.js["index-render.js"]
+        self.assertIn("const codeDesc=label.textContent+'のコード（'", render)
+        self.assertIn("b.ariaLabel=codeDesc+'をコピー'", render)
+        self.assertIn("d.ariaLabel=codeDesc+'をダウンロード'", render)
+        self.assertIn("b.ariaLabel=codeDesc+'をコピー済み'", render)
+
 
 if __name__ == "__main__":
     unittest.main()

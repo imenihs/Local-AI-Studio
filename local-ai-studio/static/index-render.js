@@ -25,9 +25,10 @@ function applyHtml(el,html){
         tools.className='codeTools';
         // 言語名を左端に表示し、何のコードか一目で分かるようにする。
         label.className='codeLang';label.textContent=((pre.querySelector('code')?.className||'').match(/language-(\S+)/)||[])[1]||'コード';
-        b.type='button';b.className='copyCode';b.textContent='コードをコピー';
-        b.onclick=async()=>{try{await navigator.clipboard.writeText(code);b.textContent='コピー済み';setTimeout(()=>b.textContent='コードをコピー',2000)}catch{alert('コピーできませんでした。コードを選択して手動でコピーしてください。')}};
-        d.type='button';d.textContent='ダウンロード';
+        const codeDesc=label.textContent+'のコード（'+code.split('\n').length+'行）';
+        b.type='button';b.className='copyCode';b.textContent='コードをコピー';b.ariaLabel=codeDesc+'をコピー';b.title=b.ariaLabel;
+        b.onclick=async()=>{try{await navigator.clipboard.writeText(code);b.textContent='コピー済み';b.ariaLabel=codeDesc+'をコピー済み';setTimeout(()=>{b.textContent='コードをコピー';b.ariaLabel=codeDesc+'をコピー'},2000)}catch{alert('コピーできませんでした。コードを選択して手動でコピーしてください。')}};
+        d.type='button';d.textContent='ダウンロード';d.ariaLabel=codeDesc+'をダウンロード';d.title=d.ariaLabel;
         d.onclick=()=>{const name=prompt('ファイル名',codeFileName(pre));if(name&&name.trim())saveBlob(new Blob([code],{type:'text/plain;charset=utf-8'}),name.trim())};
         tools.append(label,b,d);pre.before(tools);
     }

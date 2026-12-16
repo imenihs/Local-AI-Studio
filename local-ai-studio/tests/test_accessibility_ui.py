@@ -92,6 +92,22 @@ class AccessibilityUiTest(unittest.TestCase):
                     _contrast(variables[fg], variables[bg]), 4.5,
                     f"--{fg} on --{bg} が WCAG AA (4.5:1) 未満")
 
+    def test_dev_job_stage_japanese_and_diff_summary(self):
+        # ジョブの処理段階は既知の英語値を日本語化し未知値は生値を残す。
+        # 一覧の件数誤字（承認待ち真）を戻さず、選択中ジョブと差分要約を
+        # 読み上げでも判別できるようにする（タスクP）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        self.assertIn("const jobStageLabel=stage=>jobStageLabels[stage]", dev)
+        self.assertIn("'auto-promoted and committed':'正式反映・コミット済み'", dev)
+        self.assertIn("jobStageLabel(r.stage)", dev)
+        self.assertNotIn("承認待ち真", dev)
+        self.assertIn("b.setAttribute('aria-current','true')", dev)
+        self.assertIn("function diffSummary(out)", dev)
+        self.assertIn("'ファイル'+files+'件 / +'+add+'行 / -'+del+'行'", dev)
+        self.assertIn('id="diffNote" class="muted" role="status" '
+                      'aria-live="polite"', dev)
+        self.assertIn("差分を取得できませんでした: ", dev)
+
 
 if __name__ == "__main__":
     unittest.main()
