@@ -623,7 +623,8 @@ def install(S):
         # カテゴリ判定済み）に加え、許可ネットワークからの直接接続を要求する。
         # 中継経由は送信元が localhost に見えるため、主体種別と Origin でも
         # 落とす（中継の Origin は公開URLで、Studio の Host と一致しない）。
-        if principal(request).get('kind') == 'gateway_user' \
+        # 中継主体（個別ユーザ申告・共有キーセッションとも）は落とす。
+        if principal(request).get('kind') in ('gateway_user', 'gateway_key') \
                 or not origin_ok(request):
             raise HTTPException(
                 403, 'ユーザ管理は許可ネットワークからの直接アクセスでのみ'

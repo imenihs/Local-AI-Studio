@@ -40,8 +40,13 @@ DEV_PATHS = (
     ('POST', '/api/v1/delegate'),
     ('POST', '/api/v1/verify'),
     ('GET', '/api/v1/vram'),
+    ('GET', '/api/v1/vram/policy'),
+    ('GET', '/api/v1/vram/history'),
     ('POST', '/api/v1/vram/benchmark'),
+    ('GET', '/api/v1/dev/workflows/some-id'),
+    ('GET', '/ide/some-chat/v1/models'),
     ('POST', '/ide/some-chat/v1/chat/completions'),
+    ('GET', '/api/chats/some-chat/ide'),
     ('PUT', '/api/chats/some-chat/ide'),
 )
 # 他PC操作経路（remote の操作系）。
