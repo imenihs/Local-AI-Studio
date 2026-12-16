@@ -41,6 +41,7 @@ from studio import (attachments_api, chats_api, engine, ide_api, memory,
 from studio.integration import install as install_v071
 from studio.runtime import (CONTINUE_TOKEN_RATIO, MODES, SYSTEM, URL,
                               Incomplete, StudioContext)
+from studio.body_limit import BodyLimitMiddleware
 from studio.schemas import Chat, Policy
 from studio.storage import (initialize_chat_db, normalize_chat_title,
                               open_db)
@@ -224,6 +225,11 @@ async def protect(request: Request, call_next):
         return finish(JSONResponse({'error': 'Forbidden'}, 403))
     return finish(await call_next(request))
 
+
+# 本文サイズ上限は認証(protect)より外側に置く。dict入力の巨大本文を
+# 認証・JSON解析の前に413で止めるためで、後から追加したミドルウェアが
+# 外側になる Starlette の登録順を利用する(studio/body_limit.py)。
+app.add_middleware(BodyLimitMiddleware)
 
 # 機能モジュールの組み込み。ルート登録順は分割前の app.py と概ね同じに保つ。
 user_auth.install(S)
