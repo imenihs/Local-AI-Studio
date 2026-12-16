@@ -168,11 +168,14 @@ function renderAccount(me,notice=''){
     $('accountPermissions').hidden=!categories.length||!(individual||knownShared);
     $('accountSettings').hidden=!(individual||knownShared);
     $('accountUsers').hidden=!admin;
-    $('accountSystem').hidden=!admin;
+    // /remote への入口はこのアカウントメニュー内ボタン1つだけ（分類は
+    // docs/UI_LAYOUT.md）。旧サイドバー「他PC設定」は管理者・開発者の
+    // 両方に出ていたため、統合後も開発者が入口を失わない条件にする。
+    const canRemote=individual&&(me.role==='admin'||me.role==='operator');
+    $('accountSystem').hidden=!canRemote;
     $('accountLogout').hidden=!(individual||knownShared);
     $('login').textContent=me?'ログイン方式・アカウント切替':'ログイン';
     $('accountNotice').textContent=notice||(admin&&kind==='gateway_user'?'ユーザー管理は直接接続で操作できます。':'');
-    $('remoteSettings').hidden=!(individual&&(me.role==='admin'||me.role==='operator'));
     updateSessionExpiry(me);
 }
 async function refreshRemoteLink(){
@@ -223,6 +226,8 @@ $('accountLogout').onclick=async()=>{
         location.reload();
     }catch(e){$('accountNotice').textContent=e.message}
 };
+// システム設定（他PC設定）画面への唯一の入口。戻る導線は遷移先の
+// 「← Local AI Studio」リンクが担う。
 $('accountSystem').onclick=()=>{location.href=appPath('/remote')};
 async function openAccountUsers(){
     if(busy||uploading)return;

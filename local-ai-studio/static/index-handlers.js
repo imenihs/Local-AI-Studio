@@ -112,8 +112,9 @@ $('importFile').onchange=async()=>{
         if(x.warnings?.length)alert('読み込みました。\n'+x.warnings.join('\n'));
     }catch(e){alert(e.message)}
 };
+// 開発管理画面への入口はここ1つ。戻る導線は遷移先の「← チャット」。
+// /remote への入口はアカウントメニューのシステム設定側（index-ui.js）。
 $('devJobs').onclick=()=>{location.href=appPath('/dev')};
-$('remoteSettings').onclick=()=>{location.href=appPath('/remote')};
 // モデル選択と思考設定の連動（担当AV）。Mellumは思考（thinking）非対応
 // （healthのthinking_supported=false）のため、選択中は思考設定を無効化して
 // 理由をtitleで示す。元の思考設定値は保持し、他モードへ戻すとそのまま使える。

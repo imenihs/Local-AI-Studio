@@ -48,15 +48,21 @@ class WebUiVersionTest(unittest.TestCase):
                     r"\bv[0-9]+\.[0-9]+\.[0-9]+\b", str(path))
 
     def test_remote_settings_link_gated_by_role(self):
-        # /remote への入口ボタンは初期状態で非表示で、admin/operator の
-        # ユーザログイン時のみ表示されること（URL直接入力を強いない）。
-        self.assertIn('<button id="remoteSettings" hidden>他PC設定</button>',
-                      self.html)
+        # /remote への入口はアカウントメニューの「システム設定（他PC設定）」
+        # 1つだけ（旧サイドバー「他PC設定」は重複のため削除。分類は
+        # docs/UI_LAYOUT.md）。初期状態で非表示で、admin/operator の
+        # ユーザーログイン時のみ表示されること（URL直接入力を強いない）。
+        self.assertNotIn('remoteSettings', self.html)
+        self.assertIn(
+            '<button id="accountSystem" type="button" hidden>'
+            'システム設定（他PC設定）</button>', self.html)
         self.assertIn("api('/api/auth/me')", self.js)
         self.assertIn("me.kind==='user'||me.kind==='gateway_user'", self.js)
         self.assertIn("me.role==='admin'||me.role==='operator'", self.js)
-        self.assertIn("$('remoteSettings').onclick=()=>{location.href=appPath('/remote')}",
+        self.assertIn("$('accountSystem').hidden=!canRemote", self.js)
+        self.assertIn("$('accountSystem').onclick=()=>{location.href=appPath('/remote')}",
                       self.js)
+        self.assertEqual(self.js.count("appPath('/remote')"), 1)
 
     def test_remote_wizard_flow_and_edit(self):
         # /remote は方式ごとの手順（登録→有効化→接続確認）で進められ、
