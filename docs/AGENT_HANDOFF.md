@@ -152,3 +152,10 @@
 - 03:06:23再起動、health/studio_status version 0.17.0・audit_retention_days=90・active_jobs 0、git feat/external-workspaceはoriginと同期・clean（HEAD 6cef2eb）。CHANGELOG 0.17.0節へタスクF・G段階1/2まで記録済み。
 - 未実施（完了扱いしない）: 認証後本番画面通し確認（家族ユーザー実行入口・アカウントUI・admin解禁経路・通知・エクスポート・モデル選択・プロジェクト管理・印刷/テーマ・ショートカット・Markdown・エラー復旧・ボタン重複解消・画像添付・モデル更新・チャットエージェント段階1/2含む）、main統合、タスクG段階3（SSH実行系）、0.17.0のfull回帰結果記録（未確認）。skipは未実施であり合格扱いしない。相手連絡はしない（単独進行）。
 
+## 2026-12-17 04:39時点の現行状態（自己確認run記録）
+
+- 03:09以降: タスクG段階3チャットエージェントSSH固定操作・git実行系（63e43b1、実行系は次ターン明示承認必須・admin/共有資格のみ）、0.17.0→0.18.0版上げ＋full回帰951件OK・skipped=49（91b3df6）、タスクI UX改善3件＋VERIFICATION_018記録（fd5a51f/23b75db）、タスクJ docs分割・前提訂正と再発防止（d2c5af5/955cbee）、タスクK〜N品質・UX改善継続（a88de9e/b46bcbe/781c971/1562364、Nは初回verification failed後に再投入で統合）を統合した。
+- タスクO品質・UX改善＋0.18.0→0.19.0版上げ（4aab09f、CHANGELOG 0.19.0節へタスクK〜Oを記録）、タスクP（7ae621e）・Q（da176d8）・R（0ffa4fb）品質・UX・テスト改善継続を統合した。P・Rは初回verification failed後に再投入で統合。
+- 04:38:15再起動、health/studio_status version 0.19.0・audit_retention_days=90・active_jobs 0、git feat/external-workspaceはoriginと同期・clean（HEAD 0ffa4fb）。
+- 未実施（完了扱いしない）: 認証後本番画面通し確認（VERIFICATION未確認項目5件含む）、main統合、needs_review候補の破棄判定（削除未実施）、現HEADでのskip49 Linux代替実行、0.19.0のfull回帰結果記録（未確認）。skipは未実施であり合格扱いしない。相手連絡はしない（単独進行）。
+
