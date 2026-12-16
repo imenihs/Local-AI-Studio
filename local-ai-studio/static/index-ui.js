@@ -41,6 +41,54 @@ function accountText(text){const p=document.createElement('p');p.textContent=tex
 function accountReadonly(title,fields){show(title,fields,async()=>{});$('modalForm').querySelector('button[type=submit]').hidden=true}
 function accountOpen(){ $('accountMenu').open=true; $('sidebar').classList.add('open'); $('accountMenu').querySelector('summary').focus(); }
 $('accountHeader').onclick=accountOpen;
+// セッション期限のカウントダウン表示（担当AK）。期限は /api/auth/me と
+// パスワード変更応答の session_expires_at / 残り秒数から受け取る。
+// APIキー・中継セッションでは期限が null のため表示しない。残り秒数
+// （session_expires_in_seconds / session_ttl_seconds）を優先し、
+// ブラウザとサーバの時計ずれで残り時間がずれないようにする。
+// aria-live は off（毎分の更新を読み上げさせない。警告は色と文言で示す）。
+let sessionExpiresAt=null,sessionExpiryTimer=null;
+function formatSessionRemaining(seconds){
+    if(seconds<=0)return '期限切れ';
+    const total=Math.ceil(seconds);
+    if(total<60)return 'あと約'+total+'秒';
+    const minutes=Math.ceil(total/60);
+    if(minutes<60)return 'あと約'+minutes+'分';
+    const hours=Math.floor(minutes/60),rest=minutes%60;
+    return 'あと約'+hours+'時間'+(rest?rest+'分':'');
+}
+function renderSessionExpiry(){
+    const el=$('sessionExpiry');if(!el)return;
+    if(!sessionExpiresAt){el.hidden=true;el.textContent='';el.classList.remove('warn');return}
+    const seconds=(sessionExpiresAt-Date.now())/1000;
+    el.hidden=false;
+    if(seconds<=0){
+        el.textContent='セッション期限切れ。再度ログインしてください';
+        el.classList.add('warn');
+        if(sessionExpiryTimer){clearInterval(sessionExpiryTimer);sessionExpiryTimer=null}
+        return;
+    }
+    const until=new Date(sessionExpiresAt).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
+    const warn=seconds<=30*60;
+    el.classList.toggle('warn',warn);
+    const text=warn
+        ?'まもなくセッション期限切れ '+until+'（'+formatSessionRemaining(seconds)+'）。再ログインで延長できます'
+        :'セッション期限 '+until+'（'+formatSessionRemaining(seconds)+'）';
+    if(el.textContent!==text)el.textContent=text;
+    el.title='セッション期限: '+new Date(sessionExpiresAt).toLocaleString('ja-JP');
+}
+function updateSessionExpiry(source){
+    const remain=source?.session_expires_in_seconds??source?.session_ttl_seconds;
+    const at=source?.session_expires_at;
+    if(typeof remain==='number'&&Number.isFinite(remain)&&remain>0)sessionExpiresAt=Date.now()+remain*1000;
+    else if(typeof at==='number'&&Number.isFinite(at)&&at>0)sessionExpiresAt=at*1000;
+    else sessionExpiresAt=null;
+    if(sessionExpiryTimer){clearInterval(sessionExpiryTimer);sessionExpiryTimer=null}
+    renderSessionExpiry();
+    if(sessionExpiresAt)sessionExpiryTimer=setInterval(renderSessionExpiry,1000);
+}
+// 背景タブではタイマーが間引かれるため、戻った時点で即時再描画する。
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)renderSessionExpiry()});
 function renderAccount(me,notice=''){
     accountMe=me;
     const individual=accountIndividual(me),admin=individual&&me.role==='admin';
@@ -61,6 +109,7 @@ function renderAccount(me,notice=''){
     $('login').textContent=me?'ログイン方式・アカウント切替':'ログイン';
     $('accountNotice').textContent=notice||(admin&&kind==='gateway_user'?'ユーザー管理は直接接続で操作できます。':'');
     $('remoteSettings').hidden=!(individual&&(me.role==='admin'||me.role==='operator'));
+    updateSessionExpiry(me);
 }
 async function refreshRemoteLink(){
     try{const me=await api('/api/auth/me');renderAccount(me);return me}
@@ -93,7 +142,7 @@ $('accountSettings').onclick=async()=>{
         show('アカウント設定',[...detail,a,b,c,accountText('保存すると他端末のセッションは失効します。')],async()=>{
             if(newPassword.value!==again.value)throw Error('新しいパスワードが一致しません。');
             if(!confirm('パスワードを変更しますか？'))throw Error('変更を取り消しました。');
-            await api('/api/auth/password',{method:'POST',body:JSON.stringify({current_password:currentPassword.value,new_password:newPassword.value})});
+            updateSessionExpiry(await api('/api/auth/password',{method:'POST',body:JSON.stringify({current_password:currentPassword.value,new_password:newPassword.value})}));
             currentPassword.value=newPassword.value=again.value='';$('accountNotice').textContent='パスワードを変更しました。';
         });
     }catch(e){$('accountNotice').textContent=e.message}
