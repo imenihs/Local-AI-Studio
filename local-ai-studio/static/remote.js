@@ -214,7 +214,7 @@ async function loadAgentJobs() {
 }
 
 $("refresh").onclick = async () => {
-  try { await loadStatus(); await loadSettings(); if (location.hash === "#flow-agent") await loadAgentJobs(); }
+  try { await loadStatus(); await loadSettings(); if (location.hash === "#flow-agent") await loadAgentJobs(); if (location.hash === "#backup") await loadBackup(); }
   catch (e) { showError("settings-result", e); }
 };
 $("ssh-target").onchange = updateStepBadges;
@@ -626,4 +626,79 @@ $("github-branch-delete").onclick = () => ghExit(
     job_id: $("github-job").value || null, confirm: true },
   "固定作業ブランチを削除しますか？\nマージ済み証拠がある場合だけ削除し、次回は同名で作り直します。");
 
+// バックアップ（担当Y）。状態表示と確認付き手動作成だけを行い、
+// 保存先の指定は config.local.json 側（画面からパスを受け取らない）。
+let backupConfigured = false;
+function backupWhen(value) {
+  return value ? new Date(value).toLocaleString("ja-JP") : "—";
+}
+function backupSize(bytes) {
+  if (bytes == null) return "—";
+  if (bytes < 1024) return bytes + " B";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  return (bytes / 1024 / 1024).toFixed(1) + " MB";
+}
+async function loadBackup() {
+  const s = await api("/api/v1/admin/backup/status");
+  backupConfigured = !!s.configured;
+  $("backup-create").disabled = !backupConfigured || !!s.running;
+  if (!s.configured) {
+    // 未指定・設定不正は理由と直し方をそのまま出す。作成はできない。
+    $("backup-status").innerHTML =
+      "<p class='fail'>" + htmlText(s.error || "保存先が未指定です") + "</p>" +
+      "<p class='note'>下の「保存先・定期実行の設定方法」で config.local.json に保存先を指定してから、状態を再読み込みしてください。</p>";
+    return;
+  }
+  const last = s.last_run
+    ? backupWhen(s.last_run.at) + "（" +
+      (s.last_run.trigger === "schedule" ? "定期" : "手動") + "・" +
+      (s.last_run.ok ? "成功" : "失敗: " + (s.last_run.error || "")) + "）"
+    : "この起動中はまだ実行していません";
+  const rows = (s.backups || []).map((b) =>
+    "<tr><td>" + htmlText(b.name) + "</td><td>" + backupWhen(b.created_at) +
+    "</td><td>" + backupWhen(b.expires_at) +
+    (b.protected_by_keep_min ? "（最新" + s.keep_min + "件のため期限後も保持）" : "") +
+    "</td><td>" + backupSize(b.size_bytes) + "</td><td>" +
+    (b.error ? htmlText(b.error) : "—") + "</td></tr>").join("");
+  $("backup-status").innerHTML =
+    "<dl>" +
+    "<dt>保存先</dt><dd>" + htmlText(s.destination) + "</dd>" +
+    "<dt>保持</dt><dd>" + s.retention_days + "日（最新" + s.keep_min +
+      "件は期限切れでも保持）</dd>" +
+    "<dt>定期実行</dt><dd>" + (s.schedule_enabled
+      ? s.schedule_interval_hours + "時間ごと。次回: " + backupWhen(s.next_run_at)
+      : "無効（schedule_interval_hours=0）") + "</dd>" +
+    "<dt>直近の実行</dt><dd>" + htmlText(last) + "</dd>" +
+    (s.running ? "<dt>状態</dt><dd>作成中…</dd>" : "") +
+    "</dl>" +
+    (rows
+      ? "<div class='table-scroll'><table><tr><th>バックアップ</th><th>作成</th>" +
+        "<th>保持期限</th><th>サイズ</th><th>備考</th></tr>" + rows + "</table></div>"
+      : "<p class='note'>バックアップはまだありません。「今すぐバックアップを作成」か、次回の定期実行で作られます。</p>");
+}
+$("backup-reload").onclick = () =>
+  loadBackup().catch((e) => showError("backup-result", e));
+$("backup-create").onclick = async () => {
+  if (!backupConfigured) return;
+  if (!confirm("今すぐバックアップを作成しますか？\n保持期限を過ぎた古いバックアップ（最新分を除く）は作成時に削除されます。")) return;
+  $("backup-create").disabled = true;
+  show("backup-result", "作成中…");
+  try {
+    const r = await post("/api/v1/admin/backup/create", { confirm: true });
+    show("backup-result", "作成しました: " + r.backup +
+      ((r.pruned || []).length ? "\n期限切れを削除: " + r.pruned.join("、") : ""));
+    await loadBackup();
+  } catch (e) {
+    showError("backup-result", e);
+    loadBackup().catch(() => {});
+  } finally {
+    if (backupConfigured) $("backup-create").disabled = false;
+  }
+};
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#backup")
+    loadBackup().catch((e) => showError("backup-result", e));
+});
+
+if (location.hash === "#backup") loadBackup().catch((e) => showError("backup-result", e));
 loadStatus().then(() => { if (location.hash === "#flow-agent") return loadAgentJobs(); }).catch((e) => { $("status-cards").textContent = "状態取得に失敗しました。"; showError("settings-result", e); });
