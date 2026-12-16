@@ -361,6 +361,7 @@
 ## 担当AR宣言（2026-12-17、第12波・エクスポート・インポート改善）
 
 - 担当AR: チャット単体のエクスポート（JSON/Markdown）・インポート（JSON、検証付き・所有者分離維持）とチャット画面の書出/読込導線を追加する。設定は全体バックアップ（担当V/Y）が既存のため個別移行は作らず、秘密を含む設定の平文書き出しはしない。対象ファイルは local-ai-studio/studio/chat_transfer.py（新規）・studio/chats_api.py・static/index.html・static/index-handlers.js・tests/test_chat_transfer.py（新規）・CHANGELOG.md・本欄のみ。同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
+- 担当AR完了: チャット書出/読込を統合（d32d954、候補5337ed9f・統合e0cfc394、関係267件pass、差分監査済み6ファイルのみ、JS構文node --check済み）。GET /api/chats/{id}/export（json/markdown、所有者範囲内のみ、添付は名前と種別のみ）とPOST /api/chats/import（形式/バージョン/role/上限検証、新規ID・所有者は実行者・プロジェクト割当は所有確認時のみ、添付未復元はwarnings明示）、画面の書出/読込導線を追加。設定個別書き出しは秘密を含むため作らず全体バックアップを正とした。認証後本番画面通し確認は未実施。
 
 ## 担当AS宣言（2026-12-17、第12波・国際化・文言整合）
 
