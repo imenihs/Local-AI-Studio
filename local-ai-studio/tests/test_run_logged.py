@@ -66,6 +66,54 @@ class DailyLogTest(unittest.TestCase):
             self.assertTrue(other.exists())      # 他サービスのログは対象外
 
 
+class MaskAndCapTest(unittest.TestCase):
+    def _read(self, tmp, name='studio'):
+        path = Path(tmp) / f'{name}-{date.today().isoformat()}.log'
+        return path.read_text(encoding='utf-8')
+
+    def test_secrets_are_masked_but_identifiers_kept(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = run_logged.DailyLog(tmp, 'studio')
+            log.write('stdout', 'GET /api?token=abc123secret&next=/home 200')
+            log.write('stdout', 'Authorization: Bearer abcdefgh12345678')
+            log.write('wrapper', '開始: app --api-key mysecretvalue --port 8000')
+            log.write('stdout', 'job 021b414abcdef failed sk-abcdefgh12345678xyz')
+            log.close()
+            text = self._read(tmp)
+            for secret in ('abc123secret', 'abcdefgh12345678',
+                           'mysecretvalue', 'sk-abcdefgh12345678xyz'):
+                self.assertNotIn(secret, text)
+            self.assertIn('token=<redacted>&next=/home', text)
+            self.assertIn('--api-key <redacted> --port 8000', text)
+            self.assertIn('021b414abcdef', text)  # 識別子は壊さない
+
+    def test_long_line_is_truncated_with_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = run_logged.DailyLog(tmp, 'studio', max_line_chars=10)
+            log.write('stdout', 'x' * 25)
+            log.close()
+            text = self._read(tmp)
+            self.assertIn('x' * 10 + '…<truncated 15 chars>', text)
+            self.assertNotIn('x' * 11, text)
+
+    def test_size_rotation_and_prune_of_rotated(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            log = run_logged.DailyLog(tmp, 'studio', max_bytes=200)
+            for i in range(10):
+                log.write('stdout', f'line-{i} ' + 'y' * 40)
+            log.close()
+            today = date.today().isoformat()
+            rotated = Path(tmp) / f'studio-{today}.1.log'
+            self.assertTrue(rotated.exists())
+            self.assertIn('line-0', rotated.read_text(encoding='utf-8'))
+            self.assertIn('line-9', self._read(tmp))
+            # 退避分も保持期限で掃除される。
+            old = Path(tmp) / f'studio-{(date.today() - timedelta(days=20)).isoformat()}.2.log'
+            old.write_text('x', encoding='utf-8')
+            run_logged.DailyLog(tmp, 'studio', retention_days=14)
+            self.assertFalse(old.exists())
+
+
 class RunTest(unittest.TestCase):
     def test_run_records_output_and_exit_code(self):
         with tempfile.TemporaryDirectory() as tmp:

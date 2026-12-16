@@ -23,7 +23,12 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .remote_ops.masking import mask_secrets
 from .version import APP_VERSION
+
+# 再起動監査ログ (mcp-restart.log) のサイズ上限。超えたら .1 へ退避し
+# 1世代だけ残す。追記のみで無限に育たないようにするため。
+AUDIT_MAX_BYTES = 1024 * 1024
 
 
 def _iso(ts):
@@ -62,23 +67,46 @@ class StudioControl:
 
     def _recent_errors(self, limit=5):
         # 直近の失敗・中断ジョブだけを要約する。本文やパッチは含めない。
+        # エラー文は秘密を伏せてから出す。取得自体に失敗した場合は
+        # 「エラーなし」と区別できるよう理由を添えて返す。
         errors = []
         try:
             rows = self.jobs.list(limit=30)
-        except Exception:
-            return errors
+        except Exception as exc:
+            return errors, mask_secrets(f'{type(exc).__name__}: {exc}')[:300]
         for row in rows:
             if row.get('status') in ('failed', 'interrupted'):
                 errors.append({
                     'id': row.get('id'),
                     'status': row.get('status'),
                     'stage': row.get('stage'),
-                    'error': (row.get('error') or '')[:300],
+                    'error': mask_secrets(row.get('error') or '')[:300],
                     'updated': _iso(row['updated']) if row.get('updated') else None,
                 })
             if len(errors) >= limit:
                 break
-        return errors
+        return errors, None
+
+    def _log_files(self, limit=10):
+        # ログの所在と肥大をstatusで追えるよう、名前・サイズ・更新時刻
+        # だけを出す。本文と絶対パスは含めない。読めない場合は理由を出す。
+        log_dir = self.base.parent / 'runtime' / 'logs'
+        info = {'dir': 'runtime/logs', 'files': []}
+        try:
+            entries = []
+            for path in log_dir.glob('*.log*'):
+                if not path.is_file():
+                    continue
+                stat = path.stat()
+                entries.append({'name': path.name,
+                                'size_bytes': stat.st_size,
+                                'modified': _iso(stat.st_mtime)})
+        except OSError as exc:
+            info['error'] = mask_secrets(f'{type(exc).__name__}: {exc}')[:300]
+            return info
+        entries.sort(key=lambda e: e['modified'], reverse=True)
+        info['files'] = entries[:limit]
+        return info
 
     def status(self):
         job_ids, workflow_ids = self._active()
@@ -92,6 +120,7 @@ class StudioControl:
             reasons.append(f'実行中の開発計画が{len(workflow_ids)}件ある')
         if self._restart_scheduled:
             reasons.append('再起動が既に予約されている')
+        recent_errors, recent_errors_unavailable = self._recent_errors()
         return {
             'running': True,
             'version': APP_VERSION,
@@ -104,7 +133,11 @@ class StudioControl:
             'active_workflow_ids': workflow_ids,
             'gpu_locked': (self.gpu_lock.locked()
                            if self.gpu_lock is not None else None),
-            'recent_errors': self._recent_errors(),
+            'recent_errors': recent_errors,
+            # None以外なら recent_errors は「取得失敗」であって
+            # 「直近エラーなし」ではない。
+            'recent_errors_unavailable': recent_errors_unavailable,
+            'logs': self._log_files(),
             'mcp_restart_enabled': self.restart_enabled(),
             'restart_allowed': not reasons,
             'restart_blocked_reasons': reasons,
@@ -119,9 +152,20 @@ class StudioControl:
         # 再起動の記録は必須。記録できない場合は再起動しない（安全側）。
         log_dir = self.base.parent / 'runtime' / 'logs'
         log_dir.mkdir(parents=True, exist_ok=True)
-        line = json.dumps({'ts': _iso(time.time()), **record},
+        # reason等の自由文に秘密が混ざっても平文で残さない。
+        masked = {key: (mask_secrets(value) if isinstance(value, str)
+                        else value)
+                  for key, value in record.items()}
+        line = json.dumps({'ts': _iso(time.time()), **masked},
                           ensure_ascii=False)
-        with (log_dir / 'mcp-restart.log').open('a', encoding='utf-8') as f:
+        path = log_dir / 'mcp-restart.log'
+        try:
+            if path.is_file() and path.stat().st_size > AUDIT_MAX_BYTES:
+                # 1世代だけ残して退避する。退避失敗で監査自体は止めない。
+                os.replace(path, log_dir / 'mcp-restart.log.1')
+        except OSError:
+            pass
+        with path.open('a', encoding='utf-8') as f:
             f.write(line + '\n')
 
     def gateway_port(self):

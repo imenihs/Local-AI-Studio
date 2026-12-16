@@ -59,6 +59,54 @@ class StudioStatusTest(unittest.TestCase):
             self.assertEqual(status['recent_errors'][0]['error'], 'boom')
             self.assertIn('ゲートウェイ', status['restart_scope'])
 
+    def test_status_masks_recent_errors_and_lists_logs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rows = [{'id': 'j1', 'status': 'failed', 'stage': 'verification',
+                     'error': 'boom token=abc123secret', 'updated': 1700000000}]
+            control, _, _ = make_control(tmp, jobs=FakeJobs(rows=rows))
+            log_dir = Path(tmp) / 'runtime' / 'logs'
+            log_dir.mkdir(parents=True)
+            (log_dir / 'studio-2026-12-16.log').write_text(
+                'hello', encoding='utf-8')
+            status = control.status()
+            self.assertNotIn('abc123secret',
+                             status['recent_errors'][0]['error'])
+            self.assertIsNone(status['recent_errors_unavailable'])
+            self.assertEqual(status['logs']['dir'], 'runtime/logs')
+            entry = status['logs']['files'][0]
+            self.assertEqual(entry['name'], 'studio-2026-12-16.log')
+            self.assertEqual(entry['size_bytes'], 5)
+            self.assertNotIn(str(tmp), json.dumps(status['logs']))
+
+    def test_status_recent_errors_unavailable_is_visible(self):
+        class BrokenJobs(FakeJobs):
+            def list(self, limit=30):
+                raise RuntimeError('db gone password=hunter2secret')
+        with tempfile.TemporaryDirectory() as tmp:
+            control, _, _ = make_control(tmp, jobs=BrokenJobs())
+            status = control.status()
+            self.assertEqual(status['recent_errors'], [])
+            self.assertIn('db gone', status['recent_errors_unavailable'])
+            self.assertNotIn('hunter2secret',
+                             status['recent_errors_unavailable'])
+
+    def test_audit_masks_reason_and_rotates(self):
+        from studio import studio_control
+        with tempfile.TemporaryDirectory() as tmp:
+            control, _, _ = make_control(tmp)
+            log_dir = Path(tmp) / 'runtime' / 'logs'
+            log_dir.mkdir(parents=True)
+            path = log_dir / 'mcp-restart.log'
+            path.write_text('x' * 100, encoding='utf-8')
+            with mock.patch.object(studio_control, 'AUDIT_MAX_BYTES', 10):
+                control._audit({'event': 'restart_requested',
+                                'reason': 'token=abc123secret のため'})
+            self.assertEqual(
+                (log_dir / 'mcp-restart.log.1').read_text(encoding='utf-8'),
+                'x' * 100)
+            record = json.loads(path.read_text(encoding='utf-8').strip())
+            self.assertNotIn('abc123secret', record['reason'])
+
     def test_status_blocked_reasons(self):
         with tempfile.TemporaryDirectory() as tmp:
             control, _, _ = make_control(
