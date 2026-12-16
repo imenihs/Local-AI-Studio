@@ -328,6 +328,22 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn('/api/v1/admin/models/update', js)
         # モデル名・digest 等は必ずエスケープしてから innerHTML へ入れる。
         self.assertIn('htmlText(m.model)', js)
+        # 一覧取得・更新確認の二重実行と古い応答の上書きを防ぎ、
+        # 更新中は一覧を差し替えない。
+        self.assertIn('let modelsLoadTicket = 0;', js)
+        self.assertIn('if (modelsUpdating) return null;', js)
+        self.assertIn('if (ticket !== modelsLoadTicket) return null;', js)
+        self.assertIn('aria-busy', js)
+        # 要約（更新あり/最新/確認失敗/未確認）と表の見出し・caption。
+        self.assertIn('function modelsSummary(models)', js)
+        self.assertIn('更新確認が終わりました。', js)
+        self.assertIn("scope='col'", js)
+        self.assertIn('<caption>config定義済みモデルの更新状態</caption>', js)
+        self.assertIn('aria-label="モデル更新の進捗"', html)
+        # 更新後は先に更新中を解いてから再取得し、ボタンが無効のまま
+        # 残らない。失敗時も理由なく止めたボタンは戻す。
+        self.assertIn('modelsUpdating = false;\n    await loadModels(true)', js)
+        self.assertIn('[data-model-update]:not([title])', js)
         # 中継経由でも画面が使えるよう、ゲートウェイ許可リストへ
         # admin/models だけ狭く通す（admin配下全体は開けない）。
         gateway = (root / 'mcp_gateway.py').read_text(encoding='utf-8')

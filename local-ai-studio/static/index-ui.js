@@ -2,18 +2,54 @@
 // 読み込み順は index.html の <script> 並びで固定（core→history→run→ui→render→handlers）。
 // 全ファイルでトップレベルの宣言（const/let/関数）を共有するため、defer/async は付けない。
 // モーダル共通処理。保存失敗時は閉じずにエラーを表示し、入力を失わせない。
-function show(title,fields,save){
+// 保存対象のある画面だけ trackUnsaved を有効化し（即時反映・読み取り専用・
+// 計測パラメータ等では有効化しない）、未保存の変更を見出しに示して、
+// 「閉じる」/Escで入力が黙って消えないよう確認する。判定は開いた時点の
+// 入力値のハッシュ比較で、パスワード等の平文コピーは保持しない。
+let modalTrackUnsaved=false,modalInitialHash=null,modalBaseTitle='';
+function modalValuesHash(){
+    const values=[...$('modalBody').querySelectorAll('input,select,textarea')]
+        .filter(el=>!el.readOnly&&el.type!=='hidden'&&el.type!=='file')
+        .map(el=>el.type==='checkbox'||el.type==='radio'?el.checked:el.value);
+    const text=JSON.stringify(values);
+    let hash=5381;
+    for(let i=0;i<text.length;i++)hash=((hash<<5)+hash+text.charCodeAt(i))|0;
+    return text.length+':'+hash;
+}
+function modalUnsaved(){
+    return modalTrackUnsaved&&modalInitialHash!==null
+        &&modalValuesHash()!==modalInitialHash;
+}
+function refreshModalUnsaved(){
+    $('modalTitle').textContent=modalBaseTitle
+        +(modalUnsaved()?'（未保存の変更あり）':'');
+}
+function show(title,fields,save,options={}){
     const feedback=document.createElement('p'),submit=$('modalForm').querySelector('button[type=submit]');
     feedback.setAttribute('role','alert');feedback.hidden=true;if(submit)submit.hidden=false;
+    modalBaseTitle=title;
+    modalTrackUnsaved=!!options.trackUnsaved;
     $('modalTitle').textContent=title;$('modalBody').replaceChildren(...fields,feedback);
+    modalInitialHash=modalTrackUnsaved?modalValuesHash():null;
+    $('modalBody').oninput=refreshModalUnsaved;
+    $('modalBody').onchange=refreshModalUnsaved;
     $('modalForm').onsubmit=async e=>{
         e.preventDefault();feedback.hidden=true;if(submit)submit.disabled=true;
-        try{await save();$('modal').close()}
+        try{await save();modalTrackUnsaved=false;modalInitialHash=null;$('modal').close()}
         catch(err){feedback.textContent=err.message||'保存できませんでした。';feedback.hidden=false}
         finally{if(submit)submit.disabled=false}
     };
     $('modal').showModal();
 }
+// Esc（dialogのcancel）でも未保存なら確認し、取り消したら開いたままにする。
+$('modal').addEventListener('cancel',e=>{
+    if(modalUnsaved()
+        &&!confirm('未保存の変更があります。保存せずに閉じますか？入力内容は失われます。'))
+        e.preventDefault();
+});
+$('modal').addEventListener('close',()=>{
+    modalTrackUnsaved=false;modalInitialHash=null;
+});
 function field(title,tag,value){let label=document.createElement('label');label.textContent=title;let el=document.createElement(tag);el.value=value||'';label.append(el);return [label,el]}
 function opt(select,value,text){let o=document.createElement('option');o.value=value;o.textContent=text;select.append(o)}
 // プロジェクト一覧と選択状態の同期。消えたプロジェクトが選択中なら未分類へ戻す。
@@ -76,7 +112,7 @@ function projectDialog(p){
             {method:p?'PUT':'POST',body:JSON.stringify({name,rules:r.value})});
         resetChat();projectId=p?p.id:x.id;rememberProject();restoreDraft();
         await loadProjects();
-    });
+    },{trackUnsaved:true});
 }
 $('addProject').onclick=()=>projectDialog();$('editProject').onclick=()=>{let p=projects.find(x=>x.id===projectId);if(p)projectDialog(p)};
 // 削除確認には対象名と移動するチャット件数・解除範囲を明示し、失敗理由も出す
@@ -91,10 +127,15 @@ $('deleteProject').onclick=async()=>{
     resetChat();drafts.delete('new:'+p.id);
     projectId='';rememberProject();restoreDraft();await loadProjects();
 };
-$('rules').onclick=async()=>{let p=await api('/api/settings/rules');let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}))};
-$('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name+'（チャット'+(z.chat_count??0)+'件）');p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;rememberProject();await loadProjects()})};
-$('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}let ids=await api('/api/chats/'+current+'/links');let choices=allChats.filter(x=>x.project_id===projectId&&x.id!==current);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];if(!choices.length){let empty=document.createElement('p');empty.textContent='同じプロジェクトに参照できる他のチャットがまだありません。先にこのプロジェクトで別のチャットを作ると、ここで選べるようになります。';fields.push(empty)}for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+current+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}))};
-$('cancelModal').onclick=()=>$('modal').close();
+$('rules').onclick=async()=>{let p=await api('/api/settings/rules');let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}),{trackUnsaved:true})};
+$('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name+'（チャット'+(z.chat_count??0)+'件）');p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;rememberProject();await loadProjects()},{trackUnsaved:true})};
+$('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}let ids=await api('/api/chats/'+current+'/links');let choices=allChats.filter(x=>x.project_id===projectId&&x.id!==current);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];if(!choices.length){let empty=document.createElement('p');empty.textContent='同じプロジェクトに参照できる他のチャットがまだありません。先にこのプロジェクトで別のチャットを作ると、ここで選べるようになります。';fields.push(empty)}for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+current+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}),{trackUnsaved:true})};
+$('cancelModal').onclick=()=>{
+    if(modalUnsaved()
+        &&!confirm('未保存の変更があります。保存せずに閉じますか？入力内容は失われます。'))
+        return;
+    $('modal').close();
+};
 // ログイン主体はサーバ応答だけを正とし、共有資格を個別管理者と混同しない。
 let accountMe=null;
 const accountIndividual=me=>!!me&&(me.kind==='user'||me.kind==='gateway_user')&&!!me.username;
@@ -211,7 +252,7 @@ $('accountSettings').onclick=async()=>{
             if(!confirm('パスワードを変更しますか？'))throw Error('変更を取り消しました。');
             updateSessionExpiry(await api('/api/auth/password',{method:'POST',body:JSON.stringify({current_password:currentPassword.value,new_password:newPassword.value})}));
             currentPassword.value=newPassword.value=again.value='';$('accountNotice').textContent='パスワードを変更しました。';
-        });
+        },{trackUnsaved:true});
     }catch(e){$('accountNotice').textContent=e.message}
 };
 $('accountLogout').onclick=async()=>{
@@ -256,7 +297,7 @@ async function openAccountUsers(){
                 password.value='';
                 if(user?.username===me.username){location.reload();return}
                 $('accountNotice').textContent='ユーザー設定を保存しました。';
-            });
+            },{trackUnsaved:true});
         };
         for(const u of data.users||[]){
             const row=document.createElement('div');row.className='accountUserRow';

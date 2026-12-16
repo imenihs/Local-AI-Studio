@@ -926,6 +926,29 @@ if (location.hash === "#audit") runAudit(auditOffset);
 // 表示し、更新はNDJSONストリームで進捗と動作確認結果を受け取る。
 // 対象は別名だけを送り、モデル名はサーバー側でconfigから解決する。
 let modelsUpdating = false;
+let modelsLoading = false;
+let modelsLoadTicket = 0;
+// 一覧取得・更新確認の二重実行と、遅れて返った古い応答による上書きを防ぐ。
+// 更新中は一覧を差し替えず、進捗表示とボタンの無効状態を保つ。
+function setModelsLoading(loading) {
+  modelsLoading = loading;
+  $("models-check").disabled = loading || modelsUpdating;
+  $("models-reload").disabled = loading || modelsUpdating;
+  if (loading) $("models-list").setAttribute("aria-busy", "true");
+  else $("models-list").removeAttribute("aria-busy");
+}
+function modelsSummary(models) {
+  const list = models || [];
+  const count = (fn) => list.filter(fn).length;
+  return "モデル" + list.length + "件／更新あり" +
+    count((m) => !m.error && !m.check_error &&
+      m.update_available === true) + "件／最新" +
+    count((m) => !m.error && !m.check_error &&
+      m.update_available === false) + "件／確認失敗" +
+    count((m) => m.error || m.check_error) + "件／未確認" +
+    count((m) => !m.error && !m.check_error &&
+      m.update_available == null) + "件";
+}
 function modelDigestShort(digest) {
   return digest ? digest.slice(0, 12) : "—";
 }
@@ -937,7 +960,12 @@ function modelSize(bytes) {
   return (bytes / 1024 / 1024 / 1024).toFixed(2) + " GB";
 }
 async function loadModels(check) {
+  if (modelsUpdating) return null;
+  const ticket = ++modelsLoadTicket;
+  setModelsLoading(true);
+  try {
   const r = await api("/api/v1/admin/models/status" + (check ? "?check=1" : ""));
+  if (ticket !== modelsLoadTicket) return null;
   const rows = (r.models || []).map((m) => {
     let state;
     if (m.error) state = "<span class='fail'>" + htmlText(m.error) + "</span>";
@@ -969,20 +997,27 @@ async function loadModels(check) {
       "</button></td></tr>";
   }).join("");
   $("models-list").innerHTML =
+    "<p class='note'>" + htmlText(modelsSummary(r.models)) + "</p>" +
     (r.busy_reason
       ? "<p class='note'>現在は更新を開始できません: " +
         htmlText(r.busy_reason) + "</p>"
       : "") +
     (rows
-      ? "<table><tr><th>別名</th><th>モデル</th><th>状態</th>" +
-        "<th>現在digest</th><th>レジストリdigest</th><th>更新</th>" +
-        "<th>サイズ</th><th>操作</th></tr>" + rows + "</table>"
+      ? "<table><caption>config定義済みモデルの更新状態</caption><tr>" +
+        "<th scope='col'>別名</th><th scope='col'>モデル</th>" +
+        "<th scope='col'>状態</th><th scope='col'>現在digest</th>" +
+        "<th scope='col'>レジストリdigest</th><th scope='col'>更新</th>" +
+        "<th scope='col'>サイズ</th><th scope='col'>操作</th></tr>" +
+        rows + "</table>"
       : "<p class='note'>configにモデルが定義されていません。</p>");
   document.querySelectorAll("[data-model-update]").forEach((b) => {
     b.onclick = () => updateModel(b.dataset.modelUpdate, b.dataset.modelName)
       .catch((e) => showError("models-result", e));
   });
   return r;
+  } finally {
+    if (ticket === modelsLoadTicket) setModelsLoading(false);
+  }
 }
 async function updateModel(alias, model) {
   if (modelsUpdating) return;
@@ -994,6 +1029,10 @@ async function updateModel(alias, model) {
   modelsUpdating = true;
   $("models-check").disabled = true;
   $("models-reload").disabled = true;
+  // 他モデルのボタンも止め、押しても無言で戻る状態にしない。
+  document.querySelectorAll("[data-model-update]").forEach((b) => {
+    b.disabled = true;
+  });
   $("models-progress").hidden = false;
   $("models-progress-bar").value = 0;
   $("models-progress-text").textContent = "更新を開始しています…";
@@ -1069,19 +1108,30 @@ async function updateModel(alias, model) {
         (finalEvent.error || "不明なエラー") + "\n" +
         (finalEvent.message || ""));
     }
+    // 先に更新中を解いてから再取得しないと、描画された更新ボタンが
+    // 無効のまま残り、再読み込みするまで次の更新を始められない。
+    modelsUpdating = false;
     await loadModels(true).catch(() => {});
   } finally {
     modelsUpdating = false;
     $("models-check").disabled = false;
     $("models-reload").disabled = false;
+    // 取得失敗で一覧を差し替えられなかった場合も、理由なく止めた
+    // ボタン（title=無効理由が無いもの）は押せる状態へ戻す。
+    document.querySelectorAll("[data-model-update]:not([title])")
+      .forEach((b) => { b.disabled = false; });
   }
 }
 $("models-reload").onclick = () =>
   loadModels(false).catch((e) => showError("models-result", e));
 $("models-check").onclick = () => {
+  if (modelsLoading || modelsUpdating) return;
   show("models-result", "レジストリへ更新を確認中…");
   loadModels(true)
-    .then(() => show("models-result", "更新確認が終わりました。"))
+    .then((r) => {
+      if (r) show("models-result",
+        "更新確認が終わりました。" + modelsSummary(r.models) + "。");
+    })
     .catch((e) => showError("models-result", e));
 };
 window.addEventListener("hashchange", () => {

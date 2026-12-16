@@ -50,13 +50,30 @@ document.body.append(offlineBanner);updateOfflineBanner();
 addEventListener('online',updateOfflineBanner);addEventListener('offline',updateOfflineBanner);function bottom(){$('scroll').scrollTop=$('scroll').scrollHeight}function msg(role,content){let d=document.createElement('div');d.className='msg '+role;d.textContent=content;$('messages').append(d);bottom();return d}// 所有者分離: 一覧はサーバ側で自分の分だけに絞られる。admin/共有資格で他人の分や所有者なしが見える場合は所有者を表示する。
 // 履歴一覧の描画。検索はサーバ側（タイトル＋本文・複数語AND）で絞り、
 // ここでは現在プロジェクト分だけを表示する。本文一致は snippet を添える。
+// 検索の状態・件数は一覧の外に常設し、aria-liveで読み上げられるようにする。
+// 一覧自体はプロジェクトで絞るため、他プロジェクトの一致件数も併記しないと
+// 「一致なし」と誤認する（検索自体は全プロジェクトが対象）。
+function setChatSearchStatus(text){
+    const status=$('chatSearchStatus');if(!status)return;
+    status.textContent=text||'';
+    status.hidden=!text;
+}
 function drawChatList(){
     const query=($('chatSearch')?.value||'').trim();
     const rows=allChats.filter(x=>(x.project_id||'')===projectId);
+    const other=allChats.length-rows.length;
+    setChatSearchStatus(query
+        ?'「'+query+'」の検索結果: このプロジェクト'+rows.length+'件'
+            +(other?'／他のプロジェクト'+other+'件（プロジェクトを切り替えると表示されます）':'')
+        :'');
     $('list').replaceChildren();
     if(!rows.length){
         const empty=document.createElement('div');empty.className='listEmpty';
-        empty.textContent=query?'「'+query+'」に一致するチャットはありません（タイトルと本文を検索しています）。検索を消すと全件表示に戻ります。':'このプロジェクトのチャットはまだありません。「＋ 新規チャット」か、下の入力欄から送信すると始まります。';
+        empty.textContent=query
+            ?(other
+                ?'このプロジェクトに「'+query+'」に一致するチャットはありません。他のプロジェクトに'+other+'件あります。プロジェクトを切り替えるか、検索を消してください。'
+                :'「'+query+'」に一致するチャットはありません（タイトルと本文を検索しています）。検索を消すと全件表示に戻ります。')
+            :'このプロジェクトのチャットはまだありません。「＋ 新規チャット」か、下の入力欄から送信すると始まります。';
         $('list').append(empty);return;
     }
     for(let x of rows){let row=document.createElement('div');row.className='chatitem';let b=document.createElement('button');b.textContent=x.title+(x.owner_is_self?'':'［所有者: '+(x.owner_username||'なし')+'］');b.className=x.id===current?'active':'';if(x.id===current)b.setAttribute('aria-current','true');b.onclick=async()=>{if(uploading)return;await detachRun();load(x.id)};let ren=document.createElement('button');ren.textContent='✎';ren.ariaLabel='名前を変更';ren.title='名前を変更';ren.onclick=async()=>{if(busy||uploading)return;let title=prompt('チャット名',x.title);if(title===null||!title.trim()||title.trim()===x.title)return;try{await api('/api/chats/'+x.id,{method:'PATCH',body:JSON.stringify({title:title.trim(),project_id:x.project_id||null})});await refresh()}catch(e){alert(e.message)}};let del=document.createElement('button');del.textContent='×';del.ariaLabel='削除';del.title='削除';del.onclick=async()=>{if(!busy&&!uploading&&confirm('チャット「'+x.title+'」を削除しますか？この操作は取り消せません。')){await api('/api/chats/'+x.id,{method:'DELETE'});if(current===x.id)resetChat();drafts.delete(x.id);await refresh()}};row.append(b,ren,del);$('list').append(row);if(x.match_snippet){let sn=document.createElement('div');sn.className='chatSnippet';sn.textContent=x.match_snippet;$('list').append(sn)}}
@@ -65,8 +82,36 @@ function drawChatList(){
 // 世代番号で、遅れて返った古い検索結果が新しい表示を上書きしないようにする。
 let chatSearchTimer=null,chatSearchTicket=0;
 function chatListUrl(){const query=($('chatSearch')?.value||'').trim();return '/api/chats'+(query?'?q='+encodeURIComponent(query):'')}
-function scheduleChatSearch(){clearTimeout(chatSearchTimer);chatSearchTimer=setTimeout(async()=>{const ticket=++chatSearchTicket;try{const rows=await api(chatListUrl());if(ticket!==chatSearchTicket)return;allChats=rows;drawChatList()}catch(e){if(ticket===chatSearchTicket)alert(e.message)}},300)}
-async function refresh(){const ticket=++chatSearchTicket;const rows=await api(chatListUrl());if(ticket!==chatSearchTicket)return;allChats=rows;drawChatList()}
+function scheduleChatSearch(){
+    clearTimeout(chatSearchTimer);
+    // debounce中も検索中と分かるようにし、古い結果を最新と誤認させない。
+    setChatSearchStatus(($('chatSearch')?.value||'').trim()?'検索中…':'');
+    $('list').setAttribute('aria-busy','true');
+    chatSearchTimer=setTimeout(async()=>{
+        const ticket=++chatSearchTicket;
+        try{
+            const rows=await api(chatListUrl());
+            if(ticket!==chatSearchTicket)return;
+            allChats=rows;drawChatList();
+        }catch(e){
+            // 失敗しても直前の一覧は残し、alertで入力を遮らず状態欄で知らせる。
+            if(ticket===chatSearchTicket)
+                setChatSearchStatus('検索に失敗しました: '+e.message+'（表示中の一覧は直前の結果です）');
+        }finally{
+            if(ticket===chatSearchTicket)$('list').removeAttribute('aria-busy');
+        }
+    },300)}
+async function refresh(){
+    const ticket=++chatSearchTicket;
+    $('list').setAttribute('aria-busy','true');
+    try{
+        const rows=await api(chatListUrl());
+        if(ticket!==chatSearchTicket)return;
+        allChats=rows;drawChatList();
+    }finally{
+        if(ticket===chatSearchTicket)$('list').removeAttribute('aria-busy');
+    }
+}
 let older=null,newer=null,historyRequest=0,loadingHistory=false;
 // 単独 $..$ の数式判定と変換。サーバ側 studio/markdown.py と同じ基準で通貨表記を除く:
 // 本文の前後に空白がある・改行を含む・数字で始まり閉じ $ の直後も数字（$5から$10 型）なら数式にしない。

@@ -104,6 +104,41 @@ class ChatUxTest(unittest.TestCase):
         # モバイルでは本文入力・モーダル入力も16pxにして自動ズームを避ける。
         self.assertIn("#input,dialog input:not([type=checkbox])", self.css)
 
+    def test_search_status_counts_and_other_project_matches(self):
+        # 検索中・件数・他プロジェクト一致を状態欄（aria-live）で示し、
+        # 一覧がプロジェクト絞り込みでも「一致なし」と誤認させない。
+        self.assertIn('id="chatSearchStatus"', self.html)
+        self.assertIn('aria-live="polite"', self.html)
+        core = self.js["index-core.js"]
+        self.assertIn("function setChatSearchStatus(text)", core)
+        self.assertIn("他のプロジェクト'+other+'件", core)
+        self.assertIn("このプロジェクトに「'+query+'」に一致する", core)
+        self.assertIn("setChatSearchStatus(($('chatSearch')?.value||'').trim()?'検索中…':'')",
+                      core)
+        self.assertIn("検索に失敗しました: '+e.message", core)
+        self.assertIn("表示中の一覧は直前の結果です", core)
+        self.assertIn("$('list').setAttribute('aria-busy','true')", core)
+        # 検索失敗でalertを出して入力を遮らない。
+        schedule = core.split("function scheduleChatSearch()")[1].split(
+            "async function refresh()")[0]
+        self.assertNotIn("alert(", schedule)
+
+    def test_modal_unsaved_tracking_is_opt_in(self):
+        ui = self.js["index-ui.js"]
+        self.assertIn("function modalUnsaved()", ui)
+        self.assertIn("（未保存の変更あり）", ui)
+        self.assertIn("保存せずに閉じますか？入力内容は失われます。", ui)
+        # Esc（cancel）と「閉じる」の両方で確認する。
+        self.assertIn("$('modal').addEventListener('cancel'", ui)
+        self.assertIn("$('cancelModal').onclick=()=>{", ui)
+        # 保存対象画面だけ有効化し、即時反映・読み取り専用では有効化しない。
+        self.assertGreaterEqual(ui.count("{trackUnsaved:true}"), 6)
+        self.assertIn("{trackUnsaved:true})};",
+                      self.js["index-handlers.js"])
+        self.assertNotIn("show('GPU測定", ui)
+        # 判定はハッシュ比較で、入力値の平文コピーを保持しない。
+        self.assertIn("function modalValuesHash()", ui)
+
     def test_destructive_confirms_name_target_and_irreversibility(self):
         self.assertIn("資料「'+f.name+'」を完全に削除しますか？"
                       "この操作は取り消せません。",
