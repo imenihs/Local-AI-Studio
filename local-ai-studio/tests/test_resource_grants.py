@@ -355,8 +355,16 @@ class Stage2FoundationTest(WorkspaceGrantTest):
         with self.assertRaises(ResourceGrantError):
             self.grants.expire_held(rid, not_dispatched=True)
         self.assertEqual(self.grants.begin_drain(rid)['state'], 'draining')
+        # 真偽値・不完全な証拠では解放できない。
+        for bad in (True, {'complete': True},
+                    {'complete': False, 'result_collected': True}):
+            with self.assertRaises(ResourceGrantError):
+                self.grants.release(rid, evidence=bad)
         self.assertEqual(
-            self.grants.release(rid, evidence=True)['state'], 'released')
+            self.grants.release(
+                rid, evidence={'complete': True,
+                               'result_collected': True})['state'],
+            'released')
         # 解放後は解除できる。
         out = self.grants.replace_with_revision('alice-id', [], 1)
         self.assertEqual(out['revision'], 2)

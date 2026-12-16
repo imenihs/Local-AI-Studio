@@ -16,6 +16,9 @@ import secrets
 import time
 import uuid
 
+from studio.os_identity import (
+    OsIdentityError, composite_identity, identity_path)
+
 
 class ResourceGrantError(ValueError):
     """割当・予約の拒否。codeは公開分類で、内部状態やパスを含めない。"""
@@ -26,7 +29,8 @@ class ResourceGrantError(ValueError):
 
 
 def _overlap(a, b):
-    a, b = Path(a), Path(b)
+    # 複合識別（パス+OS実体digest）のパス部分で重なりを判定する。
+    a, b = Path(identity_path(a)), Path(identity_path(b))
     return a == b or a in b.parents or b in a.parents
 
 
@@ -107,7 +111,14 @@ class WorkspaceGrants:
             raise ResourceGrantError('ワークスペースを確定できません') from exc
         if not root.is_dir() or _overlap(root, self.base.parent):
             raise ResourceGrantError('Studio本体・親子領域は割当できません')
-        return os.path.normcase(str(root))
+        # OS実体識別（volume+FileId・祖先・Git共通領域）を束縛する。
+        # 識別不能・junction等のリンク越境はfail closedで拒否する。
+        # 旧形式（パスだけ）の帰属履歴とは一致せず再確認が必要になる。
+        try:
+            return composite_identity(root)
+        except OsIdentityError as exc:
+            raise ResourceGrantError(
+                'OS実体を識別できないため割当できません') from exc
 
     def available(self):
         """管理面の登録済み資源一覧。秘密や実体パスを返さない。"""
@@ -205,7 +216,7 @@ class WorkspaceGrants:
         if (row is None or row[0] != owner_id
                 or self._state(c, owner_id, name, row[1], self._claims(c)) != 'active'):
             raise ResourceGrantError('ワークスペースの利用許可がありません')
-        return Path(row[1])
+        return Path(identity_path(row[1]))
 
     def replace(self, owner_id, names):
         """管理者から検証済みの不変IDを受け、割当全体を原子的に更新する。
@@ -492,7 +503,8 @@ class WorkspaceGrants:
                              'state': r[2]} for r in existing]
                 roots = {}
                 for name in names:
-                    roots[name] = str(self._require_in_tx(c, owner_id, name))
+                    self._require_in_tx(c, owner_id, name)
+                    roots[name] = self._root(name)
                 for _rid, _owner, _ws, identity, _state in \
                         self._active_reservations_in_tx(c):
                     if any(_overlap(root, identity) for root in roots.values()):
@@ -559,9 +571,16 @@ class WorkspaceGrants:
         return self._transition(reservation_id, generation,
                                 ('held', 'running'), 'draining', 'drain')
 
-    def release(self, reservation_id, generation=1, *, evidence=False):
-        """終了証拠がある場合のみ解放する。通知・期限切れだけでは解放しない。"""
-        if evidence is not True:
+    def release(self, reservation_id, generation=1, *, evidence=None):
+        """終了証拠が揃った場合のみ解放する。
+
+        evidenceは信頼監督（ProcessTreeGuard.evidence等）が返す辞書で、
+        complete=True（所属・子孫包含・全終了照会・結果回収）必須。
+        PID・完了通知・期限切れ・真偽値だけでは解放しない。
+        """
+        if not isinstance(evidence, dict) \
+                or evidence.get('complete') is not True \
+                or evidence.get('result_collected') is not True:
             raise ResourceGrantError('終了証拠がありません', 'RESOURCE_BUSY')
         return self._transition(
             reservation_id, generation, ('held', 'running', 'draining'),

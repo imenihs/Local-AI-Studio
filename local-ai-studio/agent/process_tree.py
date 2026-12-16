@@ -106,6 +106,35 @@ class Win32JobApi:
         self._check(self._k.TerminateJobObject(job_handle, exit_code),
                     'TerminateJobObject')
 
+    def active_processes(self, job_handle):
+        """Job Object内の生存プロセス数を照会する（全終了の証拠）。"""
+        ctypes = self._ctypes
+
+        class IoCounters(ctypes.Structure):
+            _fields_ = [(name, ctypes.c_ulonglong) for name in (
+                'ReadOperationCount', 'WriteOperationCount',
+                'OtherOperationCount', 'ReadTransferCount',
+                'WriteTransferCount', 'OtherTransferCount')]
+
+        class BasicAccounting(ctypes.Structure):
+            _fields_ = [
+                ('TotalUserTime', ctypes.c_longlong),
+                ('TotalKernelTime', ctypes.c_longlong),
+                ('ThisPeriodTotalUserTime', ctypes.c_longlong),
+                ('ThisPeriodTotalKernelTime', ctypes.c_longlong),
+                ('TotalPageFaultCount', ctypes.c_uint32),
+                ('TotalProcesses', ctypes.c_uint32),
+                ('ActiveProcesses', ctypes.c_uint32),
+                ('TotalTerminatedProcesses', ctypes.c_uint32),
+            ]
+
+        info = BasicAccounting()
+        # JobObjectBasicAccountingInformation = 1
+        ok = self._k.QueryInformationJobObject(
+            job_handle, 1, ctypes.byref(info), ctypes.sizeof(info), None)
+        self._check(ok, 'QueryInformationJobObject')
+        return info.ActiveProcesses
+
     def close(self, handle):
         if handle:
             self._k.CloseHandle(handle)
@@ -178,6 +207,7 @@ class ProcessTreeGuard:
         self._pgid = None
         self._stop_lock = threading.Lock()
         self._closed = False
+        self._closed_active = None
 
     def info(self):
         return {'mode': self.mode, 'warning': self.warning}
@@ -194,8 +224,46 @@ class ProcessTreeGuard:
             return True
 
     def tree_alive(self, proc):
-        """本体終了後も配下が残っているか（POSIX グループのみ判定可）。"""
+        """本体終了後も配下が残っているか。"""
+        if self.mode == 'job_object' and self._job_handle:
+            try:
+                return self._job_api.active_processes(self._job_handle) > 0
+            except Exception:
+                return True  # 照会不能は生存扱い（安全側）
         return self._group_alive()
+
+    def evidence(self, proc):
+        """予約解放に使える終了証拠を返す（第2段階(3)）。
+
+        complete=Trueは、信頼監督への所属（Job Object / POSIX
+        プロセスグループ）・子孫包含・全終了照会・結果回収が
+        揃った場合のみ。terminate_onlyや照会失敗は不完全とする。
+        PID・完了通知だけでは証拠にならない。
+        """
+        returncode = proc.poll()
+        result = {
+            'mode': self.mode,
+            'returncode': returncode,
+            'result_collected': returncode is not None,
+            'active_processes': None,
+            'complete': False,
+        }
+        if returncode is None:
+            return result
+        if self.mode == 'job_object' and (self._job_handle or self._closed_active is not None):
+            if self._job_handle:
+                try:
+                    active = self._job_api.active_processes(self._job_handle)
+                except Exception:
+                    return result
+            else:
+                active = self._closed_active
+            result['active_processes'] = active
+            result['complete'] = active == 0
+        elif self.mode == 'process_group':
+            result['active_processes'] = 1 if self._group_alive() else 0
+            result['complete'] = not self._group_alive()
+        return result
 
     def stop(self, proc, grace_seconds=3.0):
         """ツリー全体を止める。二重呼び出しは直列化する。"""
@@ -260,6 +328,12 @@ class ProcessTreeGuard:
             return
         self._closed = True
         if self._job_handle and self._job_api is not None:
+            try:
+                # 後始末前に全終了照会の結果を証拠として保持する。
+                self._closed_active = self._job_api.active_processes(
+                    self._job_handle)
+            except Exception:
+                self._closed_active = None
             try:
                 self._job_api.close(self._job_handle)
             except Exception:
