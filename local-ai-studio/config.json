@@ -46,6 +46,7 @@
     "git_tools": false,
     "allow_git_commit": false,
     "allow_git_pull": false,
+    "allow_git_push": false,
     "max_revision_rounds": 2,
     "max_delegations": 20,
     "job_timeout_seconds": 1800,
