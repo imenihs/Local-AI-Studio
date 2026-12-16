@@ -6,8 +6,8 @@
 function updateSendButton(){
     const send=$('send');if(!send)return;
     const empty=!$('input').value.trim();
-    send.disabled=busy||uploading||importingChat||loadingHistory||empty;
-    send.title=busy?'生成中です。停止するか完了を待ってください':uploading?'添付をアップロード中です':importingChat?'チャットを読み込み中です':loadingHistory?'履歴を読み込み中です':empty?'メッセージを入力すると送信できます':'送信（Enter）';
+    send.disabled=busy||uploading||importingChat||loadingHistory||deletingProject||empty;
+    send.title=busy?'生成中です。停止するか完了を待ってください':uploading?'添付をアップロード中です':importingChat?'チャットを読み込み中です':loadingHistory?'履歴を読み込み中です':deletingProject?'プロジェクトを削除中です':empty?'メッセージを入力すると送信できます':'送信（Enter）';
     // 添付ボタンと添付チップの取り外しも同じ条件で止める。生成・添付・
     // 読み込み・履歴読込の途中で送信対象を変えると、送信済み内容や
     // 切替先チャットと食い違うため（タスクAK）。
@@ -84,7 +84,7 @@ async function load(id,keepDraft=false){
     $('sidebar').classList.remove('open');
     try{await showHistory();await refresh();await resumeRun(id)}catch(err){if(current===id)alert('チャットを開けませんでした: '+err.message+'。一覧から選び直してください。')}
 }
-async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id,true)}$('new').onclick=async()=>{if(uploading||importingChat||$('new').disabled)return;$('new').disabled=true;try{await create()}catch(e){alert('新規チャットを作成できませんでした: '+e.message+'。入力中の下書きは残っています。')}finally{$('new').disabled=false}};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=()=>scheduleChatSearch();$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
+async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id,true)}$('new').onclick=async()=>{if(uploading||importingChat||deletingProject||$('new').disabled)return;$('new').disabled=true;try{await create()}catch(e){alert('新規チャットを作成できませんでした: '+e.message+'。入力中の下書きは残っています。')}finally{$('new').disabled=false}};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=()=>scheduleChatSearch();$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
 // 接続確認とバージョン表示。取得失敗時も表示を壊さない。
 let statusCheckFailed=false,statusChecking=false;
 async function check(){

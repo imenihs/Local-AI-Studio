@@ -324,6 +324,7 @@ async function loadStatus() {
   fillSelect("github-source", s.github_sources.map(n => [n,n]));
   fillSelect("agent-probe-target", active.map(a => [a.agent_id, a.name || a.agent_id]));
   syncProbeButtons();
+  syncGhButtons();
   $("agents").innerHTML = listError ? "<p class='fail'>端末一覧を取得できません。状態を更新してください。</p>" : agents.length
     ? "<table><caption>登録端末の一覧</caption><tr><th scope='col'>名前</th><th scope='col'>接続状態</th><th scope='col'>最終通信</th></tr>" +
       agents.map(a => "<tr><td>" + htmlText(a.name || a.agent_id) + "</td><td>" + htmlText(agentLabel(a))
@@ -883,11 +884,21 @@ const GH_INPUTS = ["github-source", "github-sha", "github-base-sha",
   "github-pr-body", "github-merge-method"];
 function setGhBusy(busy) {
   ghBusy = busy;
-  GH_BUTTONS.forEach((id) => { $(id).disabled = busy; });
+  // ソース未登録・未選択の初期状態では押してもエラーになるだけなので、
+  // 接続確認と同じく無効化して理由を title で示す（タスクAM）。
+  const noSource = !$("github-source").value;
+  GH_BUTTONS.forEach((id) => {
+    $(id).disabled = busy || noSource;
+    $(id).title = noSource
+      ? "GitHubソースを登録して選択すると実行できます" : "";
+  });
   GH_INPUTS.forEach((id) => { $(id).disabled = busy; });
   if (busy) $("github-result").setAttribute("aria-busy", "true");
   else $("github-result").removeAttribute("aria-busy");
 }
+function syncGhButtons() { if (!ghBusy) setGhBusy(false); }
+$("github-source").addEventListener("change", syncGhButtons);
+syncGhButtons();
 $("github-verify").onclick = async () => {
   if (ghBusy) return;
   const problem = ghGuard({ sha: true, job: true });

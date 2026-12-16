@@ -227,14 +227,14 @@
       <label>ジョブID <input id="github-job" placeholder="例: job-001"></label>
       <label>テストプロファイル <input id="github-profile" value="default"></label>
     </div>
-    <button id="github-verify" class="primary">取得して検証</button>
-    <button id="github-exit-status">出口状態を確認</button>
+    <button id="github-verify" class="primary" disabled title="GitHubソースを登録して選択すると実行できます">取得して検証</button>
+    <button id="github-exit-status" disabled title="GitHubソースを登録して選択すると実行できます">出口状態を確認</button>
     <details class="advanced"><summary>ブランチ・PR管理（書き込み操作）</summary><fieldset><legend>固定作業ブランチ1本</legend>
       <label>基底SHA <input id="github-base-sha" placeholder="40桁SHA（ブランチ作成の起点）"></label>
-      <button id="github-branch-create">固定作業ブランチを作成</button>
+      <button id="github-branch-create" disabled title="GitHubソースを登録して選択すると実行できます">固定作業ブランチを作成</button>
       <label>PRタイトル <input id="github-pr-title" placeholder="変更内容を1行で"></label>
       <label>PR本文 <input id="github-pr-body" placeholder="任意。検証記録は自動で添付されます"></label>
-      <button id="github-pr-create">PRを作成</button>
+      <button id="github-pr-create" disabled title="GitHubソースを登録して選択すると実行できます">PRを作成</button>
       <label>PR番号 <input id="github-pr-number" type="number" min="1"></label>
       <label>マージ方式
         <select id="github-merge-method">
@@ -243,8 +243,8 @@
           <option value="rebase">rebase</option>
         </select>
       </label>
-      <button id="github-pr-merge">PRをマージ</button>
-      <button id="github-branch-delete">固定作業ブランチを削除（マージ後）</button>
+      <button id="github-pr-merge" disabled title="GitHubソースを登録して選択すると実行できます">PRをマージ</button>
+      <button id="github-branch-delete" disabled title="GitHubソースを登録して選択すると実行できます">固定作業ブランチを削除（マージ後）</button>
       <p class="note">マージ後は表示されるマージ後SHAを「取得して検証」で再検証してから、
       ブランチを削除してください。対象PCへの反映は別途承認です。</p>
     </fieldset></details>

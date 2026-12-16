@@ -10,6 +10,11 @@ let modalTrackUnsaved=false,modalInitialHash=null,modalBaseTitle='';
 // 保存の実行中フラグ。再送信（Enter連打等）と保存中の閉鎖を防ぎ、
 // 保存失敗の feedback が閉じたモーダルの中で黙って消えないようにする。
 let modalSaving=false;
+// モーダル内の非同期操作（要約更新・書き出し・実測等）も保存と同じ
+// ロックで止める。実行中に閉じる・Esc・別モーダルで上書きされると、
+// 完了処理が別画面を閉じたり、結果が閉じた画面の中で消えたりする
+// ため（タスクAM）。
+function setModalActionBusy(v){modalSaving=v;$('cancelModal').disabled=v;if(v)$('modal').setAttribute('aria-busy','true');else $('modal').removeAttribute('aria-busy')}
 // 非同期で開くモーダルの世代番号。資料・要約・ルール等を続けて押すと、
 // 遅れて返った古い取得結果が後から開いた画面を上書きし、編集中の入力や
 // 対象チャットを取り違えるため、最後に押した取得だけを表示する。
@@ -102,7 +107,7 @@ function syncProjectButtons(){
     const selected=projects.find(p=>p.id===projectId);
     for(const [id,label] of [['editProject','編集'],['deleteProject','削除']]){
         const button=$(id);
-        button.disabled=!selected;
+        button.disabled=!selected||deletingProject;
         button.title=selected
             ? 'プロジェクト「'+selected.name+'」を'+label
             : '未分類は'+label+'できません。プロジェクトを選んでください';
@@ -133,7 +138,7 @@ function resetChat(){saveDraft();historyRequest++;loadingHistory=false;older=new
 // 元へ戻す。切替自体は完了して一覧だけ更新できない場合は区別する。
 let switchingProject=false;
 $('project').onchange=async()=>{
-    if(uploading||importingChat||switchingProject){$('project').value=projectId;return}
+    if(uploading||importingChat||switchingProject||deletingProject){$('project').value=projectId;return}
     const previous=projectId,next=$('project').value;
     const nextName=next?(projects.find(x=>x.id===next)?.name||next):'未分類';
     switchingProject=true;$('project').disabled=true;
@@ -148,7 +153,7 @@ $('project').onchange=async()=>{
     }finally{switchingProject=false;$('project').disabled=false}
 };
 function projectDialog(p){
-    if(busy)return;
+    if(busy||deletingProject)return;
     let [a,n]=field('プロジェクト名（100文字まで）','input',p?.name),
         [b,r]=field('プロジェクトルール（8000文字まで）','textarea',p?.rules);
     n.required=true;n.maxLength=100;r.maxLength=8000;
@@ -167,28 +172,38 @@ function projectDialog(p){
         catch(err){alert('プロジェクト「'+name+'」は保存しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。再保存は不要です。')}
     },{trackUnsaved:true});
 }
-$('addProject').onclick=()=>projectDialog();$('editProject').onclick=()=>{let p=projects.find(x=>x.id===projectId);if(p)projectDialog(p)};
+$('addProject').onclick=()=>{if(!deletingProject)projectDialog()};$('editProject').onclick=()=>{let p=projects.find(x=>x.id===projectId);if(p&&!deletingProject)projectDialog(p)};
 // 削除確認には対象名と移動するチャット件数・解除範囲を明示し、失敗理由も出す
 // （推論中・他所有者チャット混在の409を無言で握り潰さない）。
 $('deleteProject').onclick=async()=>{
     const p=projects.find(x=>x.id===projectId);
-    if(busy||!p||$('deleteProject').disabled)return;
+    if(busy||uploading||importingChat||loadingHistory||deletingProject||!p||$('deleteProject').disabled)return;
     if(!confirm('プロジェクト「'+p.name+'」を削除しますか？\nチャット'
         +(p.chat_count??0)+'件は未分類へ移動し、参照リンクとプロジェクト共有の添付は解除されます。チャット自体は削除されません。'))return;
-    $('deleteProject').disabled=true;
-    try{await api('/api/projects/'+p.id,{method:'DELETE'})}
-    catch(err){
-        $('deleteProject').disabled=false;
-        alert('プロジェクト「'+p.name+'」を削除できませんでした: '+err.message+'。プロジェクトとチャットはそのままです。');
-        return;
+    // 削除中はプロジェクト切替・追加・編集とチャット切替・送信・添付も
+    // 止める。途中で切り替えた表示を完了時の resetChat が消したり、
+    // 削除対象へ新規チャットを作ったりしないため（タスクAM）。
+    deletingProject=true;
+    $('project').disabled=true;$('addProject').disabled=true;
+    syncProjectButtons();drawChatList();updateSendButton();
+    try{
+        try{await api('/api/projects/'+p.id,{method:'DELETE'})}
+        catch(err){
+            alert('プロジェクト「'+p.name+'」を削除できませんでした: '+err.message+'。プロジェクトとチャットはそのままです。');
+            return;
+        }
+        resetChat();drafts.delete('new:'+p.id);
+        projectId='';rememberProject();restoreDraft();
+        // 再読込が失敗しても削除済みプロジェクトを再削除できないよう、
+        // 未分類として編集・削除ボタンを先に無効化しておく。
+        syncProjectButtons();
+        try{await loadProjects()}
+        catch(err){alert('プロジェクト「'+p.name+'」の削除は完了しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。')}
+    }finally{
+        deletingProject=false;
+        $('project').disabled=false;$('addProject').disabled=false;
+        syncProjectButtons();drawChatList();updateSendButton();
     }
-    resetChat();drafts.delete('new:'+p.id);
-    projectId='';rememberProject();restoreDraft();
-    // 再読込が失敗しても削除済みプロジェクトを再削除できないよう、
-    // 未分類として編集・削除ボタンを先に無効化しておく。
-    syncProjectButtons();
-    try{await loadProjects()}
-    catch(err){alert('プロジェクト「'+p.name+'」の削除は完了しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。')}
 };
 $('rules').onclick=async()=>{const ticket=beginModalOpen();try{let p=await api('/api/settings/rules');if(!modalOpenCurrent(ticket))return;let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}),{trackUnsaved:true})}catch(e){if(modalOpenCurrent(ticket))alert('グローバルルールを取得できませんでした: '+e.message+'。もう一度押して再試行してください。')}};
 $('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name+'（チャット'+(z.chat_count??0)+'件）');p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;rememberProject();try{await loadProjects()}catch(err){alert('チャット「'+n.value+'」は保存しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。再保存は不要です。')}},{trackUnsaved:true})};
@@ -381,10 +396,10 @@ async function openAccountUsers(){
             const info=accountText(u.username+' / '+accountRoleLabel(u.role)+(u.disabled?' / 無効':' / 有効'));
             const edit=accountButton('編集',()=>openEdit(u),'ユーザー「'+u.username+'」を編集');
             const del=accountButton('削除',async()=>{
-                if(del.disabled||!confirm('ユーザー '+u.username+' を削除しますか？ 既存データは自動移管しません。この操作は取り消せません。'))return;
-                del.disabled=true;edit.disabled=true;
-                try{await api('/api/auth/users/'+encodeURIComponent(u.username),{method:'DELETE'});if(u.username===me.username){location.reload();return}$('modal').close();await openAccountUsers()}
-                catch(e){del.disabled=false;edit.disabled=false;$('modalBody').querySelector('[role=alert]').textContent='ユーザー「'+u.username+'」を削除できませんでした: '+e.message+'。ユーザーは削除されていません。';$('modalBody').querySelector('[role=alert]').hidden=false}
+                if(del.disabled||modalSaving||!confirm('ユーザー '+u.username+' を削除しますか？ 既存データは自動移管しません。この操作は取り消せません。'))return;
+                del.disabled=true;edit.disabled=true;setModalActionBusy(true);
+                try{await api('/api/auth/users/'+encodeURIComponent(u.username),{method:'DELETE'});if(u.username===me.username){location.reload();return}setModalActionBusy(false);$('modal').close();await openAccountUsers()}
+                catch(e){del.disabled=false;edit.disabled=false;setModalActionBusy(false);$('modalBody').querySelector('[role=alert]').textContent='ユーザー「'+u.username+'」を削除できませんでした: '+e.message+'。ユーザーは削除されていません。';$('modalBody').querySelector('[role=alert]').hidden=false}
             },'ユーザー「'+u.username+'」を削除');row.append(info,edit,del);list.append(row)
         }
         accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,accountButton('＋ ユーザー登録',()=>openEdit(null))]);
@@ -414,8 +429,8 @@ $('login').onclick=()=>{
         phone.type='button';phone.textContent='スマホ用ログインコードを表示';
         const out=document.createElement('p');out.hidden=true;
         phone.onclick=async()=>{
-            if(phone.disabled)return;
-            phone.disabled=true;
+            if(phone.disabled||modalSaving)return;
+            phone.disabled=true;setModalActionBusy(true);
             try{
                 let r;
                 if(remoteWeb){
@@ -425,7 +440,7 @@ $('login').onclick=()=>{
                 }else r=await api('/api/remote-login-code');
                 const until=new Date(r.expires*1000).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
                 out.textContent='ログインコード: '+r.code.slice(0,4)+' '+r.code.slice(4)+'（'+until+' まで有効・1回限り。押すたびに新しいコードになる）。ログインしたい端末で '+r.url+' を開き、「APIキー設定」に入力してください。';
-            }catch(err){out.textContent='ログインコードを表示できませんでした: '+err.message+'。もう一度押して再試行してください。'}finally{phone.disabled=false}
+            }catch(err){out.textContent='ログインコードを表示できませんでした: '+err.message+'。もう一度押して再試行してください。'}finally{phone.disabled=false;setModalActionBusy(false)}
             out.hidden=false;
         };
         fields.push(phone,out);

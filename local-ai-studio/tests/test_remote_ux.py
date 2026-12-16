@@ -582,3 +582,26 @@ class RemoteUXTest(unittest.TestCase):
         self.assertIn(
             'if (!registeringAgent && !busyAgents.size) b.disabled = false;',
             settings)
+
+    def test_github_buttons_disabled_until_source_selected(self):
+        # ソース未登録・未選択の初期状態では検証・出口操作を押しても
+        # エラーになるだけなので、接続確認と同じく無効化して理由を
+        # title で示す。状態取得・選択変更・操作完了で再判定し、
+        # 実行中は戻さない（タスクAM）。
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        for bid in ('github-verify', 'github-exit-status',
+                    'github-branch-create', 'github-pr-create',
+                    'github-pr-merge', 'github-branch-delete'):
+            self.assertRegex(
+                html, rf'id="{bid}"[^>]*disabled title="GitHubソースを'
+                      '登録して選択すると実行できます"')
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('const noSource = !$("github-source").value;',
+                       '$(id).disabled = busy || noSource;',
+                       '"GitHubソースを登録して選択すると実行できます"',
+                       'function syncGhButtons() '
+                       '{ if (!ghBusy) setGhBusy(false); }',
+                       '$("github-source").addEventListener('
+                       '"change", syncGhButtons);',
+                       'syncProbeButtons();\n  syncGhButtons();'):
+            self.assertIn(marker, js)

@@ -159,7 +159,7 @@ async function detachRun(){
 // 送信処理。cloud モードは外部送信前に必ず確認ダイアログを出し、allow_cloud はその確認とセットで送る。
 $('form').onsubmit=async e=>{
     e.preventDefault();
-    if(busy||uploading||importingChat||loadingHistory)return;
+    if(busy||uploading||importingChat||loadingHistory||deletingProject)return;
     const text=$('input').value.trim();
     if(!text)return;
     const mode=$('mode').value,effort=$('effort').value||null,cloud=mode==='cloud';

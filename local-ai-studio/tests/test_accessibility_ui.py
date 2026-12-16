@@ -186,7 +186,7 @@ class AccessibilityUiTest(unittest.TestCase):
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
         for marker in ("let jobsTicket=0,jobsNextAvailable=false;",
                        "if(ticket!==jobsTicket)return;",
-                       "let workflowsTicket=0;",
+                       "let workflowsTicket=0,workflowsLoading=false;",
                        "if(ticket!==workflowsTicket)return;",
                        "selectedWorkflow!==wantedWorkflow",
                        "let gitTicket=0,gitPathsAuto='';",
@@ -362,7 +362,7 @@ class AccessibilityUiTest(unittest.TestCase):
                        "$('eventRows').setAttribute('aria-busy','true');",
                        "$('eventRows').removeAttribute('aria-busy');",
                        "$('saveEvents').onclick=()=>{if(eventsReloading)return;",
-                       "$('workflowList').onclick=()=>{if(workflowBusy)return;",
+                       "$('workflowList').onclick=()=>{if(workflowBusy||workflowsLoading)return;",
                        "$('closeWorkflow').onclick=()=>{if(workflowBusy)return;",
                        "'refreshWorkflows','closeWorkflow','workflowList']"):
             self.assertIn(marker, dev)
@@ -430,6 +430,29 @@ class AccessibilityUiTest(unittest.TestCase):
                        "if(!selected||!detail||promoting||cancelling)return;",
                        "else if(detail&&!promoting)renderDetail(detail)",
                        "else if(detail&&!cancelling)renderDetail(detail)"):
+            self.assertIn(marker, dev)
+
+    def test_dev_workflow_load_double_guard(self):
+        # 開発計画一覧の手動更新・再オープンを連打で重ねず、取得中は
+        # aria-busy を付ける。計画操作中は完了してもボタンを戻さず、
+        # 後から始まった取得を先の完了で止めない（タスクAM）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("let workflowsTicket=0,workflowsLoading=false;",
+                       "async function loadWorkflows(){"
+                       "const ticket=++workflowsTicket;"
+                       "workflowsLoading=true;",
+                       "if(!workflowBusy){$('refreshWorkflows')"
+                       ".disabled=true;$('workflowList').disabled=true}",
+                       "$('workflows').setAttribute('aria-busy','true');",
+                       "try{return await loadWorkflowsInner(ticket)}",
+                       "finally{if(ticket===workflowsTicket){"
+                       "workflowsLoading=false;",
+                       "if(!workflowBusy){$('refreshWorkflows')"
+                       ".disabled=false;$('workflowList').disabled=false}",
+                       "$('workflowList').onclick=()=>{"
+                       "if(workflowBusy||workflowsLoading)return;",
+                       "$('refreshWorkflows').onclick=()=>{"
+                       "if(!workflowBusy&&!workflowsLoading)"):
             self.assertIn(marker, dev)
 
 

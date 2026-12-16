@@ -24,7 +24,7 @@ class ChatUxTest(unittest.TestCase):
         history = self.js["index-history.js"]
         self.assertIn("function updateSendButton()", history)
         self.assertIn(
-            "send.disabled=busy||uploading||importingChat||loadingHistory||empty", history)
+            "send.disabled=busy||uploading||importingChat||loadingHistory||deletingProject||empty", history)
         self.assertIn("$('input').oninput=()=>{saveDraft();updateSendButton()}",
                       history)
         # 直接 disabled を戻す経路が残ると空送信・生成中送信が復活する。
@@ -242,10 +242,10 @@ class ChatUxTest(unittest.TestCase):
         # 削除・ログアウトの二重押しを防ぎ、失敗時は対象名と
         # 残る状態を示す（タスクR）。
         ui = self.js["index-ui.js"]
-        self.assertIn("$('deleteProject').disabled=true", ui)
+        self.assertIn("deletingProject=true;", ui)
         self.assertIn("を削除できませんでした: '+err.message+"
                       "'。プロジェクトとチャットはそのままです。", ui)
-        self.assertIn("if(del.disabled||!confirm('ユーザー '", ui)
+        self.assertIn("if(del.disabled||modalSaving||!confirm('ユーザー '", ui)
         self.assertIn("ユーザーは削除されていません。", ui)
         self.assertIn("$('accountLogout').disabled=true", ui)
         self.assertIn("ログアウトできませんでした: ", ui)
@@ -273,7 +273,7 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("接続エラー。クリックまたはEnterで接続確認を再試行",
                       history)
         core = self.js["index-core.js"]
-        self.assertIn("if(busy||uploading||importingChat||loadingHistory||busyChats.has(x.id)||ren.disabled)return", core)
+        self.assertIn("if(busy||uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||ren.disabled)return", core)
         # 名前変更成功後の再読込失敗では古い行を再操作させない（タスクU）。
         self.assertIn("busyChats.delete(x.id);if(refreshed)drawChatList()", core)
 
@@ -302,7 +302,7 @@ class ChatUxTest(unittest.TestCase):
                        "アカウント設定を開けませんでした: ",
                        "$('accountUsers').disabled=true",
                        "ユーザー管理を開けませんでした: ",
-                       "if(phone.disabled)return",
+                       "if(phone.disabled||modalSaving)return",
                        "ログインコードを表示できませんでした: ",
                        "if(logout.disabled)return",
                        "ログアウトできませんでした: "):
@@ -323,7 +323,7 @@ class ChatUxTest(unittest.TestCase):
                        "は保存しましたが、一覧を更新できませんでした: ",
                        "の削除は完了しましたが、一覧を更新できませんでした: ",
                        "再保存は不要です。",
-                       "syncProjectButtons();\n    try{await loadProjects()}"):
+                       "syncProjectButtons();\n        try{await loadProjects()}"):
             self.assertIn(marker, ui)
         core = self.js["index-core.js"]
         for marker in ("let renamed=false,refreshed=false",
@@ -348,7 +348,7 @@ class ChatUxTest(unittest.TestCase):
         self.assertNotIn("}catch{}\n    streamCtl?.abort();", run)
         ui = self.js["index-ui.js"]
         for marker in ("let switchingProject=false;",
-                       "if(uploading||importingChat||switchingProject)",
+                       "if(uploading||importingChat||switchingProject||deletingProject)",
                        "$('project').disabled=true;",
                        "へ切り替えましたが、チャット一覧を更新できませんでした: ",
                        "へ切り替えできませんでした: ",
@@ -371,15 +371,15 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, handlers)
         core = self.js["index-core.js"]
         self.assertIn("importingChat=false", core)
-        self.assertIn("if(uploading||importingChat||loadingHistory||busyChats.has(x.id)||b.disabled)return;",
+        self.assertIn("if(uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||b.disabled)return;",
                       core)
         history = self.js["index-history.js"]
         self.assertIn("importingChat?'チャットを読み込み中です'", history)
         run = self.js["index-run.js"]
-        self.assertIn("if(busy||uploading||importingChat||loadingHistory)",
+        self.assertIn("if(busy||uploading||importingChat||loadingHistory||deletingProject)",
                       run)
         ui = self.js["index-ui.js"]
-        self.assertIn("if(uploading||importingChat||switchingProject)", ui)
+        self.assertIn("if(uploading||importingChat||switchingProject||deletingProject)", ui)
 
     def test_status_check_and_detail_text(self):
         # 接続確認の連打・online復帰との重なりを1つにし、確認中を
@@ -475,8 +475,8 @@ class ChatUxTest(unittest.TestCase):
         # 削除したりできないようにする（タスクAG）。
         core = self.js["index-core.js"]
         for marker in ("b.disabled=true;try{await detachRun();await load(x.id)}finally{b.disabled=false}",
-                       "if(busy||uploading||importingChat||loadingHistory||busyChats.has(x.id)||ren.disabled)return;",
-                       "if(busy||uploading||importingChat||loadingHistory||busyChats.has(x.id)||del.disabled||!confirm("):
+                       "if(busy||uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||ren.disabled)return;",
+                       "if(busy||uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||del.disabled||!confirm("):
             self.assertIn(marker, core)
         self.assertNotIn("await detachRun();load(x.id)};", core)
 
@@ -485,10 +485,12 @@ class ChatUxTest(unittest.TestCase):
         # 完了表示の消去タイマーが次の表示を消さないようにする（タスクAI）。
         handlers = self.js["index-handlers.js"]
         for marker in ("const ideActionButtons=[];let ideActionRunning=false;",
-                       "if(ideActionRunning)return;ideActionRunning=true;",
+                       "if(ideActionRunning||modalSaving)return;ideActionRunning=true;"
+                       "setModalActionBusy(true);",
                        "for(const x of ideActionButtons)x.disabled=true;clearTimeout(doneTimer);",
                        "doneTimer=setTimeout(()=>{done.textContent=''},4000)",
-                       "finally{ideActionRunning=false;for(const x of ideActionButtons)x.disabled=false}"):
+                       "finally{ideActionRunning=false;setModalActionBusy(false);"
+                       "for(const x of ideActionButtons)x.disabled=false}"):
             self.assertIn(marker, handlers)
 
     def test_code_copy_double_guard_and_timer(self):
@@ -509,9 +511,9 @@ class ChatUxTest(unittest.TestCase):
         # （タスクAJ）。
         core = self.js["index-core.js"]
         for marker in ("const busyChats=new Set();",
-                       "b.disabled=busyChats.has(x.id);",
-                       "ren.disabled=busyChats.has(x.id);",
-                       "del.disabled=busyChats.has(x.id);",
+                       "b.disabled=busyChats.has(x.id)||deletingProject;",
+                       "ren.disabled=busyChats.has(x.id)||deletingProject;",
+                       "del.disabled=busyChats.has(x.id)||deletingProject;",
                        "busyChats.add(x.id);b.disabled=true;"
                        "ren.disabled=true;del.disabled=true;",
                        "busyChats.add(x.id);del.disabled=true;"
@@ -557,6 +559,80 @@ class ChatUxTest(unittest.TestCase):
                        "finally{setFileAction(false)}};fileButtons.push(pg);",
                        "finally{setFileAction(false)}};fileButtons.push(b);"):
             self.assertIn(marker, handlers)
+
+    def test_modal_inner_actions_lock_close_and_overwrite(self):
+        # モーダル内の非同期操作（要約更新・VS Code連携・書き出し・
+        # GPU実測・ログインコード・ユーザー削除）の実行中に閉じる・
+        # Esc・別モーダルで上書きされると、完了処理が別画面を閉じたり
+        # 結果が消えたりするため、保存と同じロックで止める（タスクAM）。
+        ui = self.js["index-ui.js"]
+        handlers = self.js["index-handlers.js"]
+        for marker in ("function setModalActionBusy(v){modalSaving=v;",
+                       "$('cancelModal').disabled=v;",
+                       "if(del.disabled||modalSaving||!confirm(",
+                       "del.disabled=true;edit.disabled=true;"
+                       "setModalActionBusy(true);",
+                       "setModalActionBusy(false);$('modal').close();"
+                       "await openAccountUsers()",
+                       "phone.disabled=true;setModalActionBusy(true);",
+                       "finally{phone.disabled=false;"
+                       "setModalActionBusy(false)}"):
+            self.assertIn(marker, ui)
+        for marker in ("if(b.disabled||modalSaving)return;",
+                       "b.disabled=true;t.disabled=true;"
+                       "setModalActionBusy(true);",
+                       "setModalActionBusy(false);if(submit)"
+                       "submit.disabled=false",
+                       "b.onclick=async()=>{if(modalSaving)return;"
+                       "setModalActionBusy(true);",
+                       "finally{setModalActionBusy(false);"
+                       "for(const x of formatButtons)x.disabled=false}",
+                       "run.onclick=async()=>{if(run.disabled||modalSaving)"
+                       "return;",
+                       "c.disabled=true;setModalActionBusy(true);",
+                       "c.disabled=false;setModalActionBusy(false)}",
+                       "if(loadingHistory){alert('履歴を読み込み中は"
+                       "書き出せません。",
+                       "if(deletingProject){alert('プロジェクトを削除中は"
+                       "書き出せません。"):
+            self.assertIn(marker, handlers)
+
+    def test_project_delete_mutual_exclusion(self):
+        # プロジェクト削除中は切替・追加・編集とチャット切替・送信・
+        # 添付を止め、完了時の resetChat が途中で切り替えた表示を
+        # 消したり、削除対象へ新規チャットを作ったりしないようにする。
+        # 再描画でも行が再有効化せず、完了後は現在の状態で戻す
+        # （タスクAM）。
+        core = self.js["index-core.js"]
+        ui = self.js["index-ui.js"]
+        history = self.js["index-history.js"]
+        run = self.js["index-run.js"]
+        handlers = self.js["index-handlers.js"]
+        self.assertIn("importingChat=false,deletingProject=false;", core)
+        for marker in ("button.disabled=!selected||deletingProject;",
+                       "switchingProject||deletingProject){"
+                       "$('project').value=projectId;return}",
+                       "function projectDialog(p){\n"
+                       "    if(busy||deletingProject)return;",
+                       "if(busy||uploading||importingChat||loadingHistory||"
+                       "deletingProject||!p||$('deleteProject').disabled)"
+                       "return;",
+                       "deletingProject=true;",
+                       "$('project').disabled=true;"
+                       "$('addProject').disabled=true;",
+                       "syncProjectButtons();drawChatList();"
+                       "updateSendButton();",
+                       "deletingProject=false;",
+                       "$('project').disabled=false;"
+                       "$('addProject').disabled=false;"):
+            self.assertIn(marker, ui)
+        self.assertIn("deletingProject?'プロジェクトを削除中です'", history)
+        self.assertIn("if(uploading||importingChat||deletingProject||"
+                      "$('new').disabled)return;", history)
+        self.assertIn("if(busy||uploading||importingChat||loadingHistory||"
+                      "deletingProject)return;", run)
+        self.assertIn("if(deletingProject){alert('プロジェクトを削除中は"
+                      "添付できません。", handlers)
 
 
 if __name__ == "__main__":
