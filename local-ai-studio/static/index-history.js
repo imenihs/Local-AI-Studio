@@ -2,11 +2,19 @@
 // 読み込み順は index.html の <script> 並びで固定（core→history→run→ui→render→handlers）。
 // 全ファイルでトップレベルの宣言（const/let/関数）を共有するため、defer/async は付けない。
 // 履歴表示まわり。DOM には直近ページだけ保持し（trimMessages で 20 件超を間引く）、全件は持たない。
+// 送信可否を一元化する。空・空白のみ／生成中／添付中／履歴読込中は無効化し、理由を title で示す（空送信の無言 return を防ぐ）。
+function updateSendButton(){
+    const send=$('send');if(!send)return;
+    const empty=!$('input').value.trim();
+    send.disabled=busy||uploading||loadingHistory||empty;
+    send.title=busy?'生成中です。停止するか完了を待ってください':uploading?'添付をアップロード中です':loadingHistory?'履歴を読み込み中です':empty?'メッセージを入力すると送信できます':'送信（Enter）';
+}
 function historyControls(){
     $('older').hidden=older===null;
     $('newer').hidden=$('latest').hidden=newer===null;
     $('historyNav').hidden=older===null&&newer===null;
     for(const id of ['older','newer','latest'])$(id).disabled=busy||loadingHistory;
+    updateSendButton();
 }
 function clearMessages(){
     const messages=$('messages');
@@ -62,13 +70,16 @@ $('older').onclick=()=>browseHistory('?before='+older);
 $('newer').onclick=()=>browseHistory('?after='+newer);
 $('latest').onclick=()=>browseHistory('');
 // チャット切替。履歴を読み直し、生成中の回答があれば resumeRun で再接続して続きを表示する。
-async function load(id){
+async function load(id,keepDraft=false){
     resetChat();
     current=id;
+    // 新規作成直後だけ、新規チャット分の下書きをそのチャットへ移す（添付で自動作成された場合に打った文を消さない）。
+    if(keepDraft){const draft=drafts.get('new:'+projectId);if(draft){drafts.set(id,draft);drafts.delete('new:'+projectId)}}
+    restoreDraft();
     $('sidebar').classList.remove('open');
     try{await showHistory();await refresh();await resumeRun(id)}catch(err){if(current===id)alert(err.message)}
 }
-async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id)}$('new').onclick=()=>{if(!uploading)create()};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
+async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id,true)}$('new').onclick=()=>{if(!uploading)create()};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=()=>drawChatList();$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
 // 接続確認とバージョン表示。取得失敗時も表示を壊さない。
 async function check(){try{let s=await api('/api/status');$('status').textContent=s.online?'Ollama 接続中':'Ollama 未接続';$('status').title=JSON.stringify(s.installed);if(s.version)$('appVersion').textContent='v'+s.version}catch{$('status').textContent='接続エラー'}}
 // 生成の進捗・段階表示。詳細は details で畳み、回答本文を圧迫しない。

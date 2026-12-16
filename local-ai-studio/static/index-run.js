@@ -101,7 +101,7 @@ async function runChat(v,open,text){
     busy=true;stopRequested=false;runId=null;
     const chat=current;
     historyControls();
-    $('send').disabled=true;
+    updateSendButton();
     $('stop').disabled=false;
     setProgress('AIが検討中…');
     try{
@@ -114,12 +114,13 @@ async function runChat(v,open,text){
         if(!detached){
             v.meta.textContent=stopRequested?'停止しました':err.message+'（未保存の可能性あり）';
             if(text&&!stopRequested&&!$('input').value)$('input').value=text;
+            saveDraft();
         }
     }finally{
         setProgress('');
         busy=false;runId=null;streamCtl=null;
         historyControls();
-        $('send').disabled=false;
+        updateSendButton();
         $('stop').disabled=true;
         finishWatch();
     }
@@ -145,7 +146,7 @@ $('form').onsubmit=async e=>{
         if(newer!==null)await showHistory();
     }catch(err){alert(err.message);return}
     const sentIds=attached.map(x=>x.id),chat=current;
-    $('input').value='';
+    $('input').value='';drafts.delete(chat);drafts.delete('new:'+projectId);updateSendButton();
     const v=liveView(text+(attached.length?'\n添付: '+attached.map(x=>x.name).join(', '):''));
     await runChat(v,signal=>fetch(appPath('/api/chat'),{method:'POST',headers:auth(),signal,
         body:JSON.stringify({chat_id:chat,text,mode,reasoning_effort:effort,localai:{allow_cloud:cloud},attachment_ids:sentIds})}),text);

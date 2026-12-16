@@ -4,7 +4,7 @@
 // Local AI Studio チャット画面。サーバ API（app.py）との通信と表示だけを担い、生成・保存はサーバ側で行う。
 // remoteWeb（中継経由）ではキーをブラウザに保持せずセッションに任せ、自宅直接接続時のみ Bearer キーを送る。
 // ユーザー／モデル由来の文字列は原則 textContent で入れ、innerHTML はサーバ側で無害化済みの描画結果だけに使う。
-const appBase=new URL('.',location.href).pathname;const appPath=path=>appBase+path.replace(/^\//,'');const remoteWeb=appBase!=='/';const keySlot='localai_key';if(remoteWeb)sessionStorage.removeItem('localai_key:'+appBase);const $=id=>document.getElementById(id);let attached=[],uploading=false;let current=null,busy=false,controller=null,projectId='',projects=[],allChats=[];let key=remoteWeb?'':localStorage.getItem(keySlot)||sessionStorage.getItem(keySlot)||'';let signedIn=false;
+const appBase=new URL('.',location.href).pathname;const appPath=path=>appBase+path.replace(/^\//,'');const remoteWeb=appBase!=='/';const keySlot='localai_key';if(remoteWeb)sessionStorage.removeItem('localai_key:'+appBase);const $=id=>document.getElementById(id);let attached=[],uploading=false;let current=null,busy=false,controller=null,projectId='',projects=[],allChats=[];const drafts=new Map(); // 未送信下書きはメモリ内のみ保持する（共有PCへ残さない）。キーはチャットID、新規チャット分は 'new:'+projectId。let key=remoteWeb?'':localStorage.getItem(keySlot)||sessionStorage.getItem(keySlot)||'';let signedIn=false;
 // 認証ヘッダ生成。中継経由では送らない（セッション認証済みのため、キーを露出させない）。
 function bearer(){return remoteWeb||!key?{}:{Authorization:'Bearer '+key}}
 function auth(){return {...bearer(),'Content-Type':'application/json'}}
@@ -19,7 +19,20 @@ async function responseError(response){
 // API 共通入口。認証ヘッダ付与とエラー変換をここに集約する。
 // 同一行に圧縮された bottom（最下部へスクロール）／msg（発言追加）／refresh（チャット一覧再描画）もここにある。
 async function api(path,opts={}){let r=await fetch(appPath(path),{...opts,headers:{...auth(),...opts.headers}});if(!r.ok)throw await responseError(r);return r.json()}function bottom(){$('scroll').scrollTop=$('scroll').scrollHeight}function msg(role,content){let d=document.createElement('div');d.className='msg '+role;d.textContent=content;$('messages').append(d);bottom();return d}// 所有者分離: 一覧はサーバ側で自分の分だけに絞られる。admin/共有資格で他人の分や所有者なしが見える場合は所有者を表示する。
-async function refresh(){allChats=await api('/api/chats');let rows=allChats.filter(x=>(x.project_id||'')===projectId);$('list').replaceChildren();for(let x of rows){let row=document.createElement('div');row.className='chatitem';let b=document.createElement('button');b.textContent=x.title+(x.owner_is_self?'':'［所有者: '+(x.owner_username||'なし')+'］');b.className=x.id===current?'active':'';b.onclick=async()=>{if(uploading)return;await detachRun();load(x.id)};let ren=document.createElement('button');ren.textContent='✎';ren.ariaLabel='名前を変更';ren.title='名前を変更';ren.onclick=async()=>{if(busy||uploading)return;let title=prompt('チャット名',x.title);if(title===null||!title.trim()||title.trim()===x.title)return;try{await api('/api/chats/'+x.id,{method:'PATCH',body:JSON.stringify({title:title.trim(),project_id:x.project_id||null})});await refresh()}catch(e){alert(e.message)}};let del=document.createElement('button');del.textContent='×';del.ariaLabel='削除';del.onclick=async()=>{if(!busy&&!uploading&&confirm('この履歴を削除しますか？')){await api('/api/chats/'+x.id,{method:'DELETE'});if(current===x.id)resetChat();await refresh()}};row.append(b,ren,del);$('list').append(row)}}
+// 履歴一覧の描画だけを行う。検索入力のたびにAPIを叩かず、取得済み allChats をタイトル部分一致（大文字小文字無視）で絞る。
+function drawChatList(){
+    const query=($('chatSearch')?.value||'').trim().toLowerCase();
+    const inProject=allChats.filter(x=>(x.project_id||'')===projectId);
+    const rows=query?inProject.filter(x=>(x.title||'').toLowerCase().includes(query)):inProject;
+    $('list').replaceChildren();
+    if(!rows.length){
+        const empty=document.createElement('div');empty.className='listEmpty';
+        empty.textContent=query?'「'+$('chatSearch').value.trim()+'」に一致するチャットはありません。検索を消すと全件表示に戻ります。':'このプロジェクトのチャットはまだありません。「＋ 新規チャット」か、下の入力欄から送信すると始まります。';
+        $('list').append(empty);return;
+    }
+    for(let x of rows){let row=document.createElement('div');row.className='chatitem';let b=document.createElement('button');b.textContent=x.title+(x.owner_is_self?'':'［所有者: '+(x.owner_username||'なし')+'］');b.className=x.id===current?'active':'';if(x.id===current)b.setAttribute('aria-current','true');b.onclick=async()=>{if(uploading)return;await detachRun();load(x.id)};let ren=document.createElement('button');ren.textContent='✎';ren.ariaLabel='名前を変更';ren.title='名前を変更';ren.onclick=async()=>{if(busy||uploading)return;let title=prompt('チャット名',x.title);if(title===null||!title.trim()||title.trim()===x.title)return;try{await api('/api/chats/'+x.id,{method:'PATCH',body:JSON.stringify({title:title.trim(),project_id:x.project_id||null})});await refresh()}catch(e){alert(e.message)}};let del=document.createElement('button');del.textContent='×';del.ariaLabel='削除';del.onclick=async()=>{if(!busy&&!uploading&&confirm('この履歴を削除しますか？')){await api('/api/chats/'+x.id,{method:'DELETE'});if(current===x.id)resetChat();drafts.delete(x.id);await refresh()}};row.append(b,ren,del);$('list').append(row)}
+}
+async function refresh(){allChats=await api('/api/chats');drawChatList()}
 let older=null,newer=null,historyRequest=0,loadingHistory=false;
 // 単独 $..$ の数式判定と変換。サーバ側 studio/markdown.py と同じ基準で通貨表記を除く:
 // 本文の前後に空白がある・改行を含む・数字で始まり閉じ $ の直後も数字（$5から$10 型）なら数式にしない。

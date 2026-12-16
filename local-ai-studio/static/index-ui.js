@@ -18,11 +18,15 @@ function field(title,tag,value){let label=document.createElement('label');label.
 function opt(select,value,text){let o=document.createElement('option');o.value=value;o.textContent=text;select.append(o)}
 // プロジェクト一覧と選択状態の同期。消えたプロジェクトが選択中なら未分類へ戻す。
 async function loadProjects(){projects=await api('/api/projects');$('project').replaceChildren();opt($('project'),'','未分類');for(let p of projects)opt($('project'),p.id,p.name+(p.owner_is_self?'':'［所有者: '+(p.owner_username||'なし')+'］'));if(!projects.some(p=>p.id===projectId))projectId='';$('project').value=projectId;await refresh()}
-function resetChat(){historyRequest++;loadingHistory=false;older=newer=null;current=null;attached=[];drawChips();clearMessages();historyControls()}
-$('project').onchange=async()=>{if(uploading){$('project').value=projectId;return}const next=$('project').value;await detachRun();projectId=next;resetChat();await refresh()};
-function projectDialog(p){if(busy)return;let [a,n]=field('プロジェクト名','input',p?.name),[b,r]=field('プロジェクトルール','textarea',p?.rules);n.required=true;show(p?'プロジェクト編集':'新規プロジェクト',[a,b],async()=>{let x=await api('/api/projects'+(p?'/'+p.id:''),{method:p?'PUT':'POST',body:JSON.stringify({name:n.value,rules:r.value})});projectId=p?p.id:x.id;resetChat();await loadProjects()})}
+// 未送信の下書きはチャットごとに保持し、切替で別チャットへ持ち越さない（誤送信防止）。保存はメモリ内のみ。
+function draftKey(){return current||'new:'+projectId}
+function saveDraft(){const value=$('input').value;if(value)drafts.set(draftKey(),value);else drafts.delete(draftKey())}
+function restoreDraft(){$('input').value=drafts.get(draftKey())||'';updateSendButton()}
+function resetChat(){saveDraft();historyRequest++;loadingHistory=false;older=newer=null;current=null;attached=[];drawChips();clearMessages();$('input').value='';historyControls()}
+$('project').onchange=async()=>{if(uploading){$('project').value=projectId;return}const next=$('project').value;await detachRun();resetChat();projectId=next;restoreDraft();await refresh()};
+function projectDialog(p){if(busy)return;let [a,n]=field('プロジェクト名','input',p?.name),[b,r]=field('プロジェクトルール','textarea',p?.rules);n.required=true;show(p?'プロジェクト編集':'新規プロジェクト',[a,b],async()=>{let x=await api('/api/projects'+(p?'/'+p.id:''),{method:p?'PUT':'POST',body:JSON.stringify({name:n.value,rules:r.value})});resetChat();projectId=p?p.id:x.id;restoreDraft();await loadProjects()})}
 $('addProject').onclick=()=>projectDialog();$('editProject').onclick=()=>{let p=projects.find(x=>x.id===projectId);if(p)projectDialog(p)};
-$('deleteProject').onclick=async()=>{if(busy||!projectId||!confirm('プロジェクトを削除し、チャットを未分類へ移動しますか？ 参照リンクは解除されます。'))return;await api('/api/projects/'+projectId,{method:'DELETE'});projectId='';resetChat();await loadProjects()};
+$('deleteProject').onclick=async()=>{if(busy||!projectId||!confirm('プロジェクトを削除し、チャットを未分類へ移動しますか？ 参照リンクは解除されます。'))return;await api('/api/projects/'+projectId,{method:'DELETE'});resetChat();projectId='';restoreDraft();await loadProjects()};
 $('rules').onclick=async()=>{let p=await api('/api/settings/rules');let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}))};
 $('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name);p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;await loadProjects()})};
 $('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}let ids=await api('/api/chats/'+current+'/links');let choices=allChats.filter(x=>x.project_id===projectId&&x.id!==current);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+current+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}))};
@@ -123,7 +127,7 @@ $('login').onclick=()=>{
             const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password:passInput.value})});
             if(!response.ok)throw await responseError(response);
             if(!remoteWeb){key='';localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot)}
-            signedIn=true;passInput.value='';resetChat();await loadProjects();await refreshRemoteLink();await check();
+            signedIn=true;passInput.value='';$('input').value='';drafts.clear();resetChat();await loadProjects();await refreshRemoteLink();await check();
             return;
         }
         const raw=input.value.trim();
@@ -140,6 +144,6 @@ $('login').onclick=()=>{
             catch(err){key=previous;throw err}
             localStorage.setItem(keySlot,key);sessionStorage.removeItem(keySlot);
         }
-        signedIn=true;input.value='';resetChat();await loadProjects();await refreshRemoteLink();await check();
+        signedIn=true;input.value='';$('input').value='';drafts.clear();resetChat();await loadProjects();await refreshRemoteLink();await check();
     });
 };
