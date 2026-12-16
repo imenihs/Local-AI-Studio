@@ -415,3 +415,4 @@
 ## 担当AZ宣言（2026-12-17、第15波・0.16.0版上げとfull回帰）
 
 - 担当AZ（第15波）: 第14波（担当AXショートカット・キーボード操作改善 a9c4c40、担当AY印刷・表示テーマ改善 62fd63c）と0.15.0後に統合されたfetch_url_raw追加（2d96720）の統合確認後、0.15.0→0.16.0版上げとCHANGELOG整理、関係回帰、統合、push、再起動、health確認、full回帰完走とdocs/VERIFICATION.mdへの記録・pushを行う。対象ファイルは local-ai-studio/studio/version.py・local-ai-studio/CHANGELOG.md・local-ai-studio/tests/test_v074_version.py・docs/VERIFICATION.md・本欄のみ。同時編集回避を依頼する。競合したら待つ。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
+- 担当AZ完了: 0.16.0版上げを統合（8a814c7、候補9d17ed7f、関係227件pass・skipped=18、差分3ファイルのみ）、push・再起動後health version 0.16.0確認。CHANGELOG 0.16.0節へ第14波（担当AX・AY）とfetch_url_raw追加を整理した。full回帰は文書のみ候補0091cdefで864件・321.624秒・OK（skipped=49、失敗0）で完走し、結果をdocs/VERIFICATION.mdへ記録した。基準HEADは44755a0で、担当BA後続分は含まない。skip49件は未実施であり合格扱いしない。認証後本番画面通し確認とmain統合は未実施。
