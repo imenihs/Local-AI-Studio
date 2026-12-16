@@ -373,6 +373,11 @@
 - 担当AQ完了: 通知・状態表示改善3件を統合（c1e66a1、候補ebb60d03と同一差分、関係127件pass、差分監査済み2ファイルのみ、JS構文node --check・遷移判定シミュレーション済み）、push・再起動後health version 0.13.0確認。遷移バナー（aria-live、初回・表示集合変化では誤通知なし、直近5件）、未読件数のタブタイトル表示＋新着マーク（選択・閉じるで解除）、タブ復帰時の即時更新（自動更新ON時のみ）を追加。ブラウザ通知許可は要求しない。認証後本番画面通し確認は未実施。
 - 担当AS完了: UI文言整合3件を統合（410f0d1、候補c26a9e04と同一差分、関係180件pass・skipped14、差分監査済み5ファイルのみ、JS構文node --check済み）。(1)ユーザ→ユーザー統一（index-ui.jsログイン画面・remote.js、コメント含む）(2)英語残りの日本語化（title内role→ロール、個別admin→個別管理者、needs_review全件→承認待ち＋統合済み（全件）、thinking→思考（thinking）、ロール値→チャット利用者／開発者／管理者）(3)dev工程表の役割・状態を日本語ラベル化（未知値は生値フォールバック）。tests/test_ui_wording.py新規。ローカルAI委任はgemmaが120秒期限超過、mellum（thinking=false）で判定取得し差分監査で確定。認証後本番画面通し確認は未実施。skipは未実施であり合格扱いしない。
 
+## 担当AV宣言（2026-12-17、第13波・モデル選択UX改善）
+
+- 担当AV: モデル選択・thinking切替・VRAM表示の導線を点検し改善する（モード選択のグループ化と思考対応明示、Mellum選択時の思考設定無効化と選択保持、VRAMの人間可読サマリー表示）。対象ファイルは local-ai-studio/static/index.html・static/index-handlers.js・tests/test_model_selection_ui.py（新規）・CHANGELOG.md・本欄のみ。同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
+
+
 ## 担当AT宣言（2026-12-17、第13波・0.14.0版上げとfull回帰）
 
 - 担当AT: 第12波（担当AQ通知・状態表示改善 c1e66a1、担当ARチャット書出/読込 d32d954、担当AS UI文言整合 410f0d1）の統合確認後、0.13.0→0.14.0版上げとCHANGELOG整理（担当AQ・AS記録の補完、0.13.0節へ追記されていた担当AR記録を0.14.0節へ移す）、関係回帰、統合、push、再起動、health確認、full回帰完走とdocs/VERIFICATION.mdへの記録・pushを行う。対象ファイルは local-ai-studio/studio/version.py・local-ai-studio/CHANGELOG.md・local-ai-studio/tests/test_v074_version.py・docs/VERIFICATION.md・本欄のみ。同時編集回避を依頼する。競合したら待つ。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
