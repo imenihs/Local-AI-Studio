@@ -88,6 +88,65 @@ class TestWebSources(unittest.TestCase):
             200, headers={'content-type': 'text/plain'}, content=b'a' * (w.MAX_BYTES + 1))
         self.assertIn('取得上限', run(w.source_for('https://public.example/big'))['error'])
 
+    def test_invalid_url_inputs_are_errors_not_exceptions(self):
+        for bad in (None, 123, '', '   ', 'https://public.example/a b',
+                    'https://public.example:99999/', 'https://public.example/\x01'):
+            s = run(w.source_for(bad))
+            self.assertIn('error', s, bad)
+        self.assertEqual(self.requests, [])
+        # 前後の空白は取り除いて取得できる。
+        self.routes['public.example/t'] = lambda: httpx.Response(
+            200, headers={'content-type': 'text/plain'}, content='本文'.encode())
+        s = run(w.source_for('  https://public.example/t  '))
+        self.assertEqual((s['url'], s['text']), ('https://public.example/t', '本文'))
+
+    def test_dns_failure_and_timeout_are_named(self):
+        s = run(w.source_for('https://unknown.example/'))
+        self.assertIn('名前解決に失敗', s['error'])
+        self.assertNotIn('証明書', s['error'])
+
+        async def slow(url):
+            raise TimeoutError()
+        with patch.object(w, 'read_page', slow):
+            s = run(w.source_for('https://public.example/t'))
+        self.assertIn('タイムアウト（12秒', s['error'])
+
+    def test_redirect_without_location_and_loop_limit(self):
+        self.routes['public.example/noloc'] = lambda: httpx.Response(302)
+        s = run(w.source_for('https://public.example/noloc'))
+        self.assertIn('転送先（Location）が無い', s['error'])
+        self.assertIn('302', s['error'])
+        self.routes['public.example/loop'] = lambda: httpx.Response(
+            302, headers={'location': 'https://public.example/loop'})
+        s = run(w.source_for('https://public.example/loop'))
+        self.assertIn('転送回数が上限（5回）', s['error'])
+        self.assertEqual(len(self.requests), 1 + w.MAX_REDIRECTS)
+
+    def test_content_length_precheck_and_format_details(self):
+        self.routes['public.example/declared-big'] = lambda: httpx.Response(
+            200, headers={'content-type': 'text/plain',
+                          'content-length': str(w.MAX_BYTES + 1)},
+            stream=httpx.ByteStream(b'x'))
+        self.assertIn('取得上限', run(w.source_for('https://public.example/declared-big'))['error'])
+        self.routes['public.example/img'] = lambda: httpx.Response(
+            200, headers={'content-type': 'image/png'}, content=b'x')
+        self.assertIn('image/png', run(w.source_for('https://public.example/img'))['error'])
+        self.routes['public.example/br'] = lambda: httpx.Response(
+            200, headers={'content-type': 'text/plain', 'content-encoding': 'br'}, content=b'x')
+        s = run(w.source_for('https://public.example/br'))
+        self.assertIn('未対応の圧縮形式', s['error'])
+        self.assertIn('br', s['error'])
+
+    def test_sources_for_isolates_unexpected_failure(self):
+        async def fake_source(url):
+            if 'bad' in url:
+                raise RuntimeError('boom')
+            return {'url': url, 'text': '本文'}
+        with patch.object(w, 'source_for', fake_source):
+            sources = run(w.sources_for('https://bad.example/ https://public.example/t'))
+        self.assertIn('予期しないエラー', sources[0]['error'])
+        self.assertEqual(sources[1]['text'], '本文')
+
     def test_limit_and_section(self):
         self.routes['public.example/t'] = lambda: httpx.Response(200, headers={'content-type': 'text/plain'}, content='テキスト'.encode())
         urls = ' '.join('https://public.example/t?' + str(i) for i in range(w.MAX_URLS + 1))
@@ -202,6 +261,21 @@ class TestMcpWebTools(AppCopyCase):
         self.assertTrue(prompt.startswith('3行で要約'))
         self.assertIn('【Webページ取得結果', prompt)
         self.assertIn('[W1] https://public.example/p\nPAGE_BODY_MARK', prompt)
+
+    def test_summarize_validates_instruction_before_fetch(self):
+        calls = self.fake_source({'text': 'PAGE_BODY_MARK'})
+        for instruction in ('a' * 2001, 123):
+            result, error = self.call('summarize_web_page',
+                                      {'url': 'https://public.example/p', 'instruction': instruction})
+            self.assertTrue(error, instruction)
+            self.assertIn('instruction', result['error'])
+        self.assertEqual(calls, [])
+        self.assertEqual(self.seen, [])
+        # 空白だけの instruction は既定の要約指示になる。
+        result, error = self.call('summarize_web_page',
+                                  {'url': 'https://public.example/p', 'instruction': '   '})
+        self.assertFalse(error)
+        self.assertTrue(self.seen[-1][-1]['content'].startswith('このページの内容を日本語で要約する。'))
 
     def test_fetch_failure_is_an_error_and_skips_model(self):
         self.fake_source({'error': 'HTTP 403'})

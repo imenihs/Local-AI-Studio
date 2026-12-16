@@ -14,6 +14,15 @@ import httpx
 MAX_URLS = 3
 MAX_BYTES = 1_000_000
 MAX_CHARS = 10_000
+MAX_URL_CHARS = 4096
+MAX_REDIRECTS = 5
+FETCH_TIMEOUT_SECONDS = 12
+
+
+# サーバ由来のヘッダ値をエラー文言へ入れる前に、制御文字と長さを切り捨てる。
+def _header_value(value):
+    cleaned = re.sub(r'[^\x20-\x7e]', '?', value or '').strip()[:64]
+    return cleaned or '（なし）'
 URL_PATTERN = re.compile(r"""https?://[^\s<>"'｜「」『』【】、。！？（）\x60]+""", re.I)
 
 
@@ -74,16 +83,27 @@ def public_address(value):
 # 検証後にホスト名で再解決するとDNSリバインディングで内部へ逸れるため、接続先を固定し
 # HostヘッダとSNIだけ本来のホスト名を保ってTLS証明書検証を成立させる。
 async def read_page(raw_url):
-    for hop in range(5):
-        if len(raw_url) > 4096:
-            raise ValueError('URLが長すぎます')
-        url = httpx.URL(raw_url)
+    # 非文字列・空白だけの入力で例外を漏らさず、取得失敗として扱える形にする。
+    # 前後の空白は取り除くが、途中の空白・制御文字は曖昧なURLとして拒否する。
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        raise ValueError('公開HTTP/HTTPSのURLを指定してください')
+    raw_url = raw_url.strip()
+    for hop in range(MAX_REDIRECTS):
+        if any(ord(c) <= 32 or ord(c) == 127 for c in raw_url):
+            raise ValueError('URLに空白・制御文字を含められません')
+        if len(raw_url) > MAX_URL_CHARS:
+            raise ValueError(f'URLが長すぎます（上限{MAX_URL_CHARS}文字）')
+        try:
+            url = httpx.URL(raw_url)
+            url_port = url.port
+            host = url.raw_host.decode('ascii')
+        except (httpx.InvalidURL, UnicodeError):
+            raise ValueError('URLの形式が不正です') from None
         if url.scheme not in ('http', 'https') or not url.host or url.userinfo or '%' in url.host:
             raise ValueError('公開HTTP/HTTPSのURLを指定してください')
         port = 443 if url.scheme == 'https' else 80
-        if url.port not in (None, port):
+        if url_port not in (None, port):
             raise ValueError('標準ポートのページのみ取得できます')
-        host = url.raw_host.decode('ascii')
         records = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
         addresses = [entry[4][0] for entry in records]
         if not addresses or not all(public_address(value) for value in addresses):
@@ -97,18 +117,31 @@ async def read_page(raw_url):
             async with client.stream('GET', url.copy_with(host=address), headers=headers,
                                      extensions={'sni_hostname': host}) as response:
                 # リダイレクトは自動追従せず、次ホップでスキーム・ポート・アドレス検証を最初からやり直す。
-                if response.is_redirect and response.headers.get('location'):
-                    raw_url = urljoin(str(url), response.headers['location'])
+                if response.is_redirect:
+                    location = response.headers.get('location', '').strip()
+                    if not location:
+                        raise ValueError(f'転送先（Location）が無いため取得できません（HTTP {response.status_code}）')
+                    raw_url = urljoin(str(url), location)
                     continue
                 if not response.is_success:
-                    raise ValueError(f'HTTP {response.status_code}')
+                    raise ValueError(f'HTTP {response.status_code}（ページを取得できませんでした）')
                 # HTMLとプレーンテキスト系だけを受け付け、バイナリや想定外の圧縮形式は本文化しない。
                 # 解凍後のバイト数で上限を数えるため、圧縮爆弾でもメモリ使用は上限内に収まる。
                 mime = response.headers.get('content-type', '').split(';')[0].strip().lower()
                 if mime not in ('text/html', 'application/xhtml+xml', 'text/plain', 'text/markdown'):
-                    raise ValueError('HTML・テキスト以外の形式です')
-                if response.headers.get('content-encoding', 'identity').lower() not in ('identity', 'gzip', 'deflate'):
-                    raise ValueError('未対応の圧縮形式です')
+                    raise ValueError(f'HTML・テキスト以外の形式です（Content-Type: {_header_value(mime)}）')
+                content_encoding = response.headers.get('content-encoding', 'identity').strip().lower()
+                if content_encoding not in ('identity', 'gzip', 'deflate'):
+                    raise ValueError(f'未対応の圧縮形式です（Content-Encoding: {_header_value(content_encoding)}）')
+                # identity のときだけ Content-Length がそのまま本文長なので、
+                # 上限超過は本文を読まずに遮断する（圧縮時は解凍後バイト数で判定）。
+                if content_encoding == 'identity':
+                    try:
+                        declared = int(response.headers.get('content-length', ''))
+                    except ValueError:
+                        declared = 0
+                    if declared > MAX_BYTES:
+                        raise ValueError('ページが取得上限（1 MB）を超えました')
                 data = bytearray()
                 async for block in response.aiter_bytes(chunk_size=16384):
                     data.extend(block)
@@ -133,27 +166,36 @@ async def read_page(raw_url):
                 if not text:
                     raise ValueError('取得したページに読み取れる本文がありません')
                 return str(url), text[:MAX_CHARS] + ('…（抜粋）' if len(text)>MAX_CHARS else '')
-    raise ValueError('転送回数が上限を超えました')
+    raise ValueError(f'転送回数が上限（{MAX_REDIRECTS}回）を超えました')
 
 
 # 取得失敗は例外で会話全体を落とさず、理由付きの失敗結果として返す。
 async def source_for(url):
     try:
-        final_url, text = await asyncio.wait_for(read_page(url), timeout=12)
+        final_url, text = await asyncio.wait_for(read_page(url), timeout=FETCH_TIMEOUT_SECONDS)
         return {'url':final_url, 'text':text}
     except (TimeoutError, httpx.TimeoutException):
-        reason = 'タイムアウト'
-    except (ValueError, httpx.InvalidURL) as exc:
-        reason = str(exc)
+        reason = f'タイムアウト（{FETCH_TIMEOUT_SECONDS}秒以内に取得できませんでした）'
+    except socket.gaierror:
+        # DNS失敗を接続・証明書の問題と誤表示しない。
+        reason = '名前解決に失敗しました（ホスト名を確認してください）'
+    except (httpx.InvalidURL, UnicodeError):
+        reason = 'URLの形式が不正です'
+    except ValueError as exc:
+        reason = str(exc) or 'URLの形式が不正です'
     except (OSError, httpx.HTTPError):
         reason = '接続または証明書の確認に失敗しました'
-    return {'url':url, 'error':reason}
+    return {'url':url.strip() if isinstance(url, str) else url, 'error':reason}
 
 
 async def sources_for(text):
     """Fetch up to MAX_URLS URLs written in the message, concurrently. Extra URLs are reported, not fetched."""
     urls = message_urls(text)
-    fetched = list(await asyncio.gather(*(source_for(u) for u in urls[:MAX_URLS]))) if urls else []
+    # 1件の予期しない例外で他の取得結果まで失わないよう、URLごとに失敗へ倒す。
+    results = await asyncio.gather(*(source_for(u) for u in urls[:MAX_URLS]),
+                                     return_exceptions=True) if urls else []
+    fetched = [r if isinstance(r, dict) else {'url': u, 'error': '取得処理で予期しないエラーが発生しました'}
+               for u, r in zip(urls, results)]
     return fetched + [{'url': u, 'error': f'1回の質問で取得するのは{MAX_URLS}件までのため未取得'} for u in urls[MAX_URLS:]]
 
 
