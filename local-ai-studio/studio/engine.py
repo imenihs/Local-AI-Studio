@@ -10,7 +10,9 @@
 （所有者は開始時点のまま維持され、勝手に付け替えない）。
 """
 import asyncio
+import inspect
 import json
+import uuid
 from contextlib import closing
 
 import httpx
@@ -244,23 +246,34 @@ def install(S):
                             yield S.event('stage',model=final_model,text='回答生成')
                             final_policy=policy.model_copy(deep=True)
                             if generation_cap is not None and final_policy.answer_budget is None:final_policy.answer_budget=generation_cap
-                            # チャットエージェント段階1（docs/CHAT_AGENT_DESIGN.md）:
+                            # チャットエージェント段階1+2（docs/CHAT_AGENT_DESIGN.md）:
                             # Web UI チャットの最終回答だけに読み取り系ツール＋
-                            # 候補ジョブ投入を渡し、結果をモデルへ戻すループ。
+                            # 候補編集・テスト・承認を渡し、結果をモデルへ戻すループ。
                             # 権限判定は chat_agent 側（chat ロールはツールなし）。
                             agent=getattr(getattr(S,'dev_jobs',None),'chat_agent',None)
                             agent_cfg=chat_agent_config(S.CONFIG)
                             tools=[]
                             if web_progress and agent is not None and final_model in agent_cfg['models']:
                                 tools=agent.definitions(scope)
+                            # 実行前確認の自己確認防止用ターン文脈。確認提示と
+                            # confirm が同一ターンなら chat_agent 側で拒否する。
+                            turn={'chat_id':p.chat_id,'user_text':p.text,'turn_id':uuid.uuid4().hex}
+                            # turn 引数を受けない差し替え実行器（旧シグネチャの
+                            # テストダブル等）でも壊れないよう事前に判定する。
+                            try:agent_accepts_turn='turn' in inspect.signature(agent.execute).parameters if agent is not None else False
+                            except (TypeError,ValueError):agent_accepts_turn=False
                             messages=final_context
                             if tools:
                                 messages=[dict(m) for m in final_context]
+                                # 前ジョブ差分・結果・決定事項の現在状態を
+                                # 履歴のジョブIDから引き直して渡す（文脈引き継ぎ）。
+                                try:guidance=SYSTEM_GUIDANCE+agent.context_summary(scope,messages)
+                                except Exception:guidance=SYSTEM_GUIDANCE
                                 for m in messages:
                                     if m.get('role')=='system':
-                                        m['content']=m.get('content','')+SYSTEM_GUIDANCE;break
+                                        m['content']=m.get('content','')+guidance;break
                                 else:
-                                    messages.insert(0,{'role':'system','content':SYSTEM_GUIDANCE.strip()})
+                                    messages.insert(0,{'role':'system','content':guidance.strip()})
                             tool_records=[];tool_calls_done=0
                             for round_no in range(agent_cfg['max_rounds']+1):
                                 use_tools=tools if round_no<agent_cfg['max_rounds'] and tool_calls_done<agent_cfg['max_tool_calls'] else []
@@ -301,13 +314,15 @@ def install(S):
                                     else:
                                         yield S.event('tool',phase='start',name=name,text=name+' を実行中',detail=json.dumps(args,ensure_ascii=False,default=str)[:500])
                                         try:
-                                            # ジョブ投入は asyncio タスク生成を伴うため
+                                            # ジョブ投入・再試行は asyncio タスク生成を伴うため
                                             # イベントループ上で実行する（検証＋登録のみ）。
+                                            # 承認・却下・テスト開始も保留記録と状態を
+                                            # 同期的に確定させるためループ上で実行する。
                                             # 読み取り系はスレッドで実行しタイムアウトを掛ける。
-                                            if name=='submit_development_job':
-                                                result=agent.execute(scope,name,args)
+                                            if name in ('submit_development_job','submit_candidate_patch','retry_development_job','approve_candidate_job','reject_candidate_job','run_candidate_tests'):
+                                                result=agent.execute(scope,name,args,turn=turn) if agent_accepts_turn else agent.execute(scope,name,args)
                                             else:
-                                                result=await asyncio.wait_for(asyncio.to_thread(agent.execute,scope,name,args),agent_cfg['tool_timeout_seconds'])
+                                                result=await asyncio.wait_for(asyncio.to_thread(agent.execute,scope,name,args,turn) if agent_accepts_turn else asyncio.to_thread(agent.execute,scope,name,args),agent_cfg['tool_timeout_seconds'])
                                         except asyncio.TimeoutError:
                                             result={'error':f"ツール実行が{agent_cfg['tool_timeout_seconds']}秒でタイムアウトしました（処理自体は継続している可能性があり、結果は破棄しました）"}
                                     if isinstance(result,dict) and result.get('error'):status='error'
@@ -316,9 +331,25 @@ def install(S):
                                     record={'name':name,'status':status}
                                     if isinstance(result,dict) and result.get('id'):
                                         record['job_id']=result['id'];record['job_status']=result.get('status')
+                                    if isinstance(result,dict) and result.get('test_run_id'):
+                                        record['test_run_id']=result['test_run_id'];record['test_status']=result.get('status')
+                                    # 差分・検証・決定事項を履歴へ残し、次ターンの
+                                    # 文脈引き継ぎ（前ジョブ要約）の材料にする。
+                                    if isinstance(result,dict):
+                                        summary=result.get('summary') if isinstance(result.get('summary'),dict) else result
+                                        if summary.get('changed_files'):record['changed_files']=summary['changed_files']
+                                        if summary.get('diff_hash'):record['diff_hash']=summary['diff_hash']
+                                        verification=summary.get('verification') if isinstance(summary.get('verification'),dict) else None
+                                        if verification:
+                                            regressions=verification.get('regressions') or {}
+                                            record['verification']=f"{verification.get('status')}/回帰:{regressions.get('status')}"
+                                        elif summary.get('verification_status'):
+                                            record['verification']=f"{summary.get('verification_status')}/回帰:{summary.get('regressions_status')}"
+                                        if result.get('status') in ('promoted','already_promoted','rejected'):
+                                            record['decision']=result['status']
                                     tool_records.append(record)
                                     label={'ok':'完了','error':'失敗','confirmation_required':'実行前確認が必要'}[status]
-                                    yield S.event('tool',phase=status,name=name,text=f'{name} {label}',detail=json.dumps(result,ensure_ascii=False,default=str)[:1000],job_id=record.get('job_id'),job_status=record.get('job_status'))
+                                    yield S.event('tool',phase=status,name=name,text=f'{name} {label}',detail=json.dumps(result,ensure_ascii=False,default=str)[:2000],job_id=record.get('job_id'),job_status=record.get('job_status'),test_run_id=record.get('test_run_id'),test_status=record.get('test_status'))
                                     messages.append({'role':'tool','tool_name':name,'content':_tool_result_text(result)})
                                 if tool_calls_done>=agent_cfg['max_tool_calls'] or round_no>=agent_cfg['max_rounds']-1:
                                     messages.append({'role':'user','content':'ツール呼び出し上限に達しました。これまでの結果で最終回答を作り、未確認事項は未確認と明記してください。'})
@@ -328,7 +359,14 @@ def install(S):
                                 lines=[]
                                 for record in tool_records:
                                     line=f"- {record['name']}: {record['status']}"
-                                    if record.get('job_id'):line+=f"（ジョブID: {record['job_id']}、状態: {record.get('job_status')}）"
+                                    details=[]
+                                    if record.get('job_id'):details.append(f"ジョブID: {record['job_id']}、状態: {record.get('job_status')}")
+                                    if record.get('test_run_id'):details.append(f"テスト実行ID: {record['test_run_id']}、状態: {record.get('test_status')}")
+                                    if record.get('changed_files'):details.append('変更: '+', '.join(record['changed_files']))
+                                    if record.get('verification'):details.append('検証: '+record['verification'])
+                                    if record.get('diff_hash'):details.append('diff_hash: '+record['diff_hash'][:12])
+                                    if record.get('decision'):details.append('決定: '+record['decision'])
+                                    if details:line+='（'+'、'.join(details)+'）'
                                     lines.append(line)
                                 footer='\n\n【ツール実行記録】\n'+'\n'.join(lines)
                                 answer+=footer;yield S.event('token',text=footer)

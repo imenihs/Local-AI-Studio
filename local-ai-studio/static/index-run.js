@@ -59,8 +59,12 @@ async function readRun(v,response){
                 break;
             case 'tool':
                 // チャットエージェントのツール進捗（実行中／完了／失敗／確認待ち）。
+                // 差分・テスト結果は detail に入るため、そのままチャットに流れる。
                 stageItem(v.stages,'ツール：'+x.text,x.detail);
                 setProgress(x.phase==='start'?x.text+'…':'回答を生成中…');
+                // 投入したジョブ／開始したテストは完了通知の監視対象にする。
+                if(x.job_id)watchChatJob(x.job_id,x.job_status);
+                if(x.test_run_id)watchChatTest(x.test_run_id,x.test_status);
                 break;
             case 'metrics':
                 v.meta.textContent=x.model+' / '+x.mode+' / '+(x.tps??'—')+' t/s';
@@ -186,3 +190,76 @@ async function stopChat(){
 }
 // A phone that comes back from the background often holds a dead connection: reconnect now.
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&busy&&runId&&!stopRequested)streamCtl?.abort()});
+
+// チャットエージェント段階2: ジョブ／テスト完了のチャット内通知。
+// 画面を開いている間だけ5秒間隔で状態をポーリングし、状態が変わったら
+// チャットへ通知行を追記する（保存はしない。確定状態はジョブ側が正）。
+// 履歴のツール実行記録からも監視対象を拾うため、再読み込み後も
+// 実行中ジョブの完了に気付ける。初回取得で既に終端だったものは
+// 記録上の状態と違う場合だけ通知し、既存状態を新規遷移と誤認しない。
+const watchedChatJobs=new Map(),watchedChatTests=new Map();
+let chatJobPollTimer=null;
+const chatJobLabels={needs_review:'承認待ちになりました',failed:'失敗しました',cancelled:'中止されました',interrupted:'中断しました',running:'実行中です'};
+function watchChatJob(id,status){
+    if(!id||watchedChatJobs.has(id))return;
+    watchedChatJobs.set(id,status||null);startChatJobPolling();
+}
+function watchChatTest(id,status){
+    if(!id||watchedChatTests.has(id))return;
+    watchedChatTests.set(id,status||null);startChatJobPolling();
+}
+function scanChatJobIds(){
+    const text=$('messages')?.textContent||'';
+    for(const m of text.matchAll(/ジョブID: ([0-9a-f]{32})、状態: ([a-z_]+)/g)){
+        if(m[2]==='queued'||m[2]==='running')watchChatJob(m[1],m[2]);
+    }
+}
+function startChatJobPolling(){
+    if(chatJobPollTimer)return;
+    chatJobPollTimer=setInterval(pollChatJobs,5000);
+    pollChatJobs();
+}
+async function pollChatJobs(){
+    scanChatJobIds();
+    if(!watchedChatJobs.size&&!watchedChatTests.size){
+        clearInterval(chatJobPollTimer);chatJobPollTimer=null;return;
+    }
+    if(document.visibilityState!=='visible')return;
+    let data;
+    try{
+        const ids=[...watchedChatJobs.keys()].join(',');
+        const testIds=[...watchedChatTests.keys()].join(',');
+        data=await api('/api/v1/dev/chat-agent/jobs?ids='+encodeURIComponent(ids)+'&test_ids='+encodeURIComponent(testIds));
+    }catch{return}  // 通信失敗は次回ポーリングで再試行し、通知を落とさない
+    for(const job of data.jobs||[]){
+        const before=watchedChatJobs.get(job.id);
+        if(before===undefined)continue;
+        const promoted=job.promotion?.status==='promoted';
+        if(job.status==='queued'||job.status==='running'){
+            watchedChatJobs.set(job.id,job.status);continue;
+        }
+        watchedChatJobs.delete(job.id);
+        if(before===job.status&&!promoted)continue;
+        const verification=job.verification?`検証: ${job.verification.status}（回帰: ${job.verification.regressions?.status??'—'}）`:'';
+        const changed=job.changed_files?.length?'変更: '+job.changed_files.join(', '):'';
+        msg('assistant','【ジョブ通知】ジョブ '+job.id.slice(0,8)+' が'+(promoted?'正式反映済みです':(chatJobLabels[job.status]||job.status))+'。'+[changed,verification,job.error?'エラー: '+job.error:''].filter(Boolean).join(' ')+' 差分・詳細は「差分を見せて」と聞くか開発画面で確認できます。');
+    }
+    // 権限外・未知で返らなかった監視対象は溜め込まない。
+    if(data.jobs)for(const id of [...watchedChatJobs.keys()]){
+        if(!data.jobs.some(j=>j.id===id))watchedChatJobs.delete(id);
+    }
+    for(const run of data.test_runs||[]){
+        const before=watchedChatTests.get(run.test_run_id);
+        if(before===undefined)continue;
+        if(run.status==='running'){watchedChatTests.set(run.test_run_id,run.status);continue}
+        watchedChatTests.delete(run.test_run_id);
+        if(before===run.status)continue;
+        const result=run.result||{};
+        msg('assistant','【テスト通知】テスト実行 '+run.test_run_id.slice(0,8)+'（ジョブ '+String(run.id||'').slice(0,8)+'）: '+run.status+(result.test_count!=null?'（'+result.test_count+'件）':'')+(result.detail?' '+result.detail:''));
+    }
+    if(data.test_runs)for(const id of [...watchedChatTests.keys()]){
+        if(!data.test_runs.some(r=>r.test_run_id===id))watchedChatTests.delete(id);
+    }
+}
+// 履歴表示直後から実行中ジョブを拾えるよう、起動後にも一度走査する。
+setTimeout(()=>{scanChatJobIds()},3000);

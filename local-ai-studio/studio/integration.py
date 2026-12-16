@@ -27,6 +27,7 @@ from .agent_server import AgentError
 from .promotion import promote_candidate
 from .studio_control import StudioControl
 from .chat_agent import ChatAgentTools
+from .ownership import request_scope
 from .user_auth import is_admin_session
 from .resource_grants_api import install_resource_grants
 from .context import ceiling
@@ -819,7 +820,22 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             except Exception as e:result={'error':jobs.events_store.clean(str(e))[:2000]};error=True
             return reply({'content':[{'type':'text','text':json.dumps(result,ensure_ascii=False)}],'isError':error})
         return {'jsonrpc':'2.0','id':id,'error':{'code':-32601,'message':'Method not found'}}
-    # チャットエージェント段階1の実行器。engine が S.dev_jobs 経由で使う。
-    # 実処理は既存 jobs / git / grants / remote への委譲のみ。
-    jobs.chat_agent=ChatAgentTools(jobs,git_for,grants,remote,config,health=health)
+    # チャットエージェント段階1+2の実行器。engine が S.dev_jobs 経由で使う。
+    # 実処理は既存 jobs / git / grants / remote / promotion への委譲のみ。
+    # 正式反映は既存 promote_candidate（diff_hash一致・release_guard）を
+    # そのまま通し、イベント記録も開発画面の承認と同じ形で残す。
+    # admin 判定・確認提示・ユーザーの明示承認は chat_agent 側のゲート。
+    def chat_promote(id,diff_hash):
+        result=promote_candidate(base,id,diff_hash)
+        jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False),via='chat_agent')
+        return result
+    jobs.chat_agent=ChatAgentTools(jobs,git_for,grants,remote,config,health=health,promote=chat_promote)
+    # ジョブ完了のチャット内通知用ポーリング。画面を開いている間だけ
+    # チャットUIが叩く読み取り専用で、権限判定は chat_agent と同じ
+    # （admin 全件、operator 本人のみ、chat ロールは空）。
+    @app.get('/api/v1/dev/chat-agent/jobs')
+    def chat_agent_jobs(request:Request,ids:str='',test_ids:str=''):
+        job_ids=[x for x in ids.split(',') if x][:10]
+        test_run_ids=[x for x in test_ids.split(',') if x][:10]
+        return jobs.chat_agent.job_statuses(request_scope(request),job_ids,test_run_ids)
     return jobs
