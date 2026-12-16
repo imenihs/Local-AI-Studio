@@ -19,13 +19,23 @@ async def measure(url, gpu_index=0):
         async with httpx.AsyncClient(timeout=5,trust_env=False) as h:
             async def _ps(u):
                 r=await h.get(u+'/api/ps');r.raise_for_status()
-                return [{k:m.get(k) for k in ('name','digest','size','size_vram','context_length')} for m in r.json().get('models',[])]
-            models=[]
-            for part in await asyncio.gather(*(_ps(u) for u in _urls(url))):
-                models+=part
+                payload=r.json();listed=payload.get('models',[]) if isinstance(payload,dict) else None
+                if not isinstance(listed,list):raise ValueError('invalid /api/ps payload')
+                return [{k:m.get(k) for k in ('name','digest','size','size_vram','context_length')} for m in listed if isinstance(m,dict)]
+            # 1台の失敗で成功した他サーバのロード状況まで捨てない。
+            # 全台失敗のときだけ loaded_models=None（不明）とし、部分成功は
+            # 成功分＋errorsで返す（空リスト＝ロードなしと区別する）。
+            models=[];errors=[];ok=0
+            urls=_urls(url)
+            for i,part in enumerate(await asyncio.gather(*(_ps(u) for u in urls),return_exceptions=True)):
+                if isinstance(part,asyncio.CancelledError):raise part
+                # 単一サーバ時は従来のerrors文字列を維持し、複数台のときだけ台を特定する。
+                if isinstance(part,BaseException):errors.append(f'Ollama /api/ps server{i}: '+type(part).__name__ if len(urls)>1 else 'Ollama /api/ps: '+type(part).__name__)
+                else:ok+=1;models+=part
+            if not ok and not errors:errors.append('Ollama /api/ps: no server configured')
             for m in models:
-                if isinstance(m['size'],int) and isinstance(m['size_vram'],int):m['non_gpu_bytes_estimate']=max(0,m['size']-m['size_vram'])
-            return models
+                if type(m['size']) is int and type(m['size_vram']) is int:m['non_gpu_bytes_estimate']=max(0,m['size']-m['size_vram'])
+            return models,errors,ok
     async def _gpu():
         exe=shutil.which('nvidia-smi')
         if not exe:raise FileNotFoundError('nvidia-smi unavailable')
@@ -34,7 +44,8 @@ async def measure(url, gpu_index=0):
             proc=await asyncio.create_subprocess_exec(exe,'-i',str(int(gpu_index)),'--query-gpu=name,uuid,memory.total,memory.used,memory.free,driver_version','--format=csv,noheader,nounits',stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
             stdout,_=await asyncio.wait_for(proc.communicate(),5)
             if proc.returncode:raise RuntimeError('nvidia-smi failed')
-            name,uuid,total,used,free,driver=[x.strip() for x in stdout.decode().strip().split(',')]
+            # GPU名にカンマが含まれても壊れないよう右側5項目だけを切り分ける。
+            name,uuid,total,used,free,driver=[x.strip() for x in stdout.decode().strip().rsplit(',',5)]
             return {'name':name,'uuid':uuid,'total_mib':int(total),'used_mib':int(used),'free_mib':int(free),'driver':driver}
         finally:
             if proc and proc.returncode is None:proc.kill();await proc.wait()
@@ -42,7 +53,9 @@ async def measure(url, gpu_index=0):
     for _r in (ollama,gpu):
         if isinstance(_r,asyncio.CancelledError):raise _r
     if isinstance(ollama,BaseException):out['errors'].append('Ollama /api/ps: '+type(ollama).__name__)
-    else:out['loaded_models']=ollama
+    else:
+        models,errors,ok=ollama;out['errors']+=errors
+        out['loaded_models']=models if ok else None
     if isinstance(gpu,FileNotFoundError):out['errors'].append('nvidia-smi unavailable')
     elif isinstance(gpu,BaseException):out['errors'].append('nvidia-smi: '+type(gpu).__name__)
     else:out['gpu']=gpu
@@ -52,6 +65,9 @@ async def measure(url, gpu_index=0):
 # 短時間プローブは疎通確認にすぎず、フルコンテキスト検証の合格証拠にはならない。
 async def load_probe(url,model,ctx,run,gpu_index=0,kind="short",tag=None,timeout=300):
     """Explicit probe; only full mode with measured coverage and matching hardware can qualify."""
+    # 不正なkindをshortとして黙って実行しpass表示しない。入口で明示エラーにする。
+    if kind not in ('short','full'):raise ValueError('kind must be short or full')
+    if type(ctx) is not int or ctx<=0:raise ValueError('num_ctx must be a positive integer')
     before=await measure(url,gpu_index);samples=[];finished=asyncio.Event()
     identity=await model_identity(url,tag) if kind=="full" else None
     async def sample():
@@ -69,7 +85,7 @@ async def load_probe(url,model,ctx,run,gpu_index=0,kind="short",tag=None,timeout
         except asyncio.CancelledError:pass
     after=await measure(url,gpu_index);samples.append(after);gpu=[x['gpu']['used_mib'] for x in samples if x.get('gpu')]
     def speed(count,duration):return round(last[count]*1e9/last[duration],2) if last.get(duration) and last.get(count) is not None else None
-    result={'model':model,'num_ctx':ctx,'status':status,'error':error,'probe_kind':'short_generation_not_full_context_validation','before':before,'after':after,'sampled_peak_mib':max(gpu) if gpu else None,'elapsed_seconds':time.monotonic()-start,'load_seconds':last.get('load_duration',0)/1e9 if last.get('load_duration') is not None else None,'prompt_tokens':last.get('prompt_eval_count'),'generation_tokens':last.get('eval_count'),'prompt_tps':speed('prompt_eval_count','prompt_eval_duration'),'generation_tps':speed('eval_count','eval_duration')}
+    result={'model':model,'num_ctx':ctx,'status':status,'error':error,'probe_kind':'short_generation_not_full_context_validation','before':before,'after':after,'sampled_peak_mib':max(gpu) if gpu else None,'gpu_measured':bool(gpu),'certifies_context':False,'elapsed_seconds':time.monotonic()-start,'load_seconds':last.get('load_duration',0)/1e9 if last.get('load_duration') is not None else None,'prompt_tokens':last.get('prompt_eval_count'),'generation_tokens':last.get('eval_count'),'prompt_tps':speed('prompt_eval_count','prompt_eval_duration'),'generation_tps':speed('eval_count','eval_duration')}
 
     result['measured_at']=time.time()
     free=[x['gpu'].get('free_mib') for x in samples if x.get('gpu') and type(x['gpu'].get('free_mib'))==int]
@@ -86,6 +102,8 @@ async def load_probe(url,model,ctx,run,gpu_index=0,kind="short",tag=None,timeout
         result.update(probe_kind='full_context_validation',environment=env,environment_verified=same)
         if not same or p<.75*ctx or g<=0 or p+g<.90*ctx:
             result['status']='fail' if status=='pass' else status;result['error']=error or 'Full context coverage or hardware identity not verified'
+        # 表示側がpassだけ見て認定済みと誤読しないよう、認定可否を明示する。
+        result['certifies_context']=result['status']=='pass' and same
     return result
 
 # タグからダイジェストを引く。取得できない場合はNoneとし、検証側で不合格として扱わせる。

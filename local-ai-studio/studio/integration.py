@@ -127,8 +127,14 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         with closing(db()) as c:
             c.execute('INSERT INTO vram_measurements(measurement,created) VALUES (?,?)',(json.dumps(result,ensure_ascii=False),time.time()))
             c.execute('DELETE FROM vram_measurements WHERE id <= (SELECT id FROM vram_measurements ORDER BY id DESC LIMIT 1 OFFSET 1000)');c.commit()
+    def _measurement_record(row):
+        # 壊れた計測行1件で履歴・ポリシー全体を落とさない。
+        try:record=json.loads(row)
+        except (TypeError,ValueError):return None
+        return record if isinstance(record,dict) else None
     async def gpu():
-        result=await measure(url,config.get('vram_management',{}).get('gpu_index',0))
+        vm=config.get('vram_management',{})
+        result=await measure(url,vm.get('gpu_index',0) if isinstance(vm,dict) else 0)
         store_measurement(result)
         return result
     def web_enabled():return config.get('web_fetch',{}).get('enabled',True)
@@ -257,23 +263,30 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # またはモデル/GPU/ドライバが一致しない場合は手動上限のままにし、
     # 未検証の上限を「検証済み」と表示しない。
     async def refresh_policy():
-        vm=config.get('vram_management',{});now=time.time()
-        with closing(db()) as c:records=[json.loads(r[0]) for r in c.execute('SELECT measurement FROM vram_measurements ORDER BY id DESC LIMIT 1000')]
+        vm=config.get('vram_management',{});vm=vm if isinstance(vm,dict) else {};now=time.time()
+        with closing(db()) as c:rows=[r[0] for r in c.execute('SELECT measurement FROM vram_measurements ORDER BY id DESC LIMIT 1000')]
+        records=[r for r in (_measurement_record(row) for row in rows) if r is not None]
+        corrupt=len(rows)-len(records)
         full=[r for r in records if r.get('probe_kind')=='full_context_validation']
-        limits={};details={};hardware=await measure(url,vm.get('gpu_index',0)) if full else None
+        # フル検証記録が無くても実機GPUとモデル同一性は実測して表示する。
+        # hardware=null/identity_verified=false の固定表示は未計測と誤読される。
+        limits={};details={};hardware=await measure(url,vm.get('gpu_index',0))
         gpu_info=(hardware or {}).get('gpu') or {}
+        auto=bool(vm.get('auto_select_verified',True))
         for alias,tag in config['models'].items():
-            cap=ceiling(config,alias,include_runtime=False);identity=await model_identity(url,tag) if full else None
+            cap=ceiling(config,alias,include_runtime=False);identity=await model_identity(url,tag)
             selected=select_verified_context(full,model=alias,digest=identity,gpu_uuid=gpu_info.get('uuid'),driver=gpu_info.get('driver'),now=now,manual_cap=cap,min_free_mib=vm.get('min_free_mib',256),max_age_seconds=vm.get('measurement_max_age_seconds',2592000),min_generation_tps=vm.get('min_generation_tps',0.0))
-            if selected is not None:limits[alias]=selected
-            details[alias]={'manual_cap':cap,'verified_context':selected,'effective_context':min(cap,selected) if selected is not None and vm.get('auto_select_verified',True) else cap,'identity_verified':bool(identity and gpu_info.get('uuid') and gpu_info.get('driver'))}
+            # auto_select無効時は表示だけでなく実行時上限へも適用しない。
+            if selected is not None and auto:limits[alias]=selected
+            details[alias]={'manual_cap':cap,'verified_context':selected,'effective_context':min(cap,selected) if selected is not None and auto else cap,'identity_verified':bool(identity and gpu_info.get('uuid') and gpu_info.get('driver'))}
         config['_runtime_vram_policy']={'limits':limits,'expires':time.time()+300}
-        return {'auto_select_verified':vm.get('auto_select_verified',True),'models':details,'hardware':gpu_info or None,'valid_for_seconds':300,'note':'No full validation means manual limits only; not certified.'}
+        verified=any(d['verified_context'] is not None for d in details.values())
+        return {'auto_select_verified':auto,'models':details,'hardware':gpu_info or None,'measurement_errors':hardware.get('errors',[]),'corrupt_records':corrupt,'valid_for_seconds':300,'note':'Verified contexts come from full-context validation only.' if verified else 'No full validation means manual limits only; not certified.'}
     policy_task=None
     async def refresh_if_measured():
         if config.get('vram_management',{}).get('auto_select_verified',True):
             with closing(db()) as c:
-                has_full=any(json.loads(r[0]).get('probe_kind')=='full_context_validation' for r in c.execute('SELECT measurement FROM vram_measurements ORDER BY id DESC LIMIT 1000'))
+                has_full=any((rec:=_measurement_record(r[0])) is not None and rec.get('probe_kind')=='full_context_validation' for r in c.execute('SELECT measurement FROM vram_measurements ORDER BY id DESC LIMIT 1000'))
             if has_full:await refresh_policy()
     # 定期更新に失敗したら実行時ポリシーを破棄する。期限切れの検証結果を
     # 有効なものとして使い続け、VRAM不足で落ちる事態を避けるため。
@@ -311,13 +324,17 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if alias not in config['models'] or type(ctx)!=int or ctx not in (1024,2048,4096,8192,16384,24576,32768,65536,131072) or ctx>ceiling(config,alias,include_runtime=False):raise HTTPException(400,'Invalid model/context; within configured limit only')
         if gpu_lock is None:raise HTTPException(503,'GPU lock unavailable')
         async with gpu_lock:
-            result=await load_probe(url,alias,ctx,probe,config.get('vram_management',{}).get('gpu_index',0),kind=kind,tag=config['models'][alias],timeout=max(30,min(900,int(config.get('vram_management',{}).get('benchmark_timeout_seconds',300)))))
+            vm=config.get('vram_management',{});vm=vm if isinstance(vm,dict) else {}
+            raw_timeout=vm.get('benchmark_timeout_seconds',300)
+            timeout=max(30,min(900,raw_timeout)) if type(raw_timeout) in (int,float) else 300
+            result=await load_probe(url,alias,ctx,probe,vm.get('gpu_index',0),kind=kind,tag=config['models'][alias],timeout=timeout)
         store_measurement(result)
         if kind=='full':result['policy']=await refresh_policy()
         return result
     @app.get('/api/v1/vram/history')
     def vram_history():
-        with closing(db()) as c:return [json.loads(r[0]) for r in c.execute('SELECT measurement FROM vram_measurements ORDER BY id DESC LIMIT 30')]
+        with closing(db()) as c:rows=[r[0] for r in c.execute('SELECT measurement FROM vram_measurements ORDER BY id DESC LIMIT 30')]
+        return [rec if rec is not None else {'data_corrupt':True,'error':'measurement record is not a JSON object'} for rec in (_measurement_record(row) for row in rows)]
     @app.post('/api/v1/delegate')
     # 以下REST群は薄い変換層。検証と権限判断は委譲先に集約し、
     # ValueError は400、未知IDは404へ写すだけに留める。

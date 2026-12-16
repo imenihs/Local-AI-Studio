@@ -14,10 +14,16 @@ def stress_prompt(ctx):
 def select_verified_context(records, *, model,digest,gpu_uuid,driver,now,manual_cap,min_free_mib=256,max_age_seconds=2592000,min_generation_tps=0.0):
     if not all(isinstance(v,str) and v for v in (model,digest,gpu_uuid,driver)):return None
     def number(v):return type(v) in (int,float) and math.isfinite(v)
+    # 設定由来の上限・閾値が不正型なら認定せず手動上限へ倒す（例外で落とさない）。
+    if type(manual_cap) is not int or manual_cap<1024:return None
+    if not all(number(v) for v in (now,min_free_mib,max_age_seconds,min_generation_tps)):return None
+    try:records=list(records)
+    except TypeError:return None
     latest={}
     for r in records:
         if not isinstance(r,dict) or r.get('probe_kind')!='full_context_validation' or r.get('model')!=model:continue
-        env=r.get('environment') or {}
+        env=r.get('environment')
+        if not isinstance(env,dict):continue
         if (env.get('model_digest'),env.get('gpu_uuid'),env.get('driver'))!=(digest,gpu_uuid,driver):continue
         ctx=r.get('num_ctx');when=r.get('measured_at')
         if type(ctx)!=int or not 1024<=ctx<=manual_cap or not number(when) or when>now or now-when>max_age_seconds:continue
