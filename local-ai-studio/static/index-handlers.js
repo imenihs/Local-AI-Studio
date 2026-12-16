@@ -5,11 +5,47 @@
 // 切り捨て（抽出上限到達）はチップ名とtitleで明示し、全内容が渡ったと誤解させない。
 function drawChips(){$('chips').replaceChildren();for(let f of attached){let chip=document.createElement('span');chip.className='chip';chip.textContent=f.name+(f.possibly_truncated?'（先頭のみ抽出）':'');if(f.indexed_chars!=null)chip.title=f.indexed_chars+'文字を抽出'+(f.possibly_truncated?'（上限のため先頭のみ）':'');let b=document.createElement('button');b.type='button';b.textContent='×';b.onclick=()=>{attached=attached.filter(x=>x.id!==f.id);drawChips()};chip.append(b);$('chips').append(chip)}}
 $('attach').onclick=()=>{if(!busy&&!uploading)$('fileInput').click()};
+// 添付経路はファイル選択・Ctrl+V貼り付け・ドラッグ&ドロップで共通化する。
+// 対応画像はサーバ抽出（studio/documents.py）と同じ PNG/JPEG/WebP のみ。
+// DOMに触らない純粋関数。テストで切り出して実行する。
+// paste-drop:start
+const SUPPORTED_IMAGE_TYPES={'image/png':'.png','image/jpeg':'.jpg','image/webp':'.webp'};
+function supportedImageExt(file){
+  if(SUPPORTED_IMAGE_TYPES[file.type])return SUPPORTED_IMAGE_TYPES[file.type];
+  const match=/\.(png|jpe?g|webp)$/i.exec(file.name||'');
+  return match?'.'+match[1].toLowerCase():'';
+}
+function isImageFile(file){
+  return (file.type||'').startsWith('image/')||/\.(png|jpe?g|webp|gif|bmp|tiff?|heic|heif|avif)$/i.test(file.name||'');
+}
+function pastedImageName(type,date,index){
+  const pad=n=>String(n).padStart(2,'0');
+  const stamp=date.getFullYear()+pad(date.getMonth()+1)+pad(date.getDate())+'-'+pad(date.getHours())+pad(date.getMinutes())+pad(date.getSeconds());
+  const subtype=(type||'').split('/')[1]||'';
+  const ext=SUPPORTED_IMAGE_TYPES[type]||(/^[a-z0-9.+-]+$/.test(subtype)?'.'+subtype.replace('jpeg','jpg'):'.png');
+  return '貼り付け画像_'+stamp+(index?'-'+(index+1):'')+ext;
+}
+function clipboardImageFiles(data,date=new Date()){
+  if(!data)return [];
+  let files=[];
+  for(const item of [...(data.items||[])]){
+    if(item.kind==='file'&&(item.type||'').startsWith('image/')){
+      const file=item.getAsFile();
+      if(file)files.push(file);
+    }
+  }
+  if(!files.length&&data.files)files=[...data.files].filter(file=>(file.type||'').startsWith('image/'));
+  return files.map((file,i)=>new File([file],pastedImageName(file.type,date,i),{type:file.type,lastModified:date.getTime()}));
+}
+function hasDraggedFiles(data){return !!data&&[...(data.types||[])].includes('Files')}
+function droppedFiles(data){return data&&data.files?[...data.files]:[]}
+// paste-drop:end
 // 複数添付は1件ずつ進捗（n/総数: ファイル名）を出し、失敗しても残りを続ける。
-// 上限20MB・空ファイルは送信前に弾き、結果は成功件数と失敗理由一覧でまとめて知らせる。
-$('fileInput').onchange=async()=>{
-  if(busy||uploading)return;
-  let files=[...$('fileInput').files];$('fileInput').value='';if(!files.length)return;
+// 上限20MB・空ファイル・未対応画像形式・画像2枚・添付8件は送信前に弾き、
+// 結果は成功件数と失敗理由一覧でまとめて知らせる（上限の数値を文言に含める）。
+async function attachFiles(files,options={}){
+  if(!files.length)return;
+  if(busy||uploading){alert('生成中または添付中は追加できません。完了してから、もう一度貼り付け・ドロップ・添付してください。');return}
   uploading=true;updateSendButton();
   let failures=[],done=0;
   try{
@@ -21,6 +57,10 @@ $('fileInput').onchange=async()=>{
         if(attached.length>=8)throw Error('添付は一度に8ファイルまでです。添付済みのファイルを外すか、送信してから追加してください。');
         if(!file.size)throw Error('空のファイルです。');
         if(file.size>20*1024*1024)throw Error('上限20MBを超えています（'+(file.size/1048576).toFixed(1)+'MB）。分割するか圧縮してください。');
+        if(options.imagesOnly&&!isImageFile(file))throw Error('画像ファイルではありません。貼り付けで添付できるのはPNG・JPEG・WebP画像です。');
+        if(isImageFile(file)&&!supportedImageExt(file))throw Error('対応していない画像形式です（'+(file.type||file.name)+'）。添付できる画像はPNG・JPEG・WebPです。');
+        if(supportedImageExt(file)&&attached.filter(x=>x.kind==='image').length>=2)throw Error('画像は一度に2枚までです。添付済みの画像を外すか、送信してから追加してください。');
+        if(supportedImageExt(file)&&$('scope').value==='project')throw Error('画像はチャット専用です。共有範囲を「このチャット」にしてから添付してください。');
         let data=new FormData();data.append('file',file);data.append('scope',$('scope').value);
         let r=await fetch(appPath('/api/chats/'+current+'/attachments'),{method:'POST',headers:bearer(),body:data});
         if(!r.ok)throw await responseError(r);
@@ -34,7 +74,49 @@ $('fileInput').onchange=async()=>{
   }catch(e){failures.push('チャットを作成できませんでした: '+e.message)}
   finally{uploading=false;$('uploadStatus').textContent='';updateSendButton()}
   if(failures.length)alert((done?done+'ファイルを添付しました。\n':'')+'添付できなかったファイル:\n'+failures.join('\n'));
+}
+$('fileInput').onchange=()=>{
+  let files=[...$('fileInput').files];$('fileInput').value='';
+  attachFiles(files);
 };
+// 画像を含む貼り付けだけを添付に回す。テキストのみはpreventDefaultせず通常貼り付け。
+$('input').addEventListener('paste',e=>{
+  const files=clipboardImageFiles(e.clipboardData);
+  if(!files.length)return;
+  e.preventDefault();
+  attachFiles(files,{imagesOnly:true});
+});
+// ドラッグ&ドロップ添付。ファイルのドラッグ時だけオーバーレイを出し、
+// テキスト選択のドラッグ等では表示もpreventDefaultもしない。
+const dropOverlay=document.createElement('div');
+dropOverlay.id='dropOverlay';
+dropOverlay.textContent='ここにドロップして添付（画像はPNG・JPEG・WebP、1ファイル20MBまで、最大8ファイル・画像2枚まで）';
+dropOverlay.style.cssText='position:fixed;inset:12px;z-index:50;display:none;align-items:center;justify-content:center;pointer-events:none;border:3px dashed var(--accent);border-radius:16px;background:rgba(20,22,26,.72);color:#fff;font-size:20px;font-weight:bold;text-align:center;padding:24px';
+document.body.append(dropOverlay);
+let dragDepth=0;
+function hideDropOverlay(){dragDepth=0;dropOverlay.style.display='none'}
+const chatMain=document.querySelector('main');
+chatMain.addEventListener('dragenter',e=>{
+  if(!hasDraggedFiles(e.dataTransfer))return;
+  e.preventDefault();dragDepth++;dropOverlay.style.display='flex';
+});
+chatMain.addEventListener('dragover',e=>{
+  if(!hasDraggedFiles(e.dataTransfer))return;
+  e.preventDefault();e.dataTransfer.dropEffect=(busy||uploading)?'none':'copy';dropOverlay.style.display='flex';
+});
+chatMain.addEventListener('dragleave',e=>{
+  if(!hasDraggedFiles(e.dataTransfer))return;
+  dragDepth--;if(dragDepth<=0)hideDropOverlay();
+});
+chatMain.addEventListener('drop',e=>{
+  if(!hasDraggedFiles(e.dataTransfer))return;
+  e.preventDefault();hideDropOverlay();
+  const files=droppedFiles(e.dataTransfer);
+  if(files.length)attachFiles(files);
+});
+// チャット外へ落としてもブラウザがファイルを開いて会話を失わないよう止めるだけにする。
+addEventListener('dragover',e=>{if(hasDraggedFiles(e.dataTransfer))e.preventDefault()});
+addEventListener('drop',e=>{if(hasDraggedFiles(e.dataTransfer)){e.preventDefault();hideDropOverlay()}});
 $('files').onclick=async()=>{if(busy||uploading||!current)return;let rows=await api('/api/chats/'+current+'/attachments');let fields=[],checks=[];for(let f of rows){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=attached.some(x=>x.id===f.id);checks.push([c,f]);l.append(c,document.createTextNode(' '+f.name+' / '+f.scope+' / '+(f.kind==='image'?'画像':(f.kind==='pdf'?'PDF / ':'')+f.indexed_chars+'文字'+(f.possibly_truncated?' / 先頭のみ抽出':''))));let dl=document.createElement('button');dl.type='button';dl.textContent='取得';dl.onclick=async()=>{try{let r=await fetch(appPath('/api/chats/'+current+'/attachments/'+f.id+'/download'),{headers:bearer()});if(!r.ok)throw await responseError(r);let u=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=u;a.download=f.kind==='image'?f.name.replace(/\.[^.]+$/,'.jpg'):f.name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}catch(e){alert(e.message)}};l.append(dl);if(f.kind==='pdf'){let pg=document.createElement('button');pg.type='button';pg.textContent='ページ画像化';pg.onclick=async()=>{let page=Number(prompt('画像として添付するPDFページ番号（1から）'));if(!Number.isInteger(page)||page<1)return;if(attached.length>=8){alert('添付は最大8ファイルです。添付済みのファイルを外してから追加してください。');return}pg.disabled=true;try{let x=await api('/api/chats/'+current+'/attachments/'+f.id+'/page-image',{method:'POST',body:JSON.stringify({page})});attached.push(x);drawChips();$('modal').close()}catch(e){alert(e.message)}finally{pg.disabled=false}};l.append(pg)}if(f.chat_id===current){let b=document.createElement('button');b.type='button';b.textContent='削除';b.onclick=async()=>{if(confirm('資料を完全に削除しますか？')){await api('/api/chats/'+current+'/attachments/'+f.id,{method:'DELETE'});attached=attached.filter(x=>x.id!==f.id);drawChips();$('modal').close();$('files').click()}};l.append(b)}fields.push(l)}if(!fields.length)fields.push(document.createTextNode('資料はありません'));show('資料管理・次の質問で参照する画像/資料',fields,async()=>{let list=checks.filter(x=>x[0].checked).map(x=>x[1]);if(list.length>8)throw Error('添付は最大8ファイルです。選択を8件以下に減らしてください。');attached=list;drawChips()})};
 $('summary').onclick=async()=>{if(busy||uploading||!current)return;let id=current,r=await api('/api/chats/'+id+'/summary');let [a,t]=field('現在の長期記憶（編集可）','textarea',r.content);t.className='summaryText';let info=document.createElement('p');info.textContent='要約済み発言ID: '+r.through_id+' / 全履歴は別途保持';let b=document.createElement('button');b.type='button';b.textContent='未要約分を更新';b.onclick=async()=>{b.disabled=true;try{let x=await api('/api/chats/'+id+'/summary',{method:'POST'});t.value=x.content;info.textContent='要約済み発言ID: '+x.through_id}catch(e){alert(e.message)}finally{b.disabled=false}};show('チャット要約・長期記憶',[info,a,b],()=>api('/api/chats/'+id+'/summary',{method:'PUT',body:JSON.stringify({rules:t.value})}))};
 $('ide').onclick=async()=>{
