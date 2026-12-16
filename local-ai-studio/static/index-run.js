@@ -75,6 +75,14 @@ async function readRun(v,response){
         if(done)return false;
     }
 }
+// 再接続待ち。online復帰で待ちを打ち切って即時再接続する。
+function waitReconnect(ms){
+    return new Promise(resolve=>{
+        const timer=setTimeout(done,ms);
+        function done(){clearTimeout(timer);removeEventListener('online',done);resolve()}
+        addEventListener('online',done);
+    });
+}
 // 再接続込みの生成監視。切断時は同じランへ再接続し（最大 30 回・間隔は漸増）、fatal と停止要求では即座に抜ける。
 async function watchRun(v,open,chat){
     // open(signal) starts the first stream; later attempts reattach to the same run.
@@ -91,8 +99,9 @@ async function watchRun(v,open,chat){
             if(!runId||attempt>=30)throw Error('接続が切れました。回答はサーバーで生成を続けている可能性があります。チャットを開き直すと続きを表示します。');
         }
         if(stopRequested)throw fatal('停止しました');
-        setProgress('接続が切れたため再接続中…');
-        await new Promise(r=>setTimeout(r,Math.min(10000,1000*(attempt+1))));
+        const delay=Math.min(10000,1000*(attempt+1));
+        setProgress(navigator.onLine===false?'オフラインのため待機中…接続が戻ると自動で再接続します（再接続 '+(attempt+1)+'/30回目）':'接続が切れたため再接続中…（'+(attempt+1)+'/30回目、約'+Math.round(delay/1000)+'秒後に再試行）');
+        await waitReconnect(delay);
     }
 }
 // 送信 1 回分のライフサイクル管理。失敗時は入力文を入力欄へ戻し、未保存の可能性を明示する。

@@ -81,7 +81,26 @@ async function load(id,keepDraft=false){
 }
 async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id,true)}$('new').onclick=()=>{if(!uploading)create()};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=()=>scheduleChatSearch();$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
 // 接続確認とバージョン表示。取得失敗時も表示を壊さない。
-async function check(){try{let s=await api('/api/status');$('status').textContent=s.online?'Ollama 接続中':'Ollama 未接続';$('status').title=JSON.stringify(s.installed);if(s.version)$('appVersion').textContent='v'+s.version}catch{$('status').textContent='接続エラー'}}
+let statusCheckFailed=false;
+async function check(){
+    try{
+        let s=await api('/api/status');
+        statusCheckFailed=false;
+        $('status').textContent=s.online?'Ollama 接続中':'Ollama 未接続';
+        $('status').title=JSON.stringify(s.installed);
+        $('status').style.cursor='';$('status').onclick=null;$('status').onkeydown=null;$('status').removeAttribute('tabindex');
+        if(s.version)$('appVersion').textContent='v'+s.version;
+    }catch(e){
+        statusCheckFailed=true;
+        $('status').textContent='接続エラー（クリックで再試行）';
+        $('status').title=e.message;
+        $('status').style.cursor='pointer';$('status').tabIndex=0;
+        $('status').onclick=()=>check();
+        $('status').onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();check()}};
+    }
+}
+// 接続復帰時は、失敗していた接続確認だけ自動でやり直す。
+addEventListener('online',()=>{if(statusCheckFailed)check()});
 // 生成の進捗・段階表示。詳細は details で畳み、回答本文を圧迫しない。
 function setProgress(text){
     const progress=$('chatProgress');

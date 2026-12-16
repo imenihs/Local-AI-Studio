@@ -12,13 +12,42 @@ function auth(){return {...bearer(),'Content-Type':'application/json'}}
 async function responseError(response){
     let detail;
     try{detail=(await response.json()).detail}catch{}
-    let err=Error(typeof detail==='string'?detail:response.status===401?'APIキーを確認してください。':'通信エラー（HTTP '+response.status+'）');
+    const fallback=response.status===401?'APIキーを確認してください。':response.status===429?'混み合っています。時間をおいてもう一度お試しください。（HTTP 429）':response.status>=500?'サーバー側でエラーが発生しました。時間をおいてもう一度お試しください。（HTTP '+response.status+'）':'通信エラー（HTTP '+response.status+'）';
+    let err=Error(typeof detail==='string'&&detail?detail:fallback);
     err.status=response.status;
     return err;
 }
 // API 共通入口。認証ヘッダ付与とエラー変換をここに集約する。
 // 同一行に圧縮された bottom（最下部へスクロール）／msg（発言追加）／refresh（チャット一覧再描画）もここにある。
-async function api(path,opts={}){let r=await fetch(appPath(path),{...opts,headers:{...auth(),...opts.headers}});if(!r.ok)throw await responseError(r);return r.json()}function bottom(){$('scroll').scrollTop=$('scroll').scrollHeight}function msg(role,content){let d=document.createElement('div');d.className='msg '+role;d.textContent=content;$('messages').append(d);bottom();return d}// 所有者分離: 一覧はサーバ側で自分の分だけに絞られる。admin/共有資格で他人の分や所有者なしが見える場合は所有者を表示する。
+// 通信断（fetch自体の失敗）を日本語化する。AbortErrorは呼び出し側の意図的な中断なのでそのまま通す。
+function networkError(err){
+    if(err?.name==='AbortError')return err;
+    const e=Error(navigator.onLine===false?'オフラインです。接続が戻ったらもう一度お試しください。':'サーバーに接続できませんでした。接続を確認してもう一度お試しください。');
+    e.network=true;e.cause=err;return e;
+}
+async function api(path,opts={}){
+    // GETだけ通信断時に1回だけ自動再試行する。POST等は二重送信になるため再送しない。
+    const retryable=!opts.method||opts.method==='GET';
+    for(let attempt=0;;attempt++){
+        try{
+            let r=await fetch(appPath(path),{...opts,headers:{...auth(),...opts.headers}});
+            if(!r.ok)throw await responseError(r);
+            try{return await r.json()}catch{const e=Error('サーバー応答を読み取れませんでした。もう一度お試しください。');e.status=r.status;throw e}
+        }catch(err){
+            if(err?.name==='AbortError'||err?.status)throw err;
+            if(retryable&&attempt===0&&navigator.onLine!==false){await new Promise(r=>setTimeout(r,800));continue}
+            throw networkError(err);
+        }
+    }
+}
+// オフライン表示。接続が戻るまで画面下部に常時出し、入力・下書きが消えないことを明示する。
+const offlineBanner=document.createElement('div');
+offlineBanner.id='offlineBanner';offlineBanner.role='status';offlineBanner.setAttribute('aria-live','polite');
+offlineBanner.textContent='オフラインです。接続が戻ると自動で再接続します。入力中の下書きはこの画面に残ります。';
+offlineBanner.style.cssText='position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:50;max-width:min(92vw,560px);padding:10px 16px;border:1px solid var(--border);border-radius:10px;background:var(--side);color:inherit;box-shadow:0 4px 18px #0006;text-align:center';
+function updateOfflineBanner(){offlineBanner.hidden=navigator.onLine!==false}
+document.body.append(offlineBanner);updateOfflineBanner();
+addEventListener('online',updateOfflineBanner);addEventListener('offline',updateOfflineBanner);function bottom(){$('scroll').scrollTop=$('scroll').scrollHeight}function msg(role,content){let d=document.createElement('div');d.className='msg '+role;d.textContent=content;$('messages').append(d);bottom();return d}// 所有者分離: 一覧はサーバ側で自分の分だけに絞られる。admin/共有資格で他人の分や所有者なしが見える場合は所有者を表示する。
 // 履歴一覧の描画。検索はサーバ側（タイトル＋本文・複数語AND）で絞り、
 // ここでは現在プロジェクト分だけを表示する。本文一致は snippet を添える。
 function drawChatList(){
