@@ -41,7 +41,7 @@ const appBase = new URL(".", location.href).pathname;
 const appPath = (path) => appBase + path.replace(/^\//, "");
 const remoteWeb = appBase !== "/";
 // ブラウザ認証: 直接アクセスでは '/' や '/dev' と同じ localai_key を使う。
-// 中継経由（remoteWeb）では Bearer キーを送らず、ユーザログイン
+// 中継経由（remoteWeb）では Bearer キーを送らず、ユーザーログイン
 // セッションに任せる（設定変更は admin ロールの場合だけサーバーが許可）。
 // 直接アクセスでキーが無い・失効している場合は 401 を受けて一度だけ
 // 入力を求め、sessionStorage に保持して再試行する。
@@ -54,7 +54,7 @@ function askKey() {
   if (!keyPrompt) {
     keyPrompt = Promise.resolve().then(() => {
       const entered = remoteWeb ? "" : (prompt(
-        "Local AI Studio の APIキー（api-key.txt の値）を入力してください。ユーザログイン済みの場合はキャンセルして、トップ画面（/）でログインしてください") || "").trim();
+        "Local AI Studio の APIキー（api-key.txt の値）を入力してください。ユーザーログイン済みの場合はキャンセルして、トップ画面（/）でログインしてください") || "").trim();
       if (entered) {
         apiKey = entered;
         sessionStorage.setItem("localai_key", entered);

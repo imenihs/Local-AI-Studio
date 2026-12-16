@@ -1,0 +1,53 @@
+"""UI文言整合（担当AS）の回帰テスト。
+
+用語統一（ユーザ→ユーザー）と英語残り（role/admin/thinking/needs_review、
+工程表の状態生値）の日本語化を静的に固定する。認証後本番画面の
+通し確認は未実施のため、既存の画面UXテストと同じ静的確認に留める。
+"""
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] / "static"
+
+
+def read(name):
+    return (ROOT / name).read_text(encoding="utf-8")
+
+
+class UiWordingTest(unittest.TestCase):
+    def test_user_term_unified(self):
+        # ログイン画面だけ「ユーザ」で他画面の「ユーザー」と揺れていた。
+        for name in ("index-ui.js", "remote.js"):
+            text = read(name)
+            for stale in ("ユーザ名", "ユーザログイン", "ユーザログアウト"):
+                self.assertNotIn(stale, text, name)
+        self.assertIn("ユーザー名（ユーザーログインの場合）", read("index-ui.js"))
+        self.assertIn("ユーザーログイン済み", read("remote.js"))
+
+    def test_english_leftovers_japanized(self):
+        dev = read("dev.html")
+        remote = read("remote.html")
+        for text in (dev, remote):
+            self.assertNotIn("ログイン主体・role・セッション期限", text)
+            self.assertIn("ログイン主体・ロール・セッション期限", text)
+        self.assertNotIn("個別admin", remote)
+        self.assertIn("個別管理者", remote)
+        self.assertNotIn("needs_review 全件", dev)
+        self.assertIn("承認待ち＋統合済み（全件）", dev)
+        self.assertNotIn("モデルの thinking", dev)
+        self.assertIn("モデルの思考（thinking）", dev)
+        self.assertIn("ロール（チャット利用者／開発者／管理者）", read("index-ui.js"))
+
+    def test_step_role_status_labels(self):
+        dev = read("dev.html")
+        self.assertIn("stepRoleLabels", dev)
+        self.assertIn("stepStatusLabels", dev)
+        for label in ("計画", "実装", "設計", "レビュー", "テスト設計",
+                      "待機中", "実行中", "完了", "失敗", "中止", "中断"):
+            self.assertIn(label, dev)
+        # 生値のまま工程表へ出さない（未知値はフォールバックで生値）。
+        self.assertNotIn("[s.role,s.status,", dev)
+
+
+if __name__ == "__main__":
+    unittest.main()
