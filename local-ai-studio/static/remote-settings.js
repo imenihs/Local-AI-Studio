@@ -37,10 +37,10 @@ function setConfigEditable(value) {
 setConfigEditable(false);
 function editorChanged(e) {
   const el = e.target;
-  if (!el.id || !el.id.startsWith("set-")) return;
+  // テストプロファイル行の入力欄にはidが無いため、編集フォーム内かどうかで判定する。
   const editor = el.closest("#ssh-editor, #gh-editor");
   if (editor) { pendingEditors.add(editor.id); refreshDirty(); }
-  else if (!el.closest("#agent-editor")) setDirty(true);
+  else if (el.id && el.id.startsWith("set-") && !el.closest("#agent-editor")) setDirty(true);
 }
 document.addEventListener("input", editorChanged);
 document.addEventListener("change", editorChanged);
@@ -55,6 +55,8 @@ function resetEditor(kind) {
     el.readOnly = false;
     el.classList.remove("invalid");
   });
+  // テストプロファイル行は動的生成のため、空の1行へ戻す。
+  renderProfileRows("set-" + kind + "-profile-rows", {});
   pendingEditors.delete(editor.id);
   $(kind === "ssh" ? "set-ssh-add" : "set-gh-add").textContent = "保存";
   editor.open = false;
@@ -85,6 +87,87 @@ function esc(value) {
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   }[c]));
 }
+
+// テストプロファイルはJSONを書かせず、プロファイル名＋コマンド行の入力欄で編集し、
+// 送信直前だけ既存形式 {名前: {commands: [[argv...]]}} へ変換する。
+function formatCommandLine(argv) {
+  return (argv || []).map((arg) => {
+    const text = String(arg);
+    return /[\s"]/.test(text)
+      ? '"' + text.replace(/\\/g, "\\\\").replace(/"/g, '\\"') + '"'
+      : text;
+  }).join(" ");
+}
+function parseCommandLine(line) {
+  const argv = [];
+  let current = "", quote = null, started = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+      else if (ch === "\\" && quote === '"' && i + 1 < line.length) current += line[++i];
+      else current += ch;
+    } else if (ch === '"' || ch === "'") { quote = ch; started = true; }
+    else if (/\s/.test(ch)) {
+      if (started || current) { argv.push(current); current = ""; started = false; }
+    } else current += ch;
+  }
+  if (quote) throw new Error("コマンドの引用符が閉じていません: " + line);
+  if (started || current) argv.push(current);
+  return argv;
+}
+function markProfilePending(el) {
+  const editor = el.closest("#ssh-editor, #gh-editor");
+  if (editor) { pendingEditors.add(editor.id); refreshDirty(); }
+}
+function addProfileRow(containerId, name = "", commands = []) {
+  const row = document.createElement("div");
+  row.className = "profile-row workspace-row";
+  const nameLabel = document.createElement("label"), cmdLabel = document.createElement("label");
+  nameLabel.textContent = "プロファイル名"; cmdLabel.textContent = "コマンド（1行に1つ）";
+  const n = document.createElement("input"), c = document.createElement("textarea");
+  n.value = name; n.placeholder = "default"; n.dataset.profileName = "";
+  c.rows = 3; c.placeholder = "php -l index.php"; c.dataset.profileCommands = "";
+  c.value = (commands || []).map(formatCommandLine).join("\n");
+  nameLabel.append(n); cmdLabel.append(c);
+  const remove = document.createElement("button");
+  remove.type = "button"; remove.textContent = "削除";
+  remove.setAttribute("aria-label", "テストプロファイル行を削除");
+  remove.onclick = () => { markProfilePending(row); row.remove(); };
+  row.append(nameLabel, cmdLabel, remove);
+  $(containerId).append(row);
+}
+function renderProfileRows(containerId, profiles) {
+  const container = $(containerId);
+  if (!container) return;
+  container.replaceChildren();
+  const entries = Object.entries(profiles || {});
+  if (!entries.length) addProfileRow(containerId);
+  for (const [name, profile] of entries) {
+    addProfileRow(containerId, name, (profile && profile.commands) || []);
+  }
+}
+function collectProfiles(containerId) {
+  const result = Object.create(null);
+  for (const row of $(containerId).querySelectorAll(".profile-row")) {
+    const name = row.querySelector("[data-profile-name]").value.trim();
+    const lines = row.querySelector("[data-profile-commands]").value
+      .split("\n").map((line) => line.trim()).filter(Boolean);
+    if (!name && !lines.length) continue;
+    if (!name) throw new Error("テストプロファイル名を入力してください");
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
+      throw new Error("テストプロファイル名は英数字で開始し、英数字・.・_・-で64文字以内にしてください: " + name);
+    }
+    if (Object.hasOwn(result, name)) throw new Error("テストプロファイル名が重複しています: " + name);
+    if (!lines.length) throw new Error("テストプロファイル「" + name + "」のコマンドを1行以上入力してください");
+    result[name] = { commands: lines.map(parseCommandLine) };
+  }
+  return result;
+}
+document.querySelectorAll("[data-profile-add]").forEach((b) => {
+  b.onclick = () => { markProfilePending(b); addProfileRow(b.dataset.profileAdd); };
+});
+renderProfileRows("set-agent-profile-rows", {});
 
 function renderSettings(syncFields = true) {
   const r = currentRemote;
@@ -156,7 +239,7 @@ function renderSettings(syncFields = true) {
       $("set-ssh-root").value = t.project_root || "";
       $("set-ssh-retention").value = t.worktree_retention_days ?? "";
       $("set-ssh-allowed").checked = !!t.allowed;
-      $("set-ssh-profiles").value = JSON.stringify(t.test_profiles || {});
+      renderProfileRows("set-ssh-profile-rows", t.test_profiles || {});
       $("set-ssh-add").textContent = `ターゲット「${n}」を更新して保存`;
       $("ssh-step1").scrollIntoView({ behavior: "smooth" });
       show("settings-result",
@@ -180,7 +263,7 @@ function renderSettings(syncFields = true) {
       $("set-gh-enabled").checked = g.enabled !== false;
       $("set-gh-check").checked = !!g.allow_check_execution;
       $("set-gh-write").checked = !!g.allow_github_write;
-      $("set-gh-profiles").value = JSON.stringify(g.test_profiles || {});
+      renderProfileRows("set-gh-profile-rows", g.test_profiles || {});
       $("set-gh-add").textContent = `ソース「${n}」を更新して保存`;
       $("gh-step1").scrollIntoView({ behavior: "smooth" });
       show("settings-result",
@@ -262,10 +345,12 @@ $("set-ssh-add").onclick = async () => {
       host: $("set-ssh-host").value.trim(),
       port: Number($("set-ssh-port").value || 22),
       user: $("set-ssh-user").value.trim(),
-      key_file: $("set-ssh-key").value.trim(),
+      // バックスラッシュ区切りのまま保存すると \.ssh の \ が消える経路があったため、
+      // Windowsでも有効な / 区切りへ正規化してから保存する（サーバー側でも同じ変換をする）。
+      key_file: $("set-ssh-key").value.trim().replace(/\\/g, "/"),
       project_root: $("set-ssh-root").value.trim(),
       allowed: $("set-ssh-allowed").checked,
-      test_profiles: JSON.parse($("set-ssh-profiles").value || "{}"),
+      test_profiles: collectProfiles("set-ssh-profile-rows"),
     };
     // 保持日数は空欄なら個別指定なし（全体設定が効く）。不正値は
     // サーバー側検証で明示エラーになり、部分保存はされない。
@@ -302,7 +387,7 @@ $("set-gh-add").onclick = async () => {
       allow_github_write: $("set-gh-write").checked,
       enabled: $("set-gh-enabled").checked,
       allow_check_execution: $("set-gh-check").checked,
-      test_profiles: JSON.parse($("set-gh-profiles").value || "{}"),
+      test_profiles: collectProfiles("set-gh-profile-rows"),
     };
     setDirty(true);
     renderSettings(false);
@@ -366,7 +451,7 @@ $("set-agent-register").onclick = async () => {
       bundle = {
         server_url: $("set-agent-server-url").value.trim(),
         workspaces: collectAgentWorkspaces(),
-        test_profiles: JSON.parse($("set-agent-profiles").value || "{}"),
+        test_profiles: collectProfiles("set-agent-profile-rows"),
       };
     } catch (e) {
       showError("settings-result", new Error("作業フォルダーまたはテスト設定を確認してください: " + String(e)));

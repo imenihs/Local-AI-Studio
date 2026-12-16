@@ -56,16 +56,14 @@
         <input id="set-ssh-user" placeholder="例: user"></label>
       <label>鍵ファイルパス（このPC上の秘密鍵）
         <input id="set-ssh-key" placeholder="例: C:/Users/user/.ssh/id_rsa">
-        <small class="hint">パスだけを保存し、鍵の中身は読みません。貼り付けも不要です。~/.ssh/config の IdentityFile と同じパスを指定してください。</small></label>
+        <small class="hint">パスだけを保存し、鍵の中身は読みません。貼り付けも不要です。~/.ssh/config の IdentityFile と同じパスを指定してください。バックスラッシュ区切り（C:\Users\…\.ssh\id_rsa）で入力しても、保存時に / 区切りへ変換します。</small></label>
       <label>プロジェクトルート（対象PC上の絶対パス）
         <input id="set-ssh-root" placeholder="例: /srv/project">
         <small class="hint">開発対象リポジトリのルートです。worktreeはこの配下の隔離領域に作られます。</small></label>
       <label>worktree保持日数（任意）
         <input id="set-ssh-retention" type="number" min="1" max="3650" placeholder="空欄なら全体設定（既定7日）"></label>
       <label class="check"><input type="checkbox" id="set-ssh-allowed" checked> このターゲットを許可</label>
-      <details class="wide"><summary>テストプロファイル（任意・詳細設定）</summary><label>固定コマンド（JSON）
-        <textarea id="set-ssh-profiles" rows="4">{}</textarea>
-        <small class="hint">未設定の試験は合格になりません。必要なプロファイルを設定します。</small></label></details>
+      <details class="wide"><summary>テストプロファイル（任意・詳細設定）</summary><p class="hint">プロファイル名と、実行する固定コマンドを1行に1つずつ入力します。JSONを書く必要はありません。空白を含む引数は " " で囲んでください。未設定の試験は合格になりません。</p><div id="set-ssh-profile-rows"></div><button type="button" data-profile-add="set-ssh-profile-rows">＋ テストプロファイル</button></details>
     </div>    <button id="set-ssh-add" class="primary">保存</button><button type="button" data-discard-editor="ssh">入力を取り消す</button><p class="note">保存前に変更内容を確認します。確認を取り消した場合は未保存の変更として残ります。</p></details></div>
     <div class="step" id="ssh-step3">
     <h3>接続確認</h3>
@@ -116,7 +114,7 @@
         <div id="agent-workspace-rows"></div>
         <button type="button" id="agent-workspace-add">＋ 作業フォルダー</button>
       </div>
-      <details class="wide"><summary>テストプロファイル（任意・詳細設定）</summary><label>固定argv（JSON）<textarea id="set-agent-profiles" rows="4">{}</textarea></label></details>
+      <details class="wide"><summary>テストプロファイル（任意・詳細設定）</summary><p class="hint">プロファイル名と、実行する固定コマンドを1行に1つずつ入力します。JSONを書く必要はありません。空白を含む引数は " " で囲んでください。未設定の試験は合格になりません。</p><div id="set-agent-profile-rows"></div><button type="button" data-profile-add="set-agent-profile-rows">＋ テストプロファイル</button></details>
     </div><button id="set-agent-register">登録して発行</button><details><summary>対象PCへの配置手順</summary>    <ol>
       <li>ダウンロードしたzipを対象PCへコピーして展開します。</li>
       <li>展開先のREADMEの手順で install を実行します（管理者権限不要。Windowsはタスクスケジューラ、Linuxはsystemd userへ常駐登録されます）。</li>
@@ -169,7 +167,7 @@
       <label class="check"><input type="checkbox" id="set-gh-check"> 固定テストの実行を許可（ホスト側の実行許可も必要）</label>
       <label class="check"><input type="checkbox" id="set-gh-write">
         GitHub書き込みを許可（ブランチ作成・PR・マージ・削除。実行ごとに確認あり）</label>
-      <details class="wide"><summary>テストプロファイル（任意・詳細設定）</summary><label>固定コマンド（JSON）<textarea id="set-gh-profiles" rows="4">{}</textarea></label></details>
+      <details class="wide"><summary>テストプロファイル（任意・詳細設定）</summary><p class="hint">プロファイル名と、実行する固定コマンドを1行に1つずつ入力します。JSONを書く必要はありません。空白を含む引数は " " で囲んでください。未設定の試験は合格になりません。</p><div id="set-gh-profile-rows"></div><button type="button" data-profile-add="set-gh-profile-rows">＋ テストプロファイル</button></details>
     </div>    <button id="set-gh-add" class="primary">保存</button><button type="button" data-discard-editor="gh">入力を取り消す</button><p class="note">保存前に変更内容を確認します。確認を取り消した場合は未保存の変更として残ります。</p></details></div>
     <div class="step" id="gh-step3">
     <h3>コミットを検証</h3>

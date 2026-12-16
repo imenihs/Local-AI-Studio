@@ -94,6 +94,18 @@ class ValidationTest(unittest.TestCase):
                              '/home/test/.ssh/id_ed25519')
             self.assertEqual(remote['agent']['lease_seconds'], 120)
 
+    def test_windows_key_path_backslashes_normalized(self):
+        # C:\\Users\\...\\.ssh\\id_rsa の \\.ssh のバックスラッシュが
+        # 消えず、/ 区切りへ正規化されて保存されること。
+        with tempfile.TemporaryDirectory() as tmp:
+            payload = valid_remote(tmp)
+            payload['ssh_targets']['my-project']['key_file'] = (
+                'C:\\Users\\user\\.ssh\\id_rsa')
+            remote = validate_remote_settings(payload)
+            self.assertEqual(
+                remote['ssh_targets']['my-project']['key_file'],
+                'C:/Users/user/.ssh/id_rsa')
+
     def test_invalid_inputs_refused(self):
         cases = []
         with tempfile.TemporaryDirectory() as tmp:

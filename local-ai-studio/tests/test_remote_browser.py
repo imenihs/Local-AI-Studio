@@ -19,7 +19,7 @@ window.addEventListener('unhandledrejection', e => errors.push(String(e.reason))
 const fixtureRole = new URL(location.href).searchParams.get('role');
 let fixtureRemote = {
  allow_ssh:true, ssh_targets:{alpha:{host:'192.168.1.1',user:'tester',port:22,
- key_file:'C:/test/key',project_root:'/test',allowed:true,test_profiles:{},known_hosts_path:'C:/test/hosts',worktree_retention_days:9},
+ key_file:'C:/test/key',project_root:'/test',allowed:true,test_profiles:{default:{commands:[['php','-l','index.php'],['python','-m','unittest','-k','a b']]}},known_hosts_path:'C:/test/hosts',worktree_retention_days:9},
  beta:{host:'192.168.1.2',user:'tester',port:22,key_file:'C:/test/key',project_root:'/test',allowed:true,test_profiles:{}}},
  agent:{enabled:true,lease_seconds:120}, allow_github_source:true,
  github_sources:{repo:{repository_root:'C:/test/repo',worktree_root:'C:/test/work',branch:'feat/test',
@@ -77,7 +77,12 @@ CHECK = r"""
    assert(!el('ssh-editor').hidden,'editor permission');
    document.querySelector('[data-ssh-edit="alpha"]').click();
    assert(el('ssh-editor').open && el('set-ssh-name').readOnly,'editor opened');
+   assert(!el('set-ssh-profiles'),'no JSON textarea for profiles');
+   assert(document.querySelector('#set-ssh-profile-rows [data-profile-name]').value==='default','profile name field');
+   assert(document.querySelector('#set-ssh-profile-rows [data-profile-commands]').value.includes('php -l index.php'),'profile command field');
+   assert(document.querySelector('#set-ssh-profile-rows [data-profile-commands]').value.includes('"a b"'),'quoted arg preserved');
    input('set-ssh-host','192.168.1.9');
+   input('set-ssh-key','C:\\Users\\tester\\.ssh\\id_rsa');
    assert(!el('dirty-banner').hidden && el('settings-save').disabled,'unapplied state');
    await nav('flow-agent'); await nav('flow-ssh');
    assert(el('set-ssh-host').value==='192.168.1.9','draft survives nav');
@@ -86,6 +91,8 @@ CHECK = r"""
    assert(!calls.some(c=>c.method==='PUT'),'cancelled no PUT');
    approvals=true;el('settings-save').click();await tick();
    assert(fixtureRemote.ssh_targets.alpha.host==='192.168.1.9','saved');
+   assert(fixtureRemote.ssh_targets.alpha.key_file==='C:/Users/tester/.ssh/id_rsa','key backslashes normalized, .ssh kept');
+   assert(JSON.stringify(fixtureRemote.ssh_targets.alpha.test_profiles)===JSON.stringify({default:{commands:[['php','-l','index.php'],['python','-m','unittest','-k','a b']]}}),'profiles roundtrip');
    assert(fixtureRemote.ssh_targets.alpha.known_hosts_path==='C:/test/hosts','preserved hidden settings');
    assert(el('dirty-banner').hidden,'saved clears dirty');
    await nav('flow-github');

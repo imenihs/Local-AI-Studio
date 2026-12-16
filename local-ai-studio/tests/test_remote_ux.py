@@ -50,3 +50,19 @@ class RemoteUXTest(unittest.TestCase):
         self.assertIn('Object.hasOwn(result, name)', js)
         self.assertIn('await saveSettings()', js)
         self.assertIn('readOnly = true', js)
+
+    def test_no_json_textarea_for_test_profiles_and_key_normalization(self):
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        # テストプロファイルはJSON直接入力ではなく意味ごとの入力欄で編集する。
+        for old_id in ('set-ssh-profiles', 'set-gh-profiles',
+                       'set-agent-profiles'):
+            self.assertNotIn(f'id="{old_id}"', html)
+        for rows in ('set-ssh-profile-rows', 'set-gh-profile-rows',
+                     'set-agent-profile-rows'):
+            self.assertIn(f'id="{rows}"', html)
+            self.assertIn(f'data-profile-add="{rows}"', html)
+            self.assertIn(f'collectProfiles("{rows}")', js)
+        self.assertNotIn('JSON.parse($("set-', js)
+        # 鍵パスはバックスラッシュを / へ正規化して保存する。
+        self.assertIn('replace(/\\\\/g, "/")', js)

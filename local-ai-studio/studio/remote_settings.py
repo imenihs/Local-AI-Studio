@@ -183,6 +183,11 @@ def _validate_ssh_target(name, data):
     """SSHターゲット1件を検証し、config保存用の正規化dictを返す。"""
     if not isinstance(data, dict):
         raise SettingsError(f'SSHターゲット {name} はオブジェクトで指定してください')
+    # 鍵パスはバックスラッシュ区切りのまま保存すると \.ssh の \ が
+    # 消える経路があったため、Windowsでも有効な / 区切りへ正規化する。
+    # UI側でも同じ変換をするが、API直接入力でも壊れないようここでも行う。
+    if isinstance(data.get('key_file'), str):
+        data = {**data, 'key_file': data['key_file'].replace('\\', '/')}
     # 検証は既存の SshTargetConfig に任せる（ホスト形式・LAN限定・
     # ポート・パス・テストプロファイルまで一括で見る）。鍵の中身は読まない。
     try:
