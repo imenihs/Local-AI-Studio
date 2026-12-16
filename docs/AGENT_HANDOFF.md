@@ -418,3 +418,12 @@
 
 - 担当AZ（第15波）: 第14波（担当AXショートカット・キーボード操作改善 a9c4c40、担当AY印刷・表示テーマ改善 62fd63c）と0.15.0後に統合されたfetch_url_raw追加（2d96720）の統合確認後、0.15.0→0.16.0版上げとCHANGELOG整理、関係回帰、統合、push、再起動、health確認、full回帰完走とdocs/VERIFICATION.mdへの記録・pushを行う。対象ファイルは local-ai-studio/studio/version.py・local-ai-studio/CHANGELOG.md・local-ai-studio/tests/test_v074_version.py・docs/VERIFICATION.md・本欄のみ。同時編集回避を依頼する。競合したら待つ。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
 - 担当AZ完了: 0.16.0版上げを統合（8a814c7、候補9d17ed7f、関係227件pass・skipped=18、差分3ファイルのみ）、push・再起動後health version 0.16.0確認。CHANGELOG 0.16.0節へ第14波（担当AX・AY）とfetch_url_raw追加を整理した。full回帰は文書のみ候補0091cdefで864件・321.624秒・OK（skipped=49、失敗0）で完走し、結果をdocs/VERIFICATION.mdへ記録した。基準HEADは44755a0で、担当BA後続分は含まない。skip49件は未実施であり合格扱いしない。認証後本番画面通し確認とmain統合は未実施。
+
+## 2026-12-17 03:09時点の現行状態（自己確認run記録）
+
+- 担当AZ完了（0.16.0）以降: 担当BAプレースホルダ一般例置換（220c78f）、バックアップ502表示具体化（88fe958）、タスクAボタン重複解消＋分類表docs/UI_LAYOUT.md（d1b65a0）、クリップボード画像Ctrl+V/ドラッグ&ドロップ添付（06bc4c5）、0.16.0→0.17.0版上げ＋/remote資源割当説明文修正（73cee05）を統合した。
+- タスクFモデル更新確認とワンクリック更新を統合（4854f10、初回verification failed後に再投入で統合。adminのみ、config定義済みモデルのみ、生成・ジョブ実行中は開始拒否。実モデル更新の実機実行は未実施で確認表示まで）。
+- タスクG段階1チャットエージェント（6991a8f、読み取り系ツール＋候補ジョブ投入、chatロールはツールなし、operatorは本人資源・実行前確認付き）と段階2（6cef2eb、候補編集は決定的パッチのみ・テストは固定プロファイル/関係回帰のみ・承認はadminのみで次ターン明示承認必須、SSH実行系は段階3で未公開）を統合した。設計はdocs/CHAT_AGENT_DESIGN.md。段階2は初回verification failed後に再投入で統合。
+- 03:06:23再起動、health/studio_status version 0.17.0・audit_retention_days=90・active_jobs 0、git feat/external-workspaceはoriginと同期・clean（HEAD 6cef2eb）。CHANGELOG 0.17.0節へタスクF・G段階1/2まで記録済み。
+- 未実施（完了扱いしない）: 認証後本番画面通し確認（家族ユーザー実行入口・アカウントUI・admin解禁経路・通知・エクスポート・モデル選択・プロジェクト管理・印刷/テーマ・ショートカット・Markdown・エラー復旧・ボタン重複解消・画像添付・モデル更新・チャットエージェント段階1/2含む）、main統合、タスクG段階3（SSH実行系）、0.17.0のfull回帰結果記録（未確認）。skipは未実施であり合格扱いしない。相手連絡はしない（単独進行）。
+
