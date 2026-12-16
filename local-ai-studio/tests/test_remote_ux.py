@@ -401,7 +401,8 @@ class RemoteUXTest(unittest.TestCase):
         # 更新済みの状態表示を「更新前のまま」と案内しない（タスクAC）。
         settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
         for marker in ('let discardingSettings = false;',
-                       'savingSettings || discardingSettings || !settingsDirty',
+                       'savingSettings || discardingSettings || registeringAgent || '
+                       'busyAgents.size > 0 || !settingsDirty',
                        'if (savingSettings || discardingSettings) return;',
                        'function freezeSettingsControls() {',
                        'const restoreControls = freezeSettingsControls();',
@@ -544,4 +545,20 @@ class RemoteUXTest(unittest.TestCase):
                        'discardingSettings) return;',
                        'function restoreSettingsRowButtons() {',
                        'restoreSettingsRowButtons();'):
+            self.assertIn(marker, settings)
+
+    def test_agent_operations_block_settings_save_discard(self):
+        # エージェント登録・名前変更・失効と設定保存・破棄を重ねると、
+        # 完了後の再読込や結果表示が互いを上書きする。登録中は設定入力も
+        # 固定し、保存・破棄・接続先保存は完了まで止める（タスクAK）。
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('let registeringAgent = false;',
+                       'registeringAgent || busyAgents.size > 0',
+                       'savingSettings || discardingSettings || registeringAgent',
+                       'registeringAgent = true;',
+                       'const restoreControls = freezeSettingsControls();',
+                       'registeringAgent = false;',
+                       'エージェント操作の実行中は設定を保存できません',
+                       'busyAgents.add(b.dataset.agentEdit);\n      refreshDirty();',
+                       'busyAgents.add(b.dataset.revoke);\n      refreshDirty();'):
             self.assertIn(marker, settings)

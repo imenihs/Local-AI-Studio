@@ -8,6 +8,11 @@ function updateSendButton(){
     const empty=!$('input').value.trim();
     send.disabled=busy||uploading||importingChat||loadingHistory||empty;
     send.title=busy?'生成中です。停止するか完了を待ってください':uploading?'添付をアップロード中です':importingChat?'チャットを読み込み中です':loadingHistory?'履歴を読み込み中です':empty?'メッセージを入力すると送信できます':'送信（Enter）';
+    // 添付ボタンと添付チップの取り外しも同じ条件で止める。生成・添付・
+    // 読み込み・履歴読込の途中で送信対象を変えると、送信済み内容や
+    // 切替先チャットと食い違うため（タスクAK）。
+    const attach=$('attach');if(attach)attach.disabled=busy||uploading||importingChat||loadingHistory;
+    document.querySelectorAll('#chips button').forEach(b=>{b.disabled=busy||uploading||importingChat||loadingHistory});
 }
 function historyControls(){
     $('older').hidden=older===null;

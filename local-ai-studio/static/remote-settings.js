@@ -10,6 +10,9 @@ let currentRemote = null;
 let settingsDirty = false;
 let savingSettings = false;
 let discardingSettings = false;
+// エージェント登録の実行中。登録・名前変更・失効と設定保存・破棄を
+// 重ねると、完了後の再読込や結果表示が互いを上書きするため相互に止める（タスクAK）。
+let registeringAgent = false;
 let configEditable = false;
 const pendingEditors = new Set();
 // 名前変更・失効の実行中エージェント。一覧を再描画しても同じ
@@ -20,8 +23,8 @@ function refreshDirty() {
   $("dirty-message").textContent = pendingEditors.size
     ? "登録・編集フォームに未反映の入力があります。先に一覧へ反映するか、入力を取り消してください。"
     : "未保存の設定変更があります。「設定を保存」でSSH・エージェント・GitHub・共通設定をまとめて保存します（資源割当・バックアップ設定は対象外）。";
-  $("settings-save").disabled = !configEditable || savingSettings || discardingSettings || !settingsDirty || pendingEditors.size > 0;
-  $("settings-discard").disabled = savingSettings || discardingSettings || (!settingsDirty && !pendingEditors.size);
+  $("settings-save").disabled = !configEditable || savingSettings || discardingSettings || registeringAgent || busyAgents.size > 0 || !settingsDirty || pendingEditors.size > 0;
+  $("settings-discard").disabled = savingSettings || discardingSettings || registeringAgent || busyAgents.size > 0 || (!settingsDirty && !pendingEditors.size);
 }
 function setDirty(dirty) {
   settingsDirty = dirty; refreshDirty();
@@ -306,17 +309,18 @@ function renderSettingsAgents(agents) {
     ? "<table><caption>登録済みエージェント</caption><tr><th scope=\"col\">名前 / ID</th><th scope=\"col\">接続状態</th><th scope=\"col\">最終通信</th><th scope=\"col\">管理</th></tr>" +
       agents.map((a) => `<tr><td>${esc(a.name)}<br><small class="note">${esc(a.agent_id)}</small></td>` +
         `<td>${esc(agentLabel(a))}</td><td>${esc(agentLastSeen(a))}</td>` +
-        `<td><button data-agent-edit="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}"${busyAgents.has(a.agent_id) || savingSettings || discardingSettings ? " disabled" : ""} aria-label="エージェント「${esc(a.name)}」の名前を変更">名前を変更</button>` +
-        `${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}"${busyAgents.has(a.agent_id) || savingSettings || discardingSettings ? " disabled" : ""} aria-label="エージェント「${esc(a.name)}」を失効">失効</button>`}</td></tr>`
+        `<td><button data-agent-edit="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}"${busyAgents.has(a.agent_id) || savingSettings || discardingSettings || registeringAgent ? " disabled" : ""} aria-label="エージェント「${esc(a.name)}」の名前を変更">名前を変更</button>` +
+        `${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}"${busyAgents.has(a.agent_id) || savingSettings || discardingSettings || registeringAgent ? " disabled" : ""} aria-label="エージェント「${esc(a.name)}」を失効">失効</button>`}</td></tr>`
       ).join("") + "</table>"
     : "<p class=\"note\">登録エージェントはまだありません。下の「＋ 端末を登録・配置バンドルを発行」から登録してください。</p>";
   // 名前は表示用の呼び名。変更しても対象PC側の設定・トークンはそのまま使える。
   document.querySelectorAll("[data-agent-edit]").forEach((b) => {
     b.onclick = async () => {
-      if (b.disabled || busyAgents.has(b.dataset.agentEdit) || savingSettings || discardingSettings) return;
+      if (b.disabled || busyAgents.has(b.dataset.agentEdit) || savingSettings || discardingSettings || registeringAgent) return;
       const name = prompt("新しい登録名", b.dataset.agentName || "");
       if (name === null || !name.trim() || name.trim() === b.dataset.agentName) return;
       busyAgents.add(b.dataset.agentEdit);
+      refreshDirty();
       b.disabled = true;
       try {
         show("settings-result", await post(
@@ -330,21 +334,23 @@ function renderSettingsAgents(agents) {
         "エージェント「" + (b.dataset.agentName || "") + "」の名前を変更できませんでした: " + e.message)); }
       finally {
         busyAgents.delete(b.dataset.agentEdit);
+        refreshDirty();
         // 再読込で作り直した行は実行中として無効化されているため、
         // 現在の行を対象に戻す（タスクAJ）。
         document.querySelectorAll("[data-agent-edit],[data-revoke]").forEach((x) => {
           if ((x.dataset.agentEdit || x.dataset.revoke) === b.dataset.agentEdit &&
-              !savingSettings && !discardingSettings) x.disabled = false;
+              !savingSettings && !discardingSettings && !registeringAgent) x.disabled = false;
         });
-        if (!savingSettings && !discardingSettings) b.disabled = false;
+        if (!savingSettings && !discardingSettings && !registeringAgent) b.disabled = false;
       }
     };
   });
   document.querySelectorAll("[data-revoke]").forEach((b) => {
     b.onclick = async () => {
-      if (b.disabled || busyAgents.has(b.dataset.revoke) || savingSettings || discardingSettings) return;
+      if (b.disabled || busyAgents.has(b.dataset.revoke) || savingSettings || discardingSettings || registeringAgent) return;
       if (!confirm(`エージェント「${b.dataset.agentName || ""}」（${b.dataset.revoke}）を失効しますか？その端末は接続できなくなり、再び使うには再登録が必要です。`)) return;
       busyAgents.add(b.dataset.revoke);
+      refreshDirty();
       b.disabled = true;
       try {
         show("settings-result", await post(
@@ -358,11 +364,12 @@ function renderSettingsAgents(agents) {
         "エージェント「" + (b.dataset.agentName || "") + "」を失効できませんでした: " + e.message)); }
       finally {
         busyAgents.delete(b.dataset.revoke);
+        refreshDirty();
         document.querySelectorAll("[data-agent-edit],[data-revoke]").forEach((x) => {
           if ((x.dataset.agentEdit || x.dataset.revoke) === b.dataset.revoke &&
-              !savingSettings && !discardingSettings) x.disabled = false;
+              !savingSettings && !discardingSettings && !registeringAgent) x.disabled = false;
         });
-        if (!savingSettings && !discardingSettings) b.disabled = false;
+        if (!savingSettings && !discardingSettings && !registeringAgent) b.disabled = false;
       }
     };
   });
@@ -399,6 +406,7 @@ async function loadSettings() {
 $("set-ssh-add").onclick = async () => {
   try {
     if (!configEditable || savingSettings || discardingSettings || !currentRemote) throw new Error("設定が編集できません。状態を更新してください");
+    if (registeringAgent || busyAgents.size) throw new Error("エージェント操作の実行中は設定を保存できません。完了してからもう一度押してください");
     requireFields([["set-ssh-name", "名前"], ["set-ssh-host", "ホスト"],
       ["set-ssh-user", "ユーザー"], ["set-ssh-key", "鍵ファイルパス"],
       ["set-ssh-root", "プロジェクトルート"]]);
@@ -435,6 +443,7 @@ $("set-ssh-add").onclick = async () => {
 $("set-gh-add").onclick = async () => {
   try {
     if (!configEditable || savingSettings || discardingSettings || !currentRemote) throw new Error("設定が編集できません。状態を更新してください");
+    if (registeringAgent || busyAgents.size) throw new Error("エージェント操作の実行中は設定を保存できません。完了してからもう一度押してください");
     requireFields([["set-gh-name", "名前"], ["set-gh-repo", "リポジトリルート"],
       ["set-gh-worktree", "worktreeルート"], ["set-gh-branch", "固定作業ブランチ"]]);
     const name = $("set-gh-name").value.trim();
@@ -506,7 +515,7 @@ $("set-agent-bundle").addEventListener("change", updateAgentBundleFields);
 updateAgentBundleFields();
 
 $("set-agent-register").onclick = async () => {
-  if (!configEditable || savingSettings || discardingSettings || $("set-agent-register").disabled) return;
+  if (!configEditable || savingSettings || discardingSettings || registeringAgent || busyAgents.size || $("set-agent-register").disabled) return;
   const name = $("set-agent-name").value.trim();
   if (!name) { showError("settings-result", new Error("登録名が未入力です")); return; }
   const wantBundle = $("set-agent-bundle").checked;
@@ -528,7 +537,11 @@ $("set-agent-register").onclick = async () => {
   }
   if (!confirm(`エージェント「${name}」を登録し、トークンを発行しますか？` +
       (wantBundle ? "\n配置バンドルも同時に生成してダウンロードします。" : ""))) return;
-  $("set-agent-register").disabled = true;
+  registeringAgent = true;
+  refreshDirty();
+  // 登録中は設定入力・編集・名前変更・失効も固定し、登録完了後の
+  // 再読込で入力や結果表示が上書きされないようにする（タスクAK）。
+  const restoreControls = freezeSettingsControls();
   let registered = null;
   try {
     const r = await post("/api/v1/remote/agents",
@@ -572,7 +585,12 @@ $("set-agent-register").onclick = async () => {
       "場合は失効してから再登録してください。"));
     else showError("settings-result", e);
   }
-  finally { $("set-agent-register").disabled = false; }
+  finally {
+    registeringAgent = false;
+    restoreControls();
+    restoreSettingsRowButtons();
+    refreshDirty();
+  }
 };
 
 // 設定保存・破棄の実行中は編集・削除・登録操作をまとめて止める。
@@ -592,13 +610,15 @@ function restoreSettingsRowButtons() {
     "[data-ssh-edit],[data-ssh-del],[data-gh-edit],[data-gh-del]"
   ).forEach((b) => { b.disabled = false; });
   document.querySelectorAll("[data-agent-edit],[data-revoke]").forEach((b) => {
-    if (!busyAgents.has(b.dataset.agentEdit || b.dataset.revoke))
+    if (!busyAgents.has(b.dataset.agentEdit || b.dataset.revoke) &&
+        !registeringAgent)
       b.disabled = false;
   });
 }
 
 async function saveSettings() {
   if (savingSettings || discardingSettings || !configEditable) return;
+  if (registeringAgent || busyAgents.size) { showError("settings-result", new Error("エージェント操作の実行中は設定を保存できません。完了してからもう一度押してください")); return; }
   if (pendingEditors.size) { showError("settings-result", new Error("登録・編集フォームの入力を先に一覧へ反映してください")); return; }
   if (!currentRemote) { showError("settings-result", new Error("設定が読み込めていません")); return; }
   currentRemote.allow_ssh = $("set-allow-ssh").checked;
@@ -652,7 +672,7 @@ async function saveSettings() {
   }
 }
 $("settings-discard").onclick = async () => {
-  if (savingSettings || discardingSettings || $("settings-discard").disabled ||
+  if (savingSettings || discardingSettings || registeringAgent || busyAgents.size || $("settings-discard").disabled ||
       !confirm("保存していない設定変更と編集入力を破棄しますか？")) return;
   discardingSettings = true;
   // 破棄開始前に始まった設定再取得の古い応答が、破棄結果を上書き

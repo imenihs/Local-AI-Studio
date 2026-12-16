@@ -3,8 +3,8 @@
 // 全ファイルでトップレベルの宣言（const/let/関数）を共有するため、defer/async は付けない。
 // 添付チップの表示と取り外し。送信対象は attached のみ。圧縮行には添付・ファイル一覧・要約・IDE 連携のハンドラが続く。
 // 切り捨て（抽出上限到達）はチップ名とtitleで明示し、全内容が渡ったと誤解させない。
-function drawChips(){$('chips').replaceChildren();for(let f of attached){let chip=document.createElement('span');chip.className='chip';chip.textContent=f.name+(f.possibly_truncated?'（先頭のみ抽出）':'');if(f.indexed_chars!=null)chip.title=f.indexed_chars+'文字を抽出'+(f.possibly_truncated?'（上限のため先頭のみ）':'');let b=document.createElement('button');b.type='button';b.textContent='×';b.ariaLabel='添付「'+f.name+'」を送信対象から外す';b.title=b.ariaLabel;b.onclick=()=>{attached=attached.filter(x=>x.id!==f.id);drawChips()};chip.append(b);$('chips').append(chip)}}
-$('attach').onclick=()=>{if(!busy&&!uploading)$('fileInput').click()};
+function drawChips(){$('chips').replaceChildren();for(let f of attached){let chip=document.createElement('span');chip.className='chip';chip.textContent=f.name+(f.possibly_truncated?'（先頭のみ抽出）':'');if(f.indexed_chars!=null)chip.title=f.indexed_chars+'文字を抽出'+(f.possibly_truncated?'（上限のため先頭のみ）':'');let b=document.createElement('button');b.type='button';b.textContent='×';b.ariaLabel='添付「'+f.name+'」を送信対象から外す';b.title=b.ariaLabel;b.disabled=busy||uploading||importingChat||loadingHistory;b.onclick=()=>{if(busy||uploading||importingChat||loadingHistory)return;attached=attached.filter(x=>x.id!==f.id);drawChips()};chip.append(b);$('chips').append(chip)}}
+$('attach').onclick=()=>{if(!busy&&!uploading&&!importingChat&&!loadingHistory)$('fileInput').click()};
 // 添付経路はファイル選択・Ctrl+V貼り付け・ドラッグ&ドロップで共通化する。
 // 対応画像はサーバ抽出（studio/documents.py）と同じ PNG/JPEG/WebP のみ。
 // DOMに触らない純粋関数。テストで切り出して実行する。
@@ -46,6 +46,11 @@ function droppedFiles(data){return data&&data.files?[...data.files]:[]}
 async function attachFiles(files,options={}){
   if(!files.length)return;
   if(busy||uploading){alert('生成中または添付中は追加できません。完了してから、もう一度貼り付け・ドロップ・添付してください。');return}
+  // 読み込み・履歴読込の完了時に表示チャットが切り替わるため、その間に
+  // 添付を始めると旧チャットへ上げたファイルが新チャットの送信対象に
+  // 混ざる。完了してから添付してもらう（タスクAK）。
+  if(importingChat){alert('チャットを読み込み中は添付できません。完了してから、もう一度貼り付け・ドロップ・添付してください。');return}
+  if(loadingHistory){alert('履歴を読み込み中は添付できません。完了してから、もう一度貼り付け・ドロップ・添付してください。');return}
   // 共有範囲は開始時点で固定する。複数ファイルの途中で選択を変えると
   // 後半だけプロジェクト共有になるなど意図しない範囲へ添付されるため、
   // 実行中は選択欄も止める。対象チャットも作成後に固定する（タスクZ）。
@@ -107,7 +112,7 @@ chatMain.addEventListener('dragenter',e=>{
 });
 chatMain.addEventListener('dragover',e=>{
   if(!hasDraggedFiles(e.dataTransfer))return;
-  e.preventDefault();e.dataTransfer.dropEffect=(busy||uploading)?'none':'copy';dropOverlay.style.display='flex';
+  e.preventDefault();e.dataTransfer.dropEffect=(busy||uploading||importingChat||loadingHistory)?'none':'copy';dropOverlay.style.display='flex';
 });
 chatMain.addEventListener('dragleave',e=>{
   if(!hasDraggedFiles(e.dataTransfer))return;

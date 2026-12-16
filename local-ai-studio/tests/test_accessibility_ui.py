@@ -162,7 +162,8 @@ class AccessibilityUiTest(unittest.TestCase):
                        "差分を取得できなかったため、正式反映は実行していません。",
                        "正式反映は完了しましたが、一覧を更新できませんでした: ",
                        "再反映は不要です。",
-                       "if(!promoted&&selected===id&&detail?.id===id&&detail.status==='needs_review')$('promoteJob').disabled=false",
+                       "finally{promoting=false;if(selected===id&&detail?.id===id&&!cancelling){",
+                       "if(!promoted&&detail.status==='needs_review'&&detail.promotion?.status!=='promoted')$('promoteJob').disabled=false",
                        "の中止は完了しましたが、一覧を更新できませんでした: ",
                        "開発計画は登録済みです（ID: ",
                        "再登録は不要です。",
@@ -235,10 +236,11 @@ class AccessibilityUiTest(unittest.TestCase):
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
         for marker in ("let cancelling=false;",
                        "cancelling=true;$('cancelJob').disabled=true;",
-                       "$('cancelJob').disabled=cancelling||!activeStates.includes(r.status);",
+                       "$('cancelJob').disabled=cancelling||promoting||!activeStates.includes(r.status);",
                        "$('promoteJob').disabled=promoting||r.status!=='needs_review'||promoted;",
-                       "finally{cancelling=false;if(!cancelled&&selected===id&&detail?.id===id&&activeStates.includes(detail.status))$('cancelJob').disabled=false}",
-                       "if(!promoted&&selected===id&&detail?.id===id&&detail.status==='needs_review')$('promoteJob').disabled=false"):
+                       "finally{cancelling=false;if(selected===id&&detail?.id===id&&!promoting){",
+                       "if(!cancelled&&activeStates.includes(detail.status))$('cancelJob').disabled=false",
+                       "if(!promoted&&detail.status==='needs_review'&&detail.promotion?.status!=='promoted')$('promoteJob').disabled=false"):
             self.assertIn(marker, dev)
         self.assertNotIn("finally{if(!cancelled)$('cancelJob').disabled=false}", dev)
         self.assertNotIn("if(!promoted)$('promoteJob').disabled=false", dev)
@@ -400,6 +402,22 @@ class AccessibilityUiTest(unittest.TestCase):
                        "b.onclick=()=>{if(workflowBusy)return;selectJob(a.id)",
                        "$('workflowStages').querySelectorAll('button')"
                        ".forEach(b=>b.disabled=v);"):
+            self.assertIn(marker, dev)
+
+    def test_dev_cancel_promote_block_retry_extend(self):
+        # 中止・正式反映の実行中は再試行設定・候補継承も止め、自動更新の
+        # 再描画で再有効化しない。完了後は現在の詳細状態で戻し、無効の
+        # まま残さない（タスクAK）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("$('retryJob').disabled=cancelling||promoting||",
+                       "$('extendJob').disabled=cancelling||promoting||",
+                       "if(detail&&!cancelling&&!promoting)openForm(",
+                       "cancelling=true;$('cancelJob').disabled=true;"
+                       "$('retryJob').disabled=true;$('extendJob').disabled=true;",
+                       "promoting=true;$('promoteJob').disabled=true;"
+                       "$('cancelJob').disabled=true;$('retryJob').disabled=true;"
+                       "$('extendJob').disabled=true;",
+                       "$('extendJob').disabled=detail.status!=='needs_review'"):
             self.assertIn(marker, dev)
 
 

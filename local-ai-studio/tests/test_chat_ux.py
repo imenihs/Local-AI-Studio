@@ -519,6 +519,24 @@ class ChatUxTest(unittest.TestCase):
                        "busyChats.delete(x.id);if(refreshed)drawChatList()"):
             self.assertIn(marker, core)
 
+    def test_attach_blocked_during_import_and_history_load(self):
+        # 読み込み・履歴読込の完了時に表示チャットが切り替わるため、その間
+        # に添付を始めると旧チャットへ上げたファイルが新チャットの送信
+        # 対象に混ざる。添付ボタン・チップ取り外し・ドロップも同じ条件で
+        # 止める（タスクAK）。
+        handlers = self.js["index-handlers.js"]
+        for marker in ("if(importingChat){alert('チャットを読み込み中は添付できません。",
+                       "if(loadingHistory){alert('履歴を読み込み中は添付できません。",
+                       "b.disabled=busy||uploading||importingChat||loadingHistory;",
+                       "if(!busy&&!uploading&&!importingChat&&!loadingHistory)"
+                       "$('fileInput').click()",
+                       "dropEffect=(busy||uploading||importingChat||loadingHistory)"):
+            self.assertIn(marker, handlers)
+        history = self.js["index-history.js"]
+        for marker in ("attach.disabled=busy||uploading||importingChat||loadingHistory;",
+                       "document.querySelectorAll('#chips button')"):
+            self.assertIn(marker, history)
+
 
 if __name__ == "__main__":
     unittest.main()
