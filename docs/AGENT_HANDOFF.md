@@ -403,3 +403,7 @@
 
 - 担当AX: キーボード操作・フォーカス移動を点検し改善する（Ctrl/Cmd+K検索フォーカス・Ctrl/Cmd+/ショートカット一覧・Ctrl/Cmd+Enter送信・Escで検索クリア/サイドバー閉鎖、チャット一覧の矢印/Home/End移動、モーダル初期フォーカスと閉鎖時の復帰・サイドバートグルaria-expanded同期）。対象ファイルは local-ai-studio/static/index.html・static/index-handlers.js・tests/test_keyboard_shortcuts_ui.py（新規）・本欄のみ。担当AW対象（CHANGELOG.md等）・担当AY対象（index.css等）とは重ならない。同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
 - 担当AX完了: ショートカット・キーボード操作改善3件を統合（a9c4c40、候補8be56b0d・統合3378390eと同一差分diff_chars 17868、関係62件pass・skippedなし、差分監査済み3ファイルのみ、JS構文node --check・判定シミュレーション済み）。(1)全体ショートカット: Ctrl/Cmd+Kで検索フォーカス、Ctrl/Cmd+/で一覧モーダル、Ctrl/Cmd+Enter送信、Escで検索クリア→サイドバー閉鎖（IME変換中・Alt併用・モーダル表示中は誤発火防止、サイドバーと検索欄に常時ヒント表示）。(2)チャット一覧のタイトル間を↑↓・Home・Endで移動、検索欄↓で先頭へ。(3)モーダル初期フォーカス（最初の入力欄、無ければ閉じる）と閉鎖時の開いた要素への復帰（消えた・隠れた場合は入力欄）、トグルaria-expanded同期。tests/test_keyboard_shortcuts_ui.py新規。ローカルAI委任はmellum（thinking=false）で監査し差分監査で確定（gemma経路は初回502）。認証後本番画面通し確認は未実施。
+
+## 担当AZ宣言（2026-12-17、第15波・0.16.0版上げとfull回帰）
+
+- 担当AZ（第15波）: 第14波（担当AXショートカット・キーボード操作改善 a9c4c40、担当AY印刷・表示テーマ改善 62fd63c）と0.15.0後に統合されたfetch_url_raw追加（2d96720）の統合確認後、0.15.0→0.16.0版上げとCHANGELOG整理、関係回帰、統合、push、再起動、health確認、full回帰完走とdocs/VERIFICATION.mdへの記録・pushを行う。対象ファイルは local-ai-studio/studio/version.py・local-ai-studio/CHANGELOG.md・local-ai-studio/tests/test_v074_version.py・docs/VERIFICATION.md・本欄のみ。同時編集回避を依頼する。競合したら待つ。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
