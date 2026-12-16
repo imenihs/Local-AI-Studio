@@ -392,6 +392,7 @@
 ## 担当AW宣言（2026-12-17、第14波・0.15.0版上げとfull回帰）
 
 - 担当AW: 第13波（担当AUプロジェクト管理UX改善 7fd78e9、担当AVモデル選択UX改善 8ed4768）の統合確認後、0.14.0→0.15.0版上げとCHANGELOG整理（0.14.0節へ追記されていた担当AV記録を0.15.0節へ移し、欠落していた担当AU記録を補う）、関係回帰、統合、push、再起動、health確認、full回帰完走とdocs/VERIFICATION.mdへの記録・pushを行う。対象ファイルは local-ai-studio/studio/version.py・local-ai-studio/CHANGELOG.md・local-ai-studio/tests/test_v074_version.py・docs/VERIFICATION.md・本欄のみ。同時編集回避を依頼する。競合したら待つ。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
+- 担当AW完了: 0.15.0版上げを統合（1904a97、候補25b22cea、関係224件pass・skipped=18、差分3ファイルのみ）、push・再起動後health version 0.15.0確認。CHANGELOG 0.15.0節へ第13波（担当AU・AV）を整理し、AV記録を0.14.0節から移動、AU記録を補完した。full回帰は文書のみ候補0c810c3eで851件・314.885秒・OK（skipped=49、失敗0）で完走し、結果をdocs/VERIFICATION.mdへ記録した。skip49件は未実施であり合格扱いしない。認証後本番画面通し確認とmain統合は未実施。
 
 ## 担当AY宣言（2026-12-17、第14波・印刷・表示テーマ改善）
 
