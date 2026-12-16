@@ -362,4 +362,6 @@
 
 - 担当AR: チャット単体のエクスポート（JSON/Markdown）・インポート（JSON、検証付き・所有者分離維持）とチャット画面の書出/読込導線を追加する。設定は全体バックアップ（担当V/Y）が既存のため個別移行は作らず、秘密を含む設定の平文書き出しはしない。対象ファイルは local-ai-studio/studio/chat_transfer.py（新規）・studio/chats_api.py・static/index.html・static/index-handlers.js・tests/test_chat_transfer.py（新規）・CHANGELOG.md・本欄のみ。同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
 
+## 担当AS宣言（2026-12-17、第12波・国際化・文言整合）
 
+- 担当AS: UI文言の不整合・英語混在・用語統一を点検し改善する（ユーザ→ユーザー統一、role/admin/thinking等の英語残りの日本語化、状態表示の日本語化）。対象ファイルは local-ai-studio/static/index-ui.js・static/remote.js・static/remote.html・static/dev.html・tests/test_ui_wording.py（新規）・本欄のみ。担当AR対象（index.html・index-handlers.js・CHANGELOG.md等）とは重ならない。同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
