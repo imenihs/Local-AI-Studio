@@ -156,6 +156,9 @@ def required_category(path):
         return 'admin'
     # 設定系: remote設定・エージェント登録/失効（信頼の根）、全体ルール、
     # 接続キーやログインコードの配布（渡すと他経路の全権限になるもの）。
+    if path == '/api/v1/admin/resource-grants' or path.startswith(
+            '/api/v1/admin/resource-grants/'):
+        return 'settings'
     if (path == '/api/v1/remote/settings'
             or path == '/api/v1/remote/agents'
             or path.startswith('/api/v1/remote/agents/')
@@ -275,6 +278,9 @@ def stage1_denial(principal, method, path):
     if path in SHARED_CREDENTIAL_PATHS or (
             method == 'POST' and path == '/api/v1/remote/agents'):
         return 'SHARED_CREDENTIAL_ISSUANCE_CLOSED'
+    # 本人資源一覧だけは表示専用で開く。実行経路は開かない。
+    if method == 'GET' and path == '/api/v1/dev/resources':
+        return None
     if required_category(path) in ('dev', 'remote', 'admin'):
         return 'EXECUTION_NOT_AVAILABLE'
     return None

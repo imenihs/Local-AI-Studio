@@ -27,6 +27,7 @@ from .agent_server import AgentError
 from .promotion import promote_candidate
 from .studio_control import StudioControl
 from .user_auth import is_admin_session
+from .resource_grants_api import install_resource_grants
 from .context import ceiling
 from .delegation import ROLES as DELEGATION_ROLES, model_for as delegation_model, validate_override
 from fastapi.responses import FileResponse
@@ -61,6 +62,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     workflows=Workflows(jobs)
     control=StudioControl(base,config,jobs,workflows,gpu_lock)
     remote_settings=RemoteSettingsStore(base)
+    install_resource_grants(app,db,base,config)
     # ローカル承認系 (設定変更・候補の正式反映・Web UI git操作) の共通ゲート。
     # 許可するのは次のどちらか:
     #   1. admin ロールのユーザセッション (直接ログイン、または中継経由の

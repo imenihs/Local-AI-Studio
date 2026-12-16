@@ -9,7 +9,10 @@
 """
 from contextlib import closing
 from pathlib import Path
+import hashlib
+import json
 import os
+import secrets
 import time
 import uuid
 
@@ -74,6 +77,13 @@ class WorkspaceGrants:
                 UNIQUE(owner_id, operation_id, workspace))""")
             c.execute("CREATE INDEX IF NOT EXISTS dev_reservation_state "
                       "ON dev_resource_reservations(state)")
+            # 初回帰属確認: 短命確認IDのハッシュだけを保存する。
+            c.execute("""CREATE TABLE IF NOT EXISTS dev_grant_confirmations(
+                id_hash TEXT PRIMARY KEY, actor_id TEXT NOT NULL,
+                owner_id TEXT NOT NULL, workspace TEXT NOT NULL,
+                root_identity TEXT NOT NULL, config_generation TEXT NOT NULL,
+                revision INTEGER NOT NULL, expires REAL NOT NULL,
+                confirmed_at REAL)""")
             # 初回移行のみ有効割当を履歴へ保全する。通常起動時は不整合を隠さない。
             if not info or migrate:
                 c.execute("""INSERT OR IGNORE INTO dev_workspace_claim_history
@@ -213,7 +223,7 @@ class WorkspaceGrants:
                 c.rollback()
                 raise
 
-    def _replace_in_tx(self, c, owner_id, names):
+    def _replace_in_tx(self, c, owner_id, names, require_claim=False):
         """呼出側のBEGIN IMMEDIATE内で置換する。例外時は呼出側が全体をrollback。
 
         接続を開かず、commit/rollback/closeもしない。応答用一覧は
@@ -249,6 +259,18 @@ class WorkspaceGrants:
                    or (registered is not None and _overlap(identity, registered))
                    for existing, previous, registered in invalid):
                 raise ResourceGrantError('有効割当の帰属が不整合です。解除して確認してください')
+        if require_claim:
+            # 管理API経由の新規付与は、初回帰属確認済みのclaim必須。
+            # PUT内で自動確認しない（設計§6.3）。
+            for name, identity in wanted.items():
+                if name in current:
+                    continue
+                if not c.execute(
+                        'SELECT 1 FROM dev_workspace_claim_history '
+                        'WHERE workspace=? AND owner_id=? AND root_identity=?',
+                        (name, owner_id, identity)).fetchone():
+                    raise ResourceGrantError(
+                        '初回帰属確認が必要です', 'GRANT_CONFLICT')
         # 解除は許可するが、現在の帰属も保存し、競合履歴を消さない。
         c.executemany("""INSERT OR IGNORE INTO dev_workspace_claim_history
             (workspace, owner_id, root_identity) VALUES (?,?,?)""",
@@ -302,7 +324,8 @@ class WorkspaceGrants:
             "FROM dev_resource_reservations WHERE state!='released'").fetchall()
 
     def replace_with_revision(self, owner_id, names, expected_revision,
-                              actor_id=None, correlation_id=None):
+                              actor_id=None, correlation_id=None,
+                              require_claim=False):
         """期待revision付き全置換。予約中の解除は409相当で全体を拒否する。
 
         同一集合で正常なら変更なし（revision不変）。成功時のみrevision+1と
@@ -334,7 +357,8 @@ class WorkspaceGrants:
                     if busy:
                         raise ResourceGrantError('利用予約中の資源は解除できません',
                                                  'RESOURCE_BUSY')
-                result = self._replace_in_tx(c, owner_id, names)
+                result = self._replace_in_tx(c, owner_id, names,
+                                             require_claim=require_claim)
                 new_revision = current_revision + 1
                 c.execute("INSERT INTO dev_grant_revisions VALUES (?,?) "
                           "ON CONFLICT(owner_id) DO UPDATE SET revision=excluded.revision",
@@ -347,6 +371,97 @@ class WorkspaceGrants:
             except BaseException:
                 c.rollback()
                 raise
+
+    def _config_generation(self):
+        roots = self.config.get('development', {}).get('workspaces', {})
+        raw = json.dumps(roots, sort_keys=True, ensure_ascii=False,
+                         default=str)
+        return hashlib.sha256(raw.encode('utf-8')).hexdigest()
+
+    def issue_confirmation(self, actor_id, owner_id, name, ttl=300):
+        """初回帰属確認IDを発行する。確認自体は割当しない。"""
+        if not actor_id or not owner_id or not isinstance(name, str):
+            raise ResourceGrantError('確認対象が不正です', 'GRANT_CONFLICT')
+        identity = self._root(name)
+        confirmation_id = secrets.token_urlsafe(32)
+        expires = time.time() + max(30, min(int(ttl), 900))
+        with closing(self.db()) as c:
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                claims = self._claims(c)
+                if self._conflicts(claims, owner_id, name, identity):
+                    raise ResourceGrantError(
+                        '別ユーザーの帰属履歴と重複します', 'GRANT_CONFLICT')
+                if c.execute(
+                        'SELECT 1 FROM dev_workspace_claim_history '
+                        'WHERE workspace=? AND owner_id=? AND root_identity=?',
+                        (name, owner_id, identity)).fetchone():
+                    raise ResourceGrantError(
+                        '既に帰属確認済みです', 'GRANT_CONFLICT')
+                revision = self._revision_in_tx(c, owner_id)
+                c.execute(
+                    'INSERT INTO dev_grant_confirmations VALUES '
+                    '(?,?,?,?,?,?,?,?,NULL)',
+                    (hashlib.sha256(confirmation_id.encode()).hexdigest(),
+                     actor_id, owner_id, name, identity,
+                     self._config_generation(), revision, expires))
+                self._audit_in_tx(c, actor_id, owner_id,
+                                  'issue_confirmation', 'OK')
+                c.commit()
+            except BaseException:
+                c.rollback()
+                raise
+        return {'confirmation_id': confirmation_id, 'workspace': name,
+                'owner_id': owner_id, 'revision': revision,
+                'expires_at': expires}
+
+    def confirm_confirmation(self, actor_id, confirmation_id):
+        """明示確定。claim・成功監査・revision+1を同一txで確定する。"""
+        if not actor_id or not isinstance(confirmation_id, str) \
+                or not confirmation_id:
+            raise ResourceGrantError('確認IDが不正です', 'GRANT_CONFLICT')
+        id_hash = hashlib.sha256(confirmation_id.encode()).hexdigest()
+        with closing(self.db()) as c:
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                row = c.execute(
+                    'SELECT actor_id,owner_id,workspace,root_identity,'
+                    'config_generation,revision,expires,confirmed_at '
+                    'FROM dev_grant_confirmations WHERE id_hash=?',
+                    (id_hash,)).fetchone()
+                if row is None or row[0] != actor_id or row[7] is not None \
+                        or row[6] < time.time():
+                    raise ResourceGrantError(
+                        '確認IDが無効か期限切れです', 'GRANT_CONFLICT')
+                owner_id, name, identity = row[1], row[2], row[3]
+                if self._root(name) != identity \
+                        or self._config_generation() != row[4] \
+                        or self._revision_in_tx(c, owner_id) != row[5]:
+                    raise ResourceGrantError(
+                        '確認後に状態が変わっています', 'REVISION_CONFLICT')
+                if self._conflicts(self._claims(c), owner_id, name, identity):
+                    raise ResourceGrantError(
+                        '別ユーザーの帰属履歴と重複します', 'GRANT_CONFLICT')
+                c.execute(
+                    'INSERT OR IGNORE INTO dev_workspace_claim_history '
+                    'VALUES (?,?,?)', (name, owner_id, identity))
+                c.execute(
+                    'UPDATE dev_grant_confirmations SET confirmed_at=? '
+                    'WHERE id_hash=?', (time.time(), id_hash))
+                new_revision = row[5] + 1
+                c.execute(
+                    'INSERT INTO dev_grant_revisions VALUES (?,?) '
+                    'ON CONFLICT(owner_id) DO UPDATE '
+                    'SET revision=excluded.revision',
+                    (owner_id, new_revision))
+                self._audit_in_tx(c, actor_id, owner_id,
+                                  'confirm_confirmation', 'OK')
+                c.commit()
+            except BaseException:
+                c.rollback()
+                raise
+        return {'workspace': name, 'owner_id': owner_id,
+                'revision': new_revision, 'confirmed': True}
 
     def reserve(self, owner_id, names, operation_id):
         """held予約を排他的に確保する。実行開始の許可ではない。

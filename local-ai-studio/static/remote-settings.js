@@ -473,4 +473,67 @@ document.querySelectorAll(".settings-save-btn").forEach((b) => {
   b.onclick = saveSettings;
 });
 
+// 資源割当（管理UI）。新規付与は初回帰属確認を明示してからPUTする。
+let grantState = null;
+async function loadGrants() {
+  try {
+    grantState = await api("/api/v1/admin/resource-grants");
+    fillSelect("grant-user", grantState.users.map(u =>
+      [u.user_id, `${u.username} (${u.role}${u.disabled ? "/無効" : ""})`]));
+    renderGrants();
+  } catch (e) { showError("grant-result", e); }
+}
+function currentGrantUser() {
+  return grantState?.users.find(u => u.user_id === $("grant-user").value);
+}
+function renderGrants() {
+  const user = currentGrantUser();
+  const box = $("grant-resources");
+  if (!user) { box.textContent = "対象ユーザーがいません。"; return; }
+  box.replaceChildren(...grantState.available.map(name => {
+    const label = document.createElement("label");
+    label.className = "check";
+    const input = document.createElement("input");
+    input.type = "checkbox"; input.value = name;
+    input.checked = user.workspaces.includes(name);
+    input.dataset.grantResource = name;
+    label.append(input, document.createTextNode(" " + name));
+    return label;
+  }));
+  $("grant-diagnostics").textContent =
+    "revision " + user.revision + " / 診断: " +
+    (grantState.diagnostics.map(d => `${d.workspace}:${d.state}`).join("、") || "なし") +
+    " / 実行可否: 不可（隔離未成立）";
+}
+$("grant-user").onchange = renderGrants;
+$("grant-reload").onclick = loadGrants;
+$("grant-save").onclick = async () => {
+  const user = currentGrantUser();
+  if (!user) return;
+  const wanted = [...document.querySelectorAll("[data-grant-resource]:checked")]
+    .map(el => el.value);
+  if (!confirm(`${user.username} の割当を [${wanted.join(", ") || "なし"}] にしますか？`)) return;
+  try {
+    // 新規付与分だけ初回帰属確認（発行→明示確定）を先に行う。
+    for (const name of wanted.filter(n => !user.workspaces.includes(n))) {
+      if (!confirm(`資源 ${name} の内容帰属を ${user.username} として確認しますか？`)) return;
+      const issued = await post("/api/v1/admin/resource-grants/confirmations",
+        { user_id: user.user_id, workspace: name });
+      await post("/api/v1/admin/resource-grants/confirmations/" +
+        encodeURIComponent(issued.confirmation_id) + "/confirm",
+        { confirm: true });
+      await loadGrants();
+    }
+    const fresh = currentGrantUser();
+    const r = await api("/api/v1/admin/resource-grants/" +
+      encodeURIComponent(fresh.user_id), {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ local_workspace_ids: wanted,
+        expected_revision: fresh.revision, confirm: true }),
+    });
+    show("grant-result", `保存しました。revision ${r.revision}。実行入口は閉じたままです。`);
+    await loadGrants();
+  } catch (e) { showError("grant-result", e); await loadGrants(); }
+};
+loadGrants();
 loadSettings();

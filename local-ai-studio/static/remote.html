@@ -19,6 +19,7 @@
       <a href="#flow-github" data-panel="flow-github">GitHub</a>
       <span class="nav-label">管理</span>
       <a href="#settings" data-panel="settings">共通設定</a>
+      <a href="#resource-grants" data-panel="resource-grants">資源割当</a>
     </nav>
     <p class="sidebar-note">固定操作のみ。任意シェルは実行できません。</p>
   </aside>
@@ -213,6 +214,18 @@
   <p class="note">エージェント（C方式）側のworktree保持日数は対象PCの設定ファイル
   （worktree_retention_days）で指定します。</p>
   </div><p id="common-readonly" class="note" hidden>現在の権限では共通設定を変更できません。</p>
+</section>
+      <section id="resource-grants" class="remote-panel" aria-labelledby="grants-heading">
+  <h2 id="grants-heading">資源割当</h2>
+  <p class="sub">ユーザーへローカル資源を割り当てます。割当済みでも実行入口は閉じたままです（隔離未成立）。管理操作は個別adminの直接ログイン＋許可ネットワーク直接アクセスのみです。</p>
+  <div class="step">
+    <label>ユーザー <select id="grant-user"></select></label>
+    <div id="grant-resources"><p class="note">読み込み中…</p></div>
+    <p id="grant-diagnostics" class="note"></p>
+    <button type="button" id="grant-reload">再読み込み</button>
+    <button type="button" id="grant-save" class="primary">割当を保存</button>
+    <pre id="grant-result" class="result" role="status" aria-live="polite"></pre>
+  </div>
 </section>
     </div>
   </main>
