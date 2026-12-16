@@ -12,6 +12,23 @@ from ..inference import MODEL_IDLE_TIMEOUT_SECONDS
 from ..telemetry import Events
 
 
+# 表示系の読み出しは壊れた保存データで全体を落とさない。手編集・旧版・
+# 部分破損で request/result/payload が壊れていても、状態照会と一覧は
+# 「どこが壊れているか」(data_corrupt)を明示して劣化表示する。
+# 実行系(raw_request)は逆に明示エラーで止める(下記)。
+def _loads_dict(raw):
+    if not isinstance(raw,str):return None
+    try:value=json.loads(raw)
+    except ValueError:return None
+    return value if isinstance(value,dict) else None
+
+def _num(value):
+    # bool は数値として扱わない。欠落・文字列等は None(不明)にする。
+    if type(value) not in (int,float):return None
+    number=float(value)
+    return number if number==number and abs(number)!=float('inf') else None
+
+
 class JobStoreMixin:
     def __init__(self,db,base,config,ask,remote_service=None):
         self.db=db;self.base=base;self.config=config;self.ask=ask;self.active={};self.run_gate=asyncio.Lock();self.events_store=Events(db,config,base)
@@ -73,10 +90,18 @@ class JobStoreMixin:
         with closing(self.db()) as c:
             row=c.execute('SELECT * FROM dev_jobs WHERE id=?',(id,)).fetchone()
             if not row:raise KeyError('Unknown job')
-            result=dict(row);result['request']=json.loads(result['request']);result['result']=json.loads(result['result']) if result['result'] else None
+            result=dict(row);corrupt=[]
+            request=_loads_dict(result['request'])
+            if request is None:corrupt.append('request');request={}
+            result['request']=request
+            raw_result=result['result']
+            parsed_result=_loads_dict(raw_result) if raw_result else None
+            if raw_result and parsed_result is None and str(raw_result).strip()!='null':corrupt.append('result')
+            result['result']=parsed_result;result['data_corrupt']=corrupt
             result['steps']=[dict(r) for r in c.execute('SELECT role,status,elapsed,created FROM agent_steps WHERE job_id=? ORDER BY id',(id,))]
             for step in result['steps']:
-                if step['status']=='running':step['elapsed']=max(0,time.time()-step['created'])
+                if step['status']=='running':
+                    created=_num(step['created']);step['elapsed']=max(0,time.time()-created) if created is not None else 0
             latest=c.execute('SELECT kind,created,payload FROM dev_events WHERE job_id=? ORDER BY id DESC LIMIT 1',(id,)).fetchone()
             activity=c.execute("SELECT created,payload FROM dev_events WHERE job_id=? AND kind='model_output' ORDER BY id DESC LIMIT 1",(id,)).fetchone()
             result['latest_event']={'kind':latest[0],'created':latest[1]} if latest else None
@@ -84,29 +109,34 @@ class JobStoreMixin:
             # 失敗理由は文字列マッチで分類するだけの表示用ラベルであり、
             # 再試行可否などの制御判断には使わない（誤分類の影響を限定する）。
             if result['status']=='failed':
-                error_text=result.get('error') or ''
+                error_text=result.get('error') if isinstance(result.get('error'),str) else ''
                 if 'Job time budget exhausted' in error_text:result['failure_kind']='job_timeout'
                 elif 'Ollama stream idle timeout' in error_text:result['failure_kind']='model_idle_timeout'
                 elif re.search(r'timeout after [0-9]+ seconds',error_text,re.I):result['failure_kind']='step_timeout'
                 elif error_text:result['failure_kind']='step_error'
             result['current_model_idle_seconds']=None
             result['current_model_idle_timeout_seconds']=MODEL_IDLE_TIMEOUT_SECONDS
-            result['last_model_activity']=json.loads(activity[1]).get('last_model_activity') if activity else None
-            result['elapsed_seconds']=max(0,(time.time() if result['status'] in ('queued','running') else result['updated'])-result['created'])
+            activity_payload=_loads_dict(activity[1]) if activity else None
+            if activity and activity_payload is None:corrupt.append('event_payload')
+            result['last_model_activity']=_num(activity_payload.get('last_model_activity')) if activity_payload else None
+            created_at=_num(result['created']);updated_at=_num(result['updated'])
+            end_at=time.time() if result['status'] in ('queued','running') else (updated_at if updated_at is not None else created_at)
+            result['elapsed_seconds']=max(0,end_at-created_at) if created_at is not None and end_at is not None else 0
             result['active_in_process']=id in self.active
             running=next((step for step in reversed(result['steps']) if step['status']=='running'),None)
             result['current_deadline_seconds']=self.step_deadline(running['role']) if running else None
             result['current_model_state']=None
-            if running:
+            running_created=_num(running['created']) if running else None
+            if running and running_created is not None:
                 # 現在の実行ステップ内だけを参照し、前のモデル出力を混ぜない。
-                frame=c.execute("SELECT kind,payload FROM dev_events WHERE job_id=? AND created>=? AND kind IN ('waiting_gpu','gpu_acquired','context_plan','model_output','model_metrics') ORDER BY id DESC LIMIT 1",(id,running['created'])).fetchone()
+                frame=c.execute("SELECT kind,payload FROM dev_events WHERE job_id=? AND created>=? AND kind IN ('waiting_gpu','gpu_acquired','context_plan','model_output','model_metrics') ORDER BY id DESC LIMIT 1",(id,running_created)).fetchone()
                 result['current_model_state']={'waiting_gpu':'waiting_gpu','gpu_acquired':'loading_or_prefill','context_plan':'loading_or_prefill','model_output':'generating','model_metrics':'finishing'}.get(frame[0],'starting') if frame else 'starting'
-                if not activity or activity[0]<running['created']:result['last_model_activity']=None
+                if not activity or (_num(activity[0]) is None or activity[0]<running_created):result['last_model_activity']=None
                 if result['current_model_state'] in ('loading_or_prefill','generating'):
-                    plan=c.execute("SELECT created FROM dev_events WHERE job_id=? AND created>=? AND kind='context_plan' ORDER BY id DESC LIMIT 1",(id,running['created'])).fetchone()
+                    plan=c.execute("SELECT created FROM dev_events WHERE job_id=? AND created>=? AND kind='context_plan' ORDER BY id DESC LIMIT 1",(id,running_created)).fetchone()
                     baselines=[]
-                    if plan:baselines.append(float(plan[0]))
-                    if result['last_model_activity'] is not None:baselines.append(float(result['last_model_activity']))
+                    if plan and _num(plan[0]) is not None:baselines.append(float(plan[0]))
+                    if result['last_model_activity'] is not None:baselines.append(result['last_model_activity'])
                     if baselines:
                         idle_seconds=max(0,time.time()-max(baselines))
                         result['current_model_idle_seconds']=round(idle_seconds,1)
@@ -118,18 +148,19 @@ class JobStoreMixin:
             if journal.is_file():
                 try:
                     data=json.loads(journal.read_text(encoding='utf-8'))
-                    result['promotion']={'status':data.get('status'),'changed':data.get('changed',[])}
+                    if not isinstance(data,dict):raise ValueError('promotion journal is not an object')
+                    result['promotion']={'status':data.get('status'),'changed':data.get('changed',[]) if isinstance(data.get('changed',[]),list) else []}
                 except (OSError,ValueError):result['promotion']={'status':'unknown','changed':[]}
             result['next_action']=self.next_action(result)
             # パッチ本文は照会応答へ返さない。大きな本文や秘密を含み得る内容を
             # 状態確認のたびに外部へ流さないための秘匿であり、実体はDBに残る。
-            if 'patches' in result['request']:result['request']['patches']={n:'[stored candidate edit]' for n in result['request']['patches']}
+            if isinstance(result['request'].get('patches'),dict):result['request']['patches']={n:'[stored candidate edit]' for n in result['request']['patches']}
             return result
     @staticmethod
     # 次の行動は自動実行せず、人間／監督側への案内文だけを返す。
     # 特にタイムアウト系は「同じジョブの単純再送」を勧めず、原因確認を促す。
     def next_action(result):
-        status=result['status'];error=result.get('error') or '';stage=result.get('stage') or ''
+        status=result['status'];error=result.get('error') if isinstance(result.get('error'),str) else '';stage=result.get('stage') if isinstance(result.get('stage'),str) else ''
         if status=='queued':return 'GPU/development queue: inspect current job or cancel queued job.'
         if status=='running' and result.get('current_model_state')=='model_idle_timeout':return f'モデル応答が{MODEL_IDLE_TIMEOUT_SECONDS}秒間停止。モデルとサーバの状態を確認し、必要ならキャンセル後に手動再試行。'
         if status=='running':return 'Inspect events and last model activity; stage deadlines are enforced.'
@@ -158,11 +189,13 @@ class JobStoreMixin:
             if q is not None:
                 if not isinstance(q,str) or len(q)>200:raise ValueError('Invalid search query')
                 if q.strip():
-                    clauses.append("instr(lower(id||' '||coalesce(stage,'')||' '||coalesce(error,'')||' '||coalesce(json_extract(request,'$.goal'),'')),lower(?))>0");params.append(q.strip())
+                    # 壊れた request 1件で検索全体を落とさない(json_valid で守る)。
+                    clauses.append("instr(lower(id||' '||coalesce(stage,'')||' '||coalesce(error,'')||' '||coalesce(CASE WHEN json_valid(request) THEN json_extract(request,'$.goal') END,'')),lower(?))>0");params.append(q.strip())
             if clauses:sql+=' WHERE '+' AND '.join(clauses)
             rows=[]
             for r in c.execute(sql+' ORDER BY created DESC LIMIT ? OFFSET ?',(*params,limit,offset)):
-                row=dict(r);req=json.loads(row.pop('request'));row['goal']=req.get('goal','');row['mode']=req.get('mode','auto');rows.append(row)
+                row=dict(r);req=_loads_dict(row.pop('request'));row['data_corrupt']=['request'] if req is None else [];req=req or {}
+                row['goal']=req.get('goal') if isinstance(req.get('goal'),str) else '';row['mode']=req.get('mode') if isinstance(req.get('mode'),str) else 'auto';rows.append(row)
             return rows
     def events(self,id,after=0,limit=200):
         self.get(id);return self.events_store.page(id,after,limit)
@@ -170,4 +203,8 @@ class JobStoreMixin:
         with closing(self.db()) as c:
             row=c.execute('SELECT request FROM dev_jobs WHERE id=?',(id,)).fetchone()
         if not row:raise KeyError('Unknown job')
-        return json.loads(row[0])
+        # 実行系は劣化させない。壊れた request でジョブを再開・再試行
+        # すると意図しない対象を触り得るため、明示エラーで止める。
+        request=_loads_dict(row[0])
+        if request is None:raise ValueError('Stored job request is corrupt; refusing to execute from it')
+        return request

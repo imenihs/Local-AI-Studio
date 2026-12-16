@@ -55,6 +55,9 @@ def merge(default, override, _path=()):
 def load(base=BASE):
     base = Path(base)
     config = json.loads((base / 'config.json').read_text(encoding='utf-8-sig'))
+    if not isinstance(config, dict):
+        # 非objectの配布configを local 側で黙って置換して隠さない。
+        raise ValueError('config.json must contain a JSON object')
     local = base / 'config.local.json'
     if local.is_file():
         override = json.loads(local.read_text(encoding='utf-8-sig'))
@@ -77,7 +80,10 @@ def get(config, dotted, default=None):
 # 公開Web UI URLを末尾スラッシュ付きに正規化する。未設定なら空文字=ローカル専用として扱う。
 def public_url(config):
     """The public Web UI URL ending in '/', or '' when this installation is local only."""
-    url = (get(config, 'remote.public_url') or get(config, 'remote_login.url') or '').strip()
+    url = get(config, 'remote.public_url') or get(config, 'remote_login.url') or ''
+    if not isinstance(url, str):
+        raise ValueError('remote.public_url must be a string')
+    url = url.strip()
     return url.rstrip('/') + '/' if url else ''
 
 

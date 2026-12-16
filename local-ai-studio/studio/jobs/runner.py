@@ -29,6 +29,23 @@ async def run_regressions(candidate, config, timeout, changed_files=None, full_r
     return await _impl(candidate, config, timeout, changed_files=changed_files, full_regression=full_regression, verification_level=verification_level)
 
 
+# 設定の数値検証。JSON の数値と数値文字列は従来通り受け付け、bool・
+# None・配列・非数値文字列は不明瞭な TypeError ではなく、どの設定が
+# 悪いか分かる ValueError にする(担当G/I の不正設定=明示エラー方針)。
+def _config_int(value,default,label):
+    if value is None and default is not None:raise ValueError(f'Invalid config {label}: null is not allowed')
+    if isinstance(value,bool) or isinstance(value,(list,dict)):raise ValueError(f'Invalid config {label}: expected a number')
+    try:number=int(value)
+    except (TypeError,ValueError,OverflowError):raise ValueError(f'Invalid config {label}: expected a number') from None
+    if isinstance(value,float) and value!=number:raise ValueError(f'Invalid config {label}: expected an integer')
+    return number
+
+def _development_config(config):
+    cfg=config.get('development',{}) if isinstance(config,dict) else None
+    if not isinstance(cfg,dict):raise ValueError('Invalid config development: expected an object')
+    return cfg
+
+
 def make_diff(original,updated,name,is_new=False):
     """Unified diff with explicit line terminators.
 
@@ -51,14 +68,21 @@ class JobRunnerMixin:
     # 役割ごとの期限は設定で調整できるが、上下限で挟んで極端な値を無効化する。
     # モデル無通信タイムアウト（inference側）とは別に、ステップ全体の上限を持つ。
     def step_deadline(self,role):
-        return max(5,min(1800,int(self.config.get('development',{}).get('step_timeout_seconds',{}).get(role,{'planning':90,'test_design':120,'code':360,'review':120,'design':180}.get(role,180)))))
+        timeouts=_development_config(self.config).get('step_timeout_seconds',{})
+        default={'planning':90,'test_design':120,'code':360,'review':120,'design':180}.get(role,180)
+        # スカラー指定は全役割共通の期限として扱う(設定ミスで照会を落とさない)。
+        if isinstance(timeouts,dict):value=timeouts.get(role,default)
+        elif timeouts is None:raise ValueError('Invalid config development.step_timeout_seconds: null is not allowed')
+        else:value=timeouts
+        return max(5,min(1800,_config_int(value,default,'development.step_timeout_seconds')))
     # モデル呼び出しの共通口。委任回数の予算・期限・ステップ記録を一元管理し、
     # 呼び出し側が個別に上限を破れないようにする。失敗も必ず記録してから伝播。
     async def call(self,id,role,text,structured=False):
-        cfg=self.config.get('development',{})
+        cfg=_development_config(self.config)
         with closing(self.db()) as c:count=c.execute('SELECT COUNT(*) FROM agent_steps WHERE job_id=?',(id,)).fetchone()[0]
-        if count>=max(1,min(40,int(cfg.get('max_delegations',20)))):raise ValueError('Delegation budget exhausted')
-        self.update(id,stage=role);start=time.monotonic();status='failed';trace=Trace(self.events_store,id,role,structured);token=current.set(trace)
+        if count>=max(1,min(40,_config_int(cfg.get('max_delegations',20),20,'development.max_delegations'))):raise ValueError('Delegation budget exhausted')
+        if not self.update(id,stage=role):raise RuntimeError('Job is no longer active; model call not started')
+        start=time.monotonic();status='failed';trace=Trace(self.events_store,id,role,structured);token=current.set(trace)
         deadline=self.step_deadline(role)
         with closing(self.db()) as c:
             step=c.execute('INSERT INTO agent_steps(job_id,role,status,elapsed,created) VALUES (?,?,?,?,?)',(id,role,'running',0,time.time())).lastrowid;c.commit()
@@ -73,22 +97,29 @@ class JobRunnerMixin:
             trace.emit('step_error',error_type=type(e).__name__,error=self.events_store.clean(str(e))[:1000]);raise
         finally:
             current.reset(token)
-            with closing(self.db()) as c:c.execute('UPDATE agent_steps SET status=?,elapsed=? WHERE id=?',(status,time.monotonic()-start,step));c.commit()
-            trace.flush(True);trace.emit('step_finished',status=status,elapsed=round(time.monotonic()-start,3))
+            # 後始末の失敗(DB競合等)で取消・本来の例外を覆い隠さない。
+            # 取消が伝播しないとジョブが running のまま残るため。
+            try:
+                with closing(self.db()) as c:c.execute('UPDATE agent_steps SET status=?,elapsed=? WHERE id=?',(status,time.monotonic()-start,step));c.commit()
+                trace.flush(True);trace.emit('step_finished',status=status,elapsed=round(time.monotonic()-start,3))
+            except Exception:pass
     # ジョブ全体の時間上限と直列実行ゲート。タイムアウト・キャンセル・例外は
     # いずれも状態へ記録して終端させ、running のまま残さない。
     async def run_timed(self,id,root,req):
         try:
             async with self.run_gate:
                 if self.get(id)['status']!='queued':return
-                await asyncio.wait_for(self.run(id,root,req),max(30,min(7200,int(self.config.get('development',{}).get('job_timeout_seconds',1800)))))
+                await asyncio.wait_for(self.run(id,root,req),max(30,min(7200,_config_int(_development_config(self.config).get('job_timeout_seconds',1800),1800,'development.job_timeout_seconds'))))
         except asyncio.TimeoutError:
             # run側のキャンセル処理が先に cancelled を書く場合があるため
             # cancelled からも遷移を許し、タイムアウトを最終結果にする。
             # needs_review/failed 等の確定済み終端は上書きしない。
             if self.update(id,from_statuses=('queued','running','cancelled'),status='failed',error='Job time budget exhausted',stage='timeout'):self.events_store.add(id,'job_timeout')
         except asyncio.CancelledError:
-            self.update(id,status='cancelled',stage='cancelled');raise
+            # 状態書込に失敗しても取消自体は必ず伝播させる。
+            try:self.update(id,status='cancelled',stage='cancelled')
+            except Exception:pass
+            raise
         except Exception as e:
             if self.update(id,status='failed',error=self.events_store.clean(str(e))[:2000]):self.events_store.add(id,'job_failed',error=self.events_store.clean(str(e))[:2000])
     # 現在の候補と基準との差分をファイルへ原子的に書き出す（tmp経由の置換）。
