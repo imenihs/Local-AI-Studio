@@ -156,7 +156,7 @@ async def protect(request: Request, call_next):
     if authorization:
         # 明示された Bearer 資格が違う場合はセッションへ落とさず拒否する。
         if not hmac.compare_digest(authorization, 'Bearer ' + S.API_KEY):
-            return finish(JSONResponse({'error': 'Unauthorized'}, 401))
+            return finish(JSONResponse(user_auth.unauthorized_payload('INVALID_CREDENTIALS'), 401))
         forwarded_user = request.headers.get(user_auth.USER_HEADER, '')
         if forwarded_user:
             # 中継（mcp_gateway）がユーザログインとして転送した要求。署名が
@@ -165,10 +165,10 @@ async def protect(request: Request, call_next):
                     S.API_KEY, forwarded_user,
                     request.headers.get(user_auth.USER_TS_HEADER, ''),
                     request.headers.get(user_auth.USER_SIG_HEADER, '')):
-                return finish(JSONResponse({'error': 'Unauthorized'}, 401))
+                return finish(JSONResponse(user_auth.unauthorized_payload('INVALID_CREDENTIALS'), 401))
             forwarded = S.user_store.get_principal_user(forwarded_user)
             if forwarded is None:
-                return finish(JSONResponse({'error': 'Unauthorized'}, 401))
+                return finish(JSONResponse(user_auth.unauthorized_payload('INVALID_CREDENTIALS'), 401))
             role = forwarded['role']
             # user_id は所有者判定用の不変 ID（同名再作成と区別するため）。
             request.state.principal = {'kind': 'gateway_user',
@@ -179,11 +179,12 @@ async def protect(request: Request, call_next):
                 request.state.principal, request.method, path)
             if denial:
                 return finish(JSONResponse(
-                    {'error': 'Forbidden', 'code': denial}, 403))
+                    user_auth.forbidden_payload(code=denial), 403))
             if not user_auth.role_allows(role, path):
                 return finish(JSONResponse(
-                    {'error': 'Forbidden', 'role': role,
-                     'required': user_auth.required_category(path)}, 403))
+                    user_auth.forbidden_payload(
+                        role=role,
+                        required=user_auth.required_category(path)), 403))
             return finish(await call_next(request))
         if request.headers.get(user_auth.GATEWAY_SIG_HEADER, ''):
             # 中継経由だがユーザログインではないキーセッション。送信元は
@@ -194,7 +195,7 @@ async def protect(request: Request, call_next):
                     S.API_KEY,
                     request.headers.get(user_auth.GATEWAY_TS_HEADER, ''),
                     request.headers.get(user_auth.GATEWAY_SIG_HEADER, '')):
-                return finish(JSONResponse({'error': 'Unauthorized'}, 401))
+                return finish(JSONResponse(user_auth.unauthorized_payload('INVALID_CREDENTIALS'), 401))
             request.state.principal = {'kind': 'gateway_key',
                                        'username': None, 'user_id': None,
                                        'role': 'admin'}
@@ -205,25 +206,33 @@ async def protect(request: Request, call_next):
         return finish(await call_next(request))
     # ユーザセッションCookie。ロールで機能カテゴリを判定し、書き込み系は
     # Origin照合（CSRF対策、SameSite=Strict と二重）も行う。
-    user = S.user_store.resolve_session(
-        request.cookies.get(user_auth.SESSION_COOKIE, ''))
+    session_cookie = request.cookies.get(user_auth.SESSION_COOKIE, '')
+    user = S.user_store.resolve_session(session_cookie)
     if user is None:
-        return finish(JSONResponse({'error': 'Unauthorized'}, 401))
+        # Cookieの有無だけ区別する（期限切れ案内用。ユーザ存在は漏らさない）。
+        return finish(JSONResponse(user_auth.unauthorized_payload(
+            'SESSION_EXPIRED_OR_INVALID' if session_cookie
+            else 'LOGIN_REQUIRED'), 401))
     request.state.principal = {'kind': 'user', 'username': user['username'],
                                'user_id': user['user_id'],
-                               'role': user['role']}
+                               'role': user['role'],
+                               'session_expires': user.get('session_expires')}
     denial = user_auth.stage1_denial(
         request.state.principal, request.method, path)
     if denial:
         return finish(JSONResponse(
-            {'error': 'Forbidden', 'code': denial}, 403))
+            user_auth.forbidden_payload(code=denial), 403))
     if not user_auth.role_allows(user['role'], path):
         return finish(JSONResponse(
-            {'error': 'Forbidden', 'role': user['role'],
-             'required': user_auth.required_category(path)}, 403))
+            user_auth.forbidden_payload(
+                role=user['role'],
+                required=user_auth.required_category(path)), 403))
     if request.method not in ('GET', 'HEAD', 'OPTIONS') \
             and not user_auth.origin_ok(request):
-        return finish(JSONResponse({'error': 'Forbidden'}, 403))
+        return finish(JSONResponse(user_auth.error_payload(
+            'Forbidden', 'ORIGIN_MISMATCH',
+            '送信元（Origin）が一致しないため受け付けられません。'
+            '画面を再読み込みして再度お試しください', 'reload_page'), 403))
     return finish(await call_next(request))
 
 

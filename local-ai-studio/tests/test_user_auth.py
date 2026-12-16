@@ -296,6 +296,24 @@ class UserStoreTest(unittest.TestCase):
                 with self.assertRaises(UserAuthError):
                     store.create_session('alice', 3600)
 
+    def test_session_expiry_and_login_limiter_retry_after(self):
+        now = [1_800_000_000.0]
+        store = memory_store(clock=lambda: now[0])
+        store.create_user('alice', 'alice-password', 'chat')
+        token = store.create_session('alice', 3600)
+        self.assertEqual(store.resolve_session(token)['session_expires'],
+                         now[0] + 3600)
+        limiter = user_auth.LoginLimiter(per_key=2, total=3, window=600,
+                                         clock=lambda: now[0])
+        limiter.record('alice|127.0.0.1')
+        self.assertEqual(limiter.retry_after('alice|127.0.0.1'), 0)
+        now[0] += 100
+        limiter.record('alice|127.0.0.1')
+        self.assertTrue(limiter.locked('alice|127.0.0.1'))
+        self.assertEqual(limiter.retry_after('alice|127.0.0.1'), 500)
+        now[0] += 501
+        self.assertFalse(limiter.locked('alice|127.0.0.1'))
+
     def test_last_admin_guard(self):
         store = memory_store()
         store.create_user('root', 'root-password', 'admin')
@@ -385,6 +403,62 @@ class StudioAppAuthTest(unittest.TestCase):
         self.assertEqual(r.json()['code'], 'EXECUTION_NOT_AVAILABLE')
         self.assertEqual(ops.get('/api/v1/remote/settings').status_code, 403)
         self.assertEqual(ops.get('/api/auth/users').status_code, 403)
+
+    def test_auth_error_guidance_and_session_expiry_display(self):
+        admin = self.client()
+        admin.headers.update({'Authorization': 'Bearer ' + self.m.API_KEY})
+        admin.post('/api/auth/users', json={
+            'username': 'alice', 'password': 'alice-password',
+            'role': 'chat', 'confirm': True})
+        # 未ログインと期限切れCookieを区別して案内する（存在有無は漏らさない）
+        anon = self.client()
+        r = anon.get('/api/chats')
+        self.assertEqual((r.status_code, r.json()['code']),
+                         (401, 'LOGIN_REQUIRED'))
+        self.assertIn('ログイン', r.json()['detail'])
+        anon.cookies.set('localai_user_session', 'bogus-token')
+        r = anon.get('/api/chats')
+        self.assertEqual(r.json()['code'], 'SESSION_EXPIRED_OR_INVALID')
+        self.assertIn('期限切れ', r.json()['detail'])
+        # ログイン応答と me にセッション期限が出る
+        alice = self.client()
+        r = alice.post('/api/auth/login', json={
+            'username': 'alice', 'password': 'alice-password'})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertGreater(r.json()['session_expires_at'], time.time())
+        self.assertGreater(r.json()['session_ttl_seconds'], 0)
+        me = alice.get('/api/auth/me').json()
+        self.assertIsNotNone(me['session_expires_at'])
+        self.assertGreater(me['session_expires_in_seconds'], 0)
+        # 権限不足は不足権限の日本語名と次アクションを出す（既存項目は維持）
+        r = alice.get('/api/auth/users')
+        self.assertEqual(r.status_code, 403)
+        body = r.json()
+        self.assertEqual(body['error'], 'Forbidden')
+        self.assertEqual(body['code'], 'INSUFFICIENT_ROLE')
+        self.assertEqual(body['required'], 'settings')
+        self.assertEqual(body['required_label'], '設定')
+        self.assertEqual(body['next_action'], 'contact_admin')
+        self.assertIn('設定', body['detail'])
+        # 誤Bearer・誤パスワードは理由を区別しない共通コード
+        r = alice.get('/api/chats',
+                      headers={'Authorization': 'Bearer wrong-key'})
+        self.assertEqual(r.json()['code'], 'INVALID_CREDENTIALS')
+        r = alice.post('/api/auth/login', json={
+            'username': 'ghost', 'password': 'nope-nope'})
+        self.assertEqual((r.status_code, r.json()['code']),
+                         (401, 'INVALID_CREDENTIALS'))
+        # ログイン制限は再試行までの秒数を本文とヘッダで返す
+        for _ in range(5):
+            alice.post('/api/auth/login', json={
+                'username': 'carol', 'password': 'nope-nope'})
+        r = alice.post('/api/auth/login', json={
+            'username': 'carol', 'password': 'nope-nope'})
+        self.assertEqual(r.status_code, 429)
+        self.assertEqual(r.json()['code'], 'LOGIN_RATE_LIMITED')
+        self.assertGreater(r.json()['retry_after_seconds'], 0)
+        self.assertEqual(int(r.headers['retry-after']),
+                         r.json()['retry_after_seconds'])
 
     def test_admin_session_via_proxy_can_change_settings_promote_and_git(self):
         # admin ユーザセッションがあれば、プロキシ経由（公開IP＋転送

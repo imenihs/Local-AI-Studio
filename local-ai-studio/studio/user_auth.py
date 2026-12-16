@@ -55,6 +55,7 @@ import base64
 import getpass
 import hashlib
 import hmac
+import math
 import re
 import secrets
 import sqlite3
@@ -322,6 +323,56 @@ def stage1_denial(principal, method, path):
     return None
 
 
+# 権限不足・未認証の表示用ラベルと案内。既存の error/code/role/required は
+# 互換のため残し、detail/message/next_action を追加するだけにする
+# （画面側は detail を表示するため、ミドルウェア応答にも detail を入れる）。
+CATEGORY_LABELS = {'chat': 'チャット', 'dev': '開発', 'remote': '他PC操作',
+                   'settings': '設定', 'admin': '管理'}
+_UNAUTHORIZED_MESSAGES = {
+    'LOGIN_REQUIRED': 'ログインが必要です。ログインしてから再度お試しください',
+    'SESSION_EXPIRED_OR_INVALID':
+        'セッションが期限切れか無効になっています。再度ログインしてください',
+    'INVALID_CREDENTIALS':
+        '資格情報が正しくありません。ログインし直すか、接続キーを確認してください',
+}
+_DENIAL_MESSAGES = {
+    'EXECUTION_NOT_AVAILABLE':
+        'このアカウントではこの機能は利用できません。必要な場合は管理者に相談してください',
+    'SHARED_CREDENTIAL_ISSUANCE_CLOSED':
+        '共有資格の発行は個別ユーザには開かれていません。必要な場合は管理者に相談してください',
+}
+
+
+def error_payload(error, code, message, next_action, **extra):
+    """認証・認可エラーの共通応答。detail は画面表示用に message と同文。"""
+    return {'error': error, 'detail': message, 'code': code,
+            'message': message, 'next_action': next_action, **extra}
+
+
+def unauthorized_payload(code):
+    """401応答。ユーザ存在有無など理由の詳細は区別しない。"""
+    return error_payload('Unauthorized', code,
+                         _UNAUTHORIZED_MESSAGES.get(
+                             code, _UNAUTHORIZED_MESSAGES['LOGIN_REQUIRED']),
+                         'login')
+
+
+def forbidden_payload(code=None, role=None, required=None):
+    """403応答。不足している権限と次アクション（管理者へ相談）を明示する。"""
+    if code:
+        return error_payload(
+            'Forbidden', code,
+            _DENIAL_MESSAGES.get(code, _DENIAL_MESSAGES[
+                'EXECUTION_NOT_AVAILABLE']), 'contact_admin')
+    label = CATEGORY_LABELS.get(required, required or '管理')
+    return error_payload(
+        'Forbidden', 'INSUFFICIENT_ROLE',
+        f'この操作には「{label}」権限が必要です'
+        f'（現在のアカウント: {role or "不明"}）。'
+        '必要な場合は管理者に権限の変更を相談してください',
+        'contact_admin', role=role, required=required, required_label=label)
+
+
 class LoginLimiter:
     """ログイン失敗の回数制限（ユーザ名+送信元単位、全体上限付き）。
 
@@ -345,6 +396,20 @@ class LoginLimiter:
     def record(self, key):
         self._prune()
         self.recent.append((self.clock(), key))
+
+    def retry_after(self, key):
+        """制限が解けるまでの秒数（制限中でなければ0）。表示・Retry-After用。"""
+        self._prune()
+        now = self.clock()
+        waits = []
+        mine = sorted(t for t, k in self.recent if k == key)
+        if len(mine) >= self.per_key:
+            waits.append(mine[len(mine) - self.per_key] + self.window - now)
+        if len(self.recent) >= self.total:
+            everyone = sorted(t for t, _ in self.recent)
+            waits.append(everyone[len(everyone) - self.total]
+                         + self.window - now)
+        return max(1, math.ceil(max(waits))) if waits else 0
 
 
 class UserStore:
@@ -599,7 +664,8 @@ class UserStore:
         now = self.clock()
         with closing(self.db_factory()) as c:
             row = c.execute(
-                'SELECT u.* FROM auth_sessions s JOIN auth_users u'
+                'SELECT u.*, s.expires AS session_expires'
+                ' FROM auth_sessions s JOIN auth_users u'
                 ' ON u.username=s.username WHERE s.token_hash=? AND s.expires>?',
                 (self._token_hash(token), now)).fetchone()
             if row is None:
@@ -607,7 +673,11 @@ class UserStore:
                 c.commit()
                 return None
         user = self._public(row)
-        return None if user['disabled'] else user
+        if user['disabled']:
+            return None
+        # 画面が期限切れ前に案内できるよう、セッション期限も返す。
+        user['session_expires'] = row['session_expires']
+        return user
 
     def revoke_session(self, token):
         if not token:
@@ -690,22 +760,38 @@ def install(S):
         username = p.get('username')
         key = f'{username}|{request.client.host if request.client else ""}'
         if limiter.locked(key):
-            raise HTTPException(
-                429, 'ログイン失敗が続いたため、しばらく受け付けを停止しています')
+            wait = limiter.retry_after(key)
+            message = ('ログイン失敗が続いたため、しばらく受け付けを'
+                       f'停止しています。約{wait}秒後に再度お試しください')
+            return JSONResponse(
+                {'detail': message, 'code': 'LOGIN_RATE_LIMITED',
+                 'message': message, 'next_action': 'wait_and_retry',
+                 'retry_after_seconds': wait},
+                status_code=429, headers={'Retry-After': str(wait)})
         user = store.verify_credentials(username, p.get('password'))
         if user is None:
             limiter.record(key)
             # ユーザ不在・パスワード違い・無効化を区別しない。
-            raise HTTPException(401, 'ユーザ名かパスワードが違います')
+            return JSONResponse(
+                {'detail': 'ユーザ名かパスワードが違います',
+                 'code': 'INVALID_CREDENTIALS',
+                 'message': 'ユーザ名かパスワードが違います',
+                 'next_action': 'check_credentials'}, status_code=401)
         ttl = session_ttl()
         try:
             token = store.create_session(user['username'], ttl)
         except UserAuthError:
             # 照合後に無効化・削除された場合も理由を区別しない。
             limiter.record(key)
-            raise HTTPException(401, 'ユーザ名かパスワードが違います') from None
+            return JSONResponse(
+                {'detail': 'ユーザ名かパスワードが違います',
+                 'code': 'INVALID_CREDENTIALS',
+                 'message': 'ユーザ名かパスワードが違います',
+                 'next_action': 'check_credentials'}, status_code=401)
         response = JSONResponse({**user, 'categories': sorted(
-            ROLE_CATEGORIES[user['role']])})
+            ROLE_CATEGORIES[user['role']]),
+            'session_expires_at': int(time.time()) + ttl,
+            'session_ttl_seconds': ttl})
         response.set_cookie(SESSION_COOKIE, token, max_age=ttl, path='/',
                             httponly=True, samesite='strict',
                             secure=cookie_secure(request))
@@ -725,10 +811,16 @@ def install(S):
     def me(request: Request):
         who = principal(request)
         role = who.get('role') or 'admin'
+        expires = who.get('session_expires')
         return {'username': who.get('username'),
                 'user_id': who.get('user_id'), 'role': role,
                 'kind': who.get('kind'),
-                'categories': sorted(ROLE_CATEGORIES.get(role, ()))}
+                'categories': sorted(ROLE_CATEGORIES.get(role, ())),
+                # 直接ログイン時のみ期限が分かる（中継・APIキーは null）。
+                'session_expires_at': expires,
+                'session_expires_in_seconds': (
+                    max(0, int(expires - time.time()))
+                    if isinstance(expires, (int, float)) else None)}
 
     @S.app.post('/api/auth/password')
     def change_password(p: dict, request: Request):
@@ -749,7 +841,9 @@ def install(S):
             token = store.create_session(who['username'], ttl)
         except UserAuthError:
             raise HTTPException(401, 'ユーザが有効ではありません') from None
-        response = JSONResponse({'ok': True})
+        response = JSONResponse({'ok': True,
+                                 'session_expires_at': int(time.time()) + ttl,
+                                 'session_ttl_seconds': ttl})
         response.set_cookie(SESSION_COOKIE, token, max_age=ttl, path='/',
                             httponly=True, samesite='strict',
                             secure=cookie_secure(request))
