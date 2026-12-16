@@ -207,7 +207,7 @@ class AccessibilityUiTest(unittest.TestCase):
                        "let eventsTicket=0;",
                        "ticket=++eventsTicket",
                        "ticket!==eventsTicket)return;",
-                       "let diffTicket=0;",
+                       "let diffTicket=0,diffLoadPromise=null,diffLoadingFor=null;",
                        "const ticket=++diffTicket;",
                        "ticket!==diffTicket)return;diff=out;",
                        "if(ticket===diffTicket)text('diffNote'",
@@ -260,6 +260,32 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertNotIn(
             "text('healthText',e.status===401?'認証が必要':'取得失敗')", dev)
 
+
+
+    def test_dev_diff_diagnostic_git_busy_guards(self):
+        # 差分取得は同じジョブで重ねず（正式反映は同じPromiseを待つ）、
+        # 取得中は古い差分の保存も止める。診断は4ボタン相互排他で
+        # aria-busy を付け、Gitコミット/revert中は対象・メッセージ・
+        # 状態/差分取得を固定して実行中の編集や古い応答で上書き
+        # しない（タスクAD）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ('<button id="loadDiff" disabled>差分を取得</button>',
+                       "let diffTicket=0,diffLoadPromise=null,diffLoadingFor=null;",
+                       "if(diffLoadPromise&&diffLoadingFor===id)return diffLoadPromise;",
+                       "$('diffText').setAttribute('aria-busy','true');",
+                       "$('saveDiff').disabled=!(diffLoadedFor===id&&diff);",
+                       "ジョブを選んでから「差分を取得」を押してください。",
+                       "const diagnosticButtons=['vram','policy','vramHistory','ide'];",
+                       "for(const b of diagnosticButtons)$(b).disabled=true;",
+                       "$('diagnostic').setAttribute('aria-busy','true');",
+                       "function setGitControlsDisabled(v){",
+                       "'gitPaths','gitMessage'])$(id).disabled=v}",
+                       "if(gitBusy&&!forcePaths)return;",
+                       "gitBusy=true;gitTicket++;gitDiffTicket++;",
+                       "if($('gitMessage').value.trim()===message)$('gitMessage').value='';",
+                       "async function showGitDiff(staged){if(gitBusy)return;"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("$('loadDiff').onclick=async()=>{if(!selected)return;", dev)
 
 
 if __name__ == "__main__":

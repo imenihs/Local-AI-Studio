@@ -424,4 +424,18 @@ class RemoteUXTest(unittest.TestCase):
                        '状態表示は更新済みで、'):
             self.assertIn(marker, js)
 
-
+    def test_grant_empty_state_disables_save(self):
+        # 対象ユーザーがいない・未読込のとき「割当を保存」が押せて
+        # 無反応にならないよう初期状態と再描画の両方で無効化し、
+        # 空状態では次にやることと診断表示の消去を示す（タスクAD）。
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        self.assertIn('<button type="button" id="grant-save" class="primary" disabled',
+                      html)
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('$("grant-save").disabled = busy || !currentGrantUser();',
+                       '$("grant-resources").setAttribute("aria-busy", "true");',
+                       '$("grant-resources").removeAttribute("aria-busy");',
+                       '対象ユーザーがいません。ユーザーを登録してから',
+                       '$("grant-diagnostics").textContent = "";',
+                       '対象ユーザーがいないため、割当は保存していません。'):
+            self.assertIn(marker, js)

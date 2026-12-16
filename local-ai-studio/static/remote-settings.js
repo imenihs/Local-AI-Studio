@@ -663,7 +663,8 @@ function refreshGrantDirty() {
   // 保存・再読込中は対象ユーザーと選択も固定する。途中で切り替えると
   // 別ユーザーへ割当を保存しかねないため、ボタンだけ止めない。
   const busy = savingGrants || loadingGrants;
-  $("grant-save").disabled = busy;
+  // 対象ユーザーがいない・未読込のときは、押しても無反応にせず無効化する。
+  $("grant-save").disabled = busy || !currentGrantUser();
   $("grant-reload").disabled = busy;
   $("grant-user").disabled = busy;
   document.querySelectorAll("[data-grant-resource]").forEach(
@@ -676,6 +677,7 @@ function setGrantDirty(dirty) { grantDirty = dirty; refreshGrantDirty(); }
 async function loadGrants() {
   if (loadingGrants) return null;
   loadingGrants = true; refreshGrantDirty();
+  $("grant-resources").setAttribute("aria-busy", "true");
   try {
     grantState = await api("/api/v1/admin/resource-grants");
     fillSelect("grant-user", grantState.users.map(u =>
@@ -683,7 +685,10 @@ async function loadGrants() {
     renderGrants();
     return null;
   } catch (e) { return e; }
-  finally { loadingGrants = false; refreshGrantDirty(); }
+  finally {
+    loadingGrants = false; refreshGrantDirty();
+    $("grant-resources").removeAttribute("aria-busy");
+  }
 }
 // 再読込でサーバー状態へ戻した後、保存しようとした選択を復元する。
 function restoreGrantSelection(wanted) {
@@ -700,7 +705,13 @@ function renderGrants() {
   const user = currentGrantUser();
   if (user) $("grant-user").dataset.currentName = user.username;
   const box = $("grant-resources");
-  if (!user) { box.textContent = "対象ユーザーがいません。"; return; }
+  if (!user) {
+    box.textContent = "対象ユーザーがいません。ユーザーを登録してから" +
+      "「再読み込み」を押してください。";
+    $("grant-diagnostics").textContent = "";
+    refreshGrantDirty();
+    return;
+  }
   box.replaceChildren(...grantState.available.map(name => {
     const label = document.createElement("label");
     label.className = "check";
@@ -741,7 +752,11 @@ $("grant-reload").onclick = async () => {
 $("grant-save").onclick = async () => {
   if (savingGrants || loadingGrants) return;
   const user = currentGrantUser();
-  if (!user) return;
+  if (!user) {
+    show("grant-result", "対象ユーザーがいないため、割当は保存していません。" +
+      "ユーザーを登録してから「再読み込み」を押してください。");
+    return;
+  }
   const wanted = [...document.querySelectorAll("[data-grant-resource]:checked")]
     .map(el => el.value);
   if (!confirm(`${user.username} の割当を [${wanted.join(", ") || "なし"}] にしますか？\n付けた資源は本人が実行前確認のうえ資源上限の範囲で実行できるようになり、外した資源は実行できなくなります。`)) return;

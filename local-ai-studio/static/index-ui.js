@@ -51,11 +51,17 @@ function show(title,fields,save,options={}){
         modalSaving=true;feedback.hidden=true;
         if(submit)submit.disabled=true;
         $('cancelModal').disabled=true;
+        // 保存中に本文を編集できると、保存対象は開始時点の値なのに
+        // 完了でモーダルが閉じて編集分が黙って消える。本文の操作要素も
+        // 止め、元々無効だった要素は完了後も無効のまま戻す。
+        const frozen=[...$('modalBody').querySelectorAll('input,select,textarea,button')].filter(el=>!el.disabled);
+        for(const el of frozen)el.disabled=true;
         $('modal').setAttribute('aria-busy','true');
         try{await save();modalTrackUnsaved=false;modalInitialHash=null;$('modal').close()}
         catch(err){feedback.textContent=err.message||'保存できませんでした。';feedback.hidden=false}
         finally{
             modalSaving=false;
+            for(const el of frozen)el.disabled=false;
             if(submit)submit.disabled=false;
             $('cancelModal').disabled=false;
             $('modal').removeAttribute('aria-busy');

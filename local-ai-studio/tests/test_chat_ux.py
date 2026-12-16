@@ -458,5 +458,17 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, ui)
 
 
+    def test_modal_save_freezes_body_controls(self):
+        # 保存中にモーダル本文を編集できると、保存対象は開始時点の値
+        # なのに完了で閉じて編集分が黙って消える。本文の操作要素も
+        # 止め、元々無効だった要素は完了後も無効のまま戻す（タスクAD）。
+        ui = self.js["index-ui.js"]
+        for marker in ("const frozen=[...$('modalBody').querySelectorAll("
+                       "'input,select,textarea,button')].filter(el=>!el.disabled);",
+                       "for(const el of frozen)el.disabled=true;",
+                       "for(const el of frozen)el.disabled=false;"):
+            self.assertIn(marker, ui)
+
+
 if __name__ == "__main__":
     unittest.main()
