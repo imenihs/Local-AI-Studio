@@ -215,7 +215,7 @@ $('accountSettings').onclick=async()=>{
     }catch(e){$('accountNotice').textContent=e.message}
 };
 $('accountLogout').onclick=async()=>{
-    if(busy||uploading||!confirm('ログアウトしますか？'))return;
+    if(busy||uploading||!confirm('ログアウトしますか？未送信の下書きは消えます。'))return;
     try{
         if(remoteWeb){const r=await fetch(appPath('/session'),{method:'DELETE'});if(!r.ok)throw await responseError(r)}
         else{
@@ -263,7 +263,7 @@ async function openAccountUsers(){
             const info=accountText(u.username+' / '+accountRoleLabel(u.role)+(u.disabled?' / 無効':' / 有効'));
             const edit=accountButton('編集',()=>openEdit(u));
             const del=accountButton('削除',async()=>{
-                if(!confirm('ユーザー '+u.username+' を削除しますか？ 既存データは自動移管しません。'))return;
+                if(!confirm('ユーザー '+u.username+' を削除しますか？ 既存データは自動移管しません。この操作は取り消せません。'))return;
                 try{await api('/api/auth/users/'+encodeURIComponent(u.username),{method:'DELETE'});if(u.username===me.username){location.reload();return}$('modal').close();await openAccountUsers()}
                 catch(e){$('modalBody').querySelector('[role=alert]').textContent=e.message;$('modalBody').querySelector('[role=alert]').hidden=false}
             });row.append(info,edit,del);list.append(row)

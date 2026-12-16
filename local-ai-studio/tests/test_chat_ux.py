@@ -87,6 +87,35 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("参照できる他のチャットがまだありません",
                       self.js["index-ui.js"])
 
+    def test_tool_stage_marks_phase_and_search_wording_matches_scope(self):
+        run = self.js["index-run.js"]
+        # ツール開始行は完了後も残るため、記号・色・進捗文で状態を区別する。
+        for mark in ("start:'▶ '", "ok:'✓ '", "error:'✕ '",
+                     "confirmation_required:'⚠ '"):
+            self.assertIn(mark, run)
+        self.assertIn("'tool-'+(x.phase||'ok')", run)
+        self.assertIn("ツールが失敗しました。回答を生成中…", run)
+        self.assertIn("実行前確認が必要です。回答を生成中…", run)
+        self.assertIn(".stage.tool-error{color:#ff9b9b}", self.css)
+        self.assertIn(".stage.tool-error{color:#b91c1c}", self.css)
+        # 検索はタイトル＋本文が対象。placeholder等を実範囲へそろえる。
+        self.assertIn('placeholder="チャット検索（タイトル・本文）"', self.html)
+        self.assertNotIn("チャット名で検索", self.html)
+        # モバイルでは本文入力・モーダル入力も16pxにして自動ズームを避ける。
+        self.assertIn("#input,dialog input:not([type=checkbox])", self.css)
+
+    def test_destructive_confirms_name_target_and_irreversibility(self):
+        self.assertIn("資料「'+f.name+'」を完全に削除しますか？"
+                      "この操作は取り消せません。",
+                      self.js["index-handlers.js"])
+        self.assertNotIn("confirm('資料を完全に削除しますか？')",
+                         self.js["index-handlers.js"])
+        ui = self.js["index-ui.js"]
+        self.assertIn("既存データは自動移管しません。この操作は取り消せません。", ui)
+        self.assertIn("ログアウトしますか？未送信の下書きは消えます。", ui)
+        self.assertIn("コードを選択して手動でコピーしてください。",
+                      self.js["index-render.js"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -57,16 +57,20 @@ async function readRun(v,response){
                 stageItem(v.stages,x.model+'：'+x.text,x.detail);
                 if(!x.detail&&!x.text.startsWith('推論予算'))setProgress(x.model+' · '+x.text);
                 break;
-            case 'tool':
+            case 'tool':{
                 // チャットエージェントのツール進捗（実行中／完了／失敗／確認待ち）。
                 // 差分・テスト結果は detail に入るため、そのままチャットに流れる。
-                stageItem(v.stages,'ツール：'+x.text,x.detail);
-                setProgress(x.phase==='start'?x.text+'…':'回答を生成中…');
+                // 開始行は完了後も残るため、記号と色で状態を区別し、失敗・
+                // 確認待ちは進捗表示にも出して完了と誤認させない。
+                const toolMarks={start:'▶ ',ok:'✓ ',error:'✕ ',confirmation_required:'⚠ '};
+                const toolItem=stageItem(v.stages,(toolMarks[x.phase]||'')+'ツール：'+x.text,x.detail);
+                toolItem.classList.add('toolStage','tool-'+(x.phase||'ok'));
+                setProgress(x.phase==='start'?x.text+'…':x.phase==='error'?'ツールが失敗しました。回答を生成中…':x.phase==='confirmation_required'?'実行前確認が必要です。回答を生成中…':'回答を生成中…');
                 // 投入したジョブ／開始したテストは完了通知の監視対象にする。
                 if(x.job_id)watchChatJob(x.job_id,x.job_status);
                 if(x.test_run_id)watchChatTest(x.test_run_id,x.test_status);
                 if(x.execution_id)watchChatExecution(x.execution_id,x.execution_status);
-                break;
+                break;}
             case 'metrics':
                 v.meta.textContent=x.model+' / '+x.mode+' / '+(x.tps??'—')+' t/s';
                 break;
