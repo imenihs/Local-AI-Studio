@@ -1,0 +1,62 @@
+"""チャット画面アクセシビリティ（aria・フォーカス・コントラスト・モバイル）の回帰テスト。"""
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def _luminance(hex_color):
+    channels = [int(hex_color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+              for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _contrast(fg, bg):
+    hi, lo = sorted((_luminance(fg), _luminance(bg)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+class AccessibilityUiTest(unittest.TestCase):
+    def setUp(self):
+        self.html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
+        self.css = (ROOT / "static" / "index.css").read_text(encoding="utf-8")
+
+    def test_icon_only_controls_and_regions_have_accessible_names(self):
+        # 記号だけのボタンは読み上げ名が無いと用途が伝わらない。
+        self.assertIn('id="addProject" aria-label="プロジェクトを追加"', self.html)
+        self.assertIn('id="toggle" aria-label="チャット一覧を開閉" '
+                      'aria-controls="sidebar"', self.html)
+        self.assertIn('<aside id="sidebar" aria-label="チャットとプロジェクト">',
+                      self.html)
+        # ラベル要素の無い select・状態表示・モーダルにも名前と通知経路を付ける。
+        self.assertIn('id="scope" aria-label="添付の共有範囲"', self.html)
+        self.assertIn('id="status" role="status" aria-live="polite"', self.html)
+        self.assertIn('<dialog id="modal" aria-labelledby="modalTitle">', self.html)
+
+    def test_keyboard_focus_is_visible(self):
+        # dev.html / remote.css にはある :focus-visible が index.css だけ欠けていた。
+        self.assertIn(":focus-visible{outline:2px solid var(--accent)", self.css)
+        # 入力欄自体は outline:0 のため、枠側の focus-within で位置を示す。
+        self.assertIn("form:focus-within{border-color:var(--accent)}", self.css)
+
+    def test_mobile_tap_targets_and_input_zoom(self):
+        mobile = self.css.split("@media(max-width:700px){button,select{", 1)[1]
+        self.assertIn("min-height:44px", mobile)
+        # 16px未満の入力欄は iOS Safari がフォーカス時に自動ズームする。
+        self.assertIn("#chatSearch{font-size:16px}", mobile)
+        self.assertIn("@media(prefers-reduced-motion:reduce)", self.css)
+
+    def test_text_colors_meet_wcag_aa_contrast(self):
+        variables = dict(re.findall(r"--(bg|side|muted|accent):(#[0-9a-fA-F]{6})",
+                                    self.css))
+        for fg in ("muted", "accent"):
+            for bg in ("bg", "side"):
+                self.assertGreaterEqual(
+                    _contrast(variables[fg], variables[bg]), 4.5,
+                    f"--{fg} on --{bg} が WCAG AA (4.5:1) 未満")
+
+
+if __name__ == "__main__":
+    unittest.main()
