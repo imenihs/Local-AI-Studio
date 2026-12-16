@@ -49,7 +49,9 @@ PUBLIC_PAGES = {'/', '/dev', '/remote', '/assets/tex-svg.js',
 # operatorは他PC操作のみ、adminは設定変更も可）を通り、設定変更・正式反映・
 # git操作の最終判定は Studio 側の共通ゲート（adminセッション必須）が行う。
 WEB_RESOURCES = {'auth', 'chat', 'chats', 'continue-config', 'projects', 'render', 'settings', 'status'}
-WEB_V1_RESOURCES = {'dev', 'remote', 'vram'}
+WEB_V1_RESOURCES = {'dev', 'remote', 'vram', 'delegate', 'verify'}
+# admin配下は画面が使う2資源だけ狭く通す（将来のadmin経路を自動で開けない）。
+WEB_V1_ADMIN_RESOURCES = {'backup', 'resource-grants'}
 REQUEST_HEADERS = ('accept', 'content-type', 'mcp-protocol-version', 'origin')
 RESPONSE_HEADERS = (
     'allow', 'cache-control', 'content-disposition', 'content-encoding', 'content-length',
@@ -66,7 +68,10 @@ def web_api_allowed(path):
     if len(parts) < 2 or parts[0] != 'api':
         return False
     if parts[1] == 'v1':
-        return len(parts) >= 3 and parts[2] in WEB_V1_RESOURCES
+        if len(parts) >= 3 and parts[2] in WEB_V1_RESOURCES:
+            return True
+        return (len(parts) >= 4 and parts[2] == 'admin'
+                and parts[3] in WEB_V1_ADMIN_RESOURCES)
     return parts[1] in WEB_RESOURCES
 
 
