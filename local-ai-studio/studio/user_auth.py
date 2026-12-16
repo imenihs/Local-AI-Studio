@@ -175,6 +175,12 @@ def required_category(path):
     if path == '/api/v1/admin/audit' or path.startswith(
             '/api/v1/admin/audit/'):
         return 'settings'
+    # モデル更新確認・ワンクリック更新（担当F）。数GB取得と生成停止を
+    # 伴う管理操作のため設定系とし、admin 以外へは開かない。実ゲートは
+    # model_updates_api 側（adminセッション／許可ネットワーク直接）。
+    if path == '/api/v1/admin/models' or path.startswith(
+            '/api/v1/admin/models/'):
+        return 'settings'
     if (path == '/api/v1/remote/settings'
             or path == '/api/v1/remote/agents'
             or path.startswith('/api/v1/remote/agents/')

@@ -57,8 +57,8 @@ class RemoteUXTest(unittest.TestCase):
         # 編集/削除の対象名が画面文言だけで分かること。
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
         js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
-        # 概要へ戻る導線は各パネルに1つ（監査ログパネル追加で7つ、担当AN）。
-        self.assertEqual(html.count('class="panel-back" href="#status"'), 7)
+        # 概要へ戻る導線は各パネルに1つ（モデル更新パネル追加で8つ、担当F）。
+        self.assertEqual(html.count('class="panel-back" href="#status"'), 8)
         self.assertIn('資源割当・バックアップ設定は対象外', html)
         self.assertIn('資源割当は対象外で、「割当を保存」で別に保存', html)
         self.assertIn('この接続先を保存（設定全体）', html)

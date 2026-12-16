@@ -52,7 +52,7 @@ WEB_RESOURCES = {'auth', 'chat', 'chats', 'continue-config', 'projects', 'render
 WEB_V1_RESOURCES = {'dev', 'remote', 'vram', 'delegate', 'verify'}
 # admin配下は画面が使う資源だけ狭く通す（将来のadmin経路を自動で開けない）。
 # 最終認可はStudio側ゲート（adminセッション／許可ネットワーク直接）。
-WEB_V1_ADMIN_RESOURCES = {'backup', 'resource-grants', 'audit'}
+WEB_V1_ADMIN_RESOURCES = {'backup', 'resource-grants', 'audit', 'models'}
 REQUEST_HEADERS = ('accept', 'content-type', 'mcp-protocol-version', 'origin')
 RESPONSE_HEADERS = (
     'allow', 'cache-control', 'content-disposition', 'content-encoding', 'content-length',

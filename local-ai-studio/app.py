@@ -43,6 +43,7 @@ from studio.runtime import (CONTINUE_TOKEN_RATIO, MODES, SYSTEM, URL,
                               Incomplete, StudioContext)
 from studio.backup_api import install_backup
 from studio.audit_api import install_audit
+from studio.model_updates_api import install_model_updates
 from studio.body_limit import BodyLimitMiddleware
 from studio.schemas import Chat, Policy
 from studio.storage import (initialize_chat_db, normalize_chat_title,
@@ -255,6 +256,19 @@ ide_api.install(S)
 dev_jobs = install_v071(app, db, BASE, CONFIG, S.ask_specialist,
                         S.SERVERS.urls(), S.benchmark_probe, lock)
 S.dev_jobs = dev_jobs
+
+# モデル更新確認・ワンクリック更新（担当F）。対象は config 定義済み
+# モデルだけ。生成・開発ジョブ実行中は開始を拒否し、更新中は GPU
+# ロックを保持して新しい生成を開始させない。
+def _active_job_counts():
+    jobs = getattr(S.dev_jobs, 'active', {}) or {}
+    workflows = getattr(getattr(S.dev_jobs, 'workflows', None),
+                        'active', {}) or {}
+    return len(jobs), len(workflows)
+
+
+S.model_updates = install_model_updates(
+    app, CONFIG, S.SERVERS, lock, _active_job_counts)
 
 # バックアップ管理APIと定期実行（担当Y）。保存先は config.local.json の
 # backup.destination で指定し、未指定なら作成しない（明示エラー）。

@@ -331,7 +331,7 @@ async function loadAgentJobs() {
 }
 
 $("refresh").onclick = async () => {
-  try { await loadAccountBadge(); await loadStatus(); await loadSettings(); if (location.hash === "#flow-agent") await loadAgentJobs(); if (location.hash === "#backup") await loadBackup(); }
+  try { await loadAccountBadge(); await loadStatus(); await loadSettings(); if (location.hash === "#flow-agent") await loadAgentJobs(); if (location.hash === "#backup") await loadBackup(); if (location.hash === "#models") await loadModels(false); }
   catch (e) { showError("settings-result", e); }
 };
 $("ssh-target").onchange = updateStepBadges;
@@ -885,5 +885,174 @@ window.addEventListener("hashchange", () => {
     loadAudit().catch((e) => showError("audit-result", e));
 });
 if (location.hash === "#audit") loadAudit().catch((e) => showError("audit-result", e));
+// モデル更新（担当F）。config定義済みモデルの一覧・digest・更新有無を
+// 表示し、更新はNDJSONストリームで進捗と動作確認結果を受け取る。
+// 対象は別名だけを送り、モデル名はサーバー側でconfigから解決する。
+let modelsUpdating = false;
+function modelDigestShort(digest) {
+  return digest ? digest.slice(0, 12) : "—";
+}
+function modelSize(bytes) {
+  if (bytes == null) return "—";
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  if (bytes < 1024 * 1024 * 1024)
+    return (bytes / 1024 / 1024).toFixed(1) + " MB";
+  return (bytes / 1024 / 1024 / 1024).toFixed(2) + " GB";
+}
+async function loadModels(check) {
+  const r = await api("/api/v1/admin/models/status" + (check ? "?check=1" : ""));
+  const rows = (r.models || []).map((m) => {
+    let state;
+    if (m.error) state = "<span class='fail'>" + htmlText(m.error) + "</span>";
+    else if (m.installed === false) state = "未取得";
+    else if (m.installed) state = "取得済み" + (m.loaded ? "（読込中）" : "");
+    else state = "不明";
+    let update;
+    if (m.check_error)
+      update = "<span class='fail'>確認失敗: " + htmlText(m.check_error) + "</span>";
+    else if (m.update_available === true)
+      update = m.installed ? "<strong>更新あり</strong>" : "<strong>取得可能</strong>";
+    else if (m.update_available === false) update = "最新です";
+    else update = "未確認（「更新を確認」を押してください）";
+    const canUpdate = !modelsUpdating && !r.busy_reason && !m.error &&
+      !m.check_error && m.update_available !== false;
+    const label = m.installed ? "更新する" : "取得する";
+    const reason = r.busy_reason || m.check_error || m.error ||
+      (m.update_available === false ? "既に最新です" : "");
+    return "<tr><td>" + htmlText(m.alias) + "</td><td>" + htmlText(m.model) +
+      "</td><td>" + state + "</td><td title='" + htmlText(m.local_digest || "") +
+      "'>" + modelDigestShort(m.local_digest) + "</td><td title='" +
+      htmlText(m.registry_digest || "") + "'>" +
+      modelDigestShort(m.registry_digest) + "</td><td>" + update +
+      "</td><td>" + modelSize(m.size_bytes) + "</td><td>" +
+      "<button type='button' data-model-update='" + htmlText(m.alias) +
+      "' data-model-name='" + htmlText(m.model) + "'" +
+      (canUpdate ? "" : " disabled") +
+      (reason ? " title='" + htmlText(reason) + "'" : "") + ">" + label +
+      "</button></td></tr>";
+  }).join("");
+  $("models-list").innerHTML =
+    (r.busy_reason
+      ? "<p class='note'>現在は更新を開始できません: " +
+        htmlText(r.busy_reason) + "</p>"
+      : "") +
+    (rows
+      ? "<table><tr><th>別名</th><th>モデル</th><th>状態</th>" +
+        "<th>現在digest</th><th>レジストリdigest</th><th>更新</th>" +
+        "<th>サイズ</th><th>操作</th></tr>" + rows + "</table>"
+      : "<p class='note'>configにモデルが定義されていません。</p>");
+  document.querySelectorAll("[data-model-update]").forEach((b) => {
+    b.onclick = () => updateModel(b.dataset.modelUpdate, b.dataset.modelName)
+      .catch((e) => showError("models-result", e));
+  });
+  return r;
+}
+async function updateModel(alias, model) {
+  if (modelsUpdating) return;
+  if (!confirm("モデル " + model + "（別名 " + alias + "）を更新しますか？\n" +
+      "・数GBのダウンロードになる場合があります\n" +
+      "・更新中は新しい生成・ジョブのモデル呼び出しが待たされます\n" +
+      "・完了後に短い生成で動作確認まで行います\n" +
+      "・digestが変わると旧版はこのタグでは使えなくなります")) return;
+  modelsUpdating = true;
+  $("models-check").disabled = true;
+  $("models-reload").disabled = true;
+  $("models-progress").hidden = false;
+  $("models-progress-bar").value = 0;
+  $("models-progress-text").textContent = "更新を開始しています…";
+  show("models-result", "");
+  try {
+    let res = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const headers = { "Content-Type": "application/json",
+        ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}) };
+      try {
+        res = await fetch(appPath("/api/v1/admin/models/update"), {
+          method: "POST", headers,
+          body: JSON.stringify({ alias, confirm: true }),
+        });
+      } catch (e) {
+        throw new Error("サーバーに接続できませんでした（" +
+          (e && e.message ? e.message : e) +
+          "）。更新が始まったかは「一覧を再読み込み」でdigestを確認してください");
+      }
+      if (res.status === 401 && attempt === 0 && await askKey()) continue;
+      break;
+    }
+    if (!res.ok) {
+      const body = await res.json().catch(() => ({}));
+      throw new Error(body.detail || body.error ||
+        ("HTTP " + res.status + " " + res.statusText));
+    }
+    // NDJSONストリームを1行ずつ読み、進捗をその場で画面へ反映する。
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let finalEvent = null;
+    const handleLine = (line) => {
+      if (!line.trim()) return;
+      const event = JSON.parse(line);
+      if (event.type === "progress" || event.type === "started" ||
+          event.type === "verifying") {
+        if (event.percent != null)
+          $("models-progress-bar").value = event.percent;
+        $("models-progress-text").textContent =
+          (event.status || "更新中…") +
+          (event.percent != null ? "（" + event.percent + "%）" : "") +
+          (event.total_bytes
+            ? " " + modelSize(event.completed_bytes) + " / " +
+              modelSize(event.total_bytes)
+            : "");
+      } else if (event.type === "done" || event.type === "error") {
+        finalEvent = event;
+      }
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      lines.forEach(handleLine);
+    }
+    handleLine(buffer);
+    if (!finalEvent)
+      throw new Error("更新結果を受け取れませんでした。" +
+        "「更新を確認」で現在のdigestを確認してください");
+    if (finalEvent.type === "done" && finalEvent.ok) {
+      $("models-progress-bar").value = 100;
+      $("models-progress-text").textContent = "完了";
+      show("models-result", finalEvent.message + "\n" +
+        "digest: " + modelDigestShort(finalEvent.old_digest) + " → " +
+        modelDigestShort(finalEvent.new_digest) + "\n" +
+        "動作確認の応答: " + (finalEvent.verify.response || ""));
+    } else {
+      $("models-progress-text").textContent = "失敗";
+      show("models-result", "更新に失敗しました: " +
+        (finalEvent.error || "不明なエラー") + "\n" +
+        (finalEvent.message || ""));
+    }
+    await loadModels(true).catch(() => {});
+  } finally {
+    modelsUpdating = false;
+    $("models-check").disabled = false;
+    $("models-reload").disabled = false;
+  }
+}
+$("models-reload").onclick = () =>
+  loadModels(false).catch((e) => showError("models-result", e));
+$("models-check").onclick = () => {
+  show("models-result", "レジストリへ更新を確認中…");
+  loadModels(true)
+    .then(() => show("models-result", "更新確認が終わりました。"))
+    .catch((e) => showError("models-result", e));
+};
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#models")
+    loadModels(false).catch((e) => showError("models-result", e));
+});
+if (location.hash === "#models")
+  loadModels(false).catch((e) => showError("models-result", e));
+
 loadAccountBadge();
 loadStatus().then(() => { if (location.hash === "#flow-agent") return loadAgentJobs(); }).catch((e) => { $("status-cards").textContent = "状態取得に失敗しました。"; showError("settings-result", e); });

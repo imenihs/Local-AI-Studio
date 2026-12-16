@@ -189,7 +189,7 @@ class AuditApiTest(unittest.TestCase):
             encoding='utf-8')
         self.assertIn(
             "WEB_V1_ADMIN_RESOURCES = {'backup', 'resource-grants', "
-            "'audit'}", gateway)
+            "'audit', 'models'}", gateway)
 
 
 if __name__ == '__main__':
