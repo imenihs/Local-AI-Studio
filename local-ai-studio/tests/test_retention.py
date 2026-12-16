@@ -83,7 +83,7 @@ class AuditRotationTest(unittest.TestCase):
             # 旧形式は消えず、追記もされない。
             self.assertEqual(legacy.read_text(encoding='utf-8'),
                              '{"old": true}\n')
-            self.assertEqual(audit.retention_days, 14)
+            self.assertEqual(audit.retention_days, 90)
 
     def test_prune_only_expired_dated(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -134,7 +134,7 @@ class _FakeResult:
 class SettingsRetentionTest(unittest.TestCase):
     def test_defaults_and_validation(self):
         remote = validate_remote_settings({})
-        self.assertEqual(remote['audit_retention_days'], 14)
+        self.assertEqual(remote['audit_retention_days'], 90)
         self.assertEqual(remote['worktree_retention_days'], 7)
         remote = validate_remote_settings(
             {'audit_retention_days': 30, 'worktree_retention_days': 3})

@@ -5,7 +5,7 @@
   過ぎた日次ファイルだけを削除する。日付なしの旧形式ファイル
   （例: ``remote-audit.jsonl``）は既存ログとして一切消さず、
   追記もしない（新しい記録は日次ファイルへ書く）。
-- 保持日数の検証を一箇所に集める。監査ログ（既定14日）と
+- 保持日数の検証を一箇所に集める。監査ログ（既定90日、2026-12-16確定。拒否監査も90日で期限切れ自動削除）と
   worktree（既定7日）で同じ規則を使う。
 
 削除の安全側の決めごと:
@@ -20,7 +20,7 @@ import re
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
-DEFAULT_AUDIT_RETENTION_DAYS = 14
+DEFAULT_AUDIT_RETENTION_DAYS = 90
 DEFAULT_WORKTREE_RETENTION_DAYS = 7
 MAX_RETENTION_DAYS = 3650
 
