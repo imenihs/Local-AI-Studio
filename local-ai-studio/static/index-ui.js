@@ -119,7 +119,7 @@ function resetChat(){saveDraft();historyRequest++;loadingHistory=false;older=new
 // 元へ戻す。切替自体は完了して一覧だけ更新できない場合は区別する。
 let switchingProject=false;
 $('project').onchange=async()=>{
-    if(uploading||switchingProject){$('project').value=projectId;return}
+    if(uploading||importingChat||switchingProject){$('project').value=projectId;return}
     const previous=projectId,next=$('project').value;
     const nextName=next?(projects.find(x=>x.id===next)?.name||next):'未分類';
     switchingProject=true;$('project').disabled=true;

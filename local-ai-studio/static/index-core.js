@@ -4,16 +4,33 @@
 // Local AI Studio チャット画面。サーバ API（app.py）との通信と表示だけを担い、生成・保存はサーバ側で行う。
 // remoteWeb（中継経由）ではキーをブラウザに保持せずセッションに任せ、自宅直接接続時のみ Bearer キーを送る。
 // ユーザー／モデル由来の文字列は原則 textContent で入れ、innerHTML はサーバ側で無害化済みの描画結果だけに使う。
-const appBase=new URL('.',location.href).pathname;const appPath=path=>appBase+path.replace(/^\//,'');const remoteWeb=appBase!=='/';const keySlot='localai_key';if(remoteWeb)sessionStorage.removeItem('localai_key:'+appBase);const $=id=>document.getElementById(id);let attached=[],uploading=false;let current=null,busy=false,controller=null,projectId='',projects=[],allChats=[];const drafts=new Map(); // 未送信下書きはメモリ内のみ保持する（共有PCへ残さない）。キーはチャットID、新規チャット分は 'new:'+projectId。let key=remoteWeb?'':localStorage.getItem(keySlot)||sessionStorage.getItem(keySlot)||'';let signedIn=false;
+const appBase=new URL('.',location.href).pathname;const appPath=path=>appBase+path.replace(/^\//,'');const remoteWeb=appBase!=='/';const keySlot='localai_key';if(remoteWeb)sessionStorage.removeItem('localai_key:'+appBase);const $=id=>document.getElementById(id);let attached=[],uploading=false,importingChat=false;let current=null,busy=false,controller=null,projectId='',projects=[],allChats=[];const drafts=new Map(); // 未送信下書きはメモリ内のみ保持する（共有PCへ残さない）。キーはチャットID、新規チャット分は 'new:'+projectId。let key=remoteWeb?'':localStorage.getItem(keySlot)||sessionStorage.getItem(keySlot)||'';let signedIn=false;
 // 認証ヘッダ生成。中継経由では送らない（セッション認証済みのため、キーを露出させない）。
 function bearer(){return remoteWeb||!key?{}:{Authorization:'Bearer '+key}}
 function auth(){return {...bearer(),'Content-Type':'application/json'}}
 // エラー応答を日本語メッセージ化する。401 はキー確認を促し、status を保持して呼び出し側で分岐できるようにする。
+// detail は文字列とは限らない（入力検証エラーは [{loc,msg}] の配列で返る）。
+// 配列・オブジェクトのまま Error へ渡すと「[object Object]」や汎用文言になり、
+// どの入力が悪いか分からなくなるため、項目名付きで読み取れる形へ整える。
+function detailText(detail){
+    if(typeof detail==='string')return detail;
+    if(Array.isArray(detail)){
+        return detail.map(item=>{
+            if(typeof item==='string')return item;
+            const field=Array.isArray(item?.loc)?item.loc.filter(x=>x!=='body').join('.'):'';
+            const message=item?.msg||item?.message||'';
+            return message?(field?field+': '+message:message):'';
+        }).filter(Boolean).join('／');
+    }
+    if(detail&&typeof detail==='object')return detail.msg||detail.message||'';
+    return '';
+}
 async function responseError(response){
     let detail;
     try{detail=(await response.json()).detail}catch{}
     const fallback=response.status===401?'APIキーを確認してください。':response.status===429?'混み合っています。時間をおいてもう一度お試しください。（HTTP 429）':response.status>=500?'サーバー側でエラーが発生しました。時間をおいてもう一度お試しください。（HTTP '+response.status+'）':'通信エラー（HTTP '+response.status+'）';
-    let err=Error(typeof detail==='string'&&detail?detail:fallback);
+    const message=detailText(detail);
+    let err=Error(message?message:fallback);
     err.status=response.status;
     return err;
 }
@@ -76,7 +93,7 @@ function drawChatList(){
             :'このプロジェクトのチャットはまだありません。「＋ 新規チャット」か、下の入力欄から送信すると始まります。';
         $('list').append(empty);return;
     }
-    for(let x of rows){let row=document.createElement('div');row.className='chatitem';let b=document.createElement('button');b.textContent=x.title+(x.owner_is_self?'':'［所有者: '+(x.owner_username||'なし')+'］');b.className=x.id===current?'active':'';if(x.id===current)b.setAttribute('aria-current','true');b.onclick=async()=>{if(uploading)return;await detachRun();load(x.id)};let ren=document.createElement('button');ren.textContent='✎';ren.ariaLabel='チャット「'+x.title+'」の名前を変更';ren.title=ren.ariaLabel;ren.onclick=async()=>{if(busy||uploading||ren.disabled)return;let title=prompt('チャット名',x.title);if(title===null||!title.trim()||title.trim()===x.title)return;ren.disabled=true;let renamed=false;try{await api('/api/chats/'+x.id,{method:'PATCH',body:JSON.stringify({title:title.trim(),project_id:x.project_id||null})});renamed=true;await refresh()}catch(e){alert(renamed?'チャット「'+title.trim()+'」への名前変更は完了しましたが、一覧を更新できませんでした: '+e.message+'。ページを再読み込みしてください。':'チャット「'+x.title+'」の名前を変更できませんでした: '+e.message+'。名前はそのままです。')}finally{ren.disabled=renamed}};let del=document.createElement('button');del.textContent='×';del.ariaLabel='チャット「'+x.title+'」を削除';del.title=del.ariaLabel;del.onclick=async()=>{if(busy||uploading||del.disabled||!confirm('チャット「'+x.title+'」を削除しますか？この操作は取り消せません。'))return;del.disabled=true;ren.disabled=true;let deleted=false;try{await api('/api/chats/'+x.id,{method:'DELETE'});deleted=true;if(current===x.id)resetChat();drafts.delete(x.id);await refresh()}catch(e){if(!deleted){del.disabled=false;ren.disabled=false}alert(deleted?'チャット「'+x.title+'」の削除は完了しましたが、一覧を更新できませんでした: '+e.message+'。ページを再読み込みしてください。':'チャット「'+x.title+'」を削除できませんでした: '+e.message+'。一覧はそのままです。')}};row.append(b,ren,del);$('list').append(row);if(x.match_snippet){let sn=document.createElement('div');sn.className='chatSnippet';sn.textContent=x.match_snippet;$('list').append(sn)}}
+    for(let x of rows){let row=document.createElement('div');row.className='chatitem';let b=document.createElement('button');b.textContent=x.title+(x.owner_is_self?'':'［所有者: '+(x.owner_username||'なし')+'］');b.className=x.id===current?'active':'';if(x.id===current)b.setAttribute('aria-current','true');b.onclick=async()=>{if(uploading||importingChat)return;await detachRun();load(x.id)};let ren=document.createElement('button');ren.textContent='✎';ren.ariaLabel='チャット「'+x.title+'」の名前を変更';ren.title=ren.ariaLabel;ren.onclick=async()=>{if(busy||uploading||ren.disabled)return;let title=prompt('チャット名',x.title);if(title===null||!title.trim()||title.trim()===x.title)return;ren.disabled=true;let renamed=false;try{await api('/api/chats/'+x.id,{method:'PATCH',body:JSON.stringify({title:title.trim(),project_id:x.project_id||null})});renamed=true;await refresh()}catch(e){alert(renamed?'チャット「'+title.trim()+'」への名前変更は完了しましたが、一覧を更新できませんでした: '+e.message+'。ページを再読み込みしてください。':'チャット「'+x.title+'」の名前を変更できませんでした: '+e.message+'。名前はそのままです。')}finally{ren.disabled=renamed}};let del=document.createElement('button');del.textContent='×';del.ariaLabel='チャット「'+x.title+'」を削除';del.title=del.ariaLabel;del.onclick=async()=>{if(busy||uploading||del.disabled||!confirm('チャット「'+x.title+'」を削除しますか？この操作は取り消せません。'))return;del.disabled=true;ren.disabled=true;let deleted=false;try{await api('/api/chats/'+x.id,{method:'DELETE'});deleted=true;if(current===x.id)resetChat();drafts.delete(x.id);await refresh()}catch(e){if(!deleted){del.disabled=false;ren.disabled=false}alert(deleted?'チャット「'+x.title+'」の削除は完了しましたが、一覧を更新できませんでした: '+e.message+'。ページを再読み込みしてください。':'チャット「'+x.title+'」を削除できませんでした: '+e.message+'。一覧はそのままです。')}};row.append(b,ren,del);$('list').append(row);if(x.match_snippet){let sn=document.createElement('div');sn.className='chatSnippet';sn.textContent=x.match_snippet;$('list').append(sn)}}
 }
 // 検索入力は300ms待ってからサーバへ問い合わせる（1文字ごとに叩かない）。
 // 世代番号で、遅れて返った古い検索結果が新しい表示を上書きしないようにする。

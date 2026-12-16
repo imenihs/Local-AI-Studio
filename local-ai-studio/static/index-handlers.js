@@ -160,29 +160,48 @@ $('ide').onclick=async()=>{
 
 // チャット単体の書き出し/読み込み（担当AR）。書き出しは添付実体を含まない
 // ことをモーダルで明示し、読み込みは上限・JSON parse失敗・未復元警告を出す。
-async function downloadExport(format){
-    const r=await fetch(appPath('/api/chats/'+current+'/export?format='+format),{headers:bearer()});
+async function downloadExport(format,chatId){
+    const r=await fetch(appPath('/api/chats/'+chatId+'/export?format='+format),{headers:bearer()});
     if(!r.ok)throw await responseError(r);
     const star=(r.headers.get('content-disposition')||'').match(/filename\*=UTF-8''([^;]+)/);
     saveBlob(await r.blob(),star?decodeURIComponent(star[1]):'chat.'+(format==='markdown'?'md':'json'));
 }
 $('exportChat').onclick=()=>{
-    if(busy||uploading||!current){alert('書き出すチャットを開いてください');return}
+    // 押せない理由を取り違えないよう、生成中・添付中・読み込み中・
+    // 未選択を分けて知らせる（従来は生成中でも「開いてください」だった）。
+    if(busy){alert('生成中は書き出せません。停止するか完了を待ってから、もう一度「書出」を押してください。');return}
+    if(uploading){alert('添付をアップロード中は書き出せません。完了を待ってから、もう一度「書出」を押してください。');return}
+    if(importingChat){alert('チャットを読み込み中は書き出せません。完了を待ってから、もう一度「書出」を押してください。');return}
+    if(!current){alert('書き出すチャットを開いてください');return}
+    const chatId=current;
     const note=document.createElement('p');
     note.textContent='このチャットの本文をファイルに書き出します。添付ファイルの実体は含まれず、名前だけが記録されます。再び読み込めるのはJSON形式です。';
     const row=document.createElement('div');row.className='ideButtons';
+    const formatButtons=[];
     for(const [format,label] of [['json','JSONで書き出す（読み込み用）'],['markdown','Markdownで書き出す（閲覧用）']]){
         const b=document.createElement('button');b.type='button';b.textContent=label;
-        b.onclick=async()=>{b.disabled=true;try{await downloadExport(format);$('modal').close()}catch(e){alert('チャットを'+(format==='json'?'JSON':'Markdown')+'で書き出せませんでした: '+e.message+'。チャットはそのままです。もう一度押して再試行してください。')}finally{b.disabled=false}};
+        // 両形式を同時に押すと二重ダウンロードになるため、実行中は両方止める。
+        // 対象チャットはモーダルを開いた時点で固定する。
+        b.onclick=async()=>{for(const x of formatButtons)x.disabled=true;try{await downloadExport(format,chatId);$('modal').close()}catch(e){alert('チャットを'+(format==='json'?'JSON':'Markdown')+'で書き出せませんでした: '+e.message+'。チャットはそのままです。もう一度押して再試行してください。')}finally{for(const x of formatButtons)x.disabled=false}};
+        formatButtons.push(b);
         row.append(b);
     }
     show('チャット書き出し',[note,row],async()=>{});
     $('modalForm').querySelector('button[type=submit]').hidden=true;
 };
-$('importChat').onclick=()=>{if(!busy&&!uploading)$('importFile').click()};
+$('importChat').onclick=()=>{
+    if(importingChat)return;
+    if(busy){alert('生成中はチャットを読み込めません。停止するか完了を待ってから、もう一度「チャット読込（JSON）」を押してください。');return}
+    if(uploading){alert('添付をアップロード中はチャットを読み込めません。完了を待ってから、もう一度「チャット読込（JSON）」を押してください。');return}
+    $('importFile').click();
+};
 $('importFile').onchange=async()=>{
     const file=$('importFile').files[0];$('importFile').value='';
-    if(!file||busy||uploading)return;
+    if(!file||busy||uploading||importingChat)return;
+    // 読み込み中は二重読み込みと、送信・切替との競合を防ぐ
+    // （完了時に読み込んだチャットへ移るため、途中で送ると表示が競合する）。
+    importingChat=true;$('importChat').disabled=true;updateSendButton();
+    try{
     let x;
     try{
         if(file.size>4*1024*1024)throw Error('上限4MBを超えています（'+(file.size/1048576).toFixed(1)+'MB）。分割して書き出したJSONを選んでください。');
@@ -195,6 +214,7 @@ $('importFile').onchange=async()=>{
     // 読み込み成功後の表示失敗を読み込み失敗と混同しない（タスクS）。
     try{await load(x.id)}catch(e){alert('ファイル「'+file.name+'」の読み込みは完了しましたが、チャットを開けませんでした: '+e.message+'。一覧から開いてください。');return}
     if(x.warnings?.length)alert('読み込みました。\n'+x.warnings.join('\n'));
+    }finally{importingChat=false;$('importChat').disabled=false;updateSendButton()}
 };
 // 開発管理画面への入口はここ1つ。戻る導線は遷移先の「← チャット」。
 // /remote への入口はアカウントメニューのシステム設定側（index-ui.js）。

@@ -177,5 +177,24 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(marker, dev)
 
 
+    def test_dev_list_workflow_git_stale_response_guard(self):
+        # 検索・ページング・自動更新が重なっても古い一覧応答で
+        # 新しい表示を上書きせず、開発計画の詳細も選択と一致する
+        # 応答だけ表示する。Git状態の再取得で手編集したコミット
+        # 対象を黙って上書きしない（タスクX）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("let jobsTicket=0;",
+                       "if(ticket!==jobsTicket)return;",
+                       "let workflowsTicket=0;",
+                       "if(ticket!==workflowsTicket)return;",
+                       "selectedWorkflow!==wantedWorkflow",
+                       "let gitTicket=0,gitPathsAuto='';",
+                       "if(ticket!==gitTicket)return;",
+                       "編集中のコミット対象はそのままです",
+                       "await loadGit(true)",
+                       "function detailText(detail){"):
+            self.assertIn(marker, dev)
+
+
 if __name__ == "__main__":
     unittest.main()

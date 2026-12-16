@@ -47,9 +47,10 @@ class ErrorRecoveryUiTest(unittest.TestCase):
                       self.core)
         self.assertIn("サーバー側でエラーが発生しました。時間をおいて"
                       "もう一度お試しください。", self.core)
-        # 空のdetailで空メッセージにしない。
-        self.assertIn("typeof detail==='string'&&detail?detail:fallback",
-                      self.core)
+        # 空のdetailで空メッセージにしない。配列detail（入力検証
+        # エラー）は項目名付き文言へ整えてから使う（タスクX）。
+        self.assertIn("const message=detailText(detail);", self.core)
+        self.assertIn("let err=Error(message?message:fallback);", self.core)
 
     def test_offline_banner_is_persistent_and_announced(self):
         self.assertIn("offlineBanner.id='offlineBanner';", self.core)

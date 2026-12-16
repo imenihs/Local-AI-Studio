@@ -6,8 +6,8 @@
 function updateSendButton(){
     const send=$('send');if(!send)return;
     const empty=!$('input').value.trim();
-    send.disabled=busy||uploading||loadingHistory||empty;
-    send.title=busy?'生成中です。停止するか完了を待ってください':uploading?'添付をアップロード中です':loadingHistory?'履歴を読み込み中です':empty?'メッセージを入力すると送信できます':'送信（Enter）';
+    send.disabled=busy||uploading||importingChat||loadingHistory||empty;
+    send.title=busy?'生成中です。停止するか完了を待ってください':uploading?'添付をアップロード中です':importingChat?'チャットを読み込み中です':loadingHistory?'履歴を読み込み中です':empty?'メッセージを入力すると送信できます':'送信（Enter）';
 }
 function historyControls(){
     $('older').hidden=older===null;
@@ -79,10 +79,16 @@ async function load(id,keepDraft=false){
     $('sidebar').classList.remove('open');
     try{await showHistory();await refresh();await resumeRun(id)}catch(err){if(current===id)alert('チャットを開けませんでした: '+err.message+'。一覧から選び直してください。')}
 }
-async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id,true)}$('new').onclick=async()=>{if(uploading||$('new').disabled)return;$('new').disabled=true;try{await create()}catch(e){alert('新規チャットを作成できませんでした: '+e.message+'。入力中の下書きは残っています。')}finally{$('new').disabled=false}};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=()=>scheduleChatSearch();$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
+async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id,true)}$('new').onclick=async()=>{if(uploading||importingChat||$('new').disabled)return;$('new').disabled=true;try{await create()}catch(e){alert('新規チャットを作成できませんでした: '+e.message+'。入力中の下書きは残っています。')}finally{$('new').disabled=false}};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=()=>scheduleChatSearch();$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
 // 接続確認とバージョン表示。取得失敗時も表示を壊さない。
-let statusCheckFailed=false;
+let statusCheckFailed=false,statusChecking=false;
 async function check(){
+    // 連打・online復帰と重なっても確認は1つだけにし、古い応答が
+    // 新しい接続状態を上書きしないようにする。確認中であることも示す。
+    if(statusChecking)return;
+    statusChecking=true;
+    $('status').textContent='接続確認中…';
+    $('status').setAttribute('aria-busy','true');
     try{
         let s=await api('/api/status');
         statusCheckFailed=false;
@@ -97,6 +103,9 @@ async function check(){
         $('status').style.cursor='pointer';$('status').tabIndex=0;$('status').setAttribute('role','button');$('status').setAttribute('aria-label','接続エラー。クリックまたはEnterで接続確認を再試行');
         $('status').onclick=()=>check();
         $('status').onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();check()}};
+    }finally{
+        statusChecking=false;
+        $('status').removeAttribute('aria-busy');
     }
 }
 // 接続復帰時は、失敗していた接続確認だけ自動でやり直す。

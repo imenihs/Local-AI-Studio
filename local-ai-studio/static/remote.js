@@ -65,6 +65,24 @@ function askKey() {
   return keyPrompt;
 }
 
+// detailは文字列とは限らない（入力検証エラーは[{loc,msg}]）。
+// そのままErrorへ渡すと「[object Object]」になるため項目名付きで整える。
+function detailText(detail) {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail.map((item) => {
+      if (typeof item === "string") return item;
+      const field = Array.isArray(item?.loc)
+        ? item.loc.filter((x) => x !== "body").join(".") : "";
+      const message = item?.msg || item?.message || "";
+      return message ? (field ? field + ": " + message : message) : "";
+    }).filter(Boolean).join("／");
+  }
+  if (detail && typeof detail === "object")
+    return detail.msg || detail.message || "";
+  return "";
+}
+
 async function api(path, options = {}, retried = false) {
   const headers = { ...(options.headers || {}),
     ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}) };
@@ -89,7 +107,7 @@ async function api(path, options = {}, retried = false) {
     // アプリ側のエラー文は入っていない。再起動の瞬間に起きやすい。
     const gateway = [502, 503, 504].includes(res.status) &&
       !body.detail && !body.error;
-    const err = new Error(body.detail || body.error || (gateway
+    const err = new Error(detailText(body.detail) || body.error || (gateway
       ? "サーバーに接続できませんでした（HTTP " + res.status + "）。" +
         "アプリが再起動中または停止している可能性があります"
       : "HTTP " + res.status + " " + res.statusText));
@@ -1121,7 +1139,7 @@ async function updateModel(alias, model) {
     }
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
-      throw new Error(body.detail || body.error ||
+      throw new Error(detailText(body.detail) || body.error ||
         ("HTTP " + res.status + " " + res.statusText));
     }
     // NDJSONストリームを1行ずつ読み、進捗をその場で画面へ反映する。

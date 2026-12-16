@@ -24,7 +24,7 @@ class ChatUxTest(unittest.TestCase):
         history = self.js["index-history.js"]
         self.assertIn("function updateSendButton()", history)
         self.assertIn(
-            "send.disabled=busy||uploading||loadingHistory||empty", history)
+            "send.disabled=busy||uploading||importingChat||loadingHistory||empty", history)
         self.assertIn("$('input').oninput=()=>{saveDraft();updateSendButton()}",
                       history)
         # 直接 disabled を戻す経路が残ると空送信・生成中送信が復活する。
@@ -348,12 +348,55 @@ class ChatUxTest(unittest.TestCase):
         self.assertNotIn("}catch{}\n    streamCtl?.abort();", run)
         ui = self.js["index-ui.js"]
         for marker in ("let switchingProject=false;",
-                       "if(uploading||switchingProject)",
+                       "if(uploading||importingChat||switchingProject)",
                        "$('project').disabled=true;",
                        "へ切り替えましたが、チャット一覧を更新できませんでした: ",
                        "へ切り替えできませんでした: ",
                        "$('project').value=previous;"):
             self.assertIn(marker, ui)
+
+
+    def test_import_export_double_guard_and_reason_wording(self):
+        # 読み込み中の二重読み込み・送信・切替との競合を防ぎ、
+        # 書き出しは押せない理由（生成中/添付中/読み込み中/未選択）を
+        # 分けて知らせる。両形式の同時押しも止める（タスクX）。
+        handlers = self.js["index-handlers.js"]
+        for marker in ("importingChat=true;$('importChat').disabled=true",
+                       "生成中はチャットを読み込めません。",
+                       "生成中は書き出せません。",
+                       "チャットを読み込み中は書き出せません。",
+                       "const chatId=current;",
+                       "for(const x of formatButtons)x.disabled=true",
+                       "await downloadExport(format,chatId)"):
+            self.assertIn(marker, handlers)
+        core = self.js["index-core.js"]
+        self.assertIn("importingChat=false", core)
+        self.assertIn("if(uploading||importingChat)return;await detachRun()",
+                      core)
+        history = self.js["index-history.js"]
+        self.assertIn("importingChat?'チャットを読み込み中です'", history)
+        run = self.js["index-run.js"]
+        self.assertIn("if(busy||uploading||importingChat||loadingHistory)",
+                      run)
+        ui = self.js["index-ui.js"]
+        self.assertIn("if(uploading||importingChat||switchingProject)", ui)
+
+    def test_status_check_and_detail_text(self):
+        # 接続確認の連打・online復帰との重なりを1つにし、確認中を
+        # 示す。detail配列（入力検証エラー）を項目名付きで読める
+        # 文言にする（タスクX）。
+        history = self.js["index-history.js"]
+        for marker in ("let statusCheckFailed=false,statusChecking=false;",
+                       "if(statusChecking)return;",
+                       "$('status').textContent='接続確認中…';",
+                       "setAttribute('aria-busy','true')",
+                       "removeAttribute('aria-busy')"):
+            self.assertIn(marker, history)
+        core = self.js["index-core.js"]
+        for marker in ("function detailText(detail){",
+                       "item.loc.filter(x=>x!=='body')",
+                       "const message=detailText(detail);"):
+            self.assertIn(marker, core)
 
 
 if __name__ == "__main__":

@@ -313,3 +313,13 @@ class RemoteUXTest(unittest.TestCase):
         self.assertNotIn('$("grant-reload").onclick = loadGrants;', settings)
         self.assertNotIn('catch (e) { showError("grant-result", e); '
                          'await loadGrants(); }', settings)
+
+    def test_detail_array_error_wording(self):
+        # detail配列（入力検証エラー）を「[object Object]」にせず
+        # 項目名付き文言へ整える（タスクX）。モデル更新側も同じ。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('function detailText(detail) {',
+                       'item.loc.filter((x) => x !== "body")',
+                       'detailText(body.detail) || body.error'):
+            self.assertIn(marker, js)
+        self.assertNotIn('new Error(body.detail || body.error', js)
