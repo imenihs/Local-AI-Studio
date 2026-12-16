@@ -41,6 +41,17 @@ class RemoteUXTest(unittest.TestCase):
         self.assertIn('if (!settingsDirty && !pendingEditors.size)', js)
         self.assertIn('location.origin + appBase', js)
 
+    def test_resource_grants_wording_matches_family_unlock(self):
+        # 家族限定解禁後も「実行入口は閉じたまま」等の古い文言が残ると、
+        # 割当した管理者が実行可否を誤解する。現仕様の文言であること。
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for stale in ('実行入口は閉じたまま', '隔離未成立'):
+            self.assertNotIn(stale, html)
+            self.assertNotIn(stale, js)
+        self.assertIn('実行前確認', html)
+        self.assertIn('割当済み資源のみ可', js)
+
     def test_agent_workspace_fields_and_direct_save(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
         js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')

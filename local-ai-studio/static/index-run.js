@@ -139,7 +139,7 @@ $('form').onsubmit=async e=>{
     const text=$('input').value.trim();
     if(!text)return;
     const mode=$('mode').value,effort=$('effort').value||null,cloud=mode==='cloud';
-    if(cloud&&!confirm('入力した文章をOpenAIへ送信します。機密情報がないことを確認してください。続行しますか？'))return;
+    if(cloud&&!confirm('入力した文章'+(attached.length?'と添付ファイル（'+attached.map(x=>x.name).join(', ')+'）':'')+'をOpenAIへ送信します。機密情報がないことを確認してください。続行しますか？'))return;
     try{
         if(!current)current=(await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})})).id;
         if(newer!==null)await showHistory();

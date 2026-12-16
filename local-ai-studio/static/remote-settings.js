@@ -588,7 +588,7 @@ function renderGrants() {
   $("grant-diagnostics").textContent =
     "revision " + user.revision + " / 診断: " +
     (grantState.diagnostics.map(d => `${d.workspace}:${d.state}`).join("、") || "なし") +
-    " / 実行可否: 不可（隔離未成立）";
+    " / 実行可否: " + (user.workspaces.length ? "割当済み資源のみ可（実行前確認・資源上限あり）" : "不可（割当なし）");
 }
 $("grant-user").onchange = renderGrants;
 $("grant-reload").onclick = loadGrants;
@@ -597,7 +597,7 @@ $("grant-save").onclick = async () => {
   if (!user) return;
   const wanted = [...document.querySelectorAll("[data-grant-resource]:checked")]
     .map(el => el.value);
-  if (!confirm(`${user.username} の割当を [${wanted.join(", ") || "なし"}] にしますか？`)) return;
+  if (!confirm(`${user.username} の割当を [${wanted.join(", ") || "なし"}] にしますか？\n付けた資源は本人が実行前確認のうえ資源上限の範囲で実行できるようになり、外した資源は実行できなくなります。`)) return;
   try {
     // 新規付与分だけ初回帰属確認（発行→明示確定）を先に行う。
     for (const name of wanted.filter(n => !user.workspaces.includes(n))) {
@@ -616,7 +616,7 @@ $("grant-save").onclick = async () => {
       body: JSON.stringify({ local_workspace_ids: wanted,
         expected_revision: fresh.revision, confirm: true }),
     });
-    show("grant-result", `保存しました。revision ${r.revision}。実行入口は閉じたままです。`);
+    show("grant-result", `保存しました。revision ${r.revision}。割当済み資源は本人が実行前確認のうえ実行できます。`);
     await loadGrants();
   } catch (e) { showError("grant-result", e); await loadGrants(); }
 };

@@ -79,6 +79,13 @@ class WebUiVersionTest(unittest.TestCase):
         self.assertIn("function nextAction", js)
         self.assertIn("次にやること", js)
 
+    def test_cloud_confirm_and_attachment_errors_are_actionable(self):
+        # cloud送信確認は添付ファイルも外部送信されることを明示し、
+        # 添付の取得/送信失敗は生JSONではなく responseError の文言で出す。
+        self.assertIn("attached.map(x=>x.name)", self.js)
+        self.assertNotIn("throw Error(await r.text())", self.js)
+        self.assertIn("throw await responseError(r)", self.js)
+
     def test_status_returns_version(self):
         # /api/status が APP_VERSION を返すこと (成功時・失敗時とも)
         self.assertEqual(self.app.count("'version':APP_VERSION"), 2)
