@@ -78,7 +78,7 @@ class ChatUxTest(unittest.TestCase):
     def test_delete_confirm_names_target_and_empty_states_guide(self):
         # 削除確認は対象チャット名と取消不可を示し、ボタンにもtitleを付ける。
         core = self.js["index-core.js"]
-        self.assertIn("del.title='削除'", core)
+        self.assertIn("del.ariaLabel='チャット「'+x.title+'」を削除'", core)
         self.assertIn("を削除しますか？この操作は取り消せません。", core)
         self.assertNotIn("confirm('この履歴を削除しますか？')", core)
         # 資料管理と関連チャット参照の空状態は次アクションを案内する。
@@ -86,6 +86,28 @@ class ChatUxTest(unittest.TestCase):
                       self.js["index-handlers.js"])
         self.assertIn("参照できる他のチャットがまだありません",
                       self.js["index-ui.js"])
+
+    def test_repeated_action_buttons_name_their_target(self):
+        # 同じ「削除」「取得」が並ぶ一覧では、読み上げ名に対象名が無いと
+        # どのチャット・資料・ユーザーへの操作か判別できない（タスクO）。
+        core = self.js["index-core.js"]
+        handlers = self.js["index-handlers.js"]
+        ui = self.js["index-ui.js"]
+        for marker in ("ren.ariaLabel='チャット「'+x.title+'」の名前を変更'",
+                       "del.ariaLabel='チャット「'+x.title+'」を削除'"):
+            self.assertIn(marker, core)
+        for marker in ("b.ariaLabel='添付「'+f.name+'」を送信対象から外す'",
+                       "dl.ariaLabel='資料「'+f.name+'」を取得'",
+                       "pg.ariaLabel='資料「'+f.name+'」のページを画像として添付'",
+                       "b.ariaLabel='資料「'+f.name+'」を削除'"):
+            self.assertIn(marker, handlers)
+        for marker in ("'ユーザー「'+u.username+'」を編集'",
+                       "'ユーザー「'+u.username+'」を削除'",
+                       "b.setAttribute('aria-label',ariaLabel)"):
+            self.assertIn(marker, ui)
+        # 対象名なしの汎用読み上げ名へ戻さない。
+        self.assertNotIn("del.ariaLabel='削除'", core)
+        self.assertNotIn("ren.ariaLabel='名前を変更'", core)
 
     def test_tool_stage_marks_phase_and_search_wording_matches_scope(self):
         run = self.js["index-run.js"]

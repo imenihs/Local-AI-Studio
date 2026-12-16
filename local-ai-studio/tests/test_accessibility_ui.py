@@ -63,6 +63,26 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertIn("setAttribute('aria-valuenow'", dev)
         self.assertIn('<th scope="col">役割</th>', dev)
 
+    def test_dev_workflow_table_and_git_panel_are_accessible(self):
+        # 開発計画表の caption/scope と、Git操作の対象明示・二重実行防止・
+        # 結果の live 通知（タスクO）。revert の英語だけ表示へ戻さない。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        self.assertIn('id="workflowStageTable"', dev)
+        self.assertIn('<caption class="muted subtle">開発計画の工程と状態</caption>', dev)
+        self.assertIn('<th scope="col">工程</th>', dev)
+        self.assertIn('id="gitNote" class="muted" role="status" '
+                      'aria-live="polite"', dev)
+        for marker in ("取り消し（revert）",
+                       "履歴は書き換えず、変更を打ち消す新しいコミットを作成します",
+                       "直近コミットはまだありません",
+                       "let gitBusy=false",
+                       "if(gitBusy)return",
+                       "対象:\\n'+paths.join('\\n')",
+                       "コミット対象を1行に1件入力してください"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("node('button','revert')", dev)
+        self.assertNotIn("'対象とメッセージが必要です'", dev)
+
     def test_text_colors_meet_wcag_aa_contrast(self):
         variables = dict(re.findall(r"--(bg|side|muted|accent):(#[0-9a-fA-F]{6})",
                                     self.css))

@@ -174,6 +174,25 @@ class RemoteUXTest(unittest.TestCase):
                        'grantDirty) { e.preventDefault()'):
             self.assertIn(marker, js)
 
+    def test_tables_have_captions_and_column_scopes(self):
+        # モデル更新表だけ caption/scope があり、他の表は読み上げ時に
+        # 表の用途と列見出しの対応が伝わらなかった（タスクO）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for caption in ('登録端末の一覧', 'この端末のジョブ一覧',
+                        'バックアップ一覧', '監査ログの検索結果'):
+            self.assertIn(f'<caption>{caption}</caption>', js)
+        for caption in ('登録済みSSH接続先', '登録済みGitHubソース',
+                        '登録済みエージェント'):
+            self.assertIn(f'<caption>{caption}</caption>', settings)
+        # 空の見出しセルや scope なし見出しを残さない。
+        self.assertNotIn('<th></th>', js)
+        self.assertNotIn('<th></th>', settings)
+        self.assertNotIn('<table><tr><th>', js)
+        self.assertNotIn('<table><tr><th>', settings)
+        # ジョブのキャンセルも対象ジョブ名で判別できること。
+        self.assertIn('aria-label="ジョブ「', js)
+
     def test_no_json_textarea_for_test_profiles_and_key_normalization(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
         js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')

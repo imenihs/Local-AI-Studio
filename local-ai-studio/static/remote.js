@@ -288,7 +288,7 @@ async function loadStatus() {
   fillSelect("github-source", s.github_sources.map(n => [n,n]));
   fillSelect("agent-probe-target", active.map(a => [a.agent_id, a.name || a.agent_id]));
   $("agents").innerHTML = listError ? "<p class='fail'>端末一覧を取得できません。状態を更新してください。</p>" : agents.length
-    ? "<table><tr><th>名前</th><th>接続状態</th><th>最終通信</th></tr>" +
+    ? "<table><caption>登録端末の一覧</caption><tr><th scope='col'>名前</th><th scope='col'>接続状態</th><th scope='col'>最終通信</th></tr>" +
       agents.map(a => "<tr><td>" + htmlText(a.name || a.agent_id) + "</td><td>" + htmlText(agentLabel(a))
       + "</td><td>" + htmlText(agentLastSeen(a)) + "</td></tr>").join("") + "</table>"
     : "<p class='note'>登録端末はありません。下の「＋ 端末を登録・配置バンドルを発行」から登録してください。</p>";
@@ -316,10 +316,10 @@ async function loadAgentJobs() {
   const jobStatusLabels = { pending: "待機中", leased: "貸出中",
     running: "実行中", done: "完了", failed: "失敗", cancelled: "中止" };
   $("agent-jobs").innerHTML = jobs.length
-    ? "<table><tr><th>ジョブ</th><th>操作</th><th>状態</th><th></th></tr>" +
+    ? "<table><caption>この端末のジョブ一覧</caption><tr><th scope='col'>ジョブ</th><th scope='col'>操作</th><th scope='col'>状態</th><th scope='col'>キャンセル</th></tr>" +
       jobs.map((j) => `<tr><td>${htmlText(j.job_id)}</td><td>${htmlText(j.operation)}</td>` +
         `<td class="${cls(j)}">${htmlText(jobStatusLabels[j.status] ? jobStatusLabels[j.status] + "（" + j.status + "）" : j.status)}</td>` +
-        `<td>${["pending","leased","running"].includes(j.status) ? '<button data-cancel="' + htmlText(j.job_id) + '" data-operation="' + htmlText(j.operation) + '">キャンセル</button>' : "—"}</td></tr>`).join("") + "</table>"
+        `<td>${["pending","leased","running"].includes(j.status) ? '<button data-cancel="' + htmlText(j.job_id) + '" data-operation="' + htmlText(j.operation) + '" aria-label="ジョブ「' + htmlText(j.operation) + ' / ' + htmlText(j.job_id) + '」をキャンセル">キャンセル</button>' : "—"}</td></tr>`).join("") + "</table>"
     : "<p class='note'>この端末のジョブはまだありません。「接続を確認」で接続確認ジョブを実行できます。</p>";
   document.querySelectorAll("[data-cancel]").forEach((b) => {
     b.onclick = async () => {
@@ -793,8 +793,8 @@ async function loadBackup() {
     (s.running ? "<dt>状態</dt><dd>作成中…</dd>" : "") +
     "</dl>" +
     (rows
-      ? "<div class='table-scroll'><table><tr><th>バックアップ</th><th>作成</th>" +
-        "<th>保持期限</th><th>サイズ</th><th>備考</th></tr>" + rows + "</table></div>"
+      ? "<div class='table-scroll'><table><caption>バックアップ一覧</caption><tr><th scope='col'>バックアップ</th><th scope='col'>作成</th>" +
+        "<th scope='col'>保持期限</th><th scope='col'>サイズ</th><th scope='col'>備考</th></tr>" + rows + "</table></div>"
       : "<p class='note'>バックアップはまだありません。「今すぐバックアップを作成」か、次回の定期実行で作られます。</p>");
 }
 $("backup-reload").onclick = () =>
@@ -876,8 +876,8 @@ async function loadAudit() {
       (e.duration_ms == null ? "—" : htmlText(e.duration_ms) + " ms") +
       "</td><td>" + htmlText(e.detail) + "</td></tr>").join("");
     $("audit-entries").innerHTML = rows
-      ? "<table><tr><th>時刻</th><th>イベント</th><th>操作</th><th>対象</th>" +
-        "<th>ジョブID</th><th>状態</th><th>所要</th><th>詳細</th></tr>" +
+      ? "<table><caption>監査ログの検索結果</caption><tr><th scope='col'>時刻</th><th scope='col'>イベント</th><th scope='col'>操作</th><th scope='col'>対象</th>" +
+        "<th scope='col'>ジョブID</th><th scope='col'>状態</th><th scope='col'>所要</th><th scope='col'>詳細</th></tr>" +
         rows + "</table>"
       : "<p class='note'>条件に合う記録はありません。キーワードや状態・操作の" +
         "条件を減らすか、保持期間内にSSH固定操作が実行されたか確認してください。</p>";

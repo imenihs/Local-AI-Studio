@@ -193,7 +193,7 @@ function renderSettings(syncFields = true) {
   }
   const sshNames = Object.keys(r.ssh_targets || {});
   $("ssh-target-list").innerHTML = sshNames.length
-    ? "<table><tr><th>名前</th><th>接続先</th><th>許可</th><th>worktree保持</th><th></th></tr>" +
+    ? "<table><caption>登録済みSSH接続先</caption><tr><th scope=\"col\">名前</th><th scope=\"col\">接続先</th><th scope=\"col\">許可</th><th scope=\"col\">worktree保持</th><th scope=\"col\">操作</th></tr>" +
       sshNames.map((n) => {
         const t = r.ssh_targets[n];
         // 個別指定が無ければ全体設定（既定7日）が効くことを明示する。
@@ -208,7 +208,7 @@ function renderSettings(syncFields = true) {
     : "<p class=\"note\">SSH接続先はまだ登録されていません。下の「＋ SSH接続先を登録・編集」から登録し、「設定を保存」で確定してください。</p>";
   const ghNames = Object.keys(r.github_sources || {});
   $("github-source-list").innerHTML = ghNames.length
-    ? "<table><tr><th>名前</th><th>固定作業ブランチ</th><th>基底</th><th>書き込み</th><th></th></tr>" +
+    ? "<table><caption>登録済みGitHubソース</caption><tr><th scope=\"col\">名前</th><th scope=\"col\">固定作業ブランチ</th><th scope=\"col\">基底</th><th scope=\"col\">書き込み</th><th scope=\"col\">操作</th></tr>" +
       ghNames.map((n) => {
         const g = r.github_sources[n];
         return `<tr><td>${esc(n)}</td><td>${esc(g.branch)}</td>` +
@@ -295,7 +295,7 @@ function renderSettings(syncFields = true) {
 
 function renderSettingsAgents(agents) {
   $("settings-agents").innerHTML = agents.length
-    ? "<table><tr><th>名前 / ID</th><th>接続状態</th><th>最終通信</th><th>管理</th></tr>" +
+    ? "<table><caption>登録済みエージェント</caption><tr><th scope=\"col\">名前 / ID</th><th scope=\"col\">接続状態</th><th scope=\"col\">最終通信</th><th scope=\"col\">管理</th></tr>" +
       agents.map((a) => `<tr><td>${esc(a.name)}<br><small class="note">${esc(a.agent_id)}</small></td>` +
         `<td>${esc(agentLabel(a))}</td><td>${esc(agentLastSeen(a))}</td>` +
         `<td><button data-agent-edit="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}" aria-label="エージェント「${esc(a.name)}」の名前を変更">名前を変更</button>` +

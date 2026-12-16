@@ -141,7 +141,7 @@ let accountMe=null;
 const accountIndividual=me=>!!me&&(me.kind==='user'||me.kind==='gateway_user')&&!!me.username;
 const accountRoleLabel=role=>({admin:'管理者',operator:'開発者',chat:'チャット利用者'})[role]||'不明';
 const accountPermissionLabels={chat:'チャット',dev:'開発',remote:'他PC操作',settings:'設定',admin:'管理'};
-function accountButton(label,action){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=action;return b}
+function accountButton(label,action,ariaLabel){const b=document.createElement('button');b.type='button';b.textContent=label;if(ariaLabel){b.setAttribute('aria-label',ariaLabel);b.title=ariaLabel}b.onclick=action;return b}
 function accountText(text){const p=document.createElement('p');p.textContent=text;return p}
 function accountReadonly(title,fields){show(title,fields,async()=>{});$('modalForm').querySelector('button[type=submit]').hidden=true}
 function accountOpen(){ $('accountMenu').open=true; $('sidebar').classList.add('open'); $('accountMenu').querySelector('summary').focus(); }
@@ -302,12 +302,12 @@ async function openAccountUsers(){
         for(const u of data.users||[]){
             const row=document.createElement('div');row.className='accountUserRow';
             const info=accountText(u.username+' / '+accountRoleLabel(u.role)+(u.disabled?' / 無効':' / 有効'));
-            const edit=accountButton('編集',()=>openEdit(u));
+            const edit=accountButton('編集',()=>openEdit(u),'ユーザー「'+u.username+'」を編集');
             const del=accountButton('削除',async()=>{
                 if(!confirm('ユーザー '+u.username+' を削除しますか？ 既存データは自動移管しません。この操作は取り消せません。'))return;
                 try{await api('/api/auth/users/'+encodeURIComponent(u.username),{method:'DELETE'});if(u.username===me.username){location.reload();return}$('modal').close();await openAccountUsers()}
                 catch(e){$('modalBody').querySelector('[role=alert]').textContent=e.message;$('modalBody').querySelector('[role=alert]').hidden=false}
-            });row.append(info,edit,del);list.append(row)
+            },'ユーザー「'+u.username+'」を削除');row.append(info,edit,del);list.append(row)
         }
         accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,accountButton('＋ ユーザー登録',()=>openEdit(null))]);
     }catch(e){$('accountNotice').textContent=e.message}
