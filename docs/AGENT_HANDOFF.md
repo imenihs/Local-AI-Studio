@@ -392,3 +392,7 @@
 ## 担当AW宣言（2026-12-17、第14波・0.15.0版上げとfull回帰）
 
 - 担当AW: 第13波（担当AUプロジェクト管理UX改善 7fd78e9、担当AVモデル選択UX改善 8ed4768）の統合確認後、0.14.0→0.15.0版上げとCHANGELOG整理（0.14.0節へ追記されていた担当AV記録を0.15.0節へ移し、欠落していた担当AU記録を補う）、関係回帰、統合、push、再起動、health確認、full回帰完走とdocs/VERIFICATION.mdへの記録・pushを行う。対象ファイルは local-ai-studio/studio/version.py・local-ai-studio/CHANGELOG.md・local-ai-studio/tests/test_v074_version.py・docs/VERIFICATION.md・本欄のみ。同時編集回避を依頼する。競合したら待つ。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
+
+## 担当AY宣言（2026-12-17、第14波・印刷・表示テーマ改善）
+
+- 担当AY: ダーク/ライト・印刷表示を点検し改善する（OS設定に追随するライト配色、印刷時の操作UI非表示と白地黒文字・本文全展開、強制カラーモード対応）。対象ファイルは local-ai-studio/static/index.css・static/remote.css・tests/test_print_theme_ui.py（新規）・本欄のみ。担当AW対象（version.py・CHANGELOG.md・VERIFICATION.md）とは重ならない。同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
