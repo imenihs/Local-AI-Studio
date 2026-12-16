@@ -9,14 +9,20 @@ Scope を作り、get_chat / get_project の関所を通す。個別ユーザは
 本人のデータだけが見え、他人の ID は存在しない場合と同じ 404 になる。
 共有保守資格（APIキー等）の従来互換は別工程で整理する。
 """
+import json
 import uuid
 from contextlib import closing
+from datetime import datetime, timezone
+from urllib.parse import quote
 
 import httpx
 from fastapi import HTTPException, Request
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, Response, StreamingResponse
 
 from .chat_runs import ChatRuns
+from .chat_transfer import (TransferError, build_export,
+                            export_filename, parse_import,
+                            render_markdown)
 from .ownership import (decorate_owner, normalize_scope,
                         request_scope)
 from .runtime import MODES, URL
@@ -156,6 +162,84 @@ def install(S):
                 (chat_id, '新規チャット', project, scope.new_owner_id))
             c.commit()
         return {'id': chat_id}
+
+    # チャット単体の書き出し（担当AR）。所有確認は他ハンドラと同じ関所を
+    # 通し、他人のチャットは存在しない扱い（404）。添付は名前と種別だけ
+    # 記録し実体は含めない（形式の定義は studio/chat_transfer.py）。
+    @S.app.get('/api/chats/{id}/export')
+    def export_chat(id: str, request: Request, format: str = 'json'):
+        if format not in ('json', 'markdown'):
+            raise HTTPException(
+                400, 'format は json か markdown を指定してください')
+        scope = request_scope(request)
+        with closing(S.db()) as c:
+            chat = S.get_chat(c, id, scope)
+            project_name = None
+            if chat['project_id']:
+                # 所属プロジェクト名も所有者が一致する場合だけ出す
+                # （他人のプロジェクト名を漏らさない）。
+                row = c.execute(
+                    'SELECT name FROM projects WHERE id=?'
+                    ' AND owner_id IS ?',
+                    (chat['project_id'], chat['owner_id'])).fetchone()
+                project_name = row['name'] if row else None
+            messages = []
+            for r in c.execute(
+                    'SELECT id,role,content FROM messages'
+                    ' WHERE chat_id=? ORDER BY id', (id,)):
+                item = dict(r)
+                item['attachments'] = [dict(x) for x in c.execute(
+                    'SELECT name,kind FROM message_files'
+                    ' WHERE message_id=?', (r['id'],))]
+                messages.append(item)
+        payload = build_export(
+            chat['title'], project_name, messages,
+            datetime.now(timezone.utc).astimezone().isoformat(),
+            APP_VERSION)
+        if format == 'markdown':
+            body = render_markdown(payload)
+            media = 'text/markdown; charset=utf-8'
+        else:
+            body = json.dumps(payload, ensure_ascii=False, indent=2)
+            media = 'application/json; charset=utf-8'
+        filename = export_filename(chat['title'], format)
+        return Response(body, media_type=media, headers={
+            'Content-Disposition':
+                "attachment; filename=\"chat."
+                + ('md' if format == 'markdown' else 'json')
+                + "\"; filename*=UTF-8''" + quote(filename)})
+
+    # チャット単体の読み込み（担当AR）。検証は chat_transfer.parse_import
+    # が一括で行い、書込みは単一トランザクションのため部分取り込みは
+    # 起きない。所有者は実行者になり、プロジェクト割当は所有確認できる
+    # 場合だけ（他人の ID は 404）。本文上限は body_limit の既定 4MiB。
+    @S.app.post('/api/chats/import')
+    def import_chat(request: Request, p: dict = None):
+        scope = request_scope(request)
+        try:
+            parsed = parse_import(p)
+        except TransferError as e:
+            raise HTTPException(400, str(e))
+        chat_id = str(uuid.uuid4())
+        title = normalize_chat_title(parsed['title'], 200)
+        with closing(S.db()) as c:
+            c.execute('BEGIN IMMEDIATE')
+            if parsed['project_id']:
+                S.get_project(c, parsed['project_id'], scope)
+            c.execute(
+                'INSERT INTO chats(id,title,project_id,owner_id)'
+                ' VALUES (?,?,?,?)',
+                (chat_id, title, parsed['project_id'],
+                 scope.new_owner_id))
+            c.executemany(
+                'INSERT INTO messages(chat_id,role,content)'
+                ' VALUES (?,?,?)',
+                [(chat_id, m['role'], m['content'])
+                 for m in parsed['messages']])
+            c.commit()
+        return {'id': chat_id, 'title': title,
+                'messages': len(parsed['messages']),
+                'warnings': parsed['warnings']}
 
     @S.app.get('/api/chats/{id}')
     def history(id: str, request: Request):
@@ -477,6 +561,8 @@ def install(S):
     S.chats = chats
     S.create = create
     S.history = history
+    S.export_chat = export_chat
+    S.import_chat = import_chat
     S.history_page = history_page
     S.delete = delete
     S.status = status

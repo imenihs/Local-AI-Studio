@@ -76,6 +76,42 @@ $('ide').onclick=async()=>{
     }catch(e){alert(e.message)}
 };
 
+// チャット単体の書き出し/読み込み（担当AR）。書き出しは添付実体を含まない
+// ことをモーダルで明示し、読み込みは上限・JSON parse失敗・未復元警告を出す。
+async function downloadExport(format){
+    const r=await fetch(appPath('/api/chats/'+current+'/export?format='+format),{headers:bearer()});
+    if(!r.ok)throw await responseError(r);
+    const star=(r.headers.get('content-disposition')||'').match(/filename\*=UTF-8''([^;]+)/);
+    saveBlob(await r.blob(),star?decodeURIComponent(star[1]):'chat.'+(format==='markdown'?'md':'json'));
+}
+$('exportChat').onclick=()=>{
+    if(busy||uploading||!current){alert('書き出すチャットを開いてください');return}
+    const note=document.createElement('p');
+    note.textContent='このチャットの本文をファイルに書き出します。添付ファイルの実体は含まれず、名前だけが記録されます。再び読み込めるのはJSON形式です。';
+    const row=document.createElement('div');row.className='ideButtons';
+    for(const [format,label] of [['json','JSONで書き出す（読み込み用）'],['markdown','Markdownで書き出す（閲覧用）']]){
+        const b=document.createElement('button');b.type='button';b.textContent=label;
+        b.onclick=async()=>{b.disabled=true;try{await downloadExport(format);$('modal').close()}catch(e){alert(e.message)}finally{b.disabled=false}};
+        row.append(b);
+    }
+    show('チャット書き出し',[note,row],async()=>{});
+    $('modalForm').querySelector('button[type=submit]').hidden=true;
+};
+$('importChat').onclick=()=>{if(!busy&&!uploading)$('importFile').click()};
+$('importFile').onchange=async()=>{
+    const file=$('importFile').files[0];$('importFile').value='';
+    if(!file||busy||uploading)return;
+    try{
+        if(file.size>4*1024*1024)throw Error('上限4MBを超えています（'+(file.size/1048576).toFixed(1)+'MB）。分割して書き出したJSONを選んでください。');
+        let payload;
+        try{payload=JSON.parse(await file.text())}
+        catch{throw Error('JSONとして読めませんでした。チャット書き出し（JSON）のファイルを選んでください。')}
+        if(payload&&typeof payload==='object'&&!Array.isArray(payload))payload.project_id=projectId||null;
+        const x=await api('/api/chats/import',{method:'POST',body:JSON.stringify(payload)});
+        await load(x.id);
+        if(x.warnings?.length)alert('読み込みました。\n'+x.warnings.join('\n'));
+    }catch(e){alert(e.message)}
+};
 $('devJobs').onclick=()=>{location.href=appPath('/dev')};
 $('remoteSettings').onclick=()=>{location.href=appPath('/remote')};
 $('gpuInfo').onclick=async()=>{try{let x=await api('/api/v1/vram'),out=document.createElement('pre');out.style.cssText='white-space:pre-wrap;max-height:50vh;overflow:auto';out.textContent=JSON.stringify(x,null,2);let [a,m]=field('モデル','select',''),[b,c]=field('計測コンテキスト','select','');for(let k of ['qwen','gemma','mellum'])opt(m,k,k);for(let k of [4096,8192,16384,24576,32768])opt(c,k,k);let run=document.createElement('button');run.type='button';run.textContent='短時間の実測プローブ';run.onclick=async()=>{run.disabled=true;try{out.textContent='測定中…';out.textContent=JSON.stringify(await api('/api/v1/vram/benchmark',{method:'POST',body:JSON.stringify({model:m.value,num_ctx:Number(c.value)})}),null,2)}catch(e){out.textContent=e.message}finally{run.disabled=false}};show('GPU測定（全コンテキスト保証ではない）',[a,b,run,out],async()=>{})}catch(e){alert(e.message)}};
