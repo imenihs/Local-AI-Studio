@@ -134,8 +134,9 @@ $('ide').onclick=async()=>{
         // Rich text with `code` spans, built without innerHTML.
         const note=text=>{const p=el('p','ideNote');text.split('`').forEach((part,i)=>p.append(i%2?el('code','',part):document.createTextNode(part)));return p};
         // A button keeps its label; the result appears next to it for a few seconds.
-        const action=(row,text,run,okText)=>{const b=el('button','',text),done=el('span','ideDone');b.type='button';
-            b.onclick=async()=>{b.disabled=true;done.textContent='';try{await run();done.textContent='✓ '+okText;setTimeout(()=>{done.textContent=''},4000)}catch(e){done.textContent=e.message}finally{b.disabled=false}};
+        const ideActionButtons=[];let ideActionRunning=false;
+        const action=(row,text,run,okText)=>{const b=el('button','',text),done=el('span','ideDone');b.type='button';let doneTimer=null;ideActionButtons.push(b);
+            b.onclick=async()=>{if(ideActionRunning)return;ideActionRunning=true;for(const x of ideActionButtons)x.disabled=true;clearTimeout(doneTimer);done.textContent='';try{await run();done.textContent='✓ '+okText;doneTimer=setTimeout(()=>{done.textContent=''},4000)}catch(e){done.textContent=e.message}finally{ideActionRunning=false;for(const x of ideActionButtons)x.disabled=false}};
             row.append(b,done)};
         const step1=el('section','ideStep'),row1=el('div','ideButtons');
         action(row1,'Continue 設定をダウンロード',()=>downloadFrom('/api/continue-config','local-ai-studio.yaml'),'ダウンロードしました');

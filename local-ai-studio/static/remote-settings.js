@@ -12,6 +12,9 @@ let savingSettings = false;
 let discardingSettings = false;
 let configEditable = false;
 const pendingEditors = new Set();
+// 名前変更・失効の実行中エージェント。一覧を再描画しても同じ
+// エージェントのボタンが再有効化されて二重に送られないようにする（タスクAI）。
+const busyAgents = new Set();
 function refreshDirty() {
   $("dirty-banner").hidden = !settingsDirty && !pendingEditors.size;
   $("dirty-message").textContent = pendingEditors.size
@@ -299,16 +302,17 @@ function renderSettingsAgents(agents) {
     ? "<table><caption>登録済みエージェント</caption><tr><th scope=\"col\">名前 / ID</th><th scope=\"col\">接続状態</th><th scope=\"col\">最終通信</th><th scope=\"col\">管理</th></tr>" +
       agents.map((a) => `<tr><td>${esc(a.name)}<br><small class="note">${esc(a.agent_id)}</small></td>` +
         `<td>${esc(agentLabel(a))}</td><td>${esc(agentLastSeen(a))}</td>` +
-        `<td><button data-agent-edit="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}" aria-label="エージェント「${esc(a.name)}」の名前を変更">名前を変更</button>` +
-        `${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}" aria-label="エージェント「${esc(a.name)}」を失効">失効</button>`}</td></tr>`
+        `<td><button data-agent-edit="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}"${busyAgents.has(a.agent_id) ? " disabled" : ""} aria-label="エージェント「${esc(a.name)}」の名前を変更">名前を変更</button>` +
+        `${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}"${busyAgents.has(a.agent_id) ? " disabled" : ""} aria-label="エージェント「${esc(a.name)}」を失効">失効</button>`}</td></tr>`
       ).join("") + "</table>"
     : "<p class=\"note\">登録エージェントはまだありません。下の「＋ 端末を登録・配置バンドルを発行」から登録してください。</p>";
   // 名前は表示用の呼び名。変更しても対象PC側の設定・トークンはそのまま使える。
   document.querySelectorAll("[data-agent-edit]").forEach((b) => {
     b.onclick = async () => {
-      if (b.disabled) return;
+      if (b.disabled || busyAgents.has(b.dataset.agentEdit)) return;
       const name = prompt("新しい登録名", b.dataset.agentName || "");
       if (name === null || !name.trim() || name.trim() === b.dataset.agentName) return;
+      busyAgents.add(b.dataset.agentEdit);
       b.disabled = true;
       try {
         show("settings-result", await post(
@@ -320,13 +324,14 @@ function renderSettingsAgents(agents) {
           "\n\n名前は変更しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
       } catch (e) { showError("settings-result", new Error(
         "エージェント「" + (b.dataset.agentName || "") + "」の名前を変更できませんでした: " + e.message)); }
-      finally { b.disabled = false; }
+      finally { busyAgents.delete(b.dataset.agentEdit); b.disabled = false; }
     };
   });
   document.querySelectorAll("[data-revoke]").forEach((b) => {
     b.onclick = async () => {
-      if (b.disabled) return;
+      if (b.disabled || busyAgents.has(b.dataset.revoke)) return;
       if (!confirm(`エージェント「${b.dataset.agentName || ""}」（${b.dataset.revoke}）を失効しますか？その端末は接続できなくなり、再び使うには再登録が必要です。`)) return;
+      busyAgents.add(b.dataset.revoke);
       b.disabled = true;
       try {
         show("settings-result", await post(
@@ -338,7 +343,7 @@ function renderSettingsAgents(agents) {
           "\n\n失効は完了しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
       } catch (e) { showError("settings-result", new Error(
         "エージェント「" + (b.dataset.agentName || "") + "」を失効できませんでした: " + e.message)); }
-      finally { b.disabled = false; }
+      finally { busyAgents.delete(b.dataset.revoke); b.disabled = false; }
     };
   });
 }

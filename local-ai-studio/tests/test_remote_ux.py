@@ -203,8 +203,9 @@ class RemoteUXTest(unittest.TestCase):
                        '実行中…完了するまで他の出口操作はできません',
                        'setGhBusy(false);'):
             self.assertIn(marker, js)
-        self.assertIn('if (b.disabled) return;', js)
-        self.assertIn('finally { if (!cancelled) b.disabled = false; }', js)
+        self.assertIn('if (b.disabled || cancellingAgentJobs.has(b.dataset.cancel)) return;', js)
+        self.assertIn('finally { cancellingAgentJobs.delete(b.dataset.cancel); '
+                      'if (!cancelled) b.disabled = false; }', js)
 
     def test_no_json_textarea_for_test_profiles_and_key_normalization(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
@@ -503,3 +504,24 @@ class RemoteUXTest(unittest.TestCase):
                        '入力欄も固定しています'):
             self.assertIn(marker, js)
         self.assertNotIn('new Error("ターゲットが未登録です")', js)
+
+    def test_agent_cancel_rename_revoke_rerender_guard(self):
+        # キャンセル・名前変更・失効の実行中に一覧が再描画されても、
+        # 同じ対象のボタンが再有効化されて二重に送られない（タスクAI）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('const cancellingAgentJobs = new Set();',
+                       'cancellingAgentJobs.has(j.job_id) ? " disabled" : ""',
+                       'if (b.disabled || cancellingAgentJobs.has(b.dataset.cancel)) return;',
+                       'cancellingAgentJobs.add(b.dataset.cancel);',
+                       'cancellingAgentJobs.delete(b.dataset.cancel);'):
+            self.assertIn(marker, js)
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('const busyAgents = new Set();',
+                       'busyAgents.has(a.agent_id) ? " disabled" : ""',
+                       'if (b.disabled || busyAgents.has(b.dataset.agentEdit)) return;',
+                       'busyAgents.add(b.dataset.agentEdit);',
+                       'busyAgents.delete(b.dataset.agentEdit);',
+                       'if (b.disabled || busyAgents.has(b.dataset.revoke)) return;',
+                       'busyAgents.add(b.dataset.revoke);',
+                       'busyAgents.delete(b.dataset.revoke);'):
+            self.assertIn(marker, settings)

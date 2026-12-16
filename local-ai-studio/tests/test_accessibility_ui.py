@@ -370,7 +370,8 @@ class AccessibilityUiTest(unittest.TestCase):
         # Git状態取得と差分取得を重ねると完了順で表示が食い違い、
         # 取得中にコミット/revertを始めると完了処理がボタン状態を
         # 上書きする。取得同士とコミット/revertを相互に止め、
-        # 状態欄へ aria-busy を付ける（タスクAH）。
+        # 状態欄へ aria-busy を付ける（タスクAH）。コミット/revert後の
+        # 再読込で作り直した revert ボタンが無効のまま残らないことも守る（タスクAI）。
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
         for marker in ("let gitLoading=false,gitDiffLoading=false;",
                        "function setGitFetchDisabled(v){",
@@ -383,7 +384,10 @@ class AccessibilityUiTest(unittest.TestCase):
                        "if(!gitBusy&&!gitDiffLoading)setGitFetchDisabled(false)",
                        "gitDiffLoading=true;setGitFetchDisabled(true);",
                        "finally{gitDiffLoading=false;",
-                       "if(!gitBusy&&!gitLoading)setGitFetchDisabled(false)"):
+                       "if(!gitBusy&&!gitLoading)setGitFetchDisabled(false)",
+                       "b.disabled=gitBusy||gitLoading||gitDiffLoading;",
+                       "document.querySelectorAll('#gitCommits button').forEach(x=>x.disabled=true);",
+                       "if(!gitLoading&&!gitDiffLoading)document.querySelectorAll('#gitCommits button').forEach(x=>x.disabled=false);"):
             self.assertIn(marker, dev)
 
 

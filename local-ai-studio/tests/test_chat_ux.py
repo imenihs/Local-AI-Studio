@@ -480,6 +480,17 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, core)
         self.assertNotIn("await detachRun();load(x.id)};", core)
 
+    def test_ide_action_mutual_exclusion_and_timer(self):
+        # VS Code連携の各操作（ダウンロード・コピー）を重ねず、前回の
+        # 完了表示の消去タイマーが次の表示を消さないようにする（タスクAI）。
+        handlers = self.js["index-handlers.js"]
+        for marker in ("const ideActionButtons=[];let ideActionRunning=false;",
+                       "if(ideActionRunning)return;ideActionRunning=true;",
+                       "for(const x of ideActionButtons)x.disabled=true;clearTimeout(doneTimer);",
+                       "doneTimer=setTimeout(()=>{done.textContent=''},4000)",
+                       "finally{ideActionRunning=false;for(const x of ideActionButtons)x.disabled=false}"):
+            self.assertIn(marker, handlers)
+
     def test_code_copy_double_guard_and_timer(self):
         # コードコピーの連打を重ねず、前回の「コピー済み」復帰
         # タイマーが次のコピー表示を消さないようにし、title も

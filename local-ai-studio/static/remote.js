@@ -262,6 +262,9 @@ let lastStatus = null;
 // 返った古い応答（や古い失敗）が新しい表示を上書きしないようにする。
 let statusLoadTicket = 0;
 let agentJobsLoadTicket = 0;
+// キャンセル実行中のジョブ。一覧を再描画しても同じジョブの
+// キャンセルボタンが再有効化されて二重に送られないようにする（タスクAI）。
+const cancellingAgentJobs = new Set();
 let backupLoadTicket = 0;
 let sshProbeTarget = null;
 let agentProbeTarget = null;
@@ -356,12 +359,13 @@ async function loadAgentJobs() {
     ? "<table><caption>この端末のジョブ一覧</caption><tr><th scope='col'>ジョブ</th><th scope='col'>操作</th><th scope='col'>状態</th><th scope='col'>キャンセル</th></tr>" +
       jobs.map((j) => `<tr><td>${htmlText(j.job_id)}</td><td>${htmlText(j.operation)}</td>` +
         `<td class="${cls(j)}">${htmlText(jobStatusLabels[j.status] ? jobStatusLabels[j.status] + "（" + j.status + "）" : j.status)}</td>` +
-        `<td>${["pending","leased","running"].includes(j.status) ? '<button data-cancel="' + htmlText(j.job_id) + '" data-operation="' + htmlText(j.operation) + '" aria-label="ジョブ「' + htmlText(j.operation) + ' / ' + htmlText(j.job_id) + '」をキャンセル">キャンセル</button>' : "—"}</td></tr>`).join("") + "</table>"
+        `<td>${["pending","leased","running"].includes(j.status) ? '<button data-cancel="' + htmlText(j.job_id) + '" data-operation="' + htmlText(j.operation) + '"' + (cancellingAgentJobs.has(j.job_id) ? " disabled" : "") + ' aria-label="ジョブ「' + htmlText(j.operation) + ' / ' + htmlText(j.job_id) + '」をキャンセル">キャンセル</button>' : "—"}</td></tr>`).join("") + "</table>"
     : "<p class='note'>この端末のジョブはまだありません。「接続を確認」で接続確認ジョブを実行できます。</p>";
   document.querySelectorAll("[data-cancel]").forEach((b) => {
     b.onclick = async () => {
-      if (b.disabled) return;
+      if (b.disabled || cancellingAgentJobs.has(b.dataset.cancel)) return;
       if (!confirm("ジョブ「" + (b.dataset.operation || "") + " / " + b.dataset.cancel + "」のキャンセルを要求しますか？実行中の処理は対象PC側で中止されます。")) return;
+      cancellingAgentJobs.add(b.dataset.cancel);
       b.disabled = true;
       let cancelled = false;
       try {
@@ -376,7 +380,7 @@ async function loadAgentJobs() {
           "。「ジョブ一覧を更新」を押してください。再キャンセルは不要です。";
         else showError("agent-result",e);
       }
-      finally { if (!cancelled) b.disabled = false; }
+      finally { cancellingAgentJobs.delete(b.dataset.cancel); if (!cancelled) b.disabled = false; }
     };
   });
 }
