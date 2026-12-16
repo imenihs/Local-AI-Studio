@@ -78,16 +78,66 @@ def install(S):
         if mode not in MODES:
             raise HTTPException(400, 'Invalid mode')
 
+    # 一覧・検索。q 指定時はタイトルとメッセージ本文を対象に、空白
+    # （全角含む）区切りの複数語 AND で絞る。所有者条件は検索でも
+    # 同じ SQL 条件を先に効かせ、他人の本文・snippet を出さない。
+    # q なし／空白のみは従来どおり全件（上限なし・追加項目なし）。
     @S.app.get('/api/chats')
-    def chats(request: Request):
+    def chats(request: Request, q: str | None = None):
         scope = request_scope(request)
         clause, args = scope.sql_filter('chats.owner_id')
-        with closing(S.db()) as c:
-            rows = c.execute(
-                'SELECT chats.*, u.username AS owner_username FROM chats'
+        tokens = []
+        if q is not None:
+            if len(q) > 200:
+                raise HTTPException(400, '検索語が長すぎます（200文字まで）')
+            tokens = q.replace('\u3000', ' ').split()
+            if len(tokens) > 8:
+                raise HTTPException(400, '検索語は8語までです')
+        base = ('SELECT chats.*, u.username AS owner_username FROM chats'
                 ' LEFT JOIN auth_users u ON u.user_id=chats.owner_id'
-                f' WHERE {clause} ORDER BY chats.updated DESC', args)
-            return [decorate_owner(r, scope) for r in rows]
+                f' WHERE {clause}')
+        with closing(S.db()) as c:
+            if not tokens:
+                rows = c.execute(base + ' ORDER BY chats.updated DESC', args)
+                return [decorate_owner(r, scope) for r in rows]
+            conds, params = [], list(args)
+            for token in tokens:
+                # instr は %/_ をワイルドカード扱いしない。値は全て束縛変数。
+                conds.append(
+                    "(instr(lower(coalesce(chats.title,'')),lower(?))>0"
+                    ' OR EXISTS(SELECT 1 FROM messages m'
+                    ' WHERE m.chat_id=chats.id'
+                    ' AND instr(lower(m.content),lower(?))>0))')
+                params += [token, token]
+            rows = c.execute(
+                base + ' AND ' + ' AND '.join(conds)
+                + ' ORDER BY chats.updated DESC LIMIT 100', params).fetchall()
+            result = []
+            for row in rows:
+                item = decorate_owner(row, scope)
+                title = (item.get('title') or '').lower()
+                title_hit = all(t.lower() in title for t in tokens)
+                snippet = None
+                # snippet は最初に一致した本文の前後だけ（空白圧縮・最大約90字）。
+                for msg in c.execute(
+                        'SELECT content FROM messages WHERE chat_id=?'
+                        ' ORDER BY id', (item['id'],)):
+                    content = msg['content'] or ''
+                    lowered = content.lower()
+                    hits = [lowered.find(t.lower()) for t in tokens]
+                    hits = [h for h in hits if h >= 0]
+                    if not hits:
+                        continue
+                    start = max(0, min(hits) - 40)
+                    text = ' '.join(content[start:start + 90].split())
+                    snippet = ('…' if start else '') + text + (
+                        '…' if start + 90 < len(content) else '')
+                    break
+                item['matched_in'] = ('both' if title_hit and snippet else
+                                      'title' if title_hit else 'message')
+                item['match_snippet'] = snippet
+                result.append(item)
+            return result
 
     @S.app.post('/api/chats')
     def create(request: Request, p: dict = None):

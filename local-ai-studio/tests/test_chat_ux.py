@@ -31,19 +31,26 @@ class ChatUxTest(unittest.TestCase):
         self.assertNotIn("$('send').disabled=false", self.all_js)
         self.assertNotIn("$('send').disabled=true", self.all_js)
 
-    def test_history_search_filters_without_refetch_and_shows_empty_state(self):
+    def test_history_search_is_server_side_debounced_with_snippet(self):
         self.assertIn('id="chatSearch" type="search"', self.html)
         self.assertIn("#chatSearch{", self.css)
         self.assertIn(".listEmpty{", self.css)
+        self.assertIn(".chatSnippet{", self.css)
         core = self.js["index-core.js"]
         draw = core.split("function drawChatList()")[1].split(
-            "async function refresh()")[0]
-        self.assertNotIn("api('/api/chats')", draw)  # 検索のたびに一覧APIを叩かない
-        self.assertIn("(x.title||'').toLowerCase().includes(query)", draw)
-        self.assertIn("に一致するチャットはありません", draw)
+            "// 検索入力は300ms")[0]
+        # 描画自体はAPIを叩かず、本文一致のsnippetをtextContentで出す。
+        self.assertNotIn("api(chatListUrl())", draw)
+        self.assertIn("sn.textContent=x.match_snippet", draw)
+        self.assertIn("タイトルと本文を検索しています", draw)
         self.assertIn("このプロジェクトのチャットはまだありません", draw)
         self.assertIn("aria-current", draw)
-        self.assertIn("$('chatSearch').oninput=()=>drawChatList()",
+        # 入力はdebounce＋世代番号で古い応答を捨てる。refreshも検索語を維持。
+        self.assertIn("function scheduleChatSearch()", core)
+        self.assertIn("},300)}", core)
+        self.assertIn("ticket!==chatSearchTicket", core)
+        self.assertIn("'?q='+encodeURIComponent(query)", core)
+        self.assertIn("$('chatSearch').oninput=()=>scheduleChatSearch()",
                       self.js["index-history.js"])
 
     def test_draft_is_kept_per_chat_and_not_carried_over(self):

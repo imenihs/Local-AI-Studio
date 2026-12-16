@@ -19,20 +19,25 @@ async function responseError(response){
 // API 共通入口。認証ヘッダ付与とエラー変換をここに集約する。
 // 同一行に圧縮された bottom（最下部へスクロール）／msg（発言追加）／refresh（チャット一覧再描画）もここにある。
 async function api(path,opts={}){let r=await fetch(appPath(path),{...opts,headers:{...auth(),...opts.headers}});if(!r.ok)throw await responseError(r);return r.json()}function bottom(){$('scroll').scrollTop=$('scroll').scrollHeight}function msg(role,content){let d=document.createElement('div');d.className='msg '+role;d.textContent=content;$('messages').append(d);bottom();return d}// 所有者分離: 一覧はサーバ側で自分の分だけに絞られる。admin/共有資格で他人の分や所有者なしが見える場合は所有者を表示する。
-// 履歴一覧の描画だけを行う。検索入力のたびにAPIを叩かず、取得済み allChats をタイトル部分一致（大文字小文字無視）で絞る。
+// 履歴一覧の描画。検索はサーバ側（タイトル＋本文・複数語AND）で絞り、
+// ここでは現在プロジェクト分だけを表示する。本文一致は snippet を添える。
 function drawChatList(){
-    const query=($('chatSearch')?.value||'').trim().toLowerCase();
-    const inProject=allChats.filter(x=>(x.project_id||'')===projectId);
-    const rows=query?inProject.filter(x=>(x.title||'').toLowerCase().includes(query)):inProject;
+    const query=($('chatSearch')?.value||'').trim();
+    const rows=allChats.filter(x=>(x.project_id||'')===projectId);
     $('list').replaceChildren();
     if(!rows.length){
         const empty=document.createElement('div');empty.className='listEmpty';
-        empty.textContent=query?'「'+$('chatSearch').value.trim()+'」に一致するチャットはありません。検索を消すと全件表示に戻ります。':'このプロジェクトのチャットはまだありません。「＋ 新規チャット」か、下の入力欄から送信すると始まります。';
+        empty.textContent=query?'「'+query+'」に一致するチャットはありません（タイトルと本文を検索しています）。検索を消すと全件表示に戻ります。':'このプロジェクトのチャットはまだありません。「＋ 新規チャット」か、下の入力欄から送信すると始まります。';
         $('list').append(empty);return;
     }
-    for(let x of rows){let row=document.createElement('div');row.className='chatitem';let b=document.createElement('button');b.textContent=x.title+(x.owner_is_self?'':'［所有者: '+(x.owner_username||'なし')+'］');b.className=x.id===current?'active':'';if(x.id===current)b.setAttribute('aria-current','true');b.onclick=async()=>{if(uploading)return;await detachRun();load(x.id)};let ren=document.createElement('button');ren.textContent='✎';ren.ariaLabel='名前を変更';ren.title='名前を変更';ren.onclick=async()=>{if(busy||uploading)return;let title=prompt('チャット名',x.title);if(title===null||!title.trim()||title.trim()===x.title)return;try{await api('/api/chats/'+x.id,{method:'PATCH',body:JSON.stringify({title:title.trim(),project_id:x.project_id||null})});await refresh()}catch(e){alert(e.message)}};let del=document.createElement('button');del.textContent='×';del.ariaLabel='削除';del.onclick=async()=>{if(!busy&&!uploading&&confirm('この履歴を削除しますか？')){await api('/api/chats/'+x.id,{method:'DELETE'});if(current===x.id)resetChat();drafts.delete(x.id);await refresh()}};row.append(b,ren,del);$('list').append(row)}
+    for(let x of rows){let row=document.createElement('div');row.className='chatitem';let b=document.createElement('button');b.textContent=x.title+(x.owner_is_self?'':'［所有者: '+(x.owner_username||'なし')+'］');b.className=x.id===current?'active':'';if(x.id===current)b.setAttribute('aria-current','true');b.onclick=async()=>{if(uploading)return;await detachRun();load(x.id)};let ren=document.createElement('button');ren.textContent='✎';ren.ariaLabel='名前を変更';ren.title='名前を変更';ren.onclick=async()=>{if(busy||uploading)return;let title=prompt('チャット名',x.title);if(title===null||!title.trim()||title.trim()===x.title)return;try{await api('/api/chats/'+x.id,{method:'PATCH',body:JSON.stringify({title:title.trim(),project_id:x.project_id||null})});await refresh()}catch(e){alert(e.message)}};let del=document.createElement('button');del.textContent='×';del.ariaLabel='削除';del.onclick=async()=>{if(!busy&&!uploading&&confirm('この履歴を削除しますか？')){await api('/api/chats/'+x.id,{method:'DELETE'});if(current===x.id)resetChat();drafts.delete(x.id);await refresh()}};row.append(b,ren,del);$('list').append(row);if(x.match_snippet){let sn=document.createElement('div');sn.className='chatSnippet';sn.textContent=x.match_snippet;$('list').append(sn)}}
 }
-async function refresh(){allChats=await api('/api/chats');drawChatList()}
+// 検索入力は300ms待ってからサーバへ問い合わせる（1文字ごとに叩かない）。
+// 世代番号で、遅れて返った古い検索結果が新しい表示を上書きしないようにする。
+let chatSearchTimer=null,chatSearchTicket=0;
+function chatListUrl(){const query=($('chatSearch')?.value||'').trim();return '/api/chats'+(query?'?q='+encodeURIComponent(query):'')}
+function scheduleChatSearch(){clearTimeout(chatSearchTimer);chatSearchTimer=setTimeout(async()=>{const ticket=++chatSearchTicket;try{const rows=await api(chatListUrl());if(ticket!==chatSearchTicket)return;allChats=rows;drawChatList()}catch(e){if(ticket===chatSearchTicket)alert(e.message)}},300)}
+async function refresh(){const ticket=++chatSearchTicket;const rows=await api(chatListUrl());if(ticket!==chatSearchTicket)return;allChats=rows;drawChatList()}
 let older=null,newer=null,historyRequest=0,loadingHistory=false;
 // 単独 $..$ の数式判定と変換。サーバ側 studio/markdown.py と同じ基準で通貨表記を除く:
 // 本文の前後に空白がある・改行を含む・数字で始まり閉じ $ の直後も数字（$5から$10 型）なら数式にしない。

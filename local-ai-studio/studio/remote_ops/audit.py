@@ -7,6 +7,8 @@
 （既定14日）を過ぎた日次ファイルだけを削除する。日付なしの旧形式
 ファイルは既存ログとして消さず、追記もしない（retention.py 参照）。
 """
+import json
+import re
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -73,6 +75,97 @@ class AuditLog:
             if excess > 0:
                 del self.entries[:excess]
         return entry
+
+    # 検索で走査する最大行数。超えたら新しい側を優先し truncated で明示する。
+    MAX_SEARCH_SCAN = 20000
+
+    def _search_source(self):
+        """(古い順のエントリ, 壊れ行数, truncated) を返す。
+
+        path ありは日次ファイル（＋日付なし旧形式）を読み直すため、
+        再起動前の記録も検索できる。メモリ内 entries は同じ内容の
+        二重計上になるので使わない。path なしはメモリだけを見る。
+        """
+        if not self.path:
+            with self._lock:
+                return list(self.entries), 0, False
+        dated = re.compile(
+            r'^' + re.escape(self.path.stem)
+            + r'-\d{4}-\d{2}-\d{2}\.jsonl$')
+        try:
+            names = [p for p in self.path.parent.iterdir()
+                     if dated.match(p.name)]
+        except OSError:
+            names = []
+        files = sorted(names, key=lambda p: p.name, reverse=True)
+        if self.path.is_file():
+            files.append(self.path)  # 旧形式は最も古い扱い
+        entries, corrupt, truncated = [], 0, False
+        for path in files:
+            try:
+                lines = path.read_text(
+                    encoding='utf-8', errors='replace').splitlines()
+            except OSError:
+                corrupt += 1
+                continue
+            for line in reversed(lines):
+                if len(entries) + corrupt >= self.MAX_SEARCH_SCAN:
+                    truncated = True
+                    break
+                if not line.strip():
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    corrupt += 1
+                    continue
+                if not isinstance(entry, dict):
+                    corrupt += 1
+                    continue
+                entries.append(entry)
+            if truncated:
+                break
+        entries.reverse()
+        return entries, corrupt, truncated
+
+    def search(self, q=None, event=None, status=None, operation=None,
+               limit=100, offset=0):
+        """監査ログ検索。新しい順に返し、件数・壊れ行・切捨てを明示する。
+
+        q は空白（全角含む）区切りの複数語 AND で、記録済みメタデータ
+        （ts/event/operation/job_id/target/status/detail）だけを対象に
+        する。event/status/operation は完全一致の絞り込み。
+        """
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError('limit must be an int in 1..500')
+        if type(offset) is not int or offset < 0:
+            raise ValueError('offset must be a non-negative int')
+        for name, value in (('q', q), ('event', event),
+                            ('status', status), ('operation', operation)):
+            if value is not None and (not isinstance(value, str)
+                                      or len(value) > 200):
+                raise ValueError(f'Invalid audit search {name}')
+        tokens = q.replace('\u3000', ' ').split() if q else []
+        if len(tokens) > 8:
+            raise ValueError('Invalid audit search q')
+        entries, corrupt, truncated = self._search_source()
+        fields = ('ts', 'event', 'operation', 'job_id', 'target',
+                  'status', 'detail')
+
+        def matches(entry):
+            for name, value in (('event', event), ('status', status),
+                                ('operation', operation)):
+                if value is not None and str(entry.get(name)) != value:
+                    return False
+            haystack = ' '.join(
+                str(entry.get(f)) for f in fields
+                if entry.get(f) is not None).lower()
+            return all(t.lower() in haystack for t in tokens)
+
+        found = [e for e in reversed(entries) if matches(e)]
+        return {'entries': found[offset:offset + limit],
+                'total': len(found), 'skipped_corrupt': corrupt,
+                'truncated': truncated}
 
     def started(self, request, target=None):
         return self.record('started', request.operation, request.job_id,
