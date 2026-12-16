@@ -387,3 +387,4 @@
 ## 担当AU宣言（2026-12-17、第13波・プロジェクト管理UX改善）
 
 - 担当AU: プロジェクト作成・切替・削除導線を点検し改善する（名前の空白・同名重複の明示拒否と作成/編集ダイアログの説明、選択プロジェクトの再読込後復元と一覧へのチャット件数表示、未分類選択時の編集/削除ボタン無効化と理由表示・削除確認への対象名と移動件数の明示・削除失敗のエラー表示）。対象ファイルは local-ai-studio/static/index-ui.js・studio/chats_api.py・tests/test_project_ux.py（新規）・本欄のみ。担当AV対象（index.html・index-handlers.js・CHANGELOG.md）と担当AT対象（version.py・CHANGELOG.md・VERIFICATION.md）とは重ならない。同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
+- 担当AU完了: プロジェクト管理UX改善3件を統合（候補e4b86807・統合a559a98fと同一差分diff_chars 18387、関係247件pass・skipped18、差分監査済み3ファイルのみ、JS構文node --check済み）。(1)作成/編集: 名前trim・空白のみ400・同一所有者内の同名重複409（既存同名の名前不変編集は許可）、ダイアログに文字数上限とルール適用範囲を明示。(2)切替: 選択をsessionStorage保持で再読込復元（一覧に無ければ未分類へ戻し保存も消す、共有PC対策でlocalStorage不使用）、一覧と移動先に所有者範囲内のチャット件数を表示（GET /api/projectsへchat_count追加）。(3)削除/編集: 未分類選択時はボタン無効化＋理由title、削除確認に対象名・移動件数・解除範囲を明示し失敗理由をalert表示。tests/test_project_ux.py新規。ローカルAI委任はgemmaが120秒期限超過でpartial_answer保持（共有PC・既存同名・検索件数の指摘を設計へ反映）。認証後本番画面通し確認は未実施。skipは未実施であり合格扱いしない。
