@@ -30,8 +30,8 @@ class TestApplicationVersion(unittest.TestCase):
         finally:
             sys.modules.pop(module_name, None)
 
-    def test_current_version_is_0_19_0(self):
-        self.assertEqual(APP_VERSION, "0.19.0")
+    def test_current_version_is_0_20_0(self):
+        self.assertEqual(APP_VERSION, "0.20.0")
 
     def test_version_is_recorded_in_changelog(self):
         root = Path(__file__).resolve().parents[1]

@@ -221,3 +221,20 @@ class RemoteUXTest(unittest.TestCase):
         self.assertNotIn('JSON.parse($("set-', js)
         # 鍵パスはバックスラッシュを / へ正規化して保存する。
         self.assertIn('replace(/\\\\/g, "/")', js)
+
+    def test_advanced_operations_double_submit_guard(self):
+        # 高度操作（SSH計画・SSH実行・エージェント投入）は実行系を
+        # 含むため、実行中は3ボタンとも止めて二重投入を防ぐ。
+        # 投入成功後の一覧再読込失敗は投入失敗と混同しない（タスクS）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('let advancedRunning = false',
+                       'const ADVANCED_BUTTONS = ["ssh-plan", "ssh-run", '
+                       '"agent-submit"]',
+                       'if (advancedRunning) return;',
+                       '実行中…完了するまで他の高度操作はできません',
+                       'advancedRunning = false;',
+                       '投入は完了しましたが、ジョブ一覧を再読み込み'
+                       'できませんでした: '):
+            self.assertIn(marker, js)
+        self.assertIn('await loadAgentJobs();', js)
+

@@ -155,7 +155,7 @@ $('ide').onclick=async()=>{
         }
         show('VS Code（Continue）連携',[step1,step2,note('Agent は Qwen、Edit/Apply は Mellum、専門チームは Chat モードで使う。')],async()=>{});
         const submit=$('modalForm').querySelector('button[type=submit]');if(submit)submit.hidden=true;  // nothing to save: actions apply immediately
-    }catch(e){alert(e.message)}
+    }catch(e){alert('VS Code（Continue）連携の情報を取得できませんでした: '+e.message+'。もう一度「VS Code」を押して再試行してください。')}
 };
 
 // チャット単体の書き出し/読み込み（担当AR）。書き出しは添付実体を含まない
@@ -173,7 +173,7 @@ $('exportChat').onclick=()=>{
     const row=document.createElement('div');row.className='ideButtons';
     for(const [format,label] of [['json','JSONで書き出す（読み込み用）'],['markdown','Markdownで書き出す（閲覧用）']]){
         const b=document.createElement('button');b.type='button';b.textContent=label;
-        b.onclick=async()=>{b.disabled=true;try{await downloadExport(format);$('modal').close()}catch(e){alert(e.message)}finally{b.disabled=false}};
+        b.onclick=async()=>{b.disabled=true;try{await downloadExport(format);$('modal').close()}catch(e){alert('チャットを'+(format==='json'?'JSON':'Markdown')+'で書き出せませんでした: '+e.message+'。チャットはそのままです。もう一度押して再試行してください。')}finally{b.disabled=false}};
         row.append(b);
     }
     show('チャット書き出し',[note,row],async()=>{});
@@ -183,16 +183,18 @@ $('importChat').onclick=()=>{if(!busy&&!uploading)$('importFile').click()};
 $('importFile').onchange=async()=>{
     const file=$('importFile').files[0];$('importFile').value='';
     if(!file||busy||uploading)return;
+    let x;
     try{
         if(file.size>4*1024*1024)throw Error('上限4MBを超えています（'+(file.size/1048576).toFixed(1)+'MB）。分割して書き出したJSONを選んでください。');
         let payload;
         try{payload=JSON.parse(await file.text())}
         catch{throw Error('JSONとして読めませんでした。チャット書き出し（JSON）のファイルを選んでください。')}
         if(payload&&typeof payload==='object'&&!Array.isArray(payload))payload.project_id=projectId||null;
-        const x=await api('/api/chats/import',{method:'POST',body:JSON.stringify(payload)});
-        await load(x.id);
-        if(x.warnings?.length)alert('読み込みました。\n'+x.warnings.join('\n'));
-    }catch(e){alert(e.message)}
+        x=await api('/api/chats/import',{method:'POST',body:JSON.stringify(payload)});
+    }catch(e){alert('ファイル「'+file.name+'」を読み込めませんでした: '+e.message+'。既存のチャットはそのままです。ファイルを確認して再試行してください。');return}
+    // 読み込み成功後の表示失敗を読み込み失敗と混同しない（タスクS）。
+    try{await load(x.id)}catch(e){alert('ファイル「'+file.name+'」の読み込みは完了しましたが、チャットを開けませんでした: '+e.message+'。一覧から開いてください。');return}
+    if(x.warnings?.length)alert('読み込みました。\n'+x.warnings.join('\n'));
 };
 // 開発管理画面への入口はここ1つ。戻る導線は遷移先の「← チャット」。
 // /remote への入口はアカウントメニューのシステム設定側（index-ui.js）。
@@ -247,7 +249,7 @@ function benchmarkSummaryText(x){
     lines.push('※短時間プローブは全コンテキスト保証ではない');
     return lines.join('\n');
 }
-$('gpuInfo').onclick=async()=>{try{let x=await api('/api/v1/vram'),out=document.createElement('pre');out.style.cssText='white-space:pre-wrap;max-height:50vh;overflow:auto';out.textContent=vramSummaryText(x);let raw=document.createElement('details'),rawTitle=document.createElement('summary'),rawBody=document.createElement('pre');rawTitle.textContent='生データ（JSON）';rawBody.style.cssText='white-space:pre-wrap;max-height:40vh;overflow:auto';rawBody.textContent=JSON.stringify(x,null,2);raw.append(rawTitle,rawBody);let [a,m]=field('モデル','select',''),[b,c]=field('計測コンテキスト','select','');for(let k of ['qwen','gemma','mellum'])opt(m,k,k);for(let k of [4096,8192,16384,24576,32768])opt(c,k,k);let run=document.createElement('button');run.type='button';run.textContent='短時間の実測プローブ';run.onclick=async()=>{run.disabled=true;try{out.textContent='測定中…';let result=await api('/api/v1/vram/benchmark',{method:'POST',body:JSON.stringify({model:m.value,num_ctx:Number(c.value)})});out.textContent=benchmarkSummaryText(result);rawBody.textContent=JSON.stringify(result,null,2)}catch(e){out.textContent=e.message}finally{run.disabled=false}};show('GPU測定（全コンテキスト保証ではない）',[out,a,b,run,raw],async()=>{})}catch(e){alert(e.message)}};
+$('gpuInfo').onclick=async()=>{try{let x=await api('/api/v1/vram'),out=document.createElement('pre');out.style.cssText='white-space:pre-wrap;max-height:50vh;overflow:auto';out.textContent=vramSummaryText(x);let raw=document.createElement('details'),rawTitle=document.createElement('summary'),rawBody=document.createElement('pre');rawTitle.textContent='生データ（JSON）';rawBody.style.cssText='white-space:pre-wrap;max-height:40vh;overflow:auto';rawBody.textContent=JSON.stringify(x,null,2);raw.append(rawTitle,rawBody);let [a,m]=field('モデル','select',''),[b,c]=field('計測コンテキスト','select','');for(let k of ['qwen','gemma','mellum'])opt(m,k,k);for(let k of [4096,8192,16384,24576,32768])opt(c,k,k);let run=document.createElement('button');run.type='button';run.textContent='短時間の実測プローブ';run.onclick=async()=>{run.disabled=true;try{out.textContent='測定中…';let result=await api('/api/v1/vram/benchmark',{method:'POST',body:JSON.stringify({model:m.value,num_ctx:Number(c.value)})});out.textContent=benchmarkSummaryText(result);rawBody.textContent=JSON.stringify(result,null,2)}catch(e){out.textContent='実測プローブを実行できませんでした: '+e.message+'。モデルと計測コンテキストを確認して再試行してください。'}finally{run.disabled=false}};show('GPU測定（全コンテキスト保証ではない）',[out,a,b,run,raw],async()=>{})}catch(e){alert('GPU情報を取得できませんでした: '+e.message+'。もう一度押して再試行してください。')}};
 
 // ショートカット・フォーカス移動（担当AX）。既存は入力欄のEnter送信だけ
 // で、検索・一覧・モーダルへはTabを何度も押す必要があった。全体

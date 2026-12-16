@@ -251,6 +251,31 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("ログアウトできませんでした: ", ui)
         self.assertIn("ログイン状態はそのままです。", ui)
 
+    def test_transfer_gpu_history_failures_are_named(self):
+        # 書き出し/読み込み・GPU・VS Code連携・履歴取得の失敗を
+        # 生のエラー文だけで出さず、対象と残る状態・再試行方法を
+        # 示す（タスクS）。名前変更も実行中の二重押しを防ぐ。
+        handlers = self.js["index-handlers.js"]
+        self.assertNotIn("alert(e.message)", handlers)
+        for marker in ("VS Code（Continue）連携の情報を取得できませんでした: ",
+                       "で書き出せませんでした: ",
+                       "を読み込めませんでした: ",
+                       "既存のチャットはそのままです。",
+                       "の読み込みは完了しましたが、チャットを開けませんでした: ",
+                       "GPU情報を取得できませんでした: ",
+                       "実測プローブを実行できませんでした: "):
+            self.assertIn(marker, handlers)
+        history = self.js["index-history.js"]
+        self.assertNotIn("alert(err.message)", history)
+        self.assertIn("履歴を取得できませんでした: ", history)
+        self.assertIn("表示中の履歴はそのままです。", history)
+        self.assertIn("チャットを開けませんでした: ", history)
+        self.assertIn("接続エラー。クリックまたはEnterで接続確認を再試行",
+                      history)
+        core = self.js["index-core.js"]
+        self.assertIn("if(busy||uploading||ren.disabled)return", core)
+        self.assertIn("finally{ren.disabled=false}", core)
+
 
 if __name__ == "__main__":
     unittest.main()

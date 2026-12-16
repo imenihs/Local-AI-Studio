@@ -63,7 +63,7 @@ async function showHistory(query=''){
 }
 async function browseHistory(query){
     if(!busy&&!loadingHistory){
-        try{await showHistory(query)}catch(err){alert(err.message)}
+        try{await showHistory(query)}catch(err){alert('履歴を取得できませんでした: '+err.message+'。表示中の履歴はそのままです。もう一度押して再試行してください。')}
     }
 }
 $('older').onclick=()=>browseHistory('?before='+older);
@@ -77,7 +77,7 @@ async function load(id,keepDraft=false){
     if(keepDraft){const draft=drafts.get('new:'+projectId);if(draft){drafts.set(id,draft);drafts.delete('new:'+projectId)}}
     restoreDraft();
     $('sidebar').classList.remove('open');
-    try{await showHistory();await refresh();await resumeRun(id)}catch(err){if(current===id)alert(err.message)}
+    try{await showHistory();await refresh();await resumeRun(id)}catch(err){if(current===id)alert('チャットを開けませんでした: '+err.message+'。一覧から選び直してください。')}
 }
 async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id,true)}$('new').onclick=async()=>{if(uploading||$('new').disabled)return;$('new').disabled=true;try{await create()}catch(e){alert('新規チャットを作成できませんでした: '+e.message+'。入力中の下書きは残っています。')}finally{$('new').disabled=false}};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=()=>scheduleChatSearch();$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
 // 接続確認とバージョン表示。取得失敗時も表示を壊さない。
@@ -88,13 +88,13 @@ async function check(){
         statusCheckFailed=false;
         $('status').textContent=s.online?'Ollama 接続中':'Ollama 未接続';
         $('status').title=JSON.stringify(s.installed);
-        $('status').style.cursor='';$('status').onclick=null;$('status').onkeydown=null;$('status').removeAttribute('tabindex');
+        $('status').style.cursor='';$('status').onclick=null;$('status').onkeydown=null;$('status').removeAttribute('tabindex');$('status').removeAttribute('role');$('status').removeAttribute('aria-label');
         if(s.version)$('appVersion').textContent='v'+s.version;
     }catch(e){
         statusCheckFailed=true;
         $('status').textContent='接続エラー（クリックで再試行）';
         $('status').title=e.message;
-        $('status').style.cursor='pointer';$('status').tabIndex=0;
+        $('status').style.cursor='pointer';$('status').tabIndex=0;$('status').setAttribute('role','button');$('status').setAttribute('aria-label','接続エラー。クリックまたはEnterで接続確認を再試行');
         $('status').onclick=()=>check();
         $('status').onkeydown=ev=>{if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();check()}};
     }

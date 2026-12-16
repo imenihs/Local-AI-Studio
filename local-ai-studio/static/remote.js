@@ -646,8 +646,24 @@ $("agent-operation").onchange = () =>
   updateOpFields("agent", AGENT_OP_FIELDS, AGENT_OP_NOTES);
 updateOpFields("ssh", SSH_OP_FIELDS, SSH_OP_NOTES);
 updateOpFields("agent", AGENT_OP_FIELDS, AGENT_OP_NOTES);
-$("ssh-plan").onclick = async () => {
-  try {
+// 高度操作（SSH計画・SSH実行・エージェント投入）は実行系を含むため、
+// 実行中は3ボタンとも止めて二重投入を防ぐ（タスクS）。投入成功後の
+// 一覧再読込失敗は投入失敗と混同せず、成功表示へ追記する。
+let advancedRunning = false;
+const ADVANCED_BUTTONS = ["ssh-plan", "ssh-run", "agent-submit"];
+async function runAdvanced(resultId, run) {
+  if (advancedRunning) return;
+  advancedRunning = true;
+  ADVANCED_BUTTONS.forEach((id) => { $(id).disabled = true; });
+  show(resultId, "実行中…完了するまで他の高度操作はできません。");
+  try { await run(); }
+  catch (e) { showError(resultId, e); }
+  finally {
+    advancedRunning = false;
+    ADVANCED_BUTTONS.forEach((id) => { $(id).disabled = false; });
+  }
+}
+$("ssh-plan").onclick = () => runAdvanced("ssh-result", async () => {
     // dry-run計画は標準操作列の計画。対象パス・プロファイル欄の
     // 現在値をそのまま使い、ジョブID不足は送信前に明示する。
     const jobId = checkJobId($("ssh-job").value.trim(), "ジョブID", true);
@@ -658,21 +674,21 @@ $("ssh-plan").onclick = async () => {
       profile: $("ssh-profile").value.trim() || null,
       base_sha: baseSha || null,
     }));
-  } catch (e) { showError("ssh-result", e); }
-};
-$("ssh-run").onclick = async () => {
-  try {
+});
+$("ssh-run").onclick = () => runAdvanced("ssh-result", async () => {
     show("ssh-result", await post(
       "/api/v1/remote/ssh/operation", buildSshOperation()));
-  } catch (e) { showError("ssh-result", e); }
-};
-$("agent-submit").onclick = async () => {
-  try {
+});
+$("agent-submit").onclick = () => runAdvanced("agent-result", async () => {
     show("agent-result", await post(
       "/api/v1/remote/agent/jobs", buildAgentJob()));
-    loadAgentJobs();
-  } catch (e) { showError("agent-result", e); }
-};
+    try { await loadAgentJobs(); }
+    catch (e) {
+      $("agent-result").textContent +=
+        "\n\n投入は完了しましたが、ジョブ一覧を再読み込みできませんでした: " +
+        e.message + "。「ジョブ一覧を更新」で確認してください。";
+    }
+});
 $("agent-jobs-refresh").onclick = () => loadAgentJobs().catch((e) => showError("agent-result", e));
 const isSha = (v) => /^[0-9a-fA-F]{40}$/.test((v || "").trim());
 function ghGuard({ sha = false, baseSha = false, job = false } = {}) {
