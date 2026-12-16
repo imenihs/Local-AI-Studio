@@ -319,7 +319,10 @@ def install(S):
                                             # 承認・却下・テスト開始も保留記録と状態を
                                             # 同期的に確定させるためループ上で実行する。
                                             # 読み取り系はスレッドで実行しタイムアウトを掛ける。
-                                            if name in ('submit_development_job','submit_candidate_patch','retry_development_job','approve_candidate_job','reject_candidate_job','run_candidate_tests'):
+                                            # 段階3の実行系は confirm=true の開始だけ同期確定する
+                                            # （実処理は背景スレッド。確認提示と読み取り系SSHは
+                                            # スレッド＋タイムアウトのまま）。
+                                            if name in ('submit_development_job','submit_candidate_patch','retry_development_job','approve_candidate_job','reject_candidate_job','run_candidate_tests') or (name in ('ssh_operation','git_commit','git_fetch','git_pull','git_push') and isinstance(args,dict) and args.get('confirm') is True):
                                                 result=agent.execute(scope,name,args,turn=turn) if agent_accepts_turn else agent.execute(scope,name,args)
                                             else:
                                                 result=await asyncio.wait_for(asyncio.to_thread(agent.execute,scope,name,args,turn) if agent_accepts_turn else asyncio.to_thread(agent.execute,scope,name,args),agent_cfg['tool_timeout_seconds'])
@@ -327,12 +330,15 @@ def install(S):
                                             result={'error':f"ツール実行が{agent_cfg['tool_timeout_seconds']}秒でタイムアウトしました（処理自体は継続している可能性があり、結果は破棄しました）"}
                                     if isinstance(result,dict) and result.get('error'):status='error'
                                     elif isinstance(result,dict) and result.get('status')=='confirmation_required':status='confirmation_required'
+                                    elif name in ('ssh_operation','get_execution_result') and isinstance(result,dict) and result.get('status') in ('failed','refused','not_executed','timeout','cancelled','error'):status='error'
                                     else:status='ok'
                                     record={'name':name,'status':status}
                                     if isinstance(result,dict) and result.get('id'):
                                         record['job_id']=result['id'];record['job_status']=result.get('status')
                                     if isinstance(result,dict) and result.get('test_run_id'):
                                         record['test_run_id']=result['test_run_id'];record['test_status']=result.get('status')
+                                    if isinstance(result,dict) and result.get('execution_id'):
+                                        record['execution_id']=result['execution_id'];record['execution_status']=result.get('status');record['execution_label']=result.get('label')
                                     # 差分・検証・決定事項を履歴へ残し、次ターンの
                                     # 文脈引き継ぎ（前ジョブ要約）の材料にする。
                                     if isinstance(result,dict):
@@ -349,7 +355,7 @@ def install(S):
                                             record['decision']=result['status']
                                     tool_records.append(record)
                                     label={'ok':'完了','error':'失敗','confirmation_required':'実行前確認が必要'}[status]
-                                    yield S.event('tool',phase=status,name=name,text=f'{name} {label}',detail=json.dumps(result,ensure_ascii=False,default=str)[:2000],job_id=record.get('job_id'),job_status=record.get('job_status'),test_run_id=record.get('test_run_id'),test_status=record.get('test_status'))
+                                    yield S.event('tool',phase=status,name=name,text=f'{name} {label}',detail=json.dumps(result,ensure_ascii=False,default=str)[:2000],job_id=record.get('job_id'),job_status=record.get('job_status'),test_run_id=record.get('test_run_id'),test_status=record.get('test_status'),execution_id=record.get('execution_id'),execution_status=record.get('execution_status'))
                                     messages.append({'role':'tool','tool_name':name,'content':_tool_result_text(result)})
                                 if tool_calls_done>=agent_cfg['max_tool_calls'] or round_no>=agent_cfg['max_rounds']-1:
                                     messages.append({'role':'user','content':'ツール呼び出し上限に達しました。これまでの結果で最終回答を作り、未確認事項は未確認と明記してください。'})
@@ -362,6 +368,7 @@ def install(S):
                                     details=[]
                                     if record.get('job_id'):details.append(f"ジョブID: {record['job_id']}、状態: {record.get('job_status')}")
                                     if record.get('test_run_id'):details.append(f"テスト実行ID: {record['test_run_id']}、状態: {record.get('test_status')}")
+                                    if record.get('execution_id'):details.append(f"実行ID: {record['execution_id']}、状態: {record.get('execution_status')}、対象: {record.get('execution_label')}")
                                     if record.get('changed_files'):details.append('変更: '+', '.join(record['changed_files']))
                                     if record.get('verification'):details.append('検証: '+record['verification'])
                                     if record.get('diff_hash'):details.append('diff_hash: '+record['diff_hash'][:12])

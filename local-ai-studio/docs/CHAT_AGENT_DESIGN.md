@@ -1,6 +1,7 @@
 # チャットエージェント設計（VS Code チャット型）
 
-状態: 段階1・2 実装済み。段階3（SSH固定操作等の実行系）は未実装。
+状態: 段階1・2・3 実装済み（段階3は SSH固定操作＋git実行系。
+エージェント固定操作は C方式有効化が範囲外のため開いていない）。
 前提: 家族限定利用。悪意ある侵入者は想定しないが、意図せず壊す事故
 （ローカルモデル含む）は想定する。既存の候補方式・資源予約・終了証拠・
 所有者分離・ロール判定を壊さないことが最優先で、本設計はその上に載る。
@@ -75,14 +76,47 @@
   次ターンは履歴のジョブIDから現在状態を引き直した前ジョブ要約を
   システム指示へ付ける。差分本文は get_development_diff で読む。
 
-### 段階3（未実装）: 実行系（SSH固定操作）
+### 段階3（実装済み）: 実行系（SSH固定操作・git実行系）
 
-- SSH固定操作・エージェント固定操作・git commit/push をツール化する
-  （正式反映は段階2で承認フローとして実装済み）。破壊的・外部影響の
-  ある操作は実行前確認（内容要約をチャットに提示し、ユーザーの
-  明示同意後にのみ実行）を必須とする。段階2の保留記録＋turn_id 照合
-  の仕組みをそのまま使える。
-- 任意シェルはどの段階でも公開しない。既存の固定操作のみ。
+- SSH固定操作を `ssh_operation` としてツール化した（admin・共有資格
+  のみ）。既存 remote_ops の固定操作だけを受け付け、操作名が固定
+  一覧に無いもの（任意コマンド含む）・params の未知キー
+  （command/argv/shell/env・保持日数指定）・apply_files 以外への
+  files は拒否する。深い検証（パス・job_id・base_sha・上書き前提）は
+  remote_ops / SSH executor の既存判定をそのまま通す。
+  読み取り系（probe/repo_state/read_instructions/list_files/
+  read_files/collect_diff）は即時実行し、成否・拒否理由は結果の
+  status（succeeded/failed/refused/not_executed/timeout/cancelled）
+  を正本としてチャットへ返す。実行系・破壊的操作
+  （create_worktree/apply_files/run_checks/remove_worktree/
+  cancel_checks/cleanup_expired_worktrees）は段階2の保留記録方式
+  （confirmation_required で対象・操作・影響・対象パスを提示し、
+  ユーザーの明示同意がある次ターンでの confirm=true のみ実行。
+  turn 文脈必須、同一ターン自己確認・同意なし・確認時と引数が
+  変わった confirm は拒否。引数照合は confirm を除く引数全体の
+  ハッシュで行い、ファイル本文は要約・保留記録・監査へ残さない）。
+  `ssh_plan`（dry-run、何も実行しない）も開いた。
+- git 実行系は `git_commit` / `git_fetch` / `git_pull` / `git_push`
+  （admin・共有資格のみ、既存 git_tools 経由のみ）。force・remote・
+  ref・オプションの引数自体が無く、push は設定済み upstream へ
+  behind/diverged 拒否付き、pull は fast-forward＋クリーンツリー
+  限定という既存判定をそのまま使う。全て実行前確認必須
+  （commit は対象ファイルとメッセージを提示）。
+- 実行系は背景スレッドで進み `execution_id` を返す（run_checks /
+  push がツールタイムアウトを超えて結果を捨てる形にしない）。
+  結果・失敗理由は `get_execution_result` と、完了通知ポーリング
+  （`exec_ids`）の通知行でチャットへ流れる。ツール実行記録にも
+  実行ID・状態・対象が残り、再読み込み後も監視を再開できる。
+  記録はプロセス内のみで、再起動後は未知IDとして明示エラーになる
+  （成功扱いしない）。同時実行は2件までで、超過は明示エラー。
+- 監査連携: SSH executor の既存監査（開始/終了/拒否）に加え、
+  チャット経由の確認提示・実行開始・終了を同じ監査ログ
+  （remote-audit、監査検索APIで引ける）へ残す。実行開始の監査に
+  書けなければ実行しない（fail-closed）。終了監査に書けなかった
+  場合は結果に audit_error として明示する。本文・コミット
+  メッセージ・資格情報は監査へ残さない。
+- エージェント固定操作（C方式）は有効化自体が範囲外のため
+  開いていない。任意シェルはどの段階でも公開しない。
 
 ## 3. 権限（admin / operator / chat、家族限定前提）
 
@@ -91,7 +125,7 @@
 
 | 主体 | 段階1ツール |
 |---|---|
-| admin ユーザーセッション | 読み取り全種（ファイル・ジョブ・差分・git状態/ログ/差分・remote状態・health）＋ジョブ投入＋候補編集・テスト・再試行・却下＋承認（正式反映） |
+| admin ユーザーセッション | 読み取り全種（ファイル・ジョブ・差分・git状態/ログ/差分・remote状態・health）＋ジョブ投入＋候補編集・テスト・再試行・却下＋承認（正式反映）＋SSH固定操作・ssh_plan・git実行系（commit/fetch/pull/push）・実行結果確認 |
 | 共有資格（APIキー/MCPキー/中継キー、従来互換） | admin 相当（既存方針どおり）。所有者なしジョブになる |
 | operator ユーザー | 割当済みワークスペースのファイル一覧・読み取り、本人のジョブ一覧・状態・差分・候補読み取り、health、ジョブ投入・候補編集・テスト実行・再試行・却下（下記確認付き）。正式反映は不可。git・remote は既存の家族限定解禁で閉じているため開かない |
 | chat ユーザー | ツールなし（従来どおりただのAIチャット）。読み取りも開かない |
@@ -143,8 +177,20 @@
 - `approve_candidate_job(id, diff_hash, confirm)` 正式反映（admin のみ）
 - `GET /api/v1/dev/chat-agent/jobs` 完了通知ポーリング（読み取り専用）
 
-段階3で追加予定: SSH/エージェント固定操作、git commit/push
-（いずれも実行前確認必須）。
+段階3（実装済み）:
+
+- `ssh_operation(target, operation, params, job_id, base_sha, files,
+  confirm)` SSH固定操作（admin のみ。読み取り系は即時、実行系は
+  実行前確認必須。params は paths/directory/profile のみ）
+- `ssh_plan(target, job_id, files, profile, base_sha)` dry-run 計画
+  （admin のみ、何も実行しない）
+- `git_commit(workspace, paths, message, confirm)` /
+  `git_fetch(workspace, confirm)` / `git_pull(workspace, confirm)` /
+  `git_push(workspace, confirm)` git実行系（admin のみ、実行前確認
+  必須、force・送り先指定なし）
+- `get_execution_result(execution_id)` 背景実行の状態・結果・
+  失敗理由（admin のみ）
+- 完了通知ポーリングへ `exec_ids` を追加（実行系の完了通知）
 
 どの段階でも公開しない: 任意シェル、任意パス読み書き、設定変更、
 ユーザー管理、共有資格の発行、候補削除。
@@ -210,7 +256,8 @@
 - `studio/engine.py`: 最終回答生成のツール呼び出しループと進捗イベント、
   ターン文脈（turn_id・ユーザー発言）の受け渡し、前ジョブ要約の注入。
 - `studio/integration.py`: 実行器の組み立て（jobs へ束縛、正式反映は
-  既存 promote_candidate へ束縛）と完了通知ポーリング用エンドポイント。
+  既存 promote_candidate へ、段階3監査は SSH executor と同じ
+  remote-audit ログへ束縛）と完了通知ポーリング用エンドポイント。
 - `static/index-run.js`: `tool` イベントの表示とジョブ／テスト完了の
   ポーリング通知。
 - 開発画面・MCP・REST の既存経路は変更しない。

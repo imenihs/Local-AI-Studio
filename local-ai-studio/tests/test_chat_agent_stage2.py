@@ -359,7 +359,7 @@ class Stage2Test(unittest.TestCase):
         # chat ロールには文脈要約も状態照会も開かない。
         self.assertEqual(tools.context_summary(CHAT, messages), '')
         self.assertEqual(tools.job_statuses(CHAT, [job_id]),
-                         {'jobs': [], 'test_runs': []})
+                         {'jobs': [], 'test_runs': [], 'executions': []})
         statuses = tools.job_statuses(OPERATOR, [job_id, 'other-job'])
         self.assertEqual([j['id'] for j in statuses['jobs']], [job_id])
 
