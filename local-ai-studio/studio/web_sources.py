@@ -2,6 +2,7 @@
 # SSRF対策が中心：公開アドレスのみ・標準ポートのみ・リダイレクト先も毎回再検証する。
 """Read public pages explicitly linked in a chat message."""
 import asyncio
+import base64
 import codecs
 import ipaddress
 import re
@@ -166,6 +167,95 @@ async def read_page(raw_url):
                 if not text:
                     raise ValueError('取得したページに読み取れる本文がありません')
                 return str(url), text[:MAX_CHARS] + ('…（抜粋）' if len(text)>MAX_CHARS else '')
+    raise ValueError(f'転送回数が上限（{MAX_REDIRECTS}回）を超えました')
+
+
+RAW_MAX_BYTES = 2_000_000
+RAW_TIMEOUT_SECONDS = 30
+# 生取得で呼び出し側に上書きさせないヘッダ。接続先固定（Host）と
+# 本文長の整合（Content-Length）はこちら側で管理する。
+_RAW_BLOCKED_HEADERS = {'host', 'content-length', 'connection'}
+
+
+# 公開URLを生のまま取得する。read_page と同じSSRF対策（公開アドレスのみ・
+# 標準ポート・リダイレクト再検証・DNSピン留め）を保ちつつ、メソッド・
+# ヘッダ・本文を指定でき、応答本文をbase64で返す。JSアプリのAPIや
+# PDFのようなバイナリ取得用。非2xxも例外にせず本文ごと返す。
+async def fetch_raw(raw_url, method='GET', headers=None, body=None):
+    if method not in ('GET', 'POST'):
+        raise ValueError('method は GET か POST のみです')
+    if headers is None:
+        headers = {}
+    if not isinstance(headers, dict) or len(headers) > 32:
+        raise ValueError('headers は32件以内のオブジェクトで指定してください')
+    clean_headers = {}
+    for key, value in headers.items():
+        if not isinstance(key, str) or not isinstance(value, str):
+            raise ValueError('headers のキーと値は文字列で指定してください')
+        if key.strip().lower() in _RAW_BLOCKED_HEADERS:
+            raise ValueError(f'ヘッダ {key} は指定できません')
+        if any(ord(c) <= 31 or ord(c) == 127 for c in key + value):
+            raise ValueError('headers に制御文字を含められません')
+        clean_headers[key.strip()] = value
+    if body is not None and not isinstance(body, (bytes, bytearray)):
+        raise ValueError('body はバイト列で指定してください')
+    if body is not None and len(body) > 1_000_000:
+        raise ValueError('body が上限（1 MB）を超えました')
+    if not isinstance(raw_url, str) or not raw_url.strip():
+        raise ValueError('公開HTTP/HTTPSのURLを指定してください')
+    raw_url = raw_url.strip()
+    set_cookie = []
+    for hop in range(MAX_REDIRECTS):
+        if any(ord(c) <= 32 or ord(c) == 127 for c in raw_url):
+            raise ValueError('URLに空白・制御文字を含められません')
+        if len(raw_url) > MAX_URL_CHARS:
+            raise ValueError(f'URLが長すぎます（上限{MAX_URL_CHARS}文字）')
+        try:
+            url = httpx.URL(raw_url)
+            url_port = url.port
+            host = url.raw_host.decode('ascii')
+        except (httpx.InvalidURL, UnicodeError):
+            raise ValueError('URLの形式が不正です') from None
+        if url.scheme not in ('http', 'https') or not url.host or url.userinfo or '%' in url.host:
+            raise ValueError('公開HTTP/HTTPSのURLを指定してください')
+        port = 443 if url.scheme == 'https' else 80
+        if url_port not in (None, port):
+            raise ValueError('標準ポートのページのみ取得できます')
+        records = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
+        addresses = [entry[4][0] for entry in records]
+        if not addresses or not all(public_address(value) for value in addresses):
+            raise ValueError('公開インターネット以外の接続先です')
+        address = next((v for v in addresses if ':' not in v), addresses[0])
+        send_headers = {'Host': url.netloc.decode('ascii'), 'Accept-Encoding': 'gzip, deflate',
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) '
+                                      'AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Safari/537.36',
+                        'Accept': '*/*'}
+        send_headers.update(clean_headers)
+        send_headers['Host'] = url.netloc.decode('ascii')
+        async with httpx.AsyncClient(trust_env=False, timeout=RAW_TIMEOUT_SECONDS) as client:
+            async with client.stream(method, url.copy_with(host=address), headers=send_headers,
+                                     content=bytes(body) if body is not None else None,
+                                     extensions={'sni_hostname': host}) as response:
+                set_cookie.extend(response.headers.get_list('set-cookie'))
+                if response.is_redirect and response.headers.get('location'):
+                    # 303と、POSTへの301/302はブラウザ同様GETへ切り替える。
+                    if response.status_code == 303 or (response.status_code in (301, 302) and method == 'POST'):
+                        method, body = 'GET', None
+                        clean_headers = {k: v for k, v in clean_headers.items()
+                                         if k.lower() not in ('content-type', 'content-length')}
+                    raw_url = urljoin(str(url), response.headers['location'])
+                    continue
+                data = bytearray()
+                async for block in response.aiter_bytes(chunk_size=16384):
+                    data.extend(block)
+                    if len(data) > RAW_MAX_BYTES:
+                        raise ValueError('応答が取得上限（2 MB）を超えました')
+                return {'status': response.status_code, 'final_url': str(url),
+                        'content_type': response.headers.get('content-type', ''),
+                        'headers': {k: v for k, v in response.headers.items()
+                                    if k.lower() != 'set-cookie'},
+                        'set_cookie': set_cookie, 'bytes': len(data),
+                        'body_base64': base64.b64encode(bytes(data)).decode('ascii')}
     raise ValueError(f'転送回数が上限（{MAX_REDIRECTS}回）を超えました')
 
 

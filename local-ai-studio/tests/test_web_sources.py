@@ -347,5 +347,58 @@ class TestMcpWebTools(AppCopyCase):
         self.assertIn('summarize_web_page', health['web_tools'])
 
 
+class TestFetchRaw(unittest.TestCase):
+    # 生取得も本文抽出と同じモック経路（DNS・接続先固定）で検証する。
+    def setUp(self):
+        self.requests = []
+        self.routes = {}
+        real_client = httpx.AsyncClient
+
+        def handler(request):
+            self.requests.append(request)
+            return self.routes[request.headers['host'] + request.url.raw_path.decode()]()
+
+        def client(*a, **kw):
+            kw.pop('trust_env', None)
+            return real_client(transport=httpx.MockTransport(handler), **kw)
+
+        self.patches = [patch('asyncio.base_events.BaseEventLoop.getaddrinfo', fake_getaddrinfo),
+                        patch.object(w.httpx, 'AsyncClient', client)]
+        for p in self.patches:
+            p.start()
+
+    def tearDown(self):
+        for p in self.patches:
+            p.stop()
+
+    def test_post_json_returns_base64_and_cookie(self):
+        import base64 as b64
+        self.routes['public.example/api'] = lambda: httpx.Response(
+            200, content=b'%PDF-fake', headers={'content-type': 'application/pdf',
+                                                'set-cookie': 'sid=abc; Path=/'})
+        result = run(w.fetch_raw('https://public.example/api', 'POST',
+                                 {'Content-Type': 'application/json'}, b'{"a":1}'))
+        self.assertEqual(result['status'], 200)
+        self.assertEqual(b64.b64decode(result['body_base64']), b'%PDF-fake')
+        self.assertEqual(result['set_cookie'], ['sid=abc; Path=/'])
+        self.assertEqual(self.requests[0].content, b'{"a":1}')
+
+    def test_private_address_and_blocked_header_refused(self):
+        with self.assertRaises(ValueError):
+            run(w.fetch_raw('https://internal.example/'))
+        with self.assertRaises(ValueError):
+            run(w.fetch_raw('https://public.example/', 'GET', {'Host': 'evil.example'}))
+        with self.assertRaises(ValueError):
+            run(w.fetch_raw('https://public.example/', 'DELETE'))
+
+    def test_redirect_303_switches_to_get(self):
+        self.routes['public.example/start'] = lambda: httpx.Response(
+            303, headers={'location': 'https://public.example/done'})
+        self.routes['public.example/done'] = lambda: httpx.Response(200, content=b'ok')
+        result = run(w.fetch_raw('https://public.example/start', 'POST', {}, b'x'))
+        self.assertEqual(result['status'], 200)
+        self.assertEqual([r.method for r in self.requests], ['POST', 'GET'])
+
+
 if __name__ == '__main__':
     unittest.main()
