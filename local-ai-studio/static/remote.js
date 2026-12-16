@@ -774,7 +774,23 @@ $("agent-submit").onclick = () => runAdvanced("agent-result", async () => {
         e.message + "。「ジョブ一覧を更新」で確認してください。";
     }
 });
-$("agent-jobs-refresh").onclick = () => loadAgentJobs().catch((e) => showError("agent-result", e));
+// ジョブ一覧の手動更新は連打で重ねず、更新中は一覧へ aria-busy を
+// 付ける。対象切替・画面遷移からの取得は世代番号で古い応答を
+// 捨てるため、ここでは手動更新の二重実行だけを止める（タスクAG）。
+let agentJobsRefreshing = false;
+$("agent-jobs-refresh").onclick = async () => {
+  if (agentJobsRefreshing) return;
+  agentJobsRefreshing = true;
+  $("agent-jobs-refresh").disabled = true;
+  $("agent-jobs").setAttribute("aria-busy", "true");
+  try { await loadAgentJobs(); }
+  catch (e) { showError("agent-result", e); }
+  finally {
+    agentJobsRefreshing = false;
+    $("agent-jobs-refresh").disabled = false;
+    $("agent-jobs").removeAttribute("aria-busy");
+  }
+};
 const isSha = (v) => /^[0-9a-fA-F]{40}$/.test((v || "").trim());
 function ghGuard({ sha = false, baseSha = false, job = false } = {}) {
   if (!$("github-source").value) return "ソースが未登録です";
@@ -935,8 +951,23 @@ async function loadBackup() {
         "<th scope='col'>保持期限</th><th scope='col'>サイズ</th><th scope='col'>備考</th></tr>" + rows + "</table></div>"
       : "<p class='note'>バックアップはまだありません。「今すぐバックアップを作成」か、次回の定期実行で作られます。</p>");
 }
-$("backup-reload").onclick = () =>
-  loadBackup().catch((e) => showError("backup-result", e));
+// バックアップ状態の手動再読込は連打で重ねず、再読込中は状態欄へ
+// aria-busy を付ける。作成中でも再読込はでき、作成ボタンの再有効化は
+// loadBackup 側の backupCreating ガードが防ぐ（タスクAG）。
+let backupReloading = false;
+$("backup-reload").onclick = async () => {
+  if (backupReloading) return;
+  backupReloading = true;
+  $("backup-reload").disabled = true;
+  $("backup-status").setAttribute("aria-busy", "true");
+  try { await loadBackup(); }
+  catch (e) { showError("backup-result", e); }
+  finally {
+    backupReloading = false;
+    $("backup-reload").disabled = false;
+    $("backup-status").removeAttribute("aria-busy");
+  }
+};
 $("backup-create").onclick = async () => {
   if (!backupConfigured || backupCreating) return;
   if (!confirm("今すぐバックアップを作成しますか？\n保持期限を過ぎた古いバックアップ（最新分を除く）は作成時に削除されます。")) return;

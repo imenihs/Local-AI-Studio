@@ -456,3 +456,21 @@ class RemoteUXTest(unittest.TestCase):
                        '$("agent-result").setAttribute("aria-busy", "true");',
                        '$("agent-result").removeAttribute("aria-busy");'):
             self.assertIn(marker, js)
+
+    def test_manual_reload_buttons_double_guard(self):
+        # ジョブ一覧・バックアップ状態の手動再読込は連打で重ねず、
+        # 再読込中は対象欄へ aria-busy を付ける（タスクAG）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('let agentJobsRefreshing = false;',
+                       'if (agentJobsRefreshing) return;',
+                       '$("agent-jobs-refresh").disabled = true;',
+                       '$("agent-jobs").setAttribute("aria-busy", "true");',
+                       '$("agent-jobs").removeAttribute("aria-busy");',
+                       'let backupReloading = false;',
+                       'if (backupReloading) return;',
+                       '$("backup-reload").disabled = true;',
+                       '$("backup-status").setAttribute("aria-busy", "true");',
+                       '$("backup-status").removeAttribute("aria-busy");'):
+            self.assertIn(marker, js)
+        self.assertNotIn('$("agent-jobs-refresh").onclick = () => loadAgentJobs()', js)
+        self.assertNotIn('$("backup-reload").onclick = () =>', js)

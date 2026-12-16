@@ -273,7 +273,7 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("接続エラー。クリックまたはEnterで接続確認を再試行",
                       history)
         core = self.js["index-core.js"]
-        self.assertIn("if(busy||uploading||ren.disabled)return", core)
+        self.assertIn("if(busy||uploading||importingChat||loadingHistory||ren.disabled)return", core)
         # 名前変更成功後の再読込失敗では古い行を再操作させない（タスクU）。
         self.assertIn("finally{ren.disabled=renamed}", core)
 
@@ -371,7 +371,7 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, handlers)
         core = self.js["index-core.js"]
         self.assertIn("importingChat=false", core)
-        self.assertIn("if(uploading||importingChat)return;await detachRun()",
+        self.assertIn("if(uploading||importingChat||loadingHistory||b.disabled)return;",
                       core)
         history = self.js["index-history.js"]
         self.assertIn("importingChat?'チャットを読み込み中です'", history)
@@ -468,6 +468,17 @@ class ChatUxTest(unittest.TestCase):
                        "for(const el of frozen)el.disabled=true;",
                        "for(const el of frozen)el.disabled=false;"):
             self.assertIn(marker, ui)
+
+    def test_chat_list_switch_rename_delete_guards(self):
+        # チャット切替（履歴読込）中や読み込み中は、一覧の行連打で
+        # 切替順が逆転したり、開いている途中のチャットを名前変更・
+        # 削除したりできないようにする（タスクAG）。
+        core = self.js["index-core.js"]
+        for marker in ("b.disabled=true;try{await detachRun();await load(x.id)}finally{b.disabled=false}",
+                       "if(busy||uploading||importingChat||loadingHistory||ren.disabled)return;",
+                       "if(busy||uploading||importingChat||loadingHistory||del.disabled||!confirm("):
+            self.assertIn(marker, core)
+        self.assertNotIn("await detachRun();load(x.id)};", core)
 
 
 if __name__ == "__main__":

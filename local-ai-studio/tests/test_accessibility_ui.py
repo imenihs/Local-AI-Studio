@@ -204,7 +204,7 @@ class AccessibilityUiTest(unittest.TestCase):
         for marker in ("accountBadgeTicket=0;",
                        "const ticket=++accountBadgeTicket;",
                        "if(ticket!==accountBadgeTicket)return;",
-                       "let eventsTicket=0;",
+                       "let eventsTicket=0,eventsReloading=false;",
                        "ticket=++eventsTicket",
                        "ticket!==eventsTicket)return;",
                        "let diffTicket=0,diffLoadPromise=null,diffLoadingFor=null;",
@@ -298,8 +298,8 @@ class AccessibilityUiTest(unittest.TestCase):
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
         for marker in ('<button id="reloadEvents" disabled>先頭から読み直す</button>',
                        '<button id="saveEvents" disabled>表示ログを保存</button>',
-                       "$('saveEvents').disabled=!events.length;",
-                       "$('reloadEvents').disabled=!selected;",
+                       "$('saveEvents').disabled=eventsReloading||!events.length;",
+                       "$('reloadEvents').disabled=eventsReloading||!selected;",
                        "for(const id of ['connect','key','refresh'])$(id).disabled=true;",
                        "$('healthText').setAttribute('aria-busy','true');",
                        "$('key').onkeydown=e=>{if(e.key==='Enter')",
@@ -346,6 +346,25 @@ class AccessibilityUiTest(unittest.TestCase):
                        "$('next').onclick=()=>loadJobsPage(offset+pageSize)"):
             self.assertIn(marker, dev)
         self.assertNotIn("$('next').onclick=()=>{offset+=pageSize;", dev)
+    def test_dev_events_reload_and_workflow_list_busy_guards(self):
+        # イベント読み直し中は空・途中状態のログ保存と連打を止め、
+        # 失敗時は表示中の履歴へ戻す。開発計画の登録・再開・中止中は
+        # 「開発計画」ボタンからの再取得で旧状態を上書きしない（タスクAG）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("let eventsTicket=0,eventsReloading=false;",
+                       "if(eventsReloading||!selected)return;",
+                       "const id=selected,gen=generation,prevEvents=events,prevCursor=cursor;",
+                       "events=prevEvents;cursor=prevCursor;renderEvents()",
+                       "イベント履歴を読み直せませんでした: ",
+                       "表示中の履歴はそのままです。",
+                       "$('eventRows').setAttribute('aria-busy','true');",
+                       "$('eventRows').removeAttribute('aria-busy');",
+                       "$('saveEvents').onclick=()=>{if(eventsReloading)return;",
+                       "$('workflowList').onclick=()=>{if(workflowBusy)return;",
+                       "$('closeWorkflow').onclick=()=>{if(workflowBusy)return;",
+                       "'refreshWorkflows','closeWorkflow','workflowList']"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("$('reloadEvents').onclick=()=>loadEvents(true)", dev)
 
 
 if __name__ == "__main__":
