@@ -62,7 +62,39 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     workflows=Workflows(jobs)
     control=StudioControl(base,config,jobs,workflows,gpu_lock)
     remote_settings=RemoteSettingsStore(base)
-    install_resource_grants(app,db,base,config)
+    grants=install_resource_grants(app,db,base,config)
+    # 家族限定実行解禁の実判定。個別ユーザーは割当済み資源・本人の
+    # ジョブだけに触れ、実行投入は confirm=true（実行前確認）と
+    # auto_promote/remote 禁止を必須とする。共有資格は従来どおり。
+    def _individual(request):
+        p=getattr(request.state,'principal',None) or {}
+        return p if p.get('kind') in ('user','gateway_user') else None
+    def _require_grant(request,workspace):
+        p=_individual(request)
+        if p is None:return None
+        if p.get('role') not in ('operator','admin') or not p.get('user_id'):
+            raise HTTPException(403,'開発権限がありません')
+        if workspace not in grants.list_for(p['user_id']):
+            raise HTTPException(404,'RESOURCE_NOT_AVAILABLE')
+        return p
+    def _require_own_job(request,id):
+        p=_individual(request)
+        if p is None:return None
+        try:req=jobs.raw_request(id)
+        except KeyError:raise HTTPException(404,'Unknown job')
+        if req.get('owner_id')!=p.get('user_id'):
+            raise HTTPException(404,'Unknown job')
+        return p
+    def _execution_payload(request,p):
+        principal=_individual(request)
+        if principal is None:return p,None
+        if not isinstance(p,dict):raise HTTPException(400,'Expected object')
+        if p.get('confirm') is not True:
+            raise HTTPException(400,'実行前確認が必要です（confirm=true）。実行内容: workspace=%s goal=%s mode=%s' % (p.get('workspace','self'),str(p.get('goal',''))[:120],p.get('mode','auto')))
+        if p.get('auto_promote') or p.get('remote'):
+            raise HTTPException(403,'個別ユーザーはauto_promote/remoteを使えません。正式反映は承認後です')
+        _require_grant(request,p.get('workspace','self'))
+        return {k:v for k,v in p.items() if k!='confirm'},principal['user_id']
     # ローカル承認系 (設定変更・候補の正式反映・Web UI git操作) の共通ゲート。
     # 許可するのは次のどちらか:
     #   1. admin ロールのユーザセッション (直接ログイン、または中継経由の
@@ -249,7 +281,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 以下REST群は薄い変換層。検証と権限判断は委譲先に集約し、
     # ValueError は400、未知IDは404へ写すだけに留める。
     # ここに個別の許可判定を増やすと、MCP側と基準がずれる危険がある。
-    async def delegate(p:dict):
+    async def delegate(p:dict,request:Request):
+        if p.get('workspace') is not None:_require_grant(request,p.get('workspace'))
+        elif _individual(request) is not None and p.get('files'):_require_grant(request,'self')
         try:return await specialist(p.get('role'),p.get('prompt'),workspace=p.get('workspace'),files=p.get('files'),model=p.get('model'),thinking=p.get('thinking'))
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/verify')
@@ -257,37 +291,58 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if not isinstance(p.get('name'),str) or not isinstance(p.get('text'),str) or len(p['text'])>200000:raise HTTPException(400,'name and bounded text required')
         return verify_text(p['name'],p['text'])
     @app.get('/api/v1/dev/workspaces/{workspace}/files')
-    def list_sources(workspace:str):
+    def list_sources(workspace:str,request:Request):
+        _require_grant(request,workspace)
         try:return jobs.workspace_files(workspace)
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/read-source')
-    def read_source(p:dict):
+    def read_source(p:dict,request:Request):
+        _require_grant(request,p.get('workspace','self'))
         try:return jobs.read_source(p.get('workspace','self'),p.get('file'),p.get('start',1),p.get('end',120))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs',status_code=202)
-    async def submit(p:dict):
-        try:return jobs.submit(p)
+    async def submit(p:dict,request:Request):
+        payload,owner_id=_execution_payload(request,p)
+        try:return jobs.submit(payload,owner_id=owner_id)
         except (ValueError,KeyError,OSError) as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/jobs/{id}')
-    def status(id:str):
+    def status(id:str,request:Request):
+        _require_own_job(request,id)
         try:return jobs.get(id)
         except KeyError:raise HTTPException(404,'Unknown job')
     @app.get('/api/v1/dev/jobs')
-    def list_jobs(limit:int=30,offset:int=0,status:str|None=None,q:str|None=None):
-        try:return jobs.list(limit,offset,status,q)
+    def list_jobs(request:Request,limit:int=30,offset:int=0,status:str|None=None,q:str|None=None):
+        p=_individual(request)
+        try:
+            rows=jobs.list(100 if p else limit,0,status,q)
+            if p:
+                own=[]
+                for row in rows:
+                    try:
+                        if jobs.raw_request(row['id']).get('owner_id')==p.get('user_id'):own.append(row)
+                    except KeyError:pass
+                return own[offset:offset+limit]
+            return rows[offset:offset+limit] if offset else rows
         except ValueError as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/jobs/{id}/events')
-    def job_events(id:str,after:int=0,limit:int=100):
+    def job_events(id:str,request:Request,after:int=0,limit:int=100):
+        _require_own_job(request,id)
         try:return jobs.events(id,after,limit)
         except KeyError:raise HTTPException(404,'Unknown job')
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs/{id}/retry',status_code=202)
-    async def retry(id:str,p:dict):
+    async def retry(id:str,p:dict,request:Request):
+        _require_own_job(request,id)
+        if _individual(request) is not None:
+            if p.get('confirm') is not True:raise HTTPException(400,'実行前確認が必要です（confirm=true）')
+            if p.get('auto_promote') or p.get('remote'):raise HTTPException(403,'個別ユーザーはauto_promote/remoteを使えません')
+            p={k:v for k,v in p.items() if k!='confirm'}
         try:return jobs.retry(id,p)
         except KeyError:raise HTTPException(404,'Unknown job')
         except (ValueError,OSError) as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs/{id}/source')
-    def candidate_source(id:str,p:dict):
+    def candidate_source(id:str,p:dict,request:Request):
+        _require_own_job(request,id)
         try:return jobs.candidate_source(id,p.get('file'),p.get('start',1),p.get('end',120))
         except KeyError:raise HTTPException(404,'Unknown job')
         except (ValueError,OSError) as e:raise HTTPException(400,str(e))
@@ -322,7 +377,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     @app.get('/dev')
     def dashboard():return FileResponse(base/'static/dev.html')
     @app.get('/api/v1/dev/jobs/{id}/diff')
-    def job_diff(id:str,offset:int=0,limit:int=12000):
+    def job_diff(id:str,request:Request,offset:int=0,limit:int=12000):
+        _require_own_job(request,id)
         try:return jobs.diff(id,offset,limit)
         except KeyError:raise HTTPException(404,'Unknown job')
         except ValueError as e:raise HTTPException(400,str(e))
@@ -365,7 +421,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         try:return git_for(p.get('workspace')).revert(p.get('commit'))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.delete('/api/v1/dev/jobs/{id}')
-    async def cancel(id:str):
+    async def cancel(id:str,request:Request):
+        _require_own_job(request,id)
         try:return jobs.cancel(id)
         except KeyError:raise HTTPException(404,'Unknown job')
     # MCPツール定義。additionalProperties=False で未知引数を拒否し、
