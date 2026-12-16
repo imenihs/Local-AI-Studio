@@ -1,8 +1,9 @@
 # -*- coding: utf-8 -*-
 """資源割当の管理API・本人一覧（第2段階、家族限定で実行解禁）。
 
-管理面は個別adminの直接ログイン＋許可ネットワーク直接アクセスだけ。
-共有保守資格・中継申告・中継キーでは開かない。本人一覧は割当済み
+管理面は個別adminセッション（直接ログイン・中継申告とも、
+2026-12-17 adminのみ解禁）。共有保守資格・中継キーでは開かない。
+本人一覧は割当済み
 資源だけ実行可能として返し、実行前確認（confirm=true）を必須とする。
 """
 import sqlite3
@@ -26,19 +27,12 @@ def install_resource_grants(app, db, base, config):
         return getattr(request.state, 'principal', None) or {}
 
     def require_direct_admin(request):
-        # 個別admin直接のみ。共有資格・中継は設計§6.2で明示拒否。
+        # 個別adminセッションのみ（中継申告含む、2026-12-17解禁）。
+        # 共有資格・中継キー・非adminは明示拒否する。
         p = principal(request)
-        if p.get('kind') != 'user' or p.get('role') != 'admin' \
-                or not p.get('user_id'):
-            raise HTTPException(403, '個別adminの直接ログインが必要です')
-        allowed = ((config.get('development') or {}).get('remote') or {}) \
-            .get('config_allowed_networks')
-        try:
-            require_allowed_client(
-                request.client.host if request.client else None,
-                request.headers, allowed)
-        except SettingsError as e:
-            raise HTTPException(403, str(e))
+        if p.get('kind') not in ('user', 'gateway_user') \
+                or p.get('role') != 'admin' or not p.get('user_id'):
+            raise HTTPException(403, '個別adminのログインが必要です')
         return p
 
     def users():

@@ -102,8 +102,12 @@ class ApiTest(unittest.TestCase):
         r = self.client.get('/api/v1/admin/resource-grants')
         self.assertEqual(r.status_code, 200, r.text)
         self.assertTrue(r.json()['execution_available'])
-        # 共有資格・中継は管理面を開けない。
-        for kind in ('api_key', 'gateway_user', 'gateway_key'):
+        # 共有資格・中継キーは管理面を開けない。中継申告adminは可
+        # （2026-12-17 adminのみ解禁）。
+        r = self.client.get('/api/v1/admin/resource-grants',
+                            headers={'x-test-kind': 'gateway_user'})
+        self.assertEqual(r.status_code, 200, r.text)
+        for kind in ('api_key', 'gateway_key'):
             r = self.client.get('/api/v1/admin/resource-grants',
                                 headers={'x-test-kind': kind})
             self.assertEqual(r.status_code, 403, kind)
