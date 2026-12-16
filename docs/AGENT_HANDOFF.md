@@ -293,3 +293,10 @@
 - skip16分類確定: POSIX専用統合13+POSIX権限1+POSIXパス1+symlink作成不可1。全て未実施、Linux実行証跡なし。0.10.0範囲（独立権限・UI）とは無関係で、実行入口を閉じたまま・未実施明示の条件で受入可と判断。
 - 0.10.0（候補・未リリース）へ更新: version.py/CHANGELOG/VERIFICATION統一。関係回帰140件合格。API/UI接続・予約基盤・実行隔離・実行入口解禁は未実施。
 - 次工程（Muse単独）: 第2段階の設計確定（契約QA4点+設計境界QA要点を土台に詳細を補う）、resource_grants API/UI接続、予約基盤、実行隔離。解禁は隔離と終了証拠の実機検証後。
+
+## Muse単独進行の記録（2026-12-16 09:05以降、第2段階内部基盤）
+
+- 第2段階設計をMULTIUSER_DESIGN.md §6.3として確定（契約QA4点+設計境界QA要点を採用、最終管理者保守復旧・監査保持期間は未確定として明記）。
+- 内部基盤を実装・統合: revision付き全置換（stale=REVISION_CONFLICT、予約中解除=RESOURCE_BUSY、同一集合は変更なし）、成功監査tx内/拒否監査独立tx、予約held/running/draining/released（排他・冪等再送・世代CAS・証拠なし解放拒否・未起動確認済みheldのみ期限解放）。
+- 実行入口は閉じたまま。API/UI接続・初回帰属確認API・OS実体識別・終了証拠・実行隔離は未実施。認証後本番画面通し確認・Windows実機検証も未実施。
+- 次工程: 初回帰属確認APIと管理API・本人一覧・管理UI接続（個別admin直接のみ、共有資格拒否、CSRF・Origin検査）。
