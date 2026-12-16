@@ -55,6 +55,58 @@
 - 当時未実施（その後(6)の家族限定方針で対象外。以下は前提が変わった場合の参考手順）: 専用低権限OSアカウント作成、候補・対象資源のみへのACL許可とStudio DB・鍵・設定・他ユーザー資源へのACL拒否、実行アカウントへのWindowsファイアウォール送信既定遮断＋許可リスト、Job Objectのメモリ・プロセス数・CPU時間上限。手順: (1) 管理者権限で実行専用ローカルアカウントを作成しログオン権限を制限、(2) 対象フォルダへ当該アカウントの必要最小限ACLを設定しStudio本体フォルダは拒否、(3) ファイアウォールで当該アカウントの送信を遮断し許可先だけ例外、(4) 上限値を設定して上限到達・ACL拒否・送信遮断を実機試験でassert。資源上限（Job Objectのメモリ・プロセス数・CPU時間）は(6)で接続済みであり、専用OSアカウント/ACL・送信遮断は家族限定方針では対象外。
 - 認証後本番画面通し確認は未実施。
 
+## 全回帰と needs_review 候補棚卸し（2026-12-16、担当A）
+
+- 基準: v0.10.0、HEAD 4039206、origin 同期・作業ツリー clean、active_jobs 0。
+- 全回帰の実行手段: health の test_profiles は空、GitHub 検証は無効のため、
+  実機で全回帰を実行する手段は候補の verification_level=full のみ。
+  auto_promote と full の併用は仕様で拒否され needs_review で止まる。
+  skip は未実施であり合格として扱わない。
+- 全回帰の結果（2026-12-16 21時台、候補 4b0f7b33、本節の文書差分のみ）:
+  status=failed、regressions.status=timeout、経過約181秒で未完。
+  既定タイムアウト180秒（studio/test_runner.py の run_regressions timeout=180）に
+  到達したため、総件数・skip総数・失敗総数は取得不可であり、合格ではない。
+  log tail は test_remote_job_verification の途中まで ok 表示が続くが、
+  出力が切り捨てられているため「失敗0」とは断定しない。
+  related 309件で約148秒かかった実績（6aa1d031）からも、全件は180秒に収まらない。
+  全回帰を完走させるには full 時のタイムアウト延長等のコード変更が必要であり、
+  本担当はコード変更をしない範囲のため未実施。要判断として残す。
+- 棚卸し（list_development_jobs、status=needs_review、全ページ）: 表示 242 件
+  = auto-promoted and committed 194 件（統合・コミット済み、対応不要）
+  + awaiting local review 46 件 + awaiting local review (auto-promote failed) 2 件。
+- 真のレビュー待ち 48 件の分類: 統合済み 19 件 / 破棄可 28 件 / 要判断 1 件。
+  候補の削除は同意なしには行わない。本記録では削除していない。
+- 統合済み 19 件: delegate model/thinking 上書きのファイル分割投入 5 件
+  （c4bfafab、74b4893b、d67bd94b、0a69c730、c1eb9930。verification_level=none の
+  分割投入で、最終形 6aa1d031 が related 309 件合格で auto-promote 済み）、
+  a61ed9e8（5d2ffbf0 で同一差分統合）、ae30a988（b37a543c）、
+  8e09ef24（3020136f）、c031ec57（e6da8871）、98c31cc5（d3c41768）、
+  84e53f01（bd1f4723）、d9e5d03f（41556aef）、f8b41117（696d0d38）、
+  063ee948（71d77d42）、7b2b31c0（auto-promote 失敗後 be565c6 再投入で取込。
+  現行 release_guard.py に safe_print 有り）、e2fbbdb3（a3b9033a 統合反映）、
+  9cbbdafb（f7b5632d 統合反映）、1c42b741・7c048aa3（2026-12-15 の照合で
+  取込済み・破棄可と判定記録あり）。
+- 破棄可 28 件: c26f17a3（a61ed9e8 の旧版、同日同分の投入で差分が大きい）、
+  70f9049f・d2249b16（/remote UX 第2・第1候補。第3候補 84e53f01 統合で置換）、
+  d2f3851e・485f6078（reboot.bat 追加。現行 project に存在）、
+  78dd4cf1（CLAUDE.md 配置。現行 project に存在し gitignore のため手渡し管理）、
+  2026-12-11〜12-12 の旧連鎖 22 件（1472bc93、3287c9c8、48cdd403、7edc8189、
+  54f9a38c、2e7c415a、356edee1、93be07e3、9c8f3fce、8ec393fa、e9098d0b、
+  50136f29、5ee8abc2、d38ee27d、c48bca07、905f8f0b、de35ace5、60039837、
+  27e8d4d5、e84af7bd、5b01169b、023c5182。v0.7.2〜v0.8.0 候補で studio07
+  旧パッケージ前提。2026-12-15 棚卸しで全件破棄可・要救出なしと判定。
+  de35ace5 は疎通 smoke、27e8d4d5 は差分 0）。
+- 要判断 1 件: 26db5814（資源割当の帰属履歴永続化）。2026-12-15 に
+  「正式反映しない条件でレビュー結果を提示」と記録され、同一差分の統合記録は
+  ない。後続の 98c31cc5・c031ec57 統合と重なる範囲があるため、削除同意時に
+  「後続で充足済みとして破棄」か「差分を救出」かの判断が必要。
+  これ以外に要救出の候補はないと判断した。
+- 削除の判断材料: 同意があれば auto-promoted 194 件 + 統合済み 19 件 +
+  破棄可 28 件 = 241 件が削除対象で、26db5814 のみ判断後。
+  全回帰候補 4b0f7b33 は failed のため needs_review の増分はない。
+  本節の最終文書候補は auto-promote され、表示上 needs_review に
+  auto-promoted and committed として 1 件増えるが対応不要の側に入る。
+
 ## 旧版記録 `archive/verification/` との関係
 
 - `docs/archive/verification/` は v0.7.3 時点の検証証跡の保管場所（旧版記録）。
@@ -227,4 +279,4 @@
 | 2026-12-16 | d9a800f/49b7dd2/00107b4 | 実機Windows関係回帰 | 第2段階(6) 家族限定・事故防止前提の実行解禁 | 経路許可142件・割当183件・資源上限251件合格と記録。12:03:26再起動・version 0.10.0・active_jobs 0 | 専用OSアカウント/ACL・送信遮断は家族限定方針で対象外。認証後本番画面通し確認（家族ユーザー実行入口含む）は未実施で合格扱いしない。skip16 Linux実行は当時未実施、その後実施済み（下行参照） |
 | 2026-12-16 | a0d5ada | Linux（Muse環境、複製リポジトリ、ユーザ承認済み） | skip16 Linux実行 | 対象6モジュール163件合格・skip0・failure/error 0（test_remote_ssh/test_codex_remote/test_agent/test_ssh_worktree_cleanup/test_idempotent_resume/test_agent_resident_bundle）。POSIX専用統合・権限・パス・symlink系を含む | 初回はfastapi不足とpythonコマンド不在で失敗し、venv構築とPATH整備後に合格。認証後本番画面通し確認は未実施 |
 | 2026-12-16 | 0.10.0候補 | 設計確定・実機関係回帰 | 最終管理者保守復旧契約・監査保持期間 | 最後の管理者は削除・無効化・降格不可、復旧はローカルCLIのみ（Web UI/MCP不可）。監査保持は90日・期限切れ自動削除・拒否監査も90日、既定値を14日から90日へ変更し関係回帰152件合格 | その後9386026で配布config.jsonの明示値も90へ揃え、再起動後healthでaudit_retention_days=90の実効化を確認済み |
-|  |  |  |  |  |  |
+| 2026-12-16 | 4039206 + 候補4b0f7b33 | 実機Windows候補環境 | 全回帰（verification_level=full） | timeoutで未完（約181秒、既定180秒上限）。総件数・skip総数取得不可、合格ではない | log tailはtest_remote_job_verification途中まで。full完走にはtimeout延長のコード変更が必要。needs_review棚卸しは本節参照 |
