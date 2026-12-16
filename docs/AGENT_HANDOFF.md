@@ -411,6 +411,7 @@
 ## 担当BB宣言（2026-12-17、第15波・エラー復旧UX改善）
 
 - 担当BB: 通信失敗・再試行・オフライン表示を点検し改善する（通信断の日本語化とGETのみ1回自動再試行・オフライン常時表示、生成ストリーム再接続の回数/待機秒数表示とonline復帰時の即時再接続、接続状態表示の失敗時クリック再試行とonline復帰時の自動再確認）。対象ファイルは local-ai-studio/static/index-core.js・static/index-run.js・static/index-history.js・tests/test_error_recovery_ui.py（新規）・本欄のみ。担当AZ対象（version.py・CHANGELOG.md等）とは重ならない。同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
+- 担当BB完了: エラー復旧UX改善3件を統合（50e8eca、候補9c44dead・統合a46b9c5bと同一差分diff_chars 10681・diff_hash 802ea357、関係38件pass・skippedなし、差分監査済み4ファイルのみ、JS構文node --check・再試行/オフライン/online即時再接続の判定シミュレーション済み）。(1)通信断の日本語化（オフライン/接続不可/5xx/429の次行動案内、空detail回避）とGETのみ800ms後1回自動再試行（POSTは二重送信防止のため再送なし、AbortError・HTTPエラーは即時返却）、オフライン常時バナー（aria-live polite、下書き保持を明示）。(2)生成ストリーム再接続に回数（n/30）と待機秒数を表示し、online復帰で待ちを打ち切って即時再接続。(3)接続確認失敗時はstatusのクリック/Enter/Spaceで再試行でき、online復帰時に失敗分だけ自動再確認。tests/test_error_recovery_ui.py新規。ローカルAI委任はgemma（thinking=false）が180秒期限超過でpartial_answer保持（提案3件を設計へ反映）、mellum（thinking=false）監査は重大な問題なし。認証後本番画面通し確認は未実施。skipは未実施であり合格扱いしない。
 
 ## 担当AZ宣言（2026-12-17、第15波・0.16.0版上げとfull回帰）
 
