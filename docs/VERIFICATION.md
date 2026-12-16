@@ -107,6 +107,29 @@
   本節の最終文書候補は auto-promote され、表示上 needs_review に
   auto-promoted and committed として 1 件増えるが対応不要の側に入る。
 
+## 全回帰タイムアウト延長と完走（2026-12-16、担当G）
+
+- 実装: コミット 82540e8。`studio/test_runner.py` に範囲別タイムアウト
+  `regression_timeout(config, scope, timeout)` を追加し、既定を
+  related=180秒（現行維持）/ full=1800秒とした。従来経路が渡す
+  `test_timeout_seconds` 既定180は related ではそのまま使い、full では
+  1800秒を下限とする。`development.regression_timeouts`
+  （`{"related": 秒, "full": 秒}`、10〜1800の整数）でローカル設定から
+  上書きでき、不正な設定・scope・timeout は黙って既定へ戻さず
+  ValueError で明示する。回帰結果に `timeout_seconds` を記録する。
+- テスト: `tests/test_regression_scope.py` に RegressionTimeoutTest
+  （既定値、従来180の扱い、設定上書き優先、不正設定拒否、full結果への
+  timeout_seconds 記録）を追加。候補 32d2453b の関係回帰 222件合格・
+  skip16（58.236秒）で auto-promote・コミット済み。push 後、21:33:06 に
+  再起動し health 正常（v0.10.0、active_jobs 0）を確認。
+- 全回帰完走: 候補 8577e855（空行整形のみ、verification_level=full、
+  基準 HEAD e7a0143）で `timeout_seconds=1800` を確認し、
+  Ran 683 tests in 267.863s、OK（skipped=49）、失敗0で完走。
+  担当A記録の180秒 timeout 未完は解消。skip 49件は未実施であり
+  合格として扱わない。候補自体は full のため needs_review
+  （awaiting local review）で未昇格（空行整形のみで実ソースへの
+  反映は不要）。
+
 ## 旧版記録 `archive/verification/` との関係
 
 - `docs/archive/verification/` は v0.7.3 時点の検証証跡の保管場所（旧版記録）。
