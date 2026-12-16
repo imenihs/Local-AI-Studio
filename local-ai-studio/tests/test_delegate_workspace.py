@@ -5,6 +5,7 @@ workspace 明示時は CLAUDE.md / AGENTS.md / Agents.md を収集して
 プロンプトへ注入し、SHA-256 を結果に記録する。取得失敗・矛盾時は
 モデルを呼ばずに停止する。省略時は従来どおり注入なし。
 """
+import asyncio
 import hashlib
 import importlib.util
 import json
@@ -13,6 +14,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from studio.delegation import classify_delegate_failure, delegate_failure_message
 from studio.project_instructions import collect_instructions, require_instructions
 
 
@@ -72,7 +74,7 @@ class DelegateWorkspaceTest(unittest.TestCase):
         (conflict / 'Agents.md').write_text('規約B\n', encoding='utf-8')
         self.project = project
         config = {'models': {'qwen': 'q', 'gemma': 'g', 'mellum': 'm'}, 'thinking_models': ['qwen', 'gemma'], 'development': {
-            'enabled': True,
+            'enabled': True, 'step_timeout_seconds': {'planning': 5},
             'workspaces': {'self': str(base), 'project': str(project),
                            'empty': str(empty), 'conflict': str(conflict)}}}
         (base / 'config.json').write_text(json.dumps(config), encoding='utf-8')
@@ -82,9 +84,15 @@ class DelegateWorkspaceTest(unittest.TestCase):
             conn.row_factory = sqlite3.Row
             return conn
         self.seen = []
+        self.ask_mode = 'ok'
 
         async def ask(role, prompt, model=None, thinking=None):
             self.seen.append((role, prompt, model, thinking))
+            if self.ask_mode == 'slow':
+                await asyncio.sleep(30)
+            if self.ask_mode == 'idle':
+                raise RuntimeError(
+                    'Ollama stream idle timeout: no frame for 90 seconds')
             return 'answer'
         app = FastAPI()
         install(app, db, base, config, ask=ask, url='http://127.0.0.1:11434')
@@ -197,6 +205,59 @@ class DelegateWorkspaceTest(unittest.TestCase):
             props = tools[name]['inputSchema']['properties']
             self.assertIn('model', props, name)
             self.assertIn('thinking', props, name)
+
+    def test_success_records_elapsed_deadline_prompt_chars(self):
+        result, error = self.call('delegate_planning',
+                                  {'prompt': '計画を立てて', 'thinking': False})
+        self.assertFalse(error, result)
+        self.assertEqual(result['deadline_seconds'], 5)
+        self.assertEqual(result['prompt_chars'], len('計画を立てて'))
+        self.assertGreaterEqual(result['elapsed_seconds'], 0)
+
+    def test_deadline_error_distinguishes_cause_and_retry(self):
+        self.ask_mode = 'slow'
+        result, error = self.call('delegate_planning',
+                                  {'prompt': 'x' * 9000})
+        self.assertTrue(error, result)
+        text = result['error']
+        self.assertIn('Specialist deadline exceeded', text)
+        self.assertIn('role=planning', text)
+        self.assertIn('deadline_seconds=5', text)
+        self.assertIn('prompt_chars=9000', text)
+        self.assertIn('partial_answer_retained=false', text)
+        self.assertIn('thinking=false', text)
+        self.assertIn('分割・短縮', text)
+
+    def test_model_idle_error_is_classified_not_deadline(self):
+        self.ask_mode = 'idle'
+        result, error = self.call('delegate_review',
+                                  {'prompt': 'レビュー', 'thinking': False})
+        self.assertTrue(error, result)
+        self.assertIn('model_idle', result['error'])
+        self.assertNotIn('deadline exceeded', result['error'])
+        self.assertIn('partial_answer_retained=false', result['error'])
+
+
+class DelegateFailureMessageTest(unittest.TestCase):
+    def test_classification(self):
+        cases = [
+            (RuntimeError('specialist: generation/context limit reached'),
+             'output_limit'),
+            (RuntimeError('specialist: empty response'), 'empty_response'),
+            (RuntimeError('specialist: upstream stream ended without done'),
+             'upstream_ended'),
+            (RuntimeError('boom'), 'model_error'),
+        ]
+        for error, code in cases:
+            self.assertEqual(classify_delegate_failure(error)[0], code)
+
+    def test_deadline_message_without_hints_when_thinking_false(self):
+        text = delegate_failure_message(
+            'code', 'mellum', False, 360, 100, 360.04)
+        self.assertIn('thinking=false', text)
+        self.assertNotIn('thinking=falseで再試行', text)
+        self.assertNotIn('8000字超', text)
+
 
 if __name__ == '__main__':
     unittest.main()

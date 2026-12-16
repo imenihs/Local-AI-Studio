@@ -49,3 +49,45 @@ def apply_edits(text,edits,max_edits=12,max_new=24000):
         if len(new)>max_new:raise ValueError('Edit too large')
         text=text.replace(old,new,1)
     return text
+
+# 委任（delegate_*）失敗の原因分類。deadline超過・モデル無通信・生成上限・
+# 空応答・上流切断を区別し、呼び出し側が次の一手（短縮/thinking=false/
+# 開発ジョブ化）を選べる文言にする。部分回答は保持されないことも明示する
+# （complete() がバッファするため、失敗時に途中経過は返らない）。
+def classify_delegate_failure(error):
+    """例外から (原因コード, 再試行案内) を返す。未知は model_error。"""
+    text=str(error);low=text.lower();name=type(error).__name__
+    if name=='ModelIdleTimeout' or 'idle timeout' in low:
+        return ('model_idle','モデルから一定時間応答がありませんでした。GPU/モデル読込状態を確認し、短いプロンプトで再試行してください。')
+    if 'generation/context limit' in low or 'retry exhausted' in low:
+        return ('output_limit','生成/文脈上限に達しました。プロンプトを短縮・分割するか、回答量を絞って再試行してください。')
+    if 'empty response' in low:
+        return ('empty_response','空応答でした。依頼を具体化して再試行してください。')
+    if 'upstream stream ended' in low or 'abnormal finish' in low:
+        return ('upstream_ended','上流ストリームが異常終了しました。少し待って再試行し、繰り返す場合はモデル状態を確認してください。')
+    return ('model_error','モデル呼び出しが失敗しました。プロンプトを短縮して再試行し、繰り返す場合は有界な開発ジョブ（submit_development_job）を使ってください。')
+
+def delegate_failure_message(role,model,thinking,deadline_seconds,prompt_chars,elapsed_seconds,error=None):
+    """deadline超過（error=None）とその他失敗を、記録可能な1行文言にする。
+
+    役割・モデル・thinking・期限・経過・プロンプト長を含め、後から
+    「長すぎたのか/thinkingが重かったのか」を切り分けられるようにする。
+    """
+    if error is None:
+        code='deadline_exceeded';head='Specialist deadline exceeded'
+        guidance='期限内に完了しませんでした。プロンプトを短縮・分割するか、有界な開発ジョブ（submit_development_job）を使ってください。'
+    else:
+        code,guidance=classify_delegate_failure(error)
+        head='Specialist failed ('+code+')'
+    hints=[]
+    if thinking is not False:
+        hints.append('thinking=falseで再試行すると速くなる場合があります。')
+    if isinstance(prompt_chars,int) and prompt_chars>8000:
+        hints.append('プロンプトが長い（8000字超）ため、分割・短縮が有効です。')
+    return (head+': role='+str(role)+' model='+str(model)
+            +' thinking='+('default' if thinking is None else str(thinking).lower())
+            +' deadline_seconds='+str(deadline_seconds)
+            +' elapsed_seconds='+format(float(elapsed_seconds),'.1f')
+            +' prompt_chars='+str(prompt_chars)
+            +' partial_answer_retained=false. '+guidance
+            +(' '+' '.join(hints) if hints else ''))

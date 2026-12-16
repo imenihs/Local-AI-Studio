@@ -29,7 +29,7 @@ from .studio_control import StudioControl
 from .user_auth import is_admin_session
 from .resource_grants_api import install_resource_grants
 from .context import ceiling
-from .delegation import ROLES as DELEGATION_ROLES, model_for as delegation_model, validate_override
+from .delegation import ROLES as DELEGATION_ROLES, delegate_failure_message, model_for as delegation_model, validate_override
 from fastapi.responses import FileResponse
 
 
@@ -184,9 +184,17 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                     +'\n（指示同士、または指示と依頼が矛盾する場合は、勝手に'
                       '解釈して回答せず、矛盾箇所を明示して停止すること）'
                     +'\n\n【依頼】\n'+prompt)
-        try:answer=await asyncio.wait_for(ask(role,prompt) if model is None and thinking is None else ask(role,prompt,model=model,thinking=thinking),jobs.step_deadline(role))
-        except asyncio.TimeoutError:raise ValueError('Specialist deadline exceeded; use a bounded development job or reduce the prompt') from None
-        result={'role':role,'model':model or (delegation_model(role,config) if role in DELEGATION_ROLES else None),'thinking':thinking,'answer':answer,**({'web_sources':status} if status else {})}
+        # 期限・経過・プロンプト長を成功/失敗の両方に記録し、deadline超過と
+        # モデル無通信・生成上限等を区別した再試行案内を返す（担当M）。
+        # 部分回答は保持されないため、その旨も文言に明示する。
+        deadline=jobs.step_deadline(role);started=time.monotonic()
+        try:resolved_model=model or (delegation_model(role,config) if role in DELEGATION_ROLES else None)
+        except ValueError:resolved_model=model
+        try:answer=await asyncio.wait_for(ask(role,prompt) if model is None and thinking is None else ask(role,prompt,model=model,thinking=thinking),deadline)
+        except asyncio.TimeoutError:raise ValueError(delegate_failure_message(role,resolved_model,thinking,deadline,len(prompt),time.monotonic()-started)) from None
+        except asyncio.CancelledError:raise
+        except RuntimeError as e:raise ValueError(delegate_failure_message(role,resolved_model,thinking,deadline,len(prompt),time.monotonic()-started,error=e)+' Cause: '+str(e)[:500]) from None
+        result={'role':role,'model':resolved_model,'thinking':thinking,'answer':answer,'elapsed_seconds':round(time.monotonic()-started,3),'deadline_seconds':deadline,'prompt_chars':len(prompt),**({'web_sources':status} if status else {})}
         if instructions is not None:
             # どの規約（パスとSHA-256）を見て回答したかを呼び出し側へ残す。
             result.update({'workspace':workspace,
