@@ -35,9 +35,38 @@ cd 'D:\program\python\Local AI Studio\local-ai-studio'
 .venv\Scripts\python.exe -m studio.backup --dest 'D:\backup\local-ai-studio' verify 'D:\backup\local-ai-studio\localai-backup-YYYYMMDD-HHMMSS'
 ```
 
-定期実行はタスクスケジューラ等で上記 `create` を日次実行する
-（本実装はスケジューラ登録までは行わない）。保持だけ変える場合は
-`--retention-days` / `--keep-min`、掃除を止める場合は `--no-prune`。
+### Web UI・定期実行（担当Y）
+
+`/remote` の管理メニュー「バックアップ」で、保存先・保持期限
+（最新 keep_min 件の保護を明示）・次回定期実行・直近の成否を確認し、
+確認付きで手動作成できる。表示・作成は admin ロールでログインした
+場合、または許可ネットワークからの直接アクセスのみ。
+
+保存先は `local-ai-studio/config.local.json`（git 管理外）で指定する。
+**未指定・不正な設定では作成せず、明示エラーで知らせる**
+（既定の場所へ勝手に書かない）。変更は再起動なしで反映され、
+定期実行は最大60秒で新しい設定を拾う。
+
+```json
+{
+  "backup": {
+    "destination": "D:/backups/local-ai-studio",
+    "retention_days": 14,
+    "keep_min": 3,
+    "schedule_interval_hours": 24
+  }
+}
+```
+
+- `destination`: アプリフォルダ外の絶対パス（必須）。
+- `retention_days` / `keep_min`: 既定 14 日・最新 3 件保護。
+- `schedule_interval_hours`: 既定 24 時間ごと、0 で定期実行なし。
+  アプリ内スレッドで実行し、手動作成と重なれば二重作成しない。
+  失敗しても次回（間隔後）に再試行し、直近の失敗は画面に残る。
+  アプリ停止中は実行されないため、長期間止める場合は上記 CLI を
+  タスクスケジューラ等で日次実行する運用も併用できる。
+- CLI の保持だけ変える場合は `--retention-days` / `--keep-min`、
+  掃除を止める場合は `--no-prune`。
 
 ## 復旧
 
