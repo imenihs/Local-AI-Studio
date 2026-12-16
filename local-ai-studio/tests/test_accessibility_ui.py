@@ -287,6 +287,40 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(marker, dev)
         self.assertNotIn("$('loadDiff').onclick=async()=>{if(!selected)return;", dev)
 
+    def test_dev_submit_connect_workflow_busy_guards(self):
+        # ジョブ投入中は入力・閉じる・開き直しを固定し、投入開始後の
+        # 編集が完了時の閉鎖で消えないようにする。接続中はキー欄と
+        # 更新も固定し、キー欄のEnterで接続できる。開発計画の操作中は
+        # JSON・入力例・一覧選択も固定し、自動更新の再描画で
+        # 再開・中止が再有効化されない。計画を選び直した直後は旧計画の
+        # 状態で再開・中止を押せない。イベント未取得では保存・再読込を
+        # 無効化する（タスクAE）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ('<button id="reloadEvents" disabled>先頭から読み直す</button>',
+                       '<button id="saveEvents" disabled>表示ログを保存</button>',
+                       "$('saveEvents').disabled=!events.length;",
+                       "$('reloadEvents').disabled=!selected;",
+                       "for(const id of ['connect','key','refresh'])$(id).disabled=true;",
+                       "$('healthText').setAttribute('aria-busy','true');",
+                       "$('key').onkeydown=e=>{if(e.key==='Enter')",
+                       "$('refresh').onclick=()=>{if(connecting)return;",
+                       "function setJobFormDisabled(v){",
+                       "querySelectorAll('input,select,textarea,button')",
+                       "jobSubmitting=true;setJobFormDisabled(true);",
+                       "finally{jobSubmitting=false;setJobFormDisabled(false)}",
+                       "if(jobSubmitting){text('formStatus','ジョブを投入中です。",
+                       "$('closeForm').onclick=()=>{if(jobSubmitting)return;",
+                       "b.disabled=workflowBusy;",
+                       "selectedWorkflow=r.id;workflowData=null;",
+                       "$('resumeWorkflow').disabled=workflowBusy||",
+                       "$('cancelWorkflow').disabled=workflowBusy||",
+                       "'workflowJson','workflowExample','refreshWorkflows','closeWorkflow'",
+                       "$('workflows').querySelectorAll('button').forEach(b=>b.disabled=v);",
+                       "$('workflowPanel').setAttribute('aria-busy','true');"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("jobSubmitting=true;$('submitJob').disabled=true;", dev)
+        self.assertNotIn("$('resumeWorkflow').disabled=!['blocked','interrupted'].includes(w.status)", dev)
+
 
 if __name__ == "__main__":
     unittest.main()

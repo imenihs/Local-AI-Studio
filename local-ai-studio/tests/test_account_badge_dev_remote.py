@@ -77,7 +77,7 @@ class AccountBadgeDevRemoteTest(unittest.TestCase):
         self.assertIn('loadAccountBadge();if(signedIn)refresh();', self.dev)
         self.assertIn('signedIn=true;await refresh();await loadAccountBadge();',
                       self.dev)
-        self.assertIn("$('refresh').onclick=()=>{loadAccountBadge();refresh()};",
+        self.assertIn("$('refresh').onclick=()=>{if(connecting)return;loadAccountBadge();refresh()};",
                       self.dev)
         # refresh 本体の401でも前主体を残さない。
         self.assertIn('if(e.status===401){signedIn=false;setAccountBadge(null)}',
