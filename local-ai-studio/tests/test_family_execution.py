@@ -81,8 +81,28 @@ class ExecutionLimitsConfigTest(unittest.TestCase):
                           'cpu_seconds': 900})
 
     def test_config_override(self):
+        # 部分指定は残りを既定値で補完する（残りが無制限にならない）。
         config = {'development': {'execution_limits': {'cpu_seconds': 60}}}
-        self.assertEqual(execution_limits(config), {'cpu_seconds': 60})
+        self.assertEqual(execution_limits(config),
+                         {'job_memory_mb': 4096, 'active_processes': 64,
+                          'cpu_seconds': 60})
+
+    def test_empty_and_null_config_mean_defaults_not_unlimited(self):
+        # 空dict・null は「上限なし」ではなく既定値。事故で空に
+        # なった設定が無制限実行へ倒れる経路を塞ぐ。
+        for raw in ({}, None):
+            config = {'development': {'execution_limits': raw}}
+            self.assertEqual(
+                execution_limits(config),
+                {'job_memory_mb': 4096, 'active_processes': 64,
+                 'cpu_seconds': 900}, repr(raw))
+
+    def test_null_value_is_explicit_error_not_unlimited(self):
+        for raw in ({'cpu_seconds': None},
+                    {'job_memory_mb': 4096, 'active_processes': None}):
+            config = {'development': {'execution_limits': raw}}
+            with self.assertRaises(JobObjectError, msg=repr(raw)):
+                execution_limits(config)
 
     def test_invalid_config_is_explicit_error_not_unlimited(self):
         for raw in ({'job_memory_mb': 64}, {'cpu_seconds': 0},
@@ -297,7 +317,7 @@ class FamilyExecutionApiTest(unittest.TestCase):
         self.bob_job = self._seed_job('bob-id')
         self.unowned_job = self._seed_job(None)
 
-    def _seed_job(self, owner_id):
+    def _seed_job(self, owner_id, created=1.0):
         job_id = uuid.uuid4().hex
         request = {'goal': 'seed', 'files': ['a.py'],
                    'workspace': 'a'}
@@ -306,7 +326,8 @@ class FamilyExecutionApiTest(unittest.TestCase):
         with closing(self.db()) as c:
             c.execute('INSERT INTO dev_jobs VALUES (?,?,?,?,?,?,?,?)',
                       (job_id, 'needs_review', 'needs_review',
-                       json.dumps(request), None, None, 1.0, 1.0))
+                       json.dumps(request), None, None,
+                       created, created))
             c.commit()
         return job_id
 
@@ -502,6 +523,24 @@ class FamilyExecutionApiTest(unittest.TestCase):
         r = self.client.get('/api/v1/dev/jobs',
                             headers=self._headers('carol-id'))
         self.assertEqual(r.json(), [])
+
+    def test_list_jobs_own_not_pushed_out_by_others(self):
+        # 他人の新しいジョブが100件超あっても、本人の古いジョブが
+        # 一覧から押し出されない（本人条件はLIMIT前に効く）。
+        older_own = self._seed_job('alice-id', created=0.5)
+        for i in range(105):
+            self._seed_job('bob-id', created=100.0 + i)
+        r = self.client.get('/api/v1/dev/jobs',
+                            headers=self._headers())
+        self.assertEqual(r.status_code, 200, r.text)
+        ids = [row['id'] for row in r.json()]
+        self.assertIn(self.alice_job, ids)
+        self.assertIn(older_own, ids)
+        self.assertNotIn(self.bob_job, ids)
+        # offset も本人一覧の中で効く（新しい順の2件目）。
+        r = self.client.get('/api/v1/dev/jobs?limit=1&offset=1',
+                            headers=self._headers())
+        self.assertEqual([row['id'] for row in r.json()], [older_own])
 
     # --- 共有保守資格は従来どおり（対照） ---
 

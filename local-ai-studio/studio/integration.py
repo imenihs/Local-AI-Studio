@@ -313,16 +313,13 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     @app.get('/api/v1/dev/jobs')
     def list_jobs(request:Request,limit:int=30,offset:int=0,status:str|None=None,q:str|None=None):
         p=_individual(request)
+        # 個別ユーザーで本人IDが無い場合は全件へ倒さず閉じる。
+        if p is not None and not p.get('user_id'):
+            raise HTTPException(403,'開発権限がありません')
         try:
-            rows=jobs.list(100 if p else limit,0,status,q)
-            if p:
-                own=[]
-                for row in rows:
-                    try:
-                        if jobs.raw_request(row['id']).get('owner_id')==p.get('user_id'):own.append(row)
-                    except KeyError:pass
-                return own[offset:offset+limit]
-            return rows[offset:offset+limit] if offset else rows
+            # 本人フィルタは取得層（SQL）でLIMIT前に効かせる。
+            return jobs.list(limit,offset,status,q,
+                             owner_id=p['user_id'] if p else None)
         except ValueError as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/jobs/{id}/events')
     def job_events(id:str,request:Request,after:int=0,limit:int=100):

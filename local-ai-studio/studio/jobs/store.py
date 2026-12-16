@@ -144,11 +144,16 @@ class JobStoreMixin:
         if 'JSON' in error or 'Expecting' in error or 'edit' in error.lower():return 'Inspect failed response/anchor; use explicit range, structured direct mode or supervisor patch.'
         if 'source changed' in error.lower():return 'Re-read live source and submit against the new baseline.'
         return 'Inspect error, verification and partial diff; retry with corrected explicit inputs.'
-    def list(self,limit=30,offset=0,status=None,q=None):
+    # owner_id 指定時は本人条件をSQLのWHEREでLIMIT/OFFSETより前に
+    # 効かせる。直近N件を取ってから絞ると、他人の新しいジョブで
+    # 本人の古いジョブが一覧から押し出されてしまうため。
+    def list(self,limit=30,offset=0,status=None,q=None,owner_id=None):
         if type(limit)!=int or type(offset)!=int or not 1<=limit<=100 or offset<0:raise ValueError('Invalid job page')
         if status is not None and status not in ('queued','running','needs_review','failed','cancelled','interrupted'):raise ValueError('Invalid job status')
+        if owner_id is not None and (not isinstance(owner_id,str) or not owner_id):raise ValueError('Invalid job owner')
         with closing(self.db()) as c:
             sql='SELECT id,status,stage,created,updated,error,request FROM dev_jobs';params=[];clauses=[]
+            if owner_id is not None:clauses.append("json_extract(request,'$.owner_id')=?");params.append(owner_id)
             if status:clauses.append('status=?');params.append(status)
             if q is not None:
                 if not isinstance(q,str) or len(q)>200:raise ValueError('Invalid search query')

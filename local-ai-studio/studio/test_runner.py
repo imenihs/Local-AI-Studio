@@ -7,20 +7,37 @@
 import ast, asyncio, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
-from agent.process_tree import normalize_limits, spawn_with_tree_guard
+from agent.process_tree import (JobObjectError, normalize_limits,
+                                spawn_with_tree_guard)
+
+# 事故防止の既定上限。設定の空dict・部分指定でもここへ倒し、
+# 「書いたつもりが無制限」になる経路を作らない。
+_DEFAULT_EXECUTION_LIMITS = {'job_memory_mb': 4096,
+                             'active_processes': 64,
+                             'cpu_seconds': 900}
 
 
 def execution_limits(config):
     """事故防止の資源上限。既定はメモリ4GB・64プロセス・CPU900秒。
 
-    development.execution_limits で上書きできるが、範囲外は
-    normalize_limits が明示エラーにする（黙って無制限にしない）。
+    development.execution_limits で上書きできる。未指定・null・
+    空dictは既定値、部分指定は残りを既定値で補完する。キー値の
+    null・非dict・未知キー・範囲外は明示エラーにし、黙って
+    無制限（normalize_limits の None）には倒さない。意図的に
+    上限なしにしたい場合もこの設定経路では表現できない。
     """
-    raw = (config.get('development') or {}).get('execution_limits')
+    development = config.get('development') or {}
+    if not isinstance(development, dict):
+        raise JobObjectError('development config must be an object')
+    raw = development.get('execution_limits')
     if raw is None:
-        raw = {'job_memory_mb': 4096, 'active_processes': 64,
-               'cpu_seconds': 900}
-    return normalize_limits(raw)
+        raw = {}
+    if not isinstance(raw, dict):
+        raise JobObjectError('execution limits must be an object')
+    if any(value is None for value in raw.values()):
+        raise JobObjectError(
+            'execution limit values must be integers, not null')
+    return normalize_limits({**_DEFAULT_EXECUTION_LIMITS, **raw})
 
 
 def _run_guarded(argv, candidate, env, timeout, output, limits):
