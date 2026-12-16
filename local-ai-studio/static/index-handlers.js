@@ -46,10 +46,15 @@ function droppedFiles(data){return data&&data.files?[...data.files]:[]}
 async function attachFiles(files,options={}){
   if(!files.length)return;
   if(busy||uploading){alert('生成中または添付中は追加できません。完了してから、もう一度貼り付け・ドロップ・添付してください。');return}
-  uploading=true;updateSendButton();
+  // 共有範囲は開始時点で固定する。複数ファイルの途中で選択を変えると
+  // 後半だけプロジェクト共有になるなど意図しない範囲へ添付されるため、
+  // 実行中は選択欄も止める。対象チャットも作成後に固定する（タスクZ）。
+  const scope=$('scope').value;
+  uploading=true;$('scope').disabled=true;updateSendButton();
   let failures=[],done=0;
   try{
     if(!current)await create();
+    const chatId=current;
     for(let i=0;i<files.length;i++){
       let file=files[i];
       $('uploadStatus').textContent='添付中 '+(i+1)+'/'+files.length+': '+file.name;
@@ -60,9 +65,9 @@ async function attachFiles(files,options={}){
         if(options.imagesOnly&&!isImageFile(file))throw Error('画像ファイルではありません。貼り付けで添付できるのはPNG・JPEG・WebP画像です。');
         if(isImageFile(file)&&!supportedImageExt(file))throw Error('対応していない画像形式です（'+(file.type||file.name)+'）。添付できる画像はPNG・JPEG・WebPです。');
         if(supportedImageExt(file)&&attached.filter(x=>x.kind==='image').length>=2)throw Error('画像は一度に2枚までです。添付済みの画像を外すか、送信してから追加してください。');
-        if(supportedImageExt(file)&&$('scope').value==='project')throw Error('画像はチャット専用です。共有範囲を「このチャット」にしてから添付してください。');
-        let data=new FormData();data.append('file',file);data.append('scope',$('scope').value);
-        let r=await fetch(appPath('/api/chats/'+current+'/attachments'),{method:'POST',headers:bearer(),body:data});
+        if(supportedImageExt(file)&&scope==='project')throw Error('画像はチャット専用です。共有範囲を「このチャット」にしてから添付してください。');
+        let data=new FormData();data.append('file',file);data.append('scope',scope);
+        let r=await fetch(appPath('/api/chats/'+chatId+'/attachments'),{method:'POST',headers:bearer(),body:data});
         if(!r.ok)throw await responseError(r);
         attached.push(await r.json());done++;drawChips();
       }catch(e){
@@ -72,7 +77,7 @@ async function attachFiles(files,options={}){
       }
     }
   }catch(e){failures.push('チャットを作成できませんでした: '+e.message)}
-  finally{uploading=false;$('uploadStatus').textContent='';updateSendButton()}
+  finally{uploading=false;$('scope').disabled=false;$('uploadStatus').textContent='';updateSendButton()}
   if(failures.length)alert((done?done+'ファイルを添付しました。\n':'')+'添付できなかったファイル:\n'+failures.join('\n'));
 }
 $('fileInput').onchange=()=>{

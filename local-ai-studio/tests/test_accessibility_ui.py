@@ -196,5 +196,24 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(marker, dev)
 
 
+    def test_dev_events_diff_account_stale_response_guard(self):
+        # dev画面のイベント履歴・差分・アカウント表示は取得ごとの
+        # 世代番号で古い応答・失敗を捨て、自動更新と再読込が重なっても
+        # イベントを二重に取り込まない（タスクZ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("accountBadgeTicket=0;",
+                       "const ticket=++accountBadgeTicket;",
+                       "if(ticket!==accountBadgeTicket)return;",
+                       "let eventsTicket=0;",
+                       "ticket=++eventsTicket",
+                       "ticket!==eventsTicket)return;",
+                       "let diffTicket=0;",
+                       "const ticket=++diffTicket;",
+                       "ticket!==diffTicket)return;diff=out;",
+                       "if(ticket===diffTicket)text('diffNote'",
+                       "diffTicket++;eventsTicket++;"):
+            self.assertIn(marker, dev)
+
+
 if __name__ == "__main__":
     unittest.main()

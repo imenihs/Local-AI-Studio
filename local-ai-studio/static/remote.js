@@ -131,6 +131,7 @@ const post = (path, data) => api(path, {
 // textContent 経由でのみ表示する（innerHTML を使わない）。
 let accountExpiresAt = null, accountTimer = null;
 let accountLabel = "主体を確認中…";
+let accountBadgeTicket = 0;
 const accountRoleLabel = (role) =>
   ({ admin: "管理者", operator: "開発者", chat: "チャット利用者" })[role] || "不明";
 function accountRemaining(seconds) {
@@ -200,9 +201,14 @@ function setAccountBadge(me) {
   if (accountExpiresAt) accountTimer = setInterval(renderAccountBadge, 1000);
 }
 async function loadAccountBadge() {
+  // 古い取得結果・失敗で新しい主体表示を上書きしない（タスクZ）。
+  const ticket = ++accountBadgeTicket;
   try {
-    setAccountBadge(await api("/api/auth/me"));
+    const me = await api("/api/auth/me");
+    if (ticket !== accountBadgeTicket) return;
+    setAccountBadge(me);
   } catch (e) {
+    if (ticket !== accountBadgeTicket) return;
     if (e.status === 401) {
       setAccountBadge(null);
     } else {

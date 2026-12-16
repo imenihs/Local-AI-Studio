@@ -424,5 +424,29 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, handlers)
 
 
+    def test_attach_scope_fixed_and_poll_overlap_guard(self):
+        # 添付の共有範囲・対象チャットは開始時点で固定し、途中で
+        # 選択を変えて後半だけプロジェクト共有にしない。完了通知
+        # ポーリングは前回取得が終わるまで重ねず、同じ通知を二重に
+        # 並べない（タスクZ）。
+        handlers = self.js["index-handlers.js"]
+        for marker in ("const scope=$('scope').value;",
+                       "uploading=true;$('scope').disabled=true;",
+                       "const chatId=current;",
+                       "data.append('scope',scope);",
+                       "'/api/chats/'+chatId+'/attachments'",
+                       "$('scope').disabled=false;"):
+            self.assertIn(marker, handlers)
+        self.assertNotIn("data.append('scope',$('scope').value);",
+                         handlers)
+        self.assertNotIn("$('scope').value==='project'", handlers)
+        run = self.js["index-run.js"]
+        for marker in ("let chatJobPollTimer=null,chatJobPolling=false;",
+                       "if(chatJobPolling)return;",
+                       "chatJobPolling=true;",
+                       "}finally{chatJobPolling=false}"):
+            self.assertIn(marker, run)
+
+
 if __name__ == "__main__":
     unittest.main()

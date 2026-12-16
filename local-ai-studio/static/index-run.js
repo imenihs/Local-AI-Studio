@@ -211,7 +211,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 // 実行中ジョブの完了に気付ける。初回取得で既に終端だったものは
 // 記録上の状態と違う場合だけ通知し、既存状態を新規遷移と誤認しない。
 const watchedChatJobs=new Map(),watchedChatTests=new Map(),watchedChatExecutions=new Map();
-let chatJobPollTimer=null;
+let chatJobPollTimer=null,chatJobPolling=false;
 const chatJobLabels={needs_review:'承認待ちになりました',failed:'失敗しました',cancelled:'中止されました',interrupted:'中断しました',running:'実行中です'};
 // テスト・実行系・検証の状態も生の英語値だけで出さず日本語化する（未知値は生値を残す）。
 const chatRunLabels={completed:'完了しました',passed:'合格しました',pass:'合格',failed:'失敗しました',fail:'不合格',cancelled:'中止されました',timeout:'時間上限を超えました',error:'エラーになりました',skipped:'未実行です',not_run:'未実行です'};
@@ -245,6 +245,11 @@ function startChatJobPolling(){
     pollChatJobs();
 }
 async function pollChatJobs(){
+    // 前回の取得が終わるまで重ねない。5秒間隔より応答が遅いと
+    // 同じ完了通知が二重に並び、監視対象の削除も競合する（タスクZ）。
+    if(chatJobPolling)return;
+    chatJobPolling=true;
+    try{
     scanChatJobIds();
     if(!watchedChatJobs.size&&!watchedChatTests.size&&!watchedChatExecutions.size){
         clearInterval(chatJobPollTimer);chatJobPollTimer=null;return;
@@ -298,6 +303,7 @@ async function pollChatJobs(){
     if(data.executions)for(const id of [...watchedChatExecutions.keys()]){
         if(!data.executions.some(r=>r.execution_id===id))watchedChatExecutions.delete(id);
     }
+    }finally{chatJobPolling=false}
 }
 // 履歴表示直後から実行中ジョブを拾えるよう、起動後にも一度走査する。
 setTimeout(()=>{scanChatJobIds()},3000);

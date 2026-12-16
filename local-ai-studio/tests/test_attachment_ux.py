@@ -29,7 +29,7 @@ class AttachmentUxTest(unittest.TestCase):
         self.assertIn("添付できなかったファイル:", self.handlers)
         self.assertIn("done+'ファイルを添付しました。", self.handlers)
         # 終了時は必ず進捗表示を消す（finally）。
-        self.assertIn("finally{uploading=false;$('uploadStatus').textContent=''", self.handlers)
+        self.assertIn("finally{uploading=false;$('scope').disabled=false;$('uploadStatus').textContent=''", self.handlers)
 
     def test_client_prechecks_size_and_empty_before_upload(self):
         self.assertIn("if(!file.size)throw Error('空のファイルです。')", self.handlers)

@@ -343,3 +343,12 @@ class RemoteUXTest(unittest.TestCase):
                        'const ticket = ++settingsLoadTicket;',
                        'if (ticket !== settingsLoadTicket) return;'):
             self.assertIn(marker, settings)
+    def test_account_badge_stale_response_guard(self):
+        # アカウント表示の取得を重ねたとき、遅れた古い応答や古い
+        # 失敗が新しい主体表示を上書きしない（タスクZ）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('let accountBadgeTicket = 0;',
+                       'const ticket = ++accountBadgeTicket;',
+                       'if (ticket !== accountBadgeTicket) return;'):
+            self.assertIn(marker, js)
+
