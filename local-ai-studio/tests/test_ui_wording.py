@@ -38,6 +38,19 @@ class UiWordingTest(unittest.TestCase):
         self.assertIn("モデルの思考（thinking）", dev)
         self.assertIn("ロール（チャット利用者／開発者／管理者）", read("index-ui.js"))
 
+    def test_resource_grants_wording_matches_admin_gate(self):
+        # 資源割当管理APIの実ゲートは個別adminセッションのみ
+        # （中継申告含む、共有資格・中継キー不可）。旧文言へ戻さない。
+        remote = read("remote.html")
+        self.assertNotIn(
+            "管理操作は個別管理者の直接ログイン＋許可ネットワーク直接アクセスのみです",
+            remote)
+        self.assertIn(
+            "管理操作は個別管理者（adminロール）のログインのみです"
+            "（中継経由の個別管理者ログインを含む）。"
+            "共有資格・中継キーでは操作できません。",
+            remote)
+
     def test_step_role_status_labels(self):
         dev = read("dev.html")
         self.assertIn("stepRoleLabels", dev)
