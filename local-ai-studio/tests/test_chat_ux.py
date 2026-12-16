@@ -274,7 +274,8 @@ class ChatUxTest(unittest.TestCase):
                       history)
         core = self.js["index-core.js"]
         self.assertIn("if(busy||uploading||ren.disabled)return", core)
-        self.assertIn("finally{ren.disabled=false}", core)
+        # 名前変更成功後の再読込失敗では古い行を再操作させない（タスクU）。
+        self.assertIn("finally{ren.disabled=renamed}", core)
 
 
     def test_send_prepare_double_guard_and_named_failure(self):
@@ -306,6 +307,31 @@ class ChatUxTest(unittest.TestCase):
                        "if(logout.disabled)return",
                        "ログアウトできませんでした: "):
             self.assertIn(marker, ui)
+
+
+    def test_modal_save_inflight_and_reload_failure_distinction(self):
+        # モーダル保存中は再送信と閉鎖を防ぎ、非同期で開く画面の
+        # 二重押しで showModal が例外になって取得失敗と誤表示しない。
+        # 保存・削除成功後の再読込失敗は操作失敗と混同させない
+        # （タスクU）。
+        ui = self.js["index-ui.js"]
+        for marker in ("let modalSaving=false",
+                       "if(modalSaving)return;",
+                       "if(!$('modal').open)$('modal').showModal();",
+                       "$('cancelModal').disabled=true;",
+                       "setAttribute('aria-busy','true')",
+                       "は保存しましたが、一覧を更新できませんでした: ",
+                       "の削除は完了しましたが、一覧を更新できませんでした: ",
+                       "再保存は不要です。",
+                       "syncProjectButtons();\n    try{await loadProjects()}"):
+            self.assertIn(marker, ui)
+        core = self.js["index-core.js"]
+        for marker in ("let renamed=false",
+                       "への名前変更は完了しましたが、一覧を更新できませんでした: ",
+                       "let deleted=false",
+                       "の削除は完了しましたが、一覧を更新できませんでした: ",
+                       "if(!deleted){del.disabled=false;ren.disabled=false}"):
+            self.assertIn(marker, core)
 
 
 if __name__ == "__main__":

@@ -125,5 +125,31 @@ class AccessibilityUiTest(unittest.TestCase):
                       "'。一覧を更新して状態を確認してください。", dev)
 
 
+    def test_dev_connect_submit_diagnostic_double_guard(self):
+        # dev画面の接続・ジョブ投入は実行中の二重実行を防ぎ、投入
+        # 成功後の詳細表示失敗を投入失敗と混同させない（再投入で
+        # ジョブが重複する）。診断・Git差分は古い応答で新しい表示を
+        # 上書きせず、失敗は対象名と再試行方法を示す（タスクU）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("let connecting=false",
+                       "if(connecting)return;",
+                       "接続キーを入力してください",
+                       "接続できませんでした: ",
+                       "let jobSubmitting=false",
+                       "if(jobSubmitting)return;",
+                       "ジョブは投入済みです（ID: ",
+                       "再投入は不要です。",
+                       "投入できませんでした: ",
+                       "let diagnosticTicket=0",
+                       "ticket!==diagnosticTicket",
+                       "を取得できませんでした: ",
+                       "let gitDiffTicket=0",
+                       "ticket!==gitDiffTicket",
+                       "'作業ツリー差分'"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("text('diagnostic',e.message)", dev)
+        self.assertNotIn("'差分取得失敗: '+e.message", dev)
+
+
 if __name__ == "__main__":
     unittest.main()

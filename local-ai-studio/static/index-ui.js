@@ -7,6 +7,9 @@
 // 「閉じる」/Escで入力が黙って消えないよう確認する。判定は開いた時点の
 // 入力値のハッシュ比較で、パスワード等の平文コピーは保持しない。
 let modalTrackUnsaved=false,modalInitialHash=null,modalBaseTitle='';
+// 保存の実行中フラグ。再送信（Enter連打等）と保存中の閉鎖を防ぎ、
+// 保存失敗の feedback が閉じたモーダルの中で黙って消えないようにする。
+let modalSaving=false;
 function modalValuesHash(){
     const values=[...$('modalBody').querySelectorAll('input,select,textarea')]
         .filter(el=>!el.readOnly&&el.type!=='hidden'&&el.type!=='file')
@@ -25,6 +28,8 @@ function refreshModalUnsaved(){
         +(modalUnsaved()?'（未保存の変更あり）':'');
 }
 function show(title,fields,save,options={}){
+    // 保存中は別画面で上書きしない（旧保存の完了が新画面を閉じてしまう）。
+    if(modalSaving)return;
     const feedback=document.createElement('p'),submit=$('modalForm').querySelector('button[type=submit]');
     feedback.setAttribute('role','alert');feedback.hidden=true;if(submit)submit.hidden=false;
     modalBaseTitle=title;
@@ -34,21 +39,35 @@ function show(title,fields,save,options={}){
     $('modalBody').oninput=refreshModalUnsaved;
     $('modalBody').onchange=refreshModalUnsaved;
     $('modalForm').onsubmit=async e=>{
-        e.preventDefault();feedback.hidden=true;if(submit)submit.disabled=true;
+        e.preventDefault();if(modalSaving)return;
+        modalSaving=true;feedback.hidden=true;
+        if(submit)submit.disabled=true;
+        $('cancelModal').disabled=true;
+        $('modal').setAttribute('aria-busy','true');
         try{await save();modalTrackUnsaved=false;modalInitialHash=null;$('modal').close()}
         catch(err){feedback.textContent=err.message||'保存できませんでした。';feedback.hidden=false}
-        finally{if(submit)submit.disabled=false}
+        finally{
+            modalSaving=false;
+            if(submit)submit.disabled=false;
+            $('cancelModal').disabled=false;
+            $('modal').removeAttribute('aria-busy');
+        }
     };
-    $('modal').showModal();
+    // 非同期で開く画面の二重押しでは、2回目の show() が開いたままの
+    // dialog へ showModal() して例外になり「取得失敗」と誤表示していた。
+    if(!$('modal').open)$('modal').showModal();
 }
 // Esc（dialogのcancel）でも未保存なら確認し、取り消したら開いたままにする。
 $('modal').addEventListener('cancel',e=>{
+    if(modalSaving){e.preventDefault();return}
     if(modalUnsaved()
         &&!confirm('未保存の変更があります。保存せずに閉じますか？入力内容は失われます。'))
         e.preventDefault();
 });
 $('modal').addEventListener('close',()=>{
-    modalTrackUnsaved=false;modalInitialHash=null;
+    modalTrackUnsaved=false;modalInitialHash=null;modalSaving=false;
+    $('cancelModal').disabled=false;
+    $('modal').removeAttribute('aria-busy');
 });
 function field(title,tag,value){let label=document.createElement('label');label.textContent=title;let el=document.createElement(tag);el.value=value||'';label.append(el);return [label,el]}
 function opt(select,value,text){let o=document.createElement('option');o.value=value;o.textContent=text;select.append(o)}
@@ -111,7 +130,10 @@ function projectDialog(p){
         let x=await api('/api/projects'+(p?'/'+p.id:''),
             {method:p?'PUT':'POST',body:JSON.stringify({name,rules:r.value})});
         resetChat();projectId=p?p.id:x.id;rememberProject();restoreDraft();
-        await loadProjects();
+        // 保存成功後の再読込失敗を保存失敗と混同させない（再保存で
+        // 同名重複の409を招く）。知らせてモーダルは閉じる。
+        try{await loadProjects()}
+        catch(err){alert('プロジェクト「'+name+'」は保存しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。再保存は不要です。')}
     },{trackUnsaved:true});
 }
 $('addProject').onclick=()=>projectDialog();$('editProject').onclick=()=>{let p=projects.find(x=>x.id===projectId);if(p)projectDialog(p)};
@@ -124,15 +146,24 @@ $('deleteProject').onclick=async()=>{
         +(p.chat_count??0)+'件は未分類へ移動し、参照リンクとプロジェクト共有の添付は解除されます。チャット自体は削除されません。'))return;
     $('deleteProject').disabled=true;
     try{await api('/api/projects/'+p.id,{method:'DELETE'})}
-    catch(err){alert('プロジェクト「'+p.name+'」を削除できませんでした: '+err.message+'。プロジェクトとチャットはそのままです。');return}
-    finally{$('deleteProject').disabled=false}
+    catch(err){
+        $('deleteProject').disabled=false;
+        alert('プロジェクト「'+p.name+'」を削除できませんでした: '+err.message+'。プロジェクトとチャットはそのままです。');
+        return;
+    }
     resetChat();drafts.delete('new:'+p.id);
-    projectId='';rememberProject();restoreDraft();await loadProjects();
+    projectId='';rememberProject();restoreDraft();
+    // 再読込が失敗しても削除済みプロジェクトを再削除できないよう、
+    // 未分類として編集・削除ボタンを先に無効化しておく。
+    syncProjectButtons();
+    try{await loadProjects()}
+    catch(err){alert('プロジェクト「'+p.name+'」の削除は完了しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。')}
 };
 $('rules').onclick=async()=>{try{let p=await api('/api/settings/rules');let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}),{trackUnsaved:true})}catch(e){alert('グローバルルールを取得できませんでした: '+e.message+'。もう一度押して再試行してください。')}};
-$('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name+'（チャット'+(z.chat_count??0)+'件）');p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;rememberProject();await loadProjects()},{trackUnsaved:true})};
+$('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name+'（チャット'+(z.chat_count??0)+'件）');p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;rememberProject();try{await loadProjects()}catch(err){alert('チャット「'+n.value+'」は保存しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。再保存は不要です。')}},{trackUnsaved:true})};
 $('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}let ids;try{ids=await api('/api/chats/'+current+'/links')}catch(e){alert('関連チャット参照を取得できませんでした: '+e.message+'。もう一度押して再試行してください。');return}let choices=allChats.filter(x=>x.project_id===projectId&&x.id!==current);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];if(!choices.length){let empty=document.createElement('p');empty.textContent='同じプロジェクトに参照できる他のチャットがまだありません。先にこのプロジェクトで別のチャットを作ると、ここで選べるようになります。';fields.push(empty)}for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+current+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}),{trackUnsaved:true})};
 $('cancelModal').onclick=()=>{
+    if(modalSaving)return;
     if(modalUnsaved()
         &&!confirm('未保存の変更があります。保存せずに閉じますか？入力内容は失われます。'))
         return;
