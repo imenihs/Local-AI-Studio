@@ -4,7 +4,7 @@
 // A reply is a background run on the server (studio/chat_runs.py). The page only watches
 // it: if the connection drops (phone in background, reload, another page) the server keeps
 // generating and saves the answer, and the page reconnects and replays the run.
-let runId=null,stopRequested=false,streamCtl=null,detached=false,watching=Promise.resolve();
+let runId=null,stopRequested=false,stopFailed=null,stopping=false,streamCtl=null,detached=false,watching=Promise.resolve();
 // ストリーミング中の暫定表示（思考・段階・回答・メタ情報）。確定後はサーバ描画 HTML へ置き換える。
 function liveView(text){
     const v={userMsg:text===null?null:msg('user',text),reply:document.createElement('div')};
@@ -121,7 +121,7 @@ async function watchRun(v,open,chat){
 // 送信 1 回分のライフサイクル管理。失敗時は入力文を入力欄へ戻し、未保存の可能性を明示する。
 async function runChat(v,open,text){
     let finishWatch;watching=new Promise(r=>finishWatch=r);
-    busy=true;stopRequested=false;runId=null;
+    busy=true;stopRequested=false;stopFailed=null;stopping=false;runId=null;
     const chat=current;
     historyControls();
     updateSendButton();
@@ -135,7 +135,7 @@ async function runChat(v,open,text){
         await refresh();
     }catch(err){
         if(!detached){
-            v.meta.textContent=stopRequested?'停止しました':err.message+'（未保存の可能性あり）';
+            v.meta.textContent=stopRequested?(stopFailed?'停止要求を送れませんでした: '+stopFailed.message+'。表示の監視は止めましたが、サーバ側では生成が続いて回答が保存される可能性があります。チャットを開き直して確認してください。':'停止しました'):err.message+'（未保存の可能性あり）';
             if(text&&!stopRequested&&!$('input').value)$('input').value=text;
             saveDraft();
         }
@@ -186,14 +186,19 @@ async function resumeRun(id){
     const v=liveView(r.run.text);
     await runChat(v,signal=>fetch(appPath('/api/chat/runs/'+r.run.id+'/events'),{headers:bearer(),signal}),null);
 }
-// 停止はサーバ側ランをキャンセルする（表示だけ止めない）。失敗しても監視側は打ち切る。
+// 停止はサーバ側ランをキャンセルする（表示だけ止めない）。
+// 停止要求が失敗したら「停止しました」と誤表示せず、サーバ側で
+// 生成が続いて回答が保存される可能性を明示する（監視側は打ち切る）。
+// 要求中の連打でキャンセルを二重送信しない。
 async function stopChat(){
-    stopRequested=true;
+    if(!busy||stopping)return;
+    stopping=true;stopRequested=true;$('stop').disabled=true;
+    setProgress('停止を要求中…');
     try{
         let id=runId;
         if(!id&&current)id=(await api('/api/chats/'+current+'/run')).run?.id;
         if(id)await api('/api/chat/runs/'+id,{method:'DELETE'});
-    }catch{}
+    }catch(e){stopFailed=e}
     streamCtl?.abort();
 }
 // A phone that comes back from the background often holds a dead connection: reconnect now.

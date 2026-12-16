@@ -334,5 +334,27 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, core)
 
 
+    def test_stop_failure_project_switch_guard(self):
+        # 停止要求の失敗を「停止しました」と誤表示せず、連打も防ぐ。
+        # プロジェクト切替は切替中の再切替と未処理失敗を防ぎ、
+        # 切替完了後の一覧更新失敗を切替失敗と区別する（タスクW）。
+        run = self.js["index-run.js"]
+        for marker in ("let runId=null,stopRequested=false,stopFailed=null,stopping=false",
+                       "if(!busy||stopping)return;",
+                       "stopping=true;stopRequested=true;$('stop').disabled=true;",
+                       "停止要求を送れませんでした: ",
+                       "サーバ側では生成が続いて回答が保存される可能性があります"):
+            self.assertIn(marker, run)
+        self.assertNotIn("}catch{}\n    streamCtl?.abort();", run)
+        ui = self.js["index-ui.js"]
+        for marker in ("let switchingProject=false;",
+                       "if(uploading||switchingProject)",
+                       "$('project').disabled=true;",
+                       "へ切り替えましたが、チャット一覧を更新できませんでした: ",
+                       "へ切り替えできませんでした: ",
+                       "$('project').value=previous;"):
+            self.assertIn(marker, ui)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -115,7 +115,24 @@ function draftKey(){return current||'new:'+projectId}
 function saveDraft(){const value=$('input').value;if(value)drafts.set(draftKey(),value);else drafts.delete(draftKey())}
 function restoreDraft(){$('input').value=drafts.get(draftKey())||'';updateSendButton()}
 function resetChat(){saveDraft();historyRequest++;loadingHistory=false;older=newer=null;current=null;attached=[];drawChips();clearMessages();$('input').value='';historyControls()}
-$('project').onchange=async()=>{if(uploading){$('project').value=projectId;return}const next=$('project').value;await detachRun();resetChat();projectId=next;rememberProject();syncProjectButtons();restoreDraft();await refresh()};
+// プロジェクト切替。切替中の再切替を防ぎ、失敗時は選択表示を
+// 元へ戻す。切替自体は完了して一覧だけ更新できない場合は区別する。
+let switchingProject=false;
+$('project').onchange=async()=>{
+    if(uploading||switchingProject){$('project').value=projectId;return}
+    const previous=projectId,next=$('project').value;
+    const nextName=next?(projects.find(x=>x.id===next)?.name||next):'未分類';
+    switchingProject=true;$('project').disabled=true;
+    try{
+        await detachRun();resetChat();projectId=next;rememberProject();
+        syncProjectButtons();restoreDraft();
+        try{await refresh()}
+        catch(err){alert('プロジェクト「'+nextName+'」へ切り替えましたが、チャット一覧を更新できませんでした: '+err.message+'。表示中の一覧は切替前のままです。ページを再読み込みしてください。')}
+    }catch(err){
+        $('project').value=previous;
+        alert('プロジェクト「'+nextName+'」へ切り替えできませんでした: '+err.message+'。表示中のチャットと下書きはそのままです。');
+    }finally{switchingProject=false;$('project').disabled=false}
+};
 function projectDialog(p){
     if(busy)return;
     let [a,n]=field('プロジェクト名（100文字まで）','input',p?.name),

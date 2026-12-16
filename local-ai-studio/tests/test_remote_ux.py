@@ -170,7 +170,7 @@ class RemoteUXTest(unittest.TestCase):
                        'function refreshGrantDirty()',
                        '$("grant-resources").addEventListener("change"',
                        '未保存の割当変更があります。保存せずにユーザーを切り替えますか',
-                       'if (savingGrants) return;',
+                       'if (savingGrants || loadingGrants) return;',
                        'grantDirty) { e.preventDefault()'):
             self.assertIn(marker, js)
 
@@ -292,3 +292,24 @@ class RemoteUXTest(unittest.TestCase):
         self.assertNotIn('loadStatus().catch((e) => '
                          'showError("settings-result", e))', settings)
 
+
+    def test_grant_reload_and_save_reload_split(self):
+        # 資源割当は未保存変更を黙って捨てて再読込せず、保存・再読込中は
+        # 対象ユーザーと選択も固定する。保存成功後の再読込失敗を保存
+        # 失敗と混同せず、失敗時は選択を復元する。帰属確認の中止でも
+        # 割当未保存を明示する（タスクW）。
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('let loadingGrants = false;',
+                       '$("grant-user").disabled = busy;',
+                       '未保存の割当変更があります。再読み込みすると変更は破棄されます。',
+                       '資源割当を再読み込みできませんでした: ',
+                       '帰属確認を中止したため、割当は保存していません。',
+                       'の帰属確認は完了しましたが、割当状態を',
+                       '保存は完了しましたが、割当表示を再読み込みできませんでした: ',
+                       '再保存は不要です。',
+                       '保存しようとした選択を復元しました。',
+                       'function restoreGrantSelection(wanted)'):
+            self.assertIn(marker, settings)
+        self.assertNotIn('$("grant-reload").onclick = loadGrants;', settings)
+        self.assertNotIn('catch (e) { showError("grant-result", e); '
+                         'await loadGrants(); }', settings)
