@@ -323,3 +323,23 @@ class RemoteUXTest(unittest.TestCase):
                        'detailText(body.detail) || body.error'):
             self.assertIn(marker, js)
         self.assertNotIn('new Error(body.detail || body.error', js)
+
+    def test_stale_load_responses_do_not_overwrite_newer_state(self):
+        # 状態・ジョブ・バックアップ・設定の取得を重ねたとき、遅れた
+        # 古い応答や古い失敗が新しい表示を上書きしない（タスクY）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('let statusLoadTicket = 0;',
+                       'let agentJobsLoadTicket = 0;',
+                       'let backupLoadTicket = 0;',
+                       'const ticket = ++statusLoadTicket;',
+                       'const ticket = ++agentJobsLoadTicket;',
+                       'const ticket = ++backupLoadTicket;',
+                       'if (ticket !== statusLoadTicket) return null; throw e;',
+                       'if (ticket !== agentJobsLoadTicket) return; throw e;',
+                       'if (ticket !== backupLoadTicket) return; throw e;'):
+            self.assertIn(marker, js)
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('let settingsLoadTicket = 0;',
+                       'const ticket = ++settingsLoadTicket;',
+                       'if (ticket !== settingsLoadTicket) return;'):
+            self.assertIn(marker, settings)

@@ -10,6 +10,12 @@ let modalTrackUnsaved=false,modalInitialHash=null,modalBaseTitle='';
 // 保存の実行中フラグ。再送信（Enter連打等）と保存中の閉鎖を防ぎ、
 // 保存失敗の feedback が閉じたモーダルの中で黙って消えないようにする。
 let modalSaving=false;
+// 非同期で開くモーダルの世代番号。資料・要約・ルール等を続けて押すと、
+// 遅れて返った古い取得結果が後から開いた画面を上書きし、編集中の入力や
+// 対象チャットを取り違えるため、最後に押した取得だけを表示する。
+let modalOpenTicket=0;
+function beginModalOpen(){return ++modalOpenTicket}
+function modalOpenCurrent(ticket){return ticket===modalOpenTicket}
 function modalValuesHash(){
     const values=[...$('modalBody').querySelectorAll('input,select,textarea')]
         .filter(el=>!el.readOnly&&el.type!=='hidden'&&el.type!=='file')
@@ -30,6 +36,8 @@ function refreshModalUnsaved(){
 function show(title,fields,save,options={}){
     // 保存中は別画面で上書きしない（旧保存の完了が新画面を閉じてしまう）。
     if(modalSaving)return;
+    // 同期で開く画面も、取得待ちの古いモーダルより優先する。
+    modalOpenTicket++;
     const feedback=document.createElement('p'),submit=$('modalForm').querySelector('button[type=submit]');
     feedback.setAttribute('role','alert');feedback.hidden=true;if(submit)submit.hidden=false;
     modalBaseTitle=title;
@@ -176,9 +184,9 @@ $('deleteProject').onclick=async()=>{
     try{await loadProjects()}
     catch(err){alert('プロジェクト「'+p.name+'」の削除は完了しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。')}
 };
-$('rules').onclick=async()=>{try{let p=await api('/api/settings/rules');let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}),{trackUnsaved:true})}catch(e){alert('グローバルルールを取得できませんでした: '+e.message+'。もう一度押して再試行してください。')}};
+$('rules').onclick=async()=>{const ticket=beginModalOpen();try{let p=await api('/api/settings/rules');if(!modalOpenCurrent(ticket))return;let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}),{trackUnsaved:true})}catch(e){if(modalOpenCurrent(ticket))alert('グローバルルールを取得できませんでした: '+e.message+'。もう一度押して再試行してください。')}};
 $('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name+'（チャット'+(z.chat_count??0)+'件）');p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;rememberProject();try{await loadProjects()}catch(err){alert('チャット「'+n.value+'」は保存しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。再保存は不要です。')}},{trackUnsaved:true})};
-$('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}let ids;try{ids=await api('/api/chats/'+current+'/links')}catch(e){alert('関連チャット参照を取得できませんでした: '+e.message+'。もう一度押して再試行してください。');return}let choices=allChats.filter(x=>x.project_id===projectId&&x.id!==current);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];if(!choices.length){let empty=document.createElement('p');empty.textContent='同じプロジェクトに参照できる他のチャットがまだありません。先にこのプロジェクトで別のチャットを作ると、ここで選べるようになります。';fields.push(empty)}for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+current+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}),{trackUnsaved:true})};
+$('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}const id=current,pid=projectId,ticket=beginModalOpen();let ids;try{ids=await api('/api/chats/'+id+'/links')}catch(e){if(modalOpenCurrent(ticket))alert('関連チャット参照を取得できませんでした: '+e.message+'。もう一度押して再試行してください。');return}if(!modalOpenCurrent(ticket)||current!==id||projectId!==pid)return;let choices=allChats.filter(x=>x.project_id===pid&&x.id!==id);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];if(!choices.length){let empty=document.createElement('p');empty.textContent='同じプロジェクトに参照できる他のチャットがまだありません。先にこのプロジェクトで別のチャットを作ると、ここで選べるようになります。';fields.push(empty)}for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+id+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}),{trackUnsaved:true})};
 $('cancelModal').onclick=()=>{
     if(modalSaving)return;
     if(modalUnsaved()
@@ -288,8 +296,10 @@ async function init(){
 $('accountSettings').onclick=async()=>{
     if(busy||uploading||$('accountSettings').disabled)return;
     $('accountSettings').disabled=true;
+    const ticket=beginModalOpen();
     try{
         const me=await refreshRemoteLink();
+        if(!modalOpenCurrent(ticket))return;
         const detail=[accountText(accountIndividual(me)?'ユーザー：'+me.username+' / '+accountRoleLabel(me.role):'共有キー接続（個別アカウントではありません）'),
             accountText('権限カテゴリ：'+(me.categories||[]).map(k=>accountPermissionLabels[k]||k).join('、')),
             accountText('権限カテゴリがあっても、資源割当や接続方式によって操作は制限されます。')];
@@ -304,7 +314,7 @@ $('accountSettings').onclick=async()=>{
             updateSessionExpiry(await api('/api/auth/password',{method:'POST',body:JSON.stringify({current_password:currentPassword.value,new_password:newPassword.value})}));
             currentPassword.value=newPassword.value=again.value='';$('accountNotice').textContent='パスワードを変更しました。';
         },{trackUnsaved:true});
-    }catch(e){$('accountNotice').textContent='アカウント設定を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{$('accountSettings').disabled=false}
+    }catch(e){if(modalOpenCurrent(ticket))$('accountNotice').textContent='アカウント設定を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{$('accountSettings').disabled=false}
 };
 $('accountLogout').onclick=async()=>{
     if(busy||uploading||$('accountLogout').disabled||!confirm('ログアウトしますか？未送信の下書きは消えます。'))return;
@@ -325,11 +335,14 @@ $('accountSystem').onclick=()=>{location.href=appPath('/remote')};
 async function openAccountUsers(){
     if(busy||uploading||$('accountUsers').disabled)return;
     $('accountUsers').disabled=true;
+    const ticket=beginModalOpen();
     try{
         const me=await refreshRemoteLink();
+        if(!modalOpenCurrent(ticket))return;
         if(!accountIndividual(me)||me.role!=='admin')throw Error('管理者権限が必要です。');
         if(me.kind!=='user'){accountReadonly('ユーザー管理',[accountText('ユーザー管理は許可ネットワークからの直接接続専用です。設置PC側のLocal AI Studioを開いてください。')]);return}
         const data=await api('/api/auth/users');
+        if(!modalOpenCurrent(ticket))return;
         const roles=(data.roles||[]).filter(r=>['admin','operator','chat'].includes(r));
         const list=document.createElement('div');list.className='accountUserList';
         const openEdit=user=>{
@@ -364,7 +377,7 @@ async function openAccountUsers(){
             },'ユーザー「'+u.username+'」を削除');row.append(info,edit,del);list.append(row)
         }
         accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,accountButton('＋ ユーザー登録',()=>openEdit(null))]);
-    }catch(e){$('accountNotice').textContent='ユーザー管理を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{$('accountUsers').disabled=false}
+    }catch(e){if(modalOpenCurrent(ticket))$('accountNotice').textContent='ユーザー管理を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{$('accountUsers').disabled=false}
 }
 $('accountUsers').onclick=openAccountUsers;
 $('login').onclick=()=>{

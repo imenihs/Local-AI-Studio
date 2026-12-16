@@ -342,9 +342,12 @@ function renderSettingsAgents(agents) {
   });
 }
 
+let settingsLoadTicket = 0;
 async function loadSettings() {
+  const ticket = ++settingsLoadTicket;
   try {
     const data = await api("/api/v1/remote/settings");
+    if (ticket !== settingsLoadTicket) return;
     // 即時操作（端末名変更・失効・登録）後の再取得で、他方式の未保存入力を消さない。
     if (!settingsDirty && !pendingEditors.size) {
       currentRemote = data.remote;
@@ -354,6 +357,7 @@ async function loadSettings() {
     renderSettingsAgents(data.agents || []);
     setConfigEditable(true);
   } catch (e) {
+    if (ticket !== settingsLoadTicket) return;
     setConfigEditable(false);
     // 権限が無い場合は設定APIが403になる。次にやることを明示する。
     $("settings-body").textContent =

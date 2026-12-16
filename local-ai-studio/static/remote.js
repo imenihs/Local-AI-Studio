@@ -252,6 +252,11 @@ function showError(id, error) {
 // 進み具合バッジ。登録・有効化は状態から自動判定し、接続確認だけは
 // この画面で成功した時点で「済」にする（サーバーに履歴は残らないため）。
 let lastStatus = null;
+// 状態・ジョブ・バックアップ取得の世代番号。更新を重ねたとき、遅れて
+// 返った古い応答（や古い失敗）が新しい表示を上書きしないようにする。
+let statusLoadTicket = 0;
+let agentJobsLoadTicket = 0;
+let backupLoadTicket = 0;
 let sshProbeTarget = null;
 let agentProbeTarget = null;
 let githubVerification = null;
@@ -285,7 +290,11 @@ function card(title, enabled, detail) {
 }
 
 async function loadStatus() {
-  const s = await api("/api/v1/remote/status");
+  const ticket = ++statusLoadTicket;
+  let s;
+  try { s = await api("/api/v1/remote/status"); }
+  catch (e) { if (ticket !== statusLoadTicket) return null; throw e; }
+  if (ticket !== statusLoadTicket) return null;
   lastStatus = s;
   const agents = (s.agents || []).filter(a => a.agent_id);
   const active = agents.filter(a => !a.revoked_at);
@@ -321,10 +330,13 @@ async function loadStatus() {
   updateStepBadges();
 }
 async function loadAgentJobs() {
+  const ticket = ++agentJobsLoadTicket;
   const selected = $("agent-probe-target").value;
   if (!selected) { $("agent-jobs").textContent = "登録端末がありません。手順1で端末を登録してから選択してください。"; return; }
-  const response = await api("/api/v1/remote/agent/jobs?limit=50");
-  if ($("agent-probe-target").value !== selected) return;
+  let response;
+  try { response = await api("/api/v1/remote/agent/jobs?limit=50"); }
+  catch (e) { if (ticket !== agentJobsLoadTicket) return; throw e; }
+  if (ticket !== agentJobsLoadTicket || $("agent-probe-target").value !== selected) return;
   const jobs = (response.jobs || []).filter(j => j.agent_id === selected);
   const probe = jobs.find(j => j.operation === "probe" && j.agent_id === selected);
   agentProbeTarget = probe && probe.status === "done" && probe.result?.ok === true ? selected : null;
@@ -831,7 +843,11 @@ function backupSize(bytes) {
   return (bytes / 1024 / 1024).toFixed(1) + " MB";
 }
 async function loadBackup() {
-  const s = await api("/api/v1/admin/backup/status");
+  const ticket = ++backupLoadTicket;
+  let s;
+  try { s = await api("/api/v1/admin/backup/status"); }
+  catch (e) { if (ticket !== backupLoadTicket) return; throw e; }
+  if (ticket !== backupLoadTicket) return;
   backupConfigured = !!s.configured;
   backupRunning = !!s.running;
   $("backup-create").disabled = !backupConfigured || backupRunning;

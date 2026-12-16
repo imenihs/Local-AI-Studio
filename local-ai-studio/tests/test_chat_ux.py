@@ -398,6 +398,31 @@ class ChatUxTest(unittest.TestCase):
                        "const message=detailText(detail);"):
             self.assertIn(marker, core)
 
+    def test_modal_open_stale_response_and_summary_overwrite_guard(self):
+        # 非同期で開くモーダルは最後に押した取得だけを表示し、遅れた
+        # 古い応答・失敗で後から開いた画面や編集中入力を上書きしない。
+        # 要約の未要約分更新は編集中内容の置換を確認し、更新後は
+        # 未保存表示を解く。IDE保存チェックとGPU計測条件も固定する
+        # （タスクY）。
+        ui = self.js["index-ui.js"]
+        for marker in ("let modalOpenTicket=0;",
+                       "function beginModalOpen(){return ++modalOpenTicket}",
+                       "function modalOpenCurrent(ticket)",
+                       "modalOpenTicket++;",
+                       "const id=current,pid=projectId,ticket=beginModalOpen()",
+                       "current!==id||projectId!==pid"):
+            self.assertIn(marker, ui)
+        handlers = self.js["index-handlers.js"]
+        for marker in ("const chatId=current,ticket=beginModalOpen()",
+                       "if(!modalOpenCurrent(ticket)||current!==chatId)return;",
+                       "編集中の長期記憶を、未要約分から更新した内容で置き換えますか？",
+                       "modalInitialHash=modalValuesHash();refreshModalUnsaved()",
+                       "if(record.disabled)return;const wanted=record.checked;",
+                       "saved.setAttribute('role','status')",
+                       "const model=m.value,ctx=Number(c.value);",
+                       "m.disabled=true;c.disabled=true;"):
+            self.assertIn(marker, handlers)
+
 
 if __name__ == "__main__":
     unittest.main()
