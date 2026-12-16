@@ -55,11 +55,11 @@ def install(S):
         with closing(S.db()) as c:
             chat=S.get_chat(c,id,owner_scope)
             if scope=='project' and not chat['project_id']:raise HTTPException(400,'プロジェクトが必要です')
-        raw=await file.read(MAX_UPLOAD+1)
-        if len(raw)>MAX_UPLOAD:raise HTTPException(413,'最大20MB')
         name=Path((file.filename or 'file').replace('\\','/')).name[:200]
+        raw=await file.read(MAX_UPLOAD+1)
+        if len(raw)>MAX_UPLOAD:raise HTTPException(413,f'上限20MBを超えています: {name}（分割するか圧縮してください）')
         try:kind,extracted,body=await asyncio.to_thread(extract,name,raw)
-        except Exception as e:raise HTTPException(400,'抽出失敗: '+str(e))
+        except Exception as e:raise HTTPException(400,f'抽出失敗（{name}）: {e}')
         if scope=='project' and kind=='image':raise HTTPException(400,'画像はチャット専用です')
         aid=uuid.uuid4().hex
         with closing(S.db()) as c:
@@ -88,7 +88,10 @@ def install(S):
             (chat_id,ch['project_id'],ch['owner_id'])).fetchall()
     @S.app.get('/api/chats/{id}/attachments')
     def list_attachments(id:str,request:Request):
-        with closing(S.db()) as c:return [dict(x) for x in S.available(c,id,request_scope(request))]
+        with closing(S.db()) as c:rows=[dict(x) for x in S.available(c,id,request_scope(request))]
+        # アップロード応答と同じ切り捨て判定を一覧にも付け、UI表示を揃える。
+        for r in rows:r['possibly_truncated']=r['indexed_chars']>=MAX_TEXT
+        return rows
 
     # PDF 描画は PDF_LOCK で直列化しスレッドで実行する（イベントループを塞がない）。解像度上限で巨大画像化を防ぐ。
     @S.app.post('/api/chats/{id}/attachments/{aid}/page-image')

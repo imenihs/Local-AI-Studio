@@ -17,6 +17,10 @@ MAX_ZIP_ENTRIES=2000
 # 展開合計上限(100MB)内でも単体で圧迫し得る。抽出上限30万文字に対して
 # 十分大きい16MiBで、開く前に弾く。
 MAX_SHARED_STRINGS=16*1024*1024
+# PDF/XLSXの抽出範囲上限。超過分は黙って落とさず、抽出テキスト末尾の注意書きで明示する。
+MAX_PDF_PAGES=200
+MAX_XLSX_ROWS=5000
+MAX_XLSX_COLS=100
 
 # 抽出テキストは上限で切り捨てる前提だが、切り捨て前に全文をjoinすると
 # 巨大文書(展開100MB級)でメモリを圧迫する。集める段階で上限到達したら止める。
@@ -30,6 +34,7 @@ TEXT_EXT={'.txt','.md','.csv','.json','.xml','.yaml','.yml','.log','.ini','.cfg'
 
 # 拡張子で処理を分ける。未対応形式や抽出不能はValueErrorで呼び出し側に理由を返す。
 def extract(name,raw):
+    if not raw:raise ValueError('空のファイルです')
     ext=Path(name).suffix.lower()
     # 画像は画素数の上限を確認してから縮小し、JPEGへ統一してモデル入力サイズを抑える。
     if ext in ('.png','.jpg','.jpeg','.webp'):
@@ -46,8 +51,10 @@ def extract(name,raw):
         if '\x00' in text:raise ValueError('バイナリ形式非対応')
     # テキストが取れないPDF（スキャン画像等）は生データを返し、画像として扱う判断を呼び出し側に委ねる。
     elif ext=='.pdf':
-        reader=PdfReader(io.BytesIO(raw));text=_collect(f'【ページ {i+1}】\n'+(p.extract_text() or '') for i,p in enumerate(reader.pages[:200]))
+        reader=PdfReader(io.BytesIO(raw));pages=len(reader.pages)
+        text=_collect(f'【ページ {i+1}】\n'+(p.extract_text() or '') for i,p in enumerate(reader.pages[:MAX_PDF_PAGES]))
         if not re.search(r'[^\s【】ページ0-9]',text):return 'pdf','',raw
+        if pages>MAX_PDF_PAGES:text+=f'\n【注意: PDFは先頭{MAX_PDF_PAGES}ページのみ抽出（全{pages}ページ）】'
     # Office形式はZIPなので、展開前に合計展開サイズを確認してZIP爆弾を防ぐ。
     elif ext in ('.docx','.xlsx','.pptx'):
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
@@ -72,17 +79,19 @@ def extract(name,raw):
             text=_collect(pptx_parts())
         else:
             # Excelは読み取り専用・計算済み値のみで開き、行数・列数・総文字数に上限を掛ける。
-            w=load_workbook(io.BytesIO(raw),read_only=True,data_only=True);parts=[];size=0
+            w=load_workbook(io.BytesIO(raw),read_only=True,data_only=True);parts=[];size=0;capped=False
             try:
                 for sh in w:
+                    if (sh.max_row or 0)>MAX_XLSX_ROWS or (sh.max_column or 0)>MAX_XLSX_COLS:capped=True
                     parts.append('【シート '+sh.title+'】')
-                    for row in sh.iter_rows(max_row=min(sh.max_row or 5000,5000),max_col=min(sh.max_column or 100,100),values_only=True):
+                    for row in sh.iter_rows(max_row=min(sh.max_row or MAX_XLSX_ROWS,MAX_XLSX_ROWS),max_col=min(sh.max_column or MAX_XLSX_COLS,MAX_XLSX_COLS),values_only=True):
                         line=' | '.join('' if v is None else str(v) for v in row);parts.append(line);size+=len(line)
                         if size>MAX_TEXT:break
                     if size>MAX_TEXT:break
             finally:w.close()
+            if capped:parts.append(f'【注意: Excelは各シート先頭{MAX_XLSX_ROWS}行・{MAX_XLSX_COLS}列まで抽出】')
             text='\n'.join(parts)
-    else:raise ValueError('未対応のファイル形式')
+    else:raise ValueError(f'未対応のファイル形式（{ext or "拡張子なし"}）。対応: 画像/PDF/DOCX/XLSX/PPTX/テキスト系')
     # 空の抽出結果を成功として渡すとモデルが内容を捏造しやすいため、ここで失敗にする。
     if not text.strip():raise ValueError('抽出できる文字がありません')
     return ('pdf' if ext=='.pdf' else 'text'),text[:MAX_TEXT],raw
