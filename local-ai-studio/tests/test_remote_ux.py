@@ -204,8 +204,8 @@ class RemoteUXTest(unittest.TestCase):
                        'setGhBusy(false);'):
             self.assertIn(marker, js)
         self.assertIn('if (b.disabled || cancellingAgentJobs.has(b.dataset.cancel)) return;', js)
-        self.assertIn('finally { cancellingAgentJobs.delete(b.dataset.cancel); '
-                      'if (!cancelled) b.disabled = false; }', js)
+        self.assertIn('cancellingAgentJobs.delete(b.dataset.cancel);', js)
+        self.assertIn('if (!cancelled && !advancedRunning) b.disabled = false;', js)
 
     def test_no_json_textarea_for_test_profiles_and_key_normalization(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
@@ -510,18 +510,38 @@ class RemoteUXTest(unittest.TestCase):
         # 同じ対象のボタンが再有効化されて二重に送られない（タスクAI）。
         js = (ROOT / 'remote.js').read_text(encoding='utf-8')
         for marker in ('const cancellingAgentJobs = new Set();',
-                       'cancellingAgentJobs.has(j.job_id) ? " disabled" : ""',
+                       'cancellingAgentJobs.has(j.job_id) || advancedRunning) ? " disabled"',
                        'if (b.disabled || cancellingAgentJobs.has(b.dataset.cancel)) return;',
                        'cancellingAgentJobs.add(b.dataset.cancel);',
                        'cancellingAgentJobs.delete(b.dataset.cancel);'):
             self.assertIn(marker, js)
         settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
         for marker in ('const busyAgents = new Set();',
-                       'busyAgents.has(a.agent_id) ? " disabled" : ""',
-                       'if (b.disabled || busyAgents.has(b.dataset.agentEdit)) return;',
+                       'busyAgents.has(a.agent_id) || savingSettings || discardingSettings',
+                       'if (b.disabled || busyAgents.has(b.dataset.agentEdit) || savingSettings',
                        'busyAgents.add(b.dataset.agentEdit);',
                        'busyAgents.delete(b.dataset.agentEdit);',
-                       'if (b.disabled || busyAgents.has(b.dataset.revoke)) return;',
+                       'if (b.disabled || busyAgents.has(b.dataset.revoke) || savingSettings',
                        'busyAgents.add(b.dataset.revoke);',
                        'busyAgents.delete(b.dataset.revoke);'):
+            self.assertIn(marker, settings)
+
+    def test_advanced_cancel_and_settings_rerender_guards(self):
+        # 高度操作中はエージェントジョブのキャンセルも止め、再描画で
+        # 作り直した行が再有効化も無効のまま残ることもない。設定の
+        # 保存・破棄中も編集・削除・名前変更・失効を再描画で再有効化
+        # せず、完了後は現在の行を戻す（タスクAJ）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('"#agent-file-rows button,[data-cancel]")]',
+                       'if (!cancellingAgentJobs.has(b.dataset.cancel)) '
+                       'b.disabled = false;',
+                       'x.dataset.cancel === b.dataset.cancel && '
+                       '!advancedRunning'):
+            self.assertIn(marker, js)
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('savingSettings || discardingSettings ? " disabled"',
+                       'if (b.disabled || savingSettings || '
+                       'discardingSettings) return;',
+                       'function restoreSettingsRowButtons() {',
+                       'restoreSettingsRowButtons();'):
             self.assertIn(marker, settings)

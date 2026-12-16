@@ -206,8 +206,8 @@ function renderSettings(syncFields = true) {
           : `${esc(r.worktree_retention_days || 7)}日（全体）`;
         return `<tr><td>${esc(n)}</td><td>${esc(t.user)}@${esc(t.host)}:${esc(t.port || 22)}</td>` +
           `<td>${t.allowed ? "許可" : "未許可"}</td><td>${retention}</td>` +
-          `<td><button data-ssh-edit="${esc(n)}" aria-label="SSH接続先「${esc(n)}」を編集">編集</button>` +
-          `<button data-ssh-del="${esc(n)}" aria-label="SSH接続先「${esc(n)}」を削除">削除</button></td></tr>`;
+          `<td><button data-ssh-edit="${esc(n)}"${savingSettings || discardingSettings ? " disabled" : ""} aria-label="SSH接続先「${esc(n)}」を編集">編集</button>` +
+          `<button data-ssh-del="${esc(n)}"${savingSettings || discardingSettings ? " disabled" : ""} aria-label="SSH接続先「${esc(n)}」を削除">削除</button></td></tr>`;
       }).join("") + "</table>"
     : "<p class=\"note\">SSH接続先はまだ登録されていません。下の「＋ SSH接続先を登録・編集」から登録し、「設定を保存」で確定してください。</p>";
   const ghNames = Object.keys(r.github_sources || {});
@@ -218,12 +218,13 @@ function renderSettings(syncFields = true) {
         return `<tr><td>${esc(n)}</td><td>${esc(g.branch)}</td>` +
           `<td>${esc(g.base_branch || "main")}</td>` +
           `<td>${g.allow_github_write ? "許可" : "未許可"}</td>` +
-          `<td><button data-gh-edit="${esc(n)}" aria-label="GitHubソース「${esc(n)}」を編集">編集</button>` +
-          `<button data-gh-del="${esc(n)}" aria-label="GitHubソース「${esc(n)}」を削除">削除</button></td></tr>`;
+          `<td><button data-gh-edit="${esc(n)}"${savingSettings || discardingSettings ? " disabled" : ""} aria-label="GitHubソース「${esc(n)}」を編集">編集</button>` +
+          `<button data-gh-del="${esc(n)}"${savingSettings || discardingSettings ? " disabled" : ""} aria-label="GitHubソース「${esc(n)}」を削除">削除</button></td></tr>`;
       }).join("") + "</table>"
     : "<p class=\"note\">GitHubソースはまだ登録されていません。下の「＋ GitHubソースを登録・編集」から登録し、「設定を保存」で確定してください。</p>";
   document.querySelectorAll("[data-ssh-del]").forEach((b) => {
     b.onclick = () => {
+      if (b.disabled || savingSettings || discardingSettings) return;
       if (!confirm(`SSH接続先「${b.dataset.sshDel}」を削除対象にしますか？まだ保存されていません。「設定を保存」で反映され、保存前なら「変更を破棄」で戻せます。`)) return;
       delete currentRemote.ssh_targets[b.dataset.sshDel];
       setDirty(true);
@@ -232,6 +233,7 @@ function renderSettings(syncFields = true) {
   });
   document.querySelectorAll("[data-gh-del]").forEach((b) => {
     b.onclick = () => {
+      if (b.disabled || savingSettings || discardingSettings) return;
       if (!confirm(`GitHubソース「${b.dataset.ghDel}」を削除対象にしますか？まだ保存されていません。「設定を保存」で反映され、保存前なら「変更を破棄」で戻せます。`)) return;
       delete currentRemote.github_sources[b.dataset.ghDel];
       setDirty(true);
@@ -242,6 +244,7 @@ function renderSettings(syncFields = true) {
   // 名前を変えた場合は別名として追加されるため、旧名は削除で消す。
   document.querySelectorAll("[data-ssh-edit]").forEach((b) => {
     b.onclick = () => {
+      if (b.disabled || savingSettings || discardingSettings) return;
       if (pendingEditors.has("ssh-editor") && !confirm("編集中の入力を取り消して別の接続先を編集しますか？")) return;
       resetEditor("ssh");
       $("ssh-editor").open = true;
@@ -267,6 +270,7 @@ function renderSettings(syncFields = true) {
   });
   document.querySelectorAll("[data-gh-edit]").forEach((b) => {
     b.onclick = () => {
+      if (b.disabled || savingSettings || discardingSettings) return;
       if (pendingEditors.has("gh-editor") && !confirm("編集中の入力を取り消して別のリポジトリを編集しますか？")) return;
       resetEditor("gh");
       $("gh-editor").open = true;
@@ -302,14 +306,14 @@ function renderSettingsAgents(agents) {
     ? "<table><caption>登録済みエージェント</caption><tr><th scope=\"col\">名前 / ID</th><th scope=\"col\">接続状態</th><th scope=\"col\">最終通信</th><th scope=\"col\">管理</th></tr>" +
       agents.map((a) => `<tr><td>${esc(a.name)}<br><small class="note">${esc(a.agent_id)}</small></td>` +
         `<td>${esc(agentLabel(a))}</td><td>${esc(agentLastSeen(a))}</td>` +
-        `<td><button data-agent-edit="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}"${busyAgents.has(a.agent_id) ? " disabled" : ""} aria-label="エージェント「${esc(a.name)}」の名前を変更">名前を変更</button>` +
-        `${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}"${busyAgents.has(a.agent_id) ? " disabled" : ""} aria-label="エージェント「${esc(a.name)}」を失効">失効</button>`}</td></tr>`
+        `<td><button data-agent-edit="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}"${busyAgents.has(a.agent_id) || savingSettings || discardingSettings ? " disabled" : ""} aria-label="エージェント「${esc(a.name)}」の名前を変更">名前を変更</button>` +
+        `${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}"${busyAgents.has(a.agent_id) || savingSettings || discardingSettings ? " disabled" : ""} aria-label="エージェント「${esc(a.name)}」を失効">失効</button>`}</td></tr>`
       ).join("") + "</table>"
     : "<p class=\"note\">登録エージェントはまだありません。下の「＋ 端末を登録・配置バンドルを発行」から登録してください。</p>";
   // 名前は表示用の呼び名。変更しても対象PC側の設定・トークンはそのまま使える。
   document.querySelectorAll("[data-agent-edit]").forEach((b) => {
     b.onclick = async () => {
-      if (b.disabled || busyAgents.has(b.dataset.agentEdit)) return;
+      if (b.disabled || busyAgents.has(b.dataset.agentEdit) || savingSettings || discardingSettings) return;
       const name = prompt("新しい登録名", b.dataset.agentName || "");
       if (name === null || !name.trim() || name.trim() === b.dataset.agentName) return;
       busyAgents.add(b.dataset.agentEdit);
@@ -324,12 +328,21 @@ function renderSettingsAgents(agents) {
           "\n\n名前は変更しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
       } catch (e) { showError("settings-result", new Error(
         "エージェント「" + (b.dataset.agentName || "") + "」の名前を変更できませんでした: " + e.message)); }
-      finally { busyAgents.delete(b.dataset.agentEdit); b.disabled = false; }
+      finally {
+        busyAgents.delete(b.dataset.agentEdit);
+        // 再読込で作り直した行は実行中として無効化されているため、
+        // 現在の行を対象に戻す（タスクAJ）。
+        document.querySelectorAll("[data-agent-edit],[data-revoke]").forEach((x) => {
+          if ((x.dataset.agentEdit || x.dataset.revoke) === b.dataset.agentEdit &&
+              !savingSettings && !discardingSettings) x.disabled = false;
+        });
+        if (!savingSettings && !discardingSettings) b.disabled = false;
+      }
     };
   });
   document.querySelectorAll("[data-revoke]").forEach((b) => {
     b.onclick = async () => {
-      if (b.disabled || busyAgents.has(b.dataset.revoke)) return;
+      if (b.disabled || busyAgents.has(b.dataset.revoke) || savingSettings || discardingSettings) return;
       if (!confirm(`エージェント「${b.dataset.agentName || ""}」（${b.dataset.revoke}）を失効しますか？その端末は接続できなくなり、再び使うには再登録が必要です。`)) return;
       busyAgents.add(b.dataset.revoke);
       b.disabled = true;
@@ -343,7 +356,14 @@ function renderSettingsAgents(agents) {
           "\n\n失効は完了しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
       } catch (e) { showError("settings-result", new Error(
         "エージェント「" + (b.dataset.agentName || "") + "」を失効できませんでした: " + e.message)); }
-      finally { busyAgents.delete(b.dataset.revoke); b.disabled = false; }
+      finally {
+        busyAgents.delete(b.dataset.revoke);
+        document.querySelectorAll("[data-agent-edit],[data-revoke]").forEach((x) => {
+          if ((x.dataset.agentEdit || x.dataset.revoke) === b.dataset.revoke &&
+              !savingSettings && !discardingSettings) x.disabled = false;
+        });
+        if (!savingSettings && !discardingSettings) b.disabled = false;
+      }
     };
   });
 }
@@ -565,6 +585,18 @@ function freezeSettingsControls() {
   return () => controls.forEach((el, i) => { el.disabled = wasDisabled[i]; });
 }
 
+// 保存・破棄中に再描画された行は実行中として無効化されているため、
+// 完了時に現在の行を対象に戻す。実行中の名前変更・失効は除く（タスクAJ）。
+function restoreSettingsRowButtons() {
+  document.querySelectorAll(
+    "[data-ssh-edit],[data-ssh-del],[data-gh-edit],[data-gh-del]"
+  ).forEach((b) => { b.disabled = false; });
+  document.querySelectorAll("[data-agent-edit],[data-revoke]").forEach((b) => {
+    if (!busyAgents.has(b.dataset.agentEdit || b.dataset.revoke))
+      b.disabled = false;
+  });
+}
+
 async function saveSettings() {
   if (savingSettings || discardingSettings || !configEditable) return;
   if (pendingEditors.size) { showError("settings-result", new Error("登録・編集フォームの入力を先に一覧へ反映してください")); return; }
@@ -615,6 +647,7 @@ async function saveSettings() {
   finally {
     savingSettings = false;
     restoreControls();
+    restoreSettingsRowButtons();
     refreshDirty();
   }
 }
@@ -647,6 +680,7 @@ $("settings-discard").onclick = async () => {
   finally {
     discardingSettings = false;
     restoreControls();
+    restoreSettingsRowButtons();
     // 破棄完了後は未保存変更が無いため、無条件に再有効化せず、
     // 未保存状態からボタンの有効・無効を決め直す。
     refreshDirty();

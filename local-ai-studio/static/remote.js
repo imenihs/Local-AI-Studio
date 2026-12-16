@@ -359,7 +359,7 @@ async function loadAgentJobs() {
     ? "<table><caption>この端末のジョブ一覧</caption><tr><th scope='col'>ジョブ</th><th scope='col'>操作</th><th scope='col'>状態</th><th scope='col'>キャンセル</th></tr>" +
       jobs.map((j) => `<tr><td>${htmlText(j.job_id)}</td><td>${htmlText(j.operation)}</td>` +
         `<td class="${cls(j)}">${htmlText(jobStatusLabels[j.status] ? jobStatusLabels[j.status] + "（" + j.status + "）" : j.status)}</td>` +
-        `<td>${["pending","leased","running"].includes(j.status) ? '<button data-cancel="' + htmlText(j.job_id) + '" data-operation="' + htmlText(j.operation) + '"' + (cancellingAgentJobs.has(j.job_id) ? " disabled" : "") + ' aria-label="ジョブ「' + htmlText(j.operation) + ' / ' + htmlText(j.job_id) + '」をキャンセル">キャンセル</button>' : "—"}</td></tr>`).join("") + "</table>"
+        `<td>${["pending","leased","running"].includes(j.status) ? '<button data-cancel="' + htmlText(j.job_id) + '" data-operation="' + htmlText(j.operation) + '"' + ((cancellingAgentJobs.has(j.job_id) || advancedRunning) ? " disabled" : "") + ' aria-label="ジョブ「' + htmlText(j.operation) + ' / ' + htmlText(j.job_id) + '」をキャンセル">キャンセル</button>' : "—"}</td></tr>`).join("") + "</table>"
     : "<p class='note'>この端末のジョブはまだありません。「接続を確認」で接続確認ジョブを実行できます。</p>";
   document.querySelectorAll("[data-cancel]").forEach((b) => {
     b.onclick = async () => {
@@ -380,7 +380,16 @@ async function loadAgentJobs() {
           "。「ジョブ一覧を更新」を押してください。再キャンセルは不要です。";
         else showError("agent-result",e);
       }
-      finally { cancellingAgentJobs.delete(b.dataset.cancel); if (!cancelled) b.disabled = false; }
+      finally {
+        cancellingAgentJobs.delete(b.dataset.cancel);
+        // 再読込で作り直した行はキャンセル中として無効化されているため、
+        // 現在の行を対象に、高度操作中でない限り戻す（タスクAJ）。
+        document.querySelectorAll("[data-cancel]").forEach((x) => {
+          if (x.dataset.cancel === b.dataset.cancel && !advancedRunning)
+            x.disabled = false;
+        });
+        if (!cancelled && !advancedRunning) b.disabled = false;
+      }
     };
   });
 }
@@ -791,7 +800,7 @@ async function runAdvanced(resultId, run) {
     ...document.querySelectorAll(
       "#ssh-file-rows input,#ssh-file-rows textarea,#ssh-file-rows button," +
       "#agent-file-rows input,#agent-file-rows textarea," +
-      "#agent-file-rows button")].filter((el) => el && !el.disabled);
+      "#agent-file-rows button,[data-cancel]")].filter((el) => el && !el.disabled);
   frozen.forEach((el) => { el.disabled = true; });
   $(resultId).setAttribute("aria-busy", "true");
   show(resultId, "実行中…完了するまで他の高度操作はできません。入力欄も固定しています。");
@@ -801,6 +810,11 @@ async function runAdvanced(resultId, run) {
     advancedRunning = false;
     ADVANCED_BUTTONS.forEach((id) => { $(id).disabled = false; });
     frozen.forEach((el) => { el.disabled = false; });
+    // 実行中に一覧が再描画された場合、作り直したキャンセルボタンは
+    // 高度操作中として無効化されているため現在の行を戻す（タスクAJ）。
+    document.querySelectorAll("[data-cancel]").forEach((b) => {
+      if (!cancellingAgentJobs.has(b.dataset.cancel)) b.disabled = false;
+    });
     syncProbeButtons();
     $(resultId).removeAttribute("aria-busy");
   }

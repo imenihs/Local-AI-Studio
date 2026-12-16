@@ -390,6 +390,18 @@ class AccessibilityUiTest(unittest.TestCase):
                        "if(!gitLoading&&!gitDiffLoading)document.querySelectorAll('#gitCommits button').forEach(x=>x.disabled=false);"):
             self.assertIn(marker, dev)
 
+    def test_dev_workflow_stage_attempt_buttons_busy_guard(self):
+        # 開発計画の登録・再開・中止中は工程表の子ジョブボタンも止め、
+        # 再取得で作り直しても再有効化せず、完了後は無効のまま残さない。
+        # 読み上げ名に対象ジョブと状態を含める（タスクAJ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("b.type='button';b.disabled=workflowBusy;",
+                       "b.ariaLabel='子ジョブ '+a.id.slice(0,8)",
+                       "b.onclick=()=>{if(workflowBusy)return;selectJob(a.id)",
+                       "$('workflowStages').querySelectorAll('button')"
+                       ".forEach(b=>b.disabled=v);"):
+            self.assertIn(marker, dev)
+
 
 if __name__ == "__main__":
     unittest.main()

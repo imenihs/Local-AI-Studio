@@ -273,9 +273,9 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("接続エラー。クリックまたはEnterで接続確認を再試行",
                       history)
         core = self.js["index-core.js"]
-        self.assertIn("if(busy||uploading||importingChat||loadingHistory||ren.disabled)return", core)
+        self.assertIn("if(busy||uploading||importingChat||loadingHistory||busyChats.has(x.id)||ren.disabled)return", core)
         # 名前変更成功後の再読込失敗では古い行を再操作させない（タスクU）。
-        self.assertIn("finally{ren.disabled=renamed}", core)
+        self.assertIn("busyChats.delete(x.id);if(refreshed)drawChatList()", core)
 
 
     def test_send_prepare_double_guard_and_named_failure(self):
@@ -326,11 +326,11 @@ class ChatUxTest(unittest.TestCase):
                        "syncProjectButtons();\n    try{await loadProjects()}"):
             self.assertIn(marker, ui)
         core = self.js["index-core.js"]
-        for marker in ("let renamed=false",
+        for marker in ("let renamed=false,refreshed=false",
                        "への名前変更は完了しましたが、一覧を更新できませんでした: ",
-                       "let deleted=false",
+                       "let deleted=false,refreshed=false",
                        "の削除は完了しましたが、一覧を更新できませんでした: ",
-                       "if(!deleted){del.disabled=false;ren.disabled=false}"):
+                       "else if(!deleted){del.disabled=false;ren.disabled=false"):
             self.assertIn(marker, core)
 
 
@@ -371,7 +371,7 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, handlers)
         core = self.js["index-core.js"]
         self.assertIn("importingChat=false", core)
-        self.assertIn("if(uploading||importingChat||loadingHistory||b.disabled)return;",
+        self.assertIn("if(uploading||importingChat||loadingHistory||busyChats.has(x.id)||b.disabled)return;",
                       core)
         history = self.js["index-history.js"]
         self.assertIn("importingChat?'チャットを読み込み中です'", history)
@@ -475,8 +475,8 @@ class ChatUxTest(unittest.TestCase):
         # 削除したりできないようにする（タスクAG）。
         core = self.js["index-core.js"]
         for marker in ("b.disabled=true;try{await detachRun();await load(x.id)}finally{b.disabled=false}",
-                       "if(busy||uploading||importingChat||loadingHistory||ren.disabled)return;",
-                       "if(busy||uploading||importingChat||loadingHistory||del.disabled||!confirm("):
+                       "if(busy||uploading||importingChat||loadingHistory||busyChats.has(x.id)||ren.disabled)return;",
+                       "if(busy||uploading||importingChat||loadingHistory||busyChats.has(x.id)||del.disabled||!confirm("):
             self.assertIn(marker, core)
         self.assertNotIn("await detachRun();load(x.id)};", core)
 
@@ -501,6 +501,23 @@ class ChatUxTest(unittest.TestCase):
                        "b.title=b.ariaLabel;copyTimer=setTimeout(",
                        "finally{b.disabled=false}"):
             self.assertIn(marker, render)
+
+    def test_chat_rename_delete_switch_mutual_exclusion(self):
+        # 名前変更・削除の実行中は同じ行の切替・名前変更・削除を互いに
+        # 止め、一覧が再描画されても再有効化しない。成功後の再読込で
+        # 作り直した行は無効のまま残さず、再読込失敗時は旧行を止める
+        # （タスクAJ）。
+        core = self.js["index-core.js"]
+        for marker in ("const busyChats=new Set();",
+                       "b.disabled=busyChats.has(x.id);",
+                       "ren.disabled=busyChats.has(x.id);",
+                       "del.disabled=busyChats.has(x.id);",
+                       "busyChats.add(x.id);b.disabled=true;"
+                       "ren.disabled=true;del.disabled=true;",
+                       "busyChats.add(x.id);del.disabled=true;"
+                       "ren.disabled=true;b.disabled=true;",
+                       "busyChats.delete(x.id);if(refreshed)drawChatList()"):
+            self.assertIn(marker, core)
 
 
 if __name__ == "__main__":
