@@ -63,12 +63,16 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     control=StudioControl(base,config,jobs,workflows,gpu_lock)
     remote_settings=RemoteSettingsStore(base)
     grants=install_resource_grants(app,db,base,config)
-    # 家族限定実行解禁の実判定。個別ユーザーは割当済み資源・本人の
-    # ジョブだけに触れ、実行投入は confirm=true（実行前確認）と
-    # auto_promote/remote 禁止を必須とする。共有資格は従来どおり。
+    # 家族限定実行解禁の実判定。admin以外の個別ユーザーは割当済み資源・
+    # 本人のジョブだけに触れ、実行投入は confirm=true（実行前確認）と
+    # auto_promote/remote 禁止を必須とする。所有者admin（2026-12-17
+    # ユーザ決定）と共有資格は従来どおり全ジョブ・全資源に触れる。
     def _individual(request):
         p=getattr(request.state,'principal',None) or {}
-        return p if p.get('kind') in ('user','gateway_user') else None
+        if p.get('kind') in ('user','gateway_user') \
+                and p.get('role') != 'admin':
+            return p
+        return None
     def _require_grant(request,workspace):
         p=_individual(request)
         if p is None:return None

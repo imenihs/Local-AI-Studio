@@ -481,11 +481,11 @@ class StudioAppAuthTest(unittest.TestCase):
         r = root.put('/api/v1/remote/settings', headers=proxy, json={
             'remote': {'allow_ssh': False}, 'confirm': True})
         self.assertEqual(r.status_code, 200, r.text)
-        # 第1段階: admin個別セッションでもgit操作・正式反映は閉鎖する
-        # （共有保守資格の経路だけが残る）。設定変更は上のとおり可。
-        self.assertEqual(root.get(
+        # adminのみ解禁（2026-12-17）: git操作・正式反映の入口を通る
+        # （試験環境ではgit未初期化400・未知ジョブ404等で、403ではない）。
+        self.assertNotEqual(root.get(
             '/api/v1/dev/git/status', headers=proxy).status_code, 403)
-        self.assertEqual(root.post(
+        self.assertNotEqual(root.post(
             '/api/v1/dev/jobs/no-such-job/promote', headers=proxy,
             json={'confirm': True}).status_code, 403)
         # ユーザ管理だけは従来どおりローカル管理のみ（admin経由でも不可）。
@@ -551,8 +551,8 @@ class StudioAppAuthTest(unittest.TestCase):
 
         self.assertEqual(relayed('root').get(
             '/api/v1/remote/settings').status_code, 200)
-        # 第1段階: 中継申告のadminでも開発経路は閉鎖する。
-        self.assertEqual(relayed('root').get(
+        # adminのみ解禁: 中継申告のadminは開発経路の入口を通る。
+        self.assertNotEqual(relayed('root').get(
             '/api/v1/dev/git/status').status_code, 403)
         self.assertEqual(relayed('ops').get(
             '/api/v1/dev/git/status').status_code, 403)

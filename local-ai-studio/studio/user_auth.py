@@ -294,9 +294,10 @@ def _family_execution_path(method, path):
 def stage1_denial(principal, method, path):
     """第1段階で拒否すべき要求なら状態コードを、通してよければ None を返す。
 
-    個別ユーザ（直接ログイン・中継申告とも）は、ロールによらず
+    個別ユーザ（直接ログイン・中継申告とも）は、所有者adminを除き
     開発系（dev / delegate / VRAM / IDE）、他PC操作系（remote）、
-    MCP と未知経路（admin カテゴリ）へ到達できない。チャット系と
+    MCP と未知経路（admin カテゴリ）へ到達できない。adminはdev/remote
+    だけ中継経由でも可（2026-12-17ユーザ決定）。チャット系と
     管理面の設定系（ユーザ管理・remote設定・エージェント失効等）は
     従来のロール判定と各ハンドラのゲートに委ねる。ただし共有資格の
     発行（Continue設定・ログインコード・エージェント登録トークン）は
@@ -312,6 +313,12 @@ def stage1_denial(principal, method, path):
     if path in SHARED_CREDENTIAL_PATHS or (
             method == 'POST' and path == '/api/v1/remote/agents'):
         return 'SHARED_CREDENTIAL_ISSUANCE_CLOSED'
+    # 所有者adminのみ解禁（2026-12-17ユーザ決定）: dev/remote（git・
+    # 正式反映含む）は中継経由でも可。共有資格発行（上）とユーザ管理
+    # ローカル限定（各ハンドラ）は維持し、MCP・未知経路は閉じたまま。
+    if is_admin_session(principal) and required_category(path) in (
+            'dev', 'remote'):
+        return None
     # 家族限定・事故防止前提の解禁（2026-12-16ユーザ決定、設計6.3節）。
     # 割当済み資源のジョブ実行経路だけを開く。割当・所有者・実行前確認の
     # 実判定は integration 側で行い、ここでは経路の形だけを許可する。

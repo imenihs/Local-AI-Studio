@@ -8,6 +8,7 @@ docs/MULTIUSER_DESIGN.md 第6.1節の実装分割1に対応する。入口種別
 HTTP経由の実assertは test_user_auth.py 側（app/gateway）でも行う。
 """
 import unittest
+from pathlib import Path
 
 from studio import ownership, user_auth
 
@@ -114,10 +115,23 @@ class Stage1DenialTest(unittest.TestCase):
                     (principal, method, path))
 
     def test_individual_dev_and_remote_paths_closed(self):
+        # admin以外の個別ユーザーは閉じたまま（家族範囲不変）。
         for principal in self.principals():
+            if principal['role'] == 'admin':
+                continue
             for method, path in DEV_PATHS + REMOTE_PATHS:
                 self.assertEqual(
                     user_auth.stage1_denial(principal, method, path), EXEC,
+                    (principal, method, path))
+
+    def test_admin_dev_and_remote_open(self):
+        # 所有者adminのみ dev/remote（git・正式反映含む）を解禁する。
+        for kind in ('user', 'gateway_user'):
+            principal = {'kind': kind, 'username': 'owner',
+                         'user_id': 'uid-admin', 'role': 'admin'}
+            for method, path in DEV_PATHS + REMOTE_PATHS + FAMILY_OPEN_PATHS:
+                self.assertIsNone(
+                    user_auth.stage1_denial(principal, method, path),
                     (principal, method, path))
 
     def test_individual_shared_credential_issuance_closed(self):
@@ -191,6 +205,17 @@ class OwnershipBoundaryTest(unittest.TestCase):
                  'role': 'admin'})
             self.assertTrue(scope.unrestricted)
             self.assertIsNone(scope.new_owner_id)
+
+
+class ChatInitAlertTest(unittest.TestCase):
+    def test_init_does_not_alert_on_denied_api(self):
+        # 初期化時の拒否APIで alert を出さない（401だけログインへ誘導）。
+        text = (Path(__file__).resolve().parent.parent
+                / 'static' / 'index-ui.js').read_text(encoding='utf-8')
+        init = text.split('async function init(){', 1)[1].split(
+            "$('accountSettings')", 1)[0]
+        self.assertNotIn('alert(', init)
+        self.assertIn('e.status===401', init)
 
 
 if __name__ == '__main__':
