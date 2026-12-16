@@ -381,3 +381,7 @@
 ## 担当AT宣言（2026-12-17、第13波・0.14.0版上げとfull回帰）
 
 - 担当AT: 第12波（担当AQ通知・状態表示改善 c1e66a1、担当ARチャット書出/読込 d32d954、担当AS UI文言整合 410f0d1）の統合確認後、0.13.0→0.14.0版上げとCHANGELOG整理（担当AQ・AS記録の補完、0.13.0節へ追記されていた担当AR記録を0.14.0節へ移す）、関係回帰、統合、push、再起動、health確認、full回帰完走とdocs/VERIFICATION.mdへの記録・pushを行う。対象ファイルは local-ai-studio/studio/version.py・local-ai-studio/CHANGELOG.md・local-ai-studio/tests/test_v074_version.py・docs/VERIFICATION.md・本欄のみ。同時編集回避を依頼する。競合したら待つ。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
+
+## 担当AU宣言（2026-12-17、第13波・プロジェクト管理UX改善）
+
+- 担当AU: プロジェクト作成・切替・削除導線を点検し改善する（名前の空白・同名重複の明示拒否と作成/編集ダイアログの説明、選択プロジェクトの再読込後復元と一覧へのチャット件数表示、未分類選択時の編集/削除ボタン無効化と理由表示・削除確認への対象名と移動件数の明示・削除失敗のエラー表示）。対象ファイルは local-ai-studio/static/index-ui.js・studio/chats_api.py・tests/test_project_ux.py（新規）・本欄のみ。担当AV対象（index.html・index-handlers.js・CHANGELOG.md）と担当AT対象（version.py・CHANGELOG.md・VERIFICATION.md）とは重ならない。同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
