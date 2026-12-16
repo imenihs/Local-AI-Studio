@@ -264,7 +264,7 @@ class RemoteUXTest(unittest.TestCase):
         self.assertIn('表示中の状態は更新前のままです', js)
         self.assertNotIn('「状態を再読み込み」などで再確認', js)
         settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
-        self.assertIn('$("settings-discard").disabled = true;', settings)
+        self.assertIn('discardingSettings = true;', settings)
         self.assertIn('破棄は完了しましたが、状態表示を再読み込み'
                       'できませんでした。', settings)
 
@@ -391,4 +391,37 @@ class RemoteUXTest(unittest.TestCase):
             self.assertIn(marker, js)
         self.assertNotIn('ghExitRunning', js)
         self.assertNotIn('$("github-verify").disabled = true;', js)
+
+    def test_settings_save_discard_race_and_refresh_partial_failure(self):
+        # 設定保存と未保存変更の破棄は相互に止め、開始前に始まった
+        # 設定再取得の古い応答で結果を上書きしない。破棄中は編集・
+        # 登録操作も止め、破棄完了後に破棄ボタンを無条件に再有効化
+        # しない。「状態を更新」の部分失敗は失敗した取得を名指しし、
+        # 更新済みの状態表示を「更新前のまま」と案内しない（タスクAC）。
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('let discardingSettings = false;',
+                       'savingSettings || discardingSettings || !settingsDirty',
+                       'if (savingSettings || discardingSettings) return;',
+                       'function freezeSettingsControls() {',
+                       'const restoreControls = freezeSettingsControls();',
+                       'restoreControls();',
+                       '未保存の変更を破棄できませんでした: ',
+                       '編集内容はそのまま残っています。',
+                       '無条件に再有効化せず',
+                       'if ($("settings-result").textContent === savedText)'):
+            self.assertIn(marker, settings)
+        # 保存・破棄の両方で、開始前の再取得応答を無効化する。
+        self.assertGreaterEqual(settings.count('settingsLoadTicket++;'), 2)
+        self.assertNotIn('finally { $("settings-discard").disabled = false; }',
+                         settings)
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('let stage = "状態";',
+                       'await loadAccountBadge(); await loadStatus();',
+                       'stage = "ジョブ一覧"; await loadAgentJobs();',
+                       'stage = "バックアップ一覧"; await loadBackup();',
+                       'stage = "モデル一覧"; await loadModels(false);',
+                       'の取得に失敗しました（',
+                       '状態表示は更新済みで、'):
+            self.assertIn(marker, js)
+
 

@@ -383,9 +383,21 @@ async function loadAgentJobs() {
 $("refresh").onclick = async () => {
   if ($("refresh").disabled) return;
   $("refresh").disabled = true;
-  try { await loadAccountBadge(); await loadStatus(); await loadSettings(); if (location.hash === "#flow-agent") await loadAgentJobs(); if (location.hash === "#backup") await loadBackup(); if (location.hash === "#models") await loadModels(false); }
-  catch (e) { showError("settings-result", new Error(
-    "状態を更新できませんでした: " + e.message + "。表示中の状態は更新前のままです")); }
+  // 途中で失敗しても、更新済みの表示まで「更新前のまま」と案内しない。
+  // 失敗した取得を名指しし、どこまで更新済みかを示す。
+  let stage = "状態";
+  try {
+    await loadAccountBadge(); await loadStatus();
+    stage = "設定"; await loadSettings();
+    if (location.hash === "#flow-agent") { stage = "ジョブ一覧"; await loadAgentJobs(); }
+    if (location.hash === "#backup") { stage = "バックアップ一覧"; await loadBackup(); }
+    if (location.hash === "#models") { stage = "モデル一覧"; await loadModels(false); }
+  } catch (e) { showError("settings-result", new Error(
+    "状態を更新できませんでした: " + stage + "の取得に失敗しました（" +
+    e.message + "）。" + (stage === "状態"
+      ? "表示中の状態は更新前のままです。"
+      : "状態表示は更新済みで、" + stage + "だけ更新前のままです。") +
+    "「状態を更新」をもう一度押して再試行してください。")); }
   finally { $("refresh").disabled = false; }
 };
 $("ssh-target").onchange = updateStepBadges;

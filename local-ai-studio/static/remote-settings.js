@@ -9,6 +9,7 @@ let currentRemote = null;
 // 保存が済むまで上部バナーで明示する。
 let settingsDirty = false;
 let savingSettings = false;
+let discardingSettings = false;
 let configEditable = false;
 const pendingEditors = new Set();
 function refreshDirty() {
@@ -16,8 +17,8 @@ function refreshDirty() {
   $("dirty-message").textContent = pendingEditors.size
     ? "登録・編集フォームに未反映の入力があります。先に一覧へ反映するか、入力を取り消してください。"
     : "未保存の設定変更があります。「設定を保存」でSSH・エージェント・GitHub・共通設定をまとめて保存します（資源割当・バックアップ設定は対象外）。";
-  $("settings-save").disabled = !configEditable || savingSettings || !settingsDirty || pendingEditors.size > 0;
-  $("settings-discard").disabled = savingSettings || (!settingsDirty && !pendingEditors.size);
+  $("settings-save").disabled = !configEditable || savingSettings || discardingSettings || !settingsDirty || pendingEditors.size > 0;
+  $("settings-discard").disabled = savingSettings || discardingSettings || (!settingsDirty && !pendingEditors.size);
 }
 function setDirty(dirty) {
   settingsDirty = dirty; refreshDirty();
@@ -344,6 +345,10 @@ function renderSettingsAgents(agents) {
 
 let settingsLoadTicket = 0;
 async function loadSettings() {
+  // 保存・破棄の実行中に再取得すると、古い設定で表示を上書きしたり、
+  // 無効化した編集ボタンを作り直して再有効化したりするため、実行中は
+  // 取得しない（保存・破棄側が完了後に表示をそろえる）。
+  if (savingSettings || discardingSettings) return;
   const ticket = ++settingsLoadTicket;
   try {
     const data = await api("/api/v1/remote/settings");
@@ -368,7 +373,7 @@ async function loadSettings() {
 
 $("set-ssh-add").onclick = async () => {
   try {
-    if (!configEditable || savingSettings || !currentRemote) throw new Error("設定が編集できません。状態を更新してください");
+    if (!configEditable || savingSettings || discardingSettings || !currentRemote) throw new Error("設定が編集できません。状態を更新してください");
     requireFields([["set-ssh-name", "名前"], ["set-ssh-host", "ホスト"],
       ["set-ssh-user", "ユーザー"], ["set-ssh-key", "鍵ファイルパス"],
       ["set-ssh-root", "プロジェクトルート"]]);
@@ -404,7 +409,7 @@ $("set-ssh-add").onclick = async () => {
 
 $("set-gh-add").onclick = async () => {
   try {
-    if (!configEditable || savingSettings || !currentRemote) throw new Error("設定が編集できません。状態を更新してください");
+    if (!configEditable || savingSettings || discardingSettings || !currentRemote) throw new Error("設定が編集できません。状態を更新してください");
     requireFields([["set-gh-name", "名前"], ["set-gh-repo", "リポジトリルート"],
       ["set-gh-worktree", "worktreeルート"], ["set-gh-branch", "固定作業ブランチ"]]);
     const name = $("set-gh-name").value.trim();
@@ -476,7 +481,7 @@ $("set-agent-bundle").addEventListener("change", updateAgentBundleFields);
 updateAgentBundleFields();
 
 $("set-agent-register").onclick = async () => {
-  if (!configEditable || savingSettings || $("set-agent-register").disabled) return;
+  if (!configEditable || savingSettings || discardingSettings || $("set-agent-register").disabled) return;
   const name = $("set-agent-name").value.trim();
   if (!name) { showError("settings-result", new Error("登録名が未入力です")); return; }
   const wantBundle = $("set-agent-bundle").checked;
@@ -545,8 +550,18 @@ $("set-agent-register").onclick = async () => {
   finally { $("set-agent-register").disabled = false; }
 };
 
+// 設定保存・破棄の実行中は編集・削除・登録操作をまとめて止める。
+// 実行中に操作できると、保存対象と表示が食い違ったり、破棄で入力が
+// 黙って消えたりするため。戻り値は無効化前の状態への復元関数。
+function freezeSettingsControls() {
+  const controls = [...document.querySelectorAll("[data-config-only] input,[data-config-only] textarea,[data-config-only] button,[data-ssh-edit],[data-ssh-del],[data-gh-edit],[data-gh-del],[data-agent-edit],[data-revoke]")];
+  const wasDisabled = controls.map(el => el.disabled);
+  controls.forEach(el => { el.disabled = true; });
+  return () => controls.forEach((el, i) => { el.disabled = wasDisabled[i]; });
+}
+
 async function saveSettings() {
-  if (savingSettings || !configEditable) return;
+  if (savingSettings || discardingSettings || !configEditable) return;
   if (pendingEditors.size) { showError("settings-result", new Error("登録・編集フォームの入力を先に一覧へ反映してください")); return; }
   if (!currentRemote) { showError("settings-result", new Error("設定が読み込めていません")); return; }
   currentRemote.allow_ssh = $("set-allow-ssh").checked;
@@ -566,38 +581,49 @@ async function saveSettings() {
     `保持期間: 監査ログ ${currentRemote.audit_retention_days}日 / worktree ${currentRemote.worktree_retention_days}日`;
   if (!confirm("以下の設定で保存しますか？\n\n" + summary)) return;
   savingSettings = true;
+  // 保存開始前に始まった設定再取得の古い応答が、保存結果を上書き
+  // しないよう無効化する。
+  settingsLoadTicket++;
   refreshDirty();
-  const controls = [...document.querySelectorAll("[data-config-only] input,[data-config-only] textarea,[data-config-only] button,[data-ssh-edit],[data-ssh-del],[data-gh-edit],[data-gh-del],[data-agent-edit],[data-revoke]")];
-  const wasDisabled = controls.map(el => el.disabled);
-  controls.forEach(el => { el.disabled = true; });
+  const restoreControls = freezeSettingsControls();
   try {
     const r = await api("/api/v1/remote/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ remote: currentRemote, confirm: true }),
     });
-    show("settings-result",
+    const savedText =
       `保存しました（${r.saved_to}、バックアップ: ${r.backup || "なし"}）。` +
-      "次にやること: 各方式の手順3で接続確認を実行してください。");
+      "次にやること: 各方式の手順3で接続確認を実行してください。";
+    show("settings-result", savedText);
     currentRemote = r.remote;
     renderSettings();
     sshProbeTarget = agentProbeTarget = githubVerification = null;
     setDirty(false);
     // 保存成功後の状態再読込失敗で保存成功表示を上書きしない。
-    loadStatus().catch(() => { $("settings-result").textContent +=
+    // 追記は保存結果の表示が残っている場合だけにする。別の操作の
+    // 結果表示へ古い保存の注意書きを混ぜないため。
+    loadStatus().catch(() => { if ($("settings-result").textContent === savedText) $("settings-result").textContent +=
       "\n\n設定は保存しましたが、状態表示を再読み込みできませんでした。" +
       "「状態を更新」を押してください。再保存は不要です。"; });
   } catch (e) { showError("settings-result", e); }
   finally {
     savingSettings = false;
-    controls.forEach((el,i) => { el.disabled = wasDisabled[i]; });
+    restoreControls();
     refreshDirty();
   }
 }
 $("settings-discard").onclick = async () => {
-  if (savingSettings || $("settings-discard").disabled ||
+  if (savingSettings || discardingSettings || $("settings-discard").disabled ||
       !confirm("保存していない設定変更と編集入力を破棄しますか？")) return;
-  $("settings-discard").disabled = true;
+  discardingSettings = true;
+  // 破棄開始前に始まった設定再取得の古い応答が、破棄結果を上書き
+  // しないよう無効化する。
+  settingsLoadTicket++;
+  refreshDirty();
+  // 再取得中に編集・保存・登録を重ねると、入力が破棄で黙って消えたり
+  // 保存と競合したりするため、設定操作をまとめて止める。
+  const restoreControls = freezeSettingsControls();
   // 再取得が成功するまでは編集中の状態を捨てない。
   try {
     const data = await api("/api/v1/remote/settings");
@@ -610,8 +636,16 @@ $("settings-discard").onclick = async () => {
     try { await loadStatus(); }
     catch (_) { $("settings-result").textContent +=
       "\n\n破棄は完了しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
-  } catch (e) { showError("settings-result", e); }
-  finally { $("settings-discard").disabled = false; }
+  } catch (e) { showError("settings-result", new Error(
+      "未保存の変更を破棄できませんでした: " + e.message +
+      "。編集内容はそのまま残っています。")); }
+  finally {
+    discardingSettings = false;
+    restoreControls();
+    // 破棄完了後は未保存変更が無いため、無条件に再有効化せず、
+    // 未保存状態からボタンの有効・無効を決め直す。
+    refreshDirty();
+  }
 };
 document.querySelectorAll(".settings-save-btn").forEach((b) => {
   b.onclick = saveSettings;

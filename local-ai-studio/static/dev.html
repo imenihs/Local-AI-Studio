@@ -171,7 +171,8 @@ try{r=await api(apiBase+'/jobs/'+id)}catch(e){if(gen===generation){text('jobTitl
 if(gen!==generation)return;renderDetail(r);
 try{await loadEvents();await loadJobs()}catch(e){if(gen===generation)throw new Error('ジョブ詳細は表示しましたが、イベント履歴または一覧を更新できませんでした: '+e.message+'。「更新」を押して確認してください。ジョブの再投入は不要です。');throw e}}
 // 定期更新の本体。多重実行を防ぎ、401 のときは未認証状態に戻して接続を促す。
-async function refresh(){if(refreshing||!signedIn)return;refreshing=true;try{await loadHealth();await loadJobs();if(selected){let id=selected,gen=generation;let r=await api(apiBase+'/jobs/'+id);if(gen===generation&&id===selected){renderDetail(r);await loadEvents()}}if(!$('workflowPanel').hidden)await loadWorkflows();error(null)}catch(e){if(e.status===401){signedIn=false;setAccountBadge(null)}error(e);text('healthText',e.status===401?'認証が必要':'取得失敗')}finally{refreshing=false}}
+// 部分失敗時は失敗した取得を名指しし、成功済みの稼働状況表示を「取得失敗」へ戻さない。
+async function refresh(){if(refreshing||!signedIn)return;refreshing=true;let stage='稼働状況';try{await loadHealth();stage='ジョブ一覧';await loadJobs();if(selected){let id=selected,gen=generation;stage='ジョブ詳細';let r=await api(apiBase+'/jobs/'+id);if(gen===generation&&id===selected){renderDetail(r);stage='イベント履歴';await loadEvents()}}if(!$('workflowPanel').hidden){stage='開発計画';await loadWorkflows()}error(null)}catch(e){if(e.status===401){signedIn=false;setAccountBadge(null)}if(e.status===401)text('healthText','認証が必要');else if(stage==='稼働状況')text('healthText','取得失敗');error(new Error(stage+'を更新できませんでした: '+e.message+'。'+(stage==='稼働状況'?'接続と権限を確認して、「更新」をもう一度押してください。':'稼働状況の表示は更新済みです。「更新」をもう一度押して再試行してください。')))}finally{refreshing=false}}
 // 接続。中継経由はセッションを確立してキー欄を空にし、自宅直接接続は sessionStorage にだけ保持する。
 let connecting=false;
 $('connect').onclick=async()=>{

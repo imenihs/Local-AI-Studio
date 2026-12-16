@@ -243,6 +243,24 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertNotIn("finally{if(!cancelled)$('cancelJob').disabled=false}", dev)
         self.assertNotIn("if(!promoted)$('promoteJob').disabled=false", dev)
 
+    def test_dev_refresh_partial_failure_names_stage(self):
+        # 定期更新の部分失敗では失敗した取得を名指しし、稼働状況の
+        # 取得に成功した後の失敗で接続表示を「取得失敗」へ戻さない
+        # （タスクAC）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("let stage='稼働状況';",
+                       "stage='ジョブ一覧';await loadJobs();",
+                       "stage='ジョブ詳細';",
+                       "stage='イベント履歴';await loadEvents()",
+                       "stage='開発計画';await loadWorkflows()",
+                       "stage+'を更新できませんでした: '",
+                       "else if(stage==='稼働状況')text('healthText','取得失敗')",
+                       "稼働状況の表示は更新済みです。"):
+            self.assertIn(marker, dev)
+        self.assertNotIn(
+            "text('healthText',e.status===401?'認証が必要':'取得失敗')", dev)
+
+
 
 if __name__ == "__main__":
     unittest.main()
