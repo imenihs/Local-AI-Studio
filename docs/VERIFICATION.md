@@ -144,6 +144,48 @@
 - main統合チェックリストの更新: 全回帰項目を完了にし、推奨の必須ゲートを残り2点（認証後本番画面通し確認、PR #2スレッド処理とmain競合確認）へ更新した。配布config最終監査・統合方式と版数決定・統合後手順確定も未了のまま残す。
 - 認証後本番画面の通し確認は未実施。main統合自体も未実施でユーザーの明示承認待ち。
 
+## skip49内訳分類とLinux実行（2026-12-16、担当W）
+
+- 基準: HEAD 339c5a4（担当R統合Bまで）の全回帰728件・OK・skipped=49。
+  skip49件はWindows実機では未実施であり合格として扱わない。
+  本節はその内訳分類と、Linux複製での代替実行の記録である。
+- 内訳（静的分類、合計49件）:
+  (A) POSIX専用統合クラス32件: test_remote_ssh.RemoteAgentEndToEndTest
+  13件、test_ssh_worktree_cleanup.SshWorktreeCleanupTest 11件、
+  test_idempotent_resume.SshJobIdempotentResumeTest 8件
+  （いずれも `skipUnless(os.name == 'posix')`）。
+  (B) POSIX個別10件: test_codex_remote 7件（symlink/mode/信号/
+  プロセスグループ）、test_agent 1件（プロセスグループ）、
+  test_agent_resident_bundle 1件（POSIXワークスペースルート）、
+  test_remote_ssh 1件（鍵ファイル権限、`skipIf(os.name == 'nt')`）。
+  (C) symlink作成不可による動的skip 5件: test_agent 1件、
+  test_remote_settings 2件、test_remote_ssh 1件、test_os_identity 1件。
+  (D) 候補環境にプロジェクトルートのbatが無いため対象外2件:
+  test_studio_control のルートstart.bat/reboot.bat確認。
+  git・fastapi・node・Edge/Chromium条件のskipはこの49件に含まれない
+  （実機では条件を満たして実行されている）。
+- Linux実行: 同一SHA 339c5a4をLinux複製リポジトリ（venv、
+  requirements導入済み）で `python -m unittest discover -v` 実行。
+  結果は Ran 728 tests in 182.743s、725件合格・skipped=2・errors=1。
+  上記(A)〜(D)の49件は全件Linuxで実行され合格した
+  （(D)は複製がプロジェクト全体のためルートbatが存在して実行）。
+  これはLinuxでの代替証跡であり、Windows実機での該当経路は
+  未実施のままである。
+- Linux側の残り: skipped=2はWindows junction専用1件
+  （test_os_identity）と、複製環境にChromium/Edgeが無いための
+  test_remote_browser 1件で、どちらも未実施として扱う
+  （後者はWindows実機では実行・合格済み）。
+  errors=1は test_restart_studio.test_start_studio_uses_replace で、
+  os.nameを'nt'に差し替えるためLinuxではpathlibがWindowsPathを
+  生成できず失敗する試験側の非互換であり、本体コードの
+  Windows動作の不合格ではない。修正は本担当の範囲外（文書のみ）。
+- 注意: 初回Linux実行では実行環境のproxy系環境変数
+  （NO_PROXYの書式含む）がhttpxへ混入し23件が失敗したが、
+  proxy系変数を外した再実行で上記の結果となり、コード起因では
+  ないことを切り分けた。Linuxで回帰を回す際はproxy系環境変数を
+  外すこと。
+- 認証後本番画面の通し確認は未実施。
+
 ## 旧版記録 `archive/verification/` との関係
 
 - `docs/archive/verification/` は v0.7.3 時点の検証証跡の保管場所（旧版記録）。
@@ -317,3 +359,4 @@
 | 2026-12-16 | a0d5ada | Linux（Muse環境、複製リポジトリ、ユーザ承認済み） | skip16 Linux実行 | 対象6モジュール163件合格・skip0・failure/error 0（test_remote_ssh/test_codex_remote/test_agent/test_ssh_worktree_cleanup/test_idempotent_resume/test_agent_resident_bundle）。POSIX専用統合・権限・パス・symlink系を含む | 初回はfastapi不足とpythonコマンド不在で失敗し、venv構築とPATH整備後に合格。認証後本番画面通し確認は未実施 |
 | 2026-12-16 | 0.10.0候補 | 設計確定・実機関係回帰 | 最終管理者保守復旧契約・監査保持期間 | 最後の管理者は削除・無効化・降格不可、復旧はローカルCLIのみ（Web UI/MCP不可）。監査保持は90日・期限切れ自動削除・拒否監査も90日、既定値を14日から90日へ変更し関係回帰152件合格 | その後9386026で配布config.jsonの明示値も90へ揃え、再起動後healthでaudit_retention_days=90の実効化を確認済み |
 | 2026-12-16 | 4039206 + 候補4b0f7b33 | 実機Windows候補環境 | 全回帰（verification_level=full） | timeoutで未完（約181秒、既定180秒上限）。総件数・skip総数取得不可、合格ではない | log tailはtest_remote_job_verification途中まで。full完走にはtimeout延長のコード変更が必要。needs_review棚卸しは本節参照 |
+| 2026-12-16 | 339c5a4 | Linux（Muse環境、複製リポジトリ） | skip49内訳分類とLinux実行 | 内訳はPOSIX統合32+POSIX個別10+symlink作成不可5+候補環境bat無し2=49と確定。Linux全件728件中725件合格・skip2・error1で、Windows skip49件は全件Linuxで合格 | Windows実機では49件とも未実施のまま。Linux skip2（junction専用・ブラウザ不在）とerror1（restart試験のWindowsPath非互換）は未実施/試験側非互換として明記。proxy系環境変数を外して実行 |
