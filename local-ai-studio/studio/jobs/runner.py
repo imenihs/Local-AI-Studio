@@ -135,7 +135,11 @@ class JobRunnerMixin:
         # 実行開始は queued→running の原子遷移でclaimする。再開・再送・
         # 別プロセスと競合しても、claimできた1つだけが実行し、他は
         # 何もせず戻る（二重実行防止の要）。
-        if not self.update(id,from_statuses=('queued',),status='running',stage='snapshot'):return
+        try:
+            if not self.claim(id):return
+        except Exception as e:
+            # 予約・割当の再照合に失敗したら実行せず終端化する。
+            self.update(id,from_statuses=('queued',),status='failed',stage='reservation',error=str(e)[:1000]);return
         try:
             candidate.mkdir(parents=True)
             # For self-development, provide dependencies and baseline tests in an isolated snapshot.

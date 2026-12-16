@@ -32,7 +32,7 @@ class JobSubmitMixin:
             req.update(overrides)
             if req.get('mode') not in PATCH_MODES:req.pop('patches',None)
         req['retry_of']=id
-        return self.submit(req)
+        return self.submit(req,owner_id=req.get('owner_id'))
     # 冪等キーの既存ジョブを返す共通口。queued のまま実行タスクが
     # このプロセスに無い場合（投入直後の異常終了・別プロセス投入）
     # は、保存済み要求で実行を再開する。実行開始claim（queued→
@@ -59,7 +59,11 @@ class JobSubmitMixin:
     # 受付時の検証をここに集約する。実行開始後に前提不足で落ちるより、
     # 投入時点で弾く方が安全で、キューや候補も汚れない。
     # 未知フィールドの拒否は、権限や対象範囲を広げる項目の混入を防ぐため。
-    def submit(self,request):
+    def submit(self,request,owner_id=None):
+        # owner_idは認証済み主体から渡す内部引数であり、リクエスト本文の
+        # owner_idは未知フィールドとして拒否する（偽装防止）。指定時は
+        # 対象workspaceの割当予約・ジョブ行・冪等キー・束縛を同一txで
+        # 確定し、予約なしにキューへ登録しない。実行入口の解禁ではない。
         cfg=self.config.get('development',{})
         if not cfg.get('enabled',False):raise ValueError('Development disabled; enable locally in config.json')
         if not isinstance(request,dict):raise ValueError('Expected object')
@@ -187,13 +191,24 @@ class JobSubmitMixin:
         if mode in PATCH_MODES:request['patches']=patches
         if remote_spec is not None:request['remote']=remote_spec
         if retry_of:request['retry_of']=retry_of
+        if owner_id is not None:
+            if not isinstance(owner_id,str) or not owner_id:raise ValueError('Invalid owner_id')
+            request['owner_id']=owner_id
         if key:request['client_request_id']=key
         id=uuid.uuid4().hex
         try:
             with closing(self.db()) as c:
-                # ジョブ行と冪等キーは同一トランザクションで確定させる。
-                # 同時投入の競合では主キー制約が最後の防壁になる。
+                # 予約・ジョブ行・束縛・冪等キーは同一トランザクションで
+                # 確定させる。どれか失敗すれば全体rollbackし、予約だけ・
+                # ジョブだけが残る状態を作らない。同時投入の競合では
+                # 主キー制約が最後の防壁になる。
+                c.execute('BEGIN IMMEDIATE')
+                if owner_id is not None:
+                    # grants実体はJobs初期化時に構築済み。tx内で新規構築すると
+                    # 別接続のBEGIN IMMEDIATEが自txと競合しdatabase is lockedになる。
+                    reservations=self.grants._reserve_in_tx(c,owner_id,[workspace],f'job:{id}')
                 c.execute('INSERT INTO dev_jobs VALUES (?,?,?,?,?,?,?,?)',(id,'queued','queued',json.dumps(request,ensure_ascii=False),None,None,time.time(),time.time()))
+                if owner_id is not None:self.grants.bind_job_in_tx(c,owner_id,reservations,id)
                 if key:c.execute('INSERT INTO dev_request_ids VALUES (?,?,?)',(key,fingerprint,id))
                 c.commit()
         except sqlite3.IntegrityError:

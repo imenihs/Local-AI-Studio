@@ -24,12 +24,13 @@ class JobStoreMixin:
         self.remote_service=remote_service
         with closing(db()) as c:
             c.executescript('''CREATE TABLE IF NOT EXISTS dev_jobs(id TEXT PRIMARY KEY,status TEXT NOT NULL,stage TEXT,request TEXT NOT NULL,result TEXT,error TEXT,created REAL,updated REAL); CREATE TABLE IF NOT EXISTS agent_steps(id INTEGER PRIMARY KEY,job_id TEXT,role TEXT,status TEXT,elapsed REAL,created REAL); CREATE TABLE IF NOT EXISTS verification_results(id INTEGER PRIMARY KEY,job_id TEXT,result TEXT,created REAL); CREATE TABLE IF NOT EXISTS vram_measurements(id INTEGER PRIMARY KEY,measurement TEXT,created REAL);''')
-            # 再起動時に queued/running のまま残ったジョブは、勝手に再開せず
-            # interrupted として明示する。無言の再開は、基準ソースが変わった
-            # 状態で古い前提の編集を続ける危険があるため行わない。
-            c.execute("UPDATE dev_jobs SET status='interrupted',stage='interrupted',error='Server restarted before completion',updated=? WHERE status IN ('queued','running')",(time.time(),))
-            c.execute("UPDATE agent_steps SET status='interrupted',elapsed=max(0,?-created) WHERE status='running'",(time.time(),))
             c.execute('CREATE TABLE IF NOT EXISTS dev_request_ids(key TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,job_id TEXT NOT NULL)');c.commit()
+        # 再起動時の終了照合: queued/runningジョブは勝手に再開せず
+        # interruptedとして明示し、束縛予約は未起動確定分だけ解放、
+        # running系は終了証拠が揃うまでdrainingで保持する。
+        from ..resource_grants import WorkspaceGrants
+        self.grants=WorkspaceGrants(db,base,config)
+        self.restart_reconciliation=self.grants.reconcile_restart()
     # 状態遷移は「遷移元状態」を条件にした単一UPDATEで原子的に行う。
     # 読み取り→判定→更新の間に別プロセス／別タスクが割り込んでも、
     # 終端状態（needs_review/failed/cancelled/interrupted）を後勝ちで
@@ -42,7 +43,30 @@ class JobStoreMixin:
         if not from_statuses or any(s not in ('queued','running','needs_review','failed','cancelled','interrupted') for s in from_statuses):raise ValueError('Invalid from_statuses')
         kw['updated']=time.time()
         with closing(self.db()) as c:
-            cur=c.execute('UPDATE dev_jobs SET '+','.join(k+'=?' for k in kw)+' WHERE id=? AND status IN ('+','.join('?'*len(from_statuses))+')',(*kw.values(),id,*from_statuses));c.commit();return cur.rowcount==1
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                cur=c.execute('UPDATE dev_jobs SET '+','.join(k+'=?' for k in kw)+' WHERE id=? AND status IN ('+','.join('?'*len(from_statuses))+')',(*kw.values(),id,*from_statuses))
+                if cur.rowcount==1 and kw.get('status') in ('needs_review','failed','cancelled','interrupted'):
+                    # 終端と予約の後始末（held解放／running→draining）を
+                    # 同一txで確定する。解放自体は終了証拠が別途必要。
+                    self.grants._job_terminal_in_tx(c,id)
+                c.commit();return cur.rowcount==1
+            except BaseException:
+                c.rollback();raise
+    # 実行開始claim: queued→runningと束縛予約held→runningを同一txで
+    # 確定する。予約がheldでない・割当が失効している場合は全体を
+    # rollbackして例外とし、予約なし実行や二重実行を作らない。
+    def claim(self,id):
+        with closing(self.db()) as c:
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                cur=c.execute("UPDATE dev_jobs SET status='running',stage='snapshot',updated=? WHERE id=? AND status='queued'",(time.time(),id))
+                if cur.rowcount!=1:
+                    c.rollback();return False
+                self.grants._claim_job_in_tx(c,id)
+                c.commit();return True
+            except BaseException:
+                c.rollback();raise
     # 状態照会は表示用の派生情報（失敗分類・モデル無通信時間・次の行動）を
     # ここで組み立てる。保存済みの生データは書き換えない読み取り専用処理。
     def get(self,id):

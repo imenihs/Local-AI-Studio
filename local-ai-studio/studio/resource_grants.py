@@ -81,6 +81,10 @@ class WorkspaceGrants:
                 UNIQUE(owner_id, operation_id, workspace))""")
             c.execute("CREATE INDEX IF NOT EXISTS dev_reservation_state "
                       "ON dev_resource_reservations(state)")
+            # 予約と実ジョブの所有者付き束縛。ジョブ投入と同一txで確定する。
+            c.execute("""CREATE TABLE IF NOT EXISTS dev_reservation_jobs(
+                reservation_id TEXT PRIMARY KEY, job_id TEXT NOT NULL UNIQUE,
+                owner_id TEXT NOT NULL, created REAL NOT NULL)""")
             # 初回帰属確認: 短命確認IDのハッシュだけを保存する。
             c.execute("""CREATE TABLE IF NOT EXISTS dev_grant_confirmations(
                 id_hash TEXT PRIMARY KEY, actor_id TEXT NOT NULL,
@@ -475,11 +479,25 @@ class WorkspaceGrants:
                 'revision': new_revision, 'confirmed': True}
 
     def reserve(self, owner_id, names, operation_id):
-        """held予約を排他的に確保する。実行開始の許可ではない。
+        """held予約を排他的に確保する。実行開始の許可ではない。"""
+        with closing(self.db()) as c:
+            c.execute('BEGIN IMMEDIATE')
+            try:
+                made = self._reserve_in_tx(c, owner_id, names, operation_id)
+                c.commit()
+                return made
+            except BaseException:
+                c.rollback()
+                raise
 
+    def _reserve_in_tx(self, c, owner_id, names, operation_id):
+        """呼び出し側tx内で予約する。commit/rollbackは呼び出し側の責任。
+
+        ジョブ行・冪等キー・束縛と同一txで確定させるための内部口。
         同一owner・同一operation_idの再送は既存予約を返し、二重確保しない。
         別owner・別名・親子を含む実体重なりは全体を拒否する。
         """
+        self._require_transaction(c)
         if not isinstance(operation_id, str) or not operation_id:
             raise ResourceGrantError('操作IDが不正です', 'GRANT_CONFLICT')
         if (not isinstance(names, list) or not names
@@ -487,44 +505,195 @@ class WorkspaceGrants:
                 or len(set(names)) != len(names)):
             raise ResourceGrantError('重複のない資源一覧が必要です',
                                      'GRANT_CONFLICT')
+        existing = c.execute(
+            "SELECT reservation_id,workspace,state FROM "
+            "dev_resource_reservations WHERE owner_id=? AND operation_id=?",
+            (owner_id, operation_id)).fetchall()
+        if existing:
+            if {row[1] for row in existing} != set(names):
+                raise ResourceGrantError(
+                    '同じ操作IDで異なる要求です', 'GRANT_CONFLICT')
+            return [{'reservation_id': r[0], 'workspace': r[1],
+                     'state': r[2]} for r in existing]
+        roots = {}
+        for name in names:
+            self._require_in_tx(c, owner_id, name)
+            roots[name] = self._root(name)
+        for _rid, _owner, _ws, identity, _state in \
+                self._active_reservations_in_tx(c):
+            if any(_overlap(root, identity) for root in roots.values()):
+                raise ResourceGrantError('資源は利用予約中です',
+                                         'RESOURCE_BUSY')
+        revision = self._revision_in_tx(c, owner_id)
+        now = time.time()
+        made = []
+        for name in names:
+            rid = uuid.uuid4().hex
+            c.execute("INSERT INTO dev_resource_reservations VALUES "
+                      "(?,?,?,?,?,?,?,?,?,?)",
+                      (rid, owner_id, name, roots[name], revision,
+                       operation_id, 'held', 1, now, now))
+            made.append({'reservation_id': rid, 'workspace': name,
+                         'state': 'held'})
+        self._audit_in_tx(c, owner_id, owner_id, 'reserve', 'OK',
+                          operation_id)
+        return made
+
+    def bind_job_in_tx(self, c, owner_id, reservations, job_id):
+        """予約とジョブを所有者付きで束縛する（呼び出し側tx内）。"""
+        self._require_transaction(c)
+        if not owner_id or not job_id or not reservations:
+            raise ResourceGrantError('束縛条件が不正です', 'GRANT_CONFLICT')
+        for item in reservations:
+            row = c.execute(
+                "SELECT owner_id,state FROM dev_resource_reservations "
+                "WHERE reservation_id=?", (item['reservation_id'],)).fetchone()
+            if row is None or row[0] != owner_id or row[1] != 'held':
+                raise ResourceGrantError('予約を束縛できません',
+                                         'RESOURCE_BUSY')
+            c.execute("INSERT INTO dev_reservation_jobs VALUES (?,?,?,?)",
+                      (item['reservation_id'], job_id, owner_id, time.time()))
+        self._audit_in_tx(c, owner_id, owner_id, 'bind_job', 'OK', job_id)
+
+    def reservation_for_job(self, job_id):
+        with closing(self.db()) as c:
+            rows = c.execute(
+                "SELECT r.reservation_id,r.owner_id,r.workspace,r.state,"
+                "r.generation FROM dev_reservation_jobs b "
+                "JOIN dev_resource_reservations r "
+                "ON r.reservation_id=b.reservation_id WHERE b.job_id=?",
+                (job_id,)).fetchall()
+        return [{'reservation_id': r[0], 'owner_id': r[1],
+                 'workspace': r[2], 'state': r[3], 'generation': r[4]}
+                for r in rows]
+
+    def _claim_job_in_tx(self, c, job_id):
+        """ジョブclaimと同時に束縛予約をheld→runningへ進める。
+
+        束縛が無ければ何もしない（共有監督経路）。束縛があるのに
+        heldでなければ例外とし、呼び出し側txごとrollbackさせる。
+        現行割当も再照合し、解除済み資源では実行開始させない。
+        """
+        self._require_transaction(c)
+        rows = c.execute(
+            "SELECT r.reservation_id,r.owner_id,r.workspace,r.state "
+            "FROM dev_reservation_jobs b JOIN dev_resource_reservations r "
+            "ON r.reservation_id=b.reservation_id WHERE b.job_id=?",
+            (job_id,)).fetchall()
+        for rid, owner_id, workspace, state in rows:
+            if state != 'held':
+                raise ResourceGrantError('予約状態が一致しません',
+                                         'RESOURCE_BUSY')
+            self._require_in_tx(c, owner_id, workspace)
+            cur = c.execute(
+                "UPDATE dev_resource_reservations SET state='running',"
+                "updated=? WHERE reservation_id=? AND state='held'",
+                (time.time(), rid))
+            if cur.rowcount != 1:
+                raise ResourceGrantError('予約状態が一致しません',
+                                         'RESOURCE_BUSY')
+            self._audit_in_tx(c, owner_id, owner_id, 'dispatch', 'OK', job_id)
+        return len(rows)
+
+    def _job_terminal_in_tx(self, c, job_id):
+        """ジョブ終端時に束縛予約を後始末状態へ進める（解放はしない）。
+
+        heldはclaimとdispatchが原子的なため未起動が確定しており解放できる。
+        runningは終了証拠が別途揃うまでdrainingで保持する。
+        """
+        self._require_transaction(c)
+        rows = c.execute(
+            "SELECT r.reservation_id,r.owner_id,r.state "
+            "FROM dev_reservation_jobs b JOIN dev_resource_reservations r "
+            "ON r.reservation_id=b.reservation_id WHERE b.job_id=?",
+            (job_id,)).fetchall()
+        for rid, owner_id, state in rows:
+            if state == 'held':
+                target, operation = 'released', 'expire_held'
+            elif state == 'running':
+                target, operation = 'draining', 'drain'
+            else:
+                continue
+            c.execute(
+                "UPDATE dev_resource_reservations SET state=?,updated=? "
+                "WHERE reservation_id=? AND state=?",
+                (target, time.time(), rid, state))
+            self._audit_in_tx(c, owner_id, owner_id, operation, 'OK', job_id)
+
+    def reconcile_restart(self):
+        """再起動時の終了照合。勝手に再開・解放しない。
+
+        queued/runningジョブはinterruptedへ明示する。束縛予約は
+        queued+held（未起動確定）のみ解放し、running系は終了証拠が
+        揃うまでdrainingで保持する。束縛のないrunning予約も
+        終了を照合できないためdrainingへ倒す。held単独は保持する。
+        """
+        summary = {'interrupted_jobs': 0, 'released_held': 0,
+                   'draining': 0, 'held_kept': 0}
         with closing(self.db()) as c:
             c.execute('BEGIN IMMEDIATE')
             try:
-                existing = c.execute(
-                    "SELECT reservation_id,workspace,state FROM "
-                    "dev_resource_reservations WHERE owner_id=? AND operation_id=?",
-                    (owner_id, operation_id)).fetchall()
-                if existing:
-                    if {row[1] for row in existing} != set(names):
-                        raise ResourceGrantError(
-                            '同じ操作IDで異なる要求です', 'GRANT_CONFLICT')
+                tables = {r[0] for r in c.execute(
+                    "SELECT name FROM sqlite_master WHERE type='table'")}
+                if 'dev_resource_reservations' not in tables:
+                    # 接続ごとに消える一時DB等では照合対象自体がない。
                     c.rollback()
-                    return [{'reservation_id': r[0], 'workspace': r[1],
-                             'state': r[2]} for r in existing]
-                roots = {}
-                for name in names:
-                    self._require_in_tx(c, owner_id, name)
-                    roots[name] = self._root(name)
-                for _rid, _owner, _ws, identity, _state in \
-                        self._active_reservations_in_tx(c):
-                    if any(_overlap(root, identity) for root in roots.values()):
-                        raise ResourceGrantError('資源は利用予約中です',
-                                                 'RESOURCE_BUSY')
-                revision = self._revision_in_tx(c, owner_id)
-                now = time.time()
-                made = []
-                for name in names:
-                    rid = uuid.uuid4().hex
-                    c.execute("INSERT INTO dev_resource_reservations VALUES "
-                              "(?,?,?,?,?,?,?,?,?,?)",
-                              (rid, owner_id, name, roots[name], revision,
-                               operation_id, 'held', 1, now, now))
-                    made.append({'reservation_id': rid, 'workspace': name,
-                                 'state': 'held'})
-                self._audit_in_tx(c, owner_id, owner_id, 'reserve', 'OK',
-                                  operation_id)
+                    return summary
+                if 'dev_jobs' in tables and \
+                        'dev_reservation_jobs' in tables:
+                    bound = c.execute(
+                        "SELECT b.reservation_id,b.owner_id,b.job_id,"
+                        "r.state,j.status FROM dev_reservation_jobs b "
+                        "JOIN dev_resource_reservations r "
+                        "ON r.reservation_id=b.reservation_id "
+                        "JOIN dev_jobs j ON j.id=b.job_id "
+                        "WHERE j.status IN ('queued','running')").fetchall()
+                    cur = c.execute(
+                        "UPDATE dev_jobs SET status='interrupted',"
+                        "stage='interrupted',"
+                        "error='Server restarted before completion',updated=? "
+                        "WHERE status IN ('queued','running')",
+                        (time.time(),))
+                    summary['interrupted_jobs'] = cur.rowcount
+                    if 'agent_steps' in tables:
+                        c.execute(
+                            "UPDATE agent_steps SET status='interrupted',"
+                            "elapsed=max(0,?-created) WHERE status='running'",
+                            (time.time(),))
+                    for rid, owner_id, job_id, state, job_status in bound:
+                        if job_status == 'queued' and state == 'held':
+                            target, operation = 'released', 'expire_held'
+                            summary['released_held'] += 1
+                        elif state in ('held', 'running'):
+                            target, operation = 'draining', 'drain'
+                            summary['draining'] += 1
+                        else:
+                            continue
+                        c.execute(
+                            "UPDATE dev_resource_reservations SET state=?,"
+                            "updated=? WHERE reservation_id=? AND state=?",
+                            (target, time.time(), rid, state))
+                        self._audit_in_tx(c, owner_id, owner_id, operation,
+                                          'OK', job_id)
+                orphans = c.execute(
+                    "SELECT reservation_id,owner_id FROM "
+                    "dev_resource_reservations WHERE state='running' AND "
+                    "reservation_id NOT IN "
+                    "(SELECT reservation_id FROM dev_reservation_jobs)"
+                ).fetchall()
+                for rid, owner_id in orphans:
+                    c.execute(
+                        "UPDATE dev_resource_reservations SET "
+                        "state='draining',updated=? WHERE reservation_id=? "
+                        "AND state='running'", (time.time(), rid))
+                    self._audit_in_tx(c, owner_id, owner_id, 'drain', 'OK',
+                                      rid)
+                    summary['draining'] += 1
+                summary['held_kept'] = c.execute(
+                    "SELECT count(*) FROM dev_resource_reservations "
+                    "WHERE state='held'").fetchone()[0]
                 c.commit()
-                return made
+                return summary
             except BaseException:
                 c.rollback()
                 raise
