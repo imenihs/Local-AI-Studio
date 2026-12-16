@@ -75,6 +75,18 @@ class ChatUxTest(unittest.TestCase):
         self.assertNotIn("localStorage.setItem('draft", self.all_js)
         self.assertNotIn("sessionStorage.setItem('draft", self.all_js)
 
+    def test_delete_confirm_names_target_and_empty_states_guide(self):
+        # 削除確認は対象チャット名と取消不可を示し、ボタンにもtitleを付ける。
+        core = self.js["index-core.js"]
+        self.assertIn("del.title='削除'", core)
+        self.assertIn("を削除しますか？この操作は取り消せません。", core)
+        self.assertNotIn("confirm('この履歴を削除しますか？')", core)
+        # 資料管理と関連チャット参照の空状態は次アクションを案内する。
+        self.assertIn("資料はまだありません。入力欄への貼り付け",
+                      self.js["index-handlers.js"])
+        self.assertIn("参照できる他のチャットがまだありません",
+                      self.js["index-ui.js"])
+
 
 if __name__ == "__main__":
     unittest.main()
