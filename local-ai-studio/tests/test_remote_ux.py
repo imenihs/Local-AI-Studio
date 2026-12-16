@@ -464,7 +464,7 @@ class RemoteUXTest(unittest.TestCase):
         # 再読込中は対象欄へ aria-busy を付ける（タスクAG）。
         js = (ROOT / 'remote.js').read_text(encoding='utf-8')
         for marker in ('let agentJobsRefreshing = false;',
-                       'if (agentJobsRefreshing) return;',
+                       'if (agentJobsRefreshing || advancedRunning) return;',
                        '$("agent-jobs-refresh").disabled = true;',
                        '$("agent-jobs").setAttribute("aria-busy", "true");',
                        '$("agent-jobs").removeAttribute("aria-busy");',
@@ -621,5 +621,21 @@ class RemoteUXTest(unittest.TestCase):
                        'if (!modelsUpdating)\n'
                        '      document.querySelectorAll('
                        '"[data-model-update]:not([title])")'):
+            self.assertIn(marker, js)
+
+    def test_agent_jobs_refresh_and_advanced_mutual_exclusion(self):
+        # ジョブ一覧の手動更新と高度操作を相互に止め、どちらが先に
+        # 終わっても相手の実行中は更新ボタンを再有効化しない。
+        # 監査検索のEnterはIME変換中には発火させない（タスクAO）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('if (agentJobsRefreshing || advancedRunning) '
+                       'return;',
+                       '$("agent-jobs-refresh").disabled = '
+                       'advancedRunning;',
+                       '$("agent-jobs-refresh").disabled = '
+                       'agentJobsRefreshing;',
+                       'location.hash === "#flow-agent" && '
+                       '!advancedRunning',
+                       'e.key === "Enter" && !e.isComposing'):
             self.assertIn(marker, js)
 

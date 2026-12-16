@@ -657,6 +657,25 @@ class ChatUxTest(unittest.TestCase):
         self.assertEqual(
             ui.count("logout.disabled=true;setModalActionBusy(true);"), 2)
 
+    def test_project_edit_keeps_open_chat_and_create_guard(self):
+        # プロジェクト編集の保存で表示中のチャット・添付・下書きを
+        # 閉じない。新規作成だけ切り替えて閉じるため、添付・読み込み・
+        # 履歴読込中は理由を示して止める。チャット整理の保存対象は
+        # 開いた時点で固定する（タスクAO）。
+        ui = self.js["index-ui.js"]
+        for marker in ("if(!p&&(uploading||importingChat||"
+                       "loadingHistory)){",
+                       "新規プロジェクトを作成できません",
+                       "if(p){projectId=p.id;rememberProject()}",
+                       "else{resetChat();projectId=x.id;"
+                       "rememberProject();restoreDraft()}",
+                       "const chatId=current;",
+                       "await api('/api/chats/'+chatId,"):
+            self.assertIn(marker, ui)
+        self.assertNotIn("resetChat();projectId=p?p.id:x.id", ui)
+        self.assertNotIn("await api('/api/chats/'+current,"
+                         "{method:'PATCH'", ui)
+
 
 if __name__ == "__main__":
     unittest.main()

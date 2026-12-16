@@ -304,7 +304,7 @@ class AccessibilityUiTest(unittest.TestCase):
                        "$('reloadEvents').disabled=eventsReloading||!selected;",
                        "for(const id of ['connect','key','refresh'])$(id).disabled=true;",
                        "$('healthText').setAttribute('aria-busy','true');",
-                       "$('key').onkeydown=e=>{if(e.key==='Enter')",
+                       "$('key').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)",
                        "$('refresh').onclick=()=>{if(connecting)return;",
                        "function setJobFormDisabled(v){",
                        "querySelectorAll('input,select,textarea,button')",
@@ -464,6 +464,17 @@ class AccessibilityUiTest(unittest.TestCase):
                        "b.ariaLabel='イベント '+e.kind+'（'+eventTime+"
                        "'）の詳細を表示';b.title=b.ariaLabel;",
                        "tr.append(node('td',eventTime),node('td'))"):
+            self.assertIn(marker, dev)
+
+    def test_dev_connect_failure_restores_previous_key(self):
+        # 直接接続の確認前に差し替えた未確認キーを失敗後も残すと、
+        # 自動更新まで誤ったキーで失敗し続ける。以前のキーへ戻し、
+        # キー欄のEnterはIME変換中には発火させない（タスクAO）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("const previousKey=key;",
+                       "if(!remoteWeb)key=previousKey;",
+                       "以前の接続キーに戻しました",
+                       "e.key==='Enter'&&!e.isComposing"):
             self.assertIn(marker, dev)
 
 

@@ -429,7 +429,7 @@ function syncProbeButtons() {
     !$("agent-probe-target").value;
 }
 for (const id of ["github-source","github-sha","github-job","github-profile"]) $(id).addEventListener("input",updateStepBadges);
-window.addEventListener("hashchange", () => { if (location.hash === "#flow-agent") loadAgentJobs().catch(e => showError("agent-result", e)); });
+window.addEventListener("hashchange", () => { if (location.hash === "#flow-agent" && !advancedRunning) loadAgentJobs().catch(e => showError("agent-result", e)); });
 
 // 手順3の接続確認。probe の成否を言葉で示し、失敗時は次の一手を添える。
 $("ssh-probe").onclick = async () => {
@@ -817,6 +817,9 @@ async function runAdvanced(resultId, run) {
       if (!cancellingAgentJobs.has(b.dataset.cancel)) b.disabled = false;
     });
     syncProbeButtons();
+    // 一覧更新の実行中に高度操作が始まった場合、更新ボタンは
+    // frozen に入っていないため、ここで更新中かどうかから戻す。
+    $("agent-jobs-refresh").disabled = agentJobsRefreshing;
     $(resultId).removeAttribute("aria-busy");
   }
 }
@@ -849,9 +852,12 @@ $("agent-submit").onclick = () => runAdvanced("agent-result", async () => {
 // ジョブ一覧の手動更新は連打で重ねず、更新中は一覧へ aria-busy を
 // 付ける。対象切替・画面遷移からの取得は世代番号で古い応答を
 // 捨てるため、ここでは手動更新の二重実行だけを止める（タスクAG）。
+// 高度操作中は更新を始めず、更新完了でも高度操作中はボタンを
+// 再有効化しない。更新の失敗表示が高度操作の結果を上書きしたり、
+// 逆に高度操作完了が更新中のボタンを戻したりしないため（タスクAO）。
 let agentJobsRefreshing = false;
 $("agent-jobs-refresh").onclick = async () => {
-  if (agentJobsRefreshing) return;
+  if (agentJobsRefreshing || advancedRunning) return;
   agentJobsRefreshing = true;
   $("agent-jobs-refresh").disabled = true;
   $("agent-jobs").setAttribute("aria-busy", "true");
@@ -859,7 +865,7 @@ $("agent-jobs-refresh").onclick = async () => {
   catch (e) { showError("agent-result", e); }
   finally {
     agentJobsRefreshing = false;
-    $("agent-jobs-refresh").disabled = false;
+    $("agent-jobs-refresh").disabled = advancedRunning;
     $("agent-jobs").removeAttribute("aria-busy");
   }
 };
@@ -1185,7 +1191,7 @@ function runAudit(nextOffset) {
 $("audit-search").onclick = () => runAudit(0);
 for (const id of ["audit-q", "audit-status", "audit-operation"]) {
   $(id).addEventListener("keydown", (e) => {
-    if (e.key === "Enter") $("audit-search").click();
+    if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); $("audit-search").click(); }
   });
 }
 $("audit-prev").onclick = () =>

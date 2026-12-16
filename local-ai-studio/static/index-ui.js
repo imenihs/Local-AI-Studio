@@ -154,6 +154,13 @@ $('project').onchange=async()=>{
 };
 function projectDialog(p){
     if(busy||deletingProject)return;
+    // 新規作成は保存後にそのプロジェクトへ切り替えて表示中のチャットを
+    // 閉じるため、添付・読み込み・履歴読込の途中では始めない。編集は
+    // 表示中のチャットを閉じないのでこの制限は付けない（タスクAO）。
+    if(!p&&(uploading||importingChat||loadingHistory)){
+        alert('添付・チャット読み込み・履歴読み込みの実行中は、新規プロジェクトを作成できません。完了してからもう一度押してください。表示中のチャットと下書きはそのままです。');
+        return;
+    }
     let [a,n]=field('プロジェクト名（100文字まで）','input',p?.name),
         [b,r]=field('プロジェクトルール（8000文字まで）','textarea',p?.rules);
     n.required=true;n.maxLength=100;r.maxLength=8000;
@@ -165,7 +172,10 @@ function projectDialog(p){
         if(!name)throw Error('プロジェクト名を入力してください（空白のみは使えません）。');
         let x=await api('/api/projects'+(p?'/'+p.id:''),
             {method:p?'PUT':'POST',body:JSON.stringify({name,rules:r.value})});
-        resetChat();projectId=p?p.id:x.id;rememberProject();restoreDraft();
+        // 編集では表示中のチャット・添付・下書きを閉じない。新規作成
+        // だけ空のプロジェクトへ切り替えるため表示を閉じる（タスクAO）。
+        if(p){projectId=p.id;rememberProject()}
+        else{resetChat();projectId=x.id;rememberProject();restoreDraft()}
         // 保存成功後の再読込失敗を保存失敗と混同させない（再保存で
         // 同名重複の409を招く）。知らせてモーダルは閉じる。
         try{await loadProjects()}
@@ -206,7 +216,7 @@ $('deleteProject').onclick=async()=>{
     }
 };
 $('rules').onclick=async()=>{const ticket=beginModalOpen();try{let p=await api('/api/settings/rules');if(!modalOpenCurrent(ticket))return;let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}),{trackUnsaved:true})}catch(e){if(modalOpenCurrent(ticket))alert('グローバルルールを取得できませんでした: '+e.message+'。もう一度押して再試行してください。')}};
-$('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name+'（チャット'+(z.chat_count??0)+'件）');p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;rememberProject();try{await loadProjects()}catch(err){alert('チャット「'+n.value+'」は保存しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。再保存は不要です。')}},{trackUnsaved:true})};
+$('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;const chatId=current;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name+'（チャット'+(z.chat_count??0)+'件）');p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+chatId,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;rememberProject();try{await loadProjects()}catch(err){alert('チャット「'+n.value+'」は保存しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。再保存は不要です。')}},{trackUnsaved:true})};
 $('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}const id=current,pid=projectId,ticket=beginModalOpen();let ids;try{ids=await api('/api/chats/'+id+'/links')}catch(e){if(modalOpenCurrent(ticket))alert('関連チャット参照を取得できませんでした: '+e.message+'。もう一度押して再試行してください。');return}if(!modalOpenCurrent(ticket)||current!==id||projectId!==pid)return;let choices=allChats.filter(x=>x.project_id===pid&&x.id!==id);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];if(!choices.length){let empty=document.createElement('p');empty.textContent='同じプロジェクトに参照できる他のチャットがまだありません。先にこのプロジェクトで別のチャットを作ると、ここで選べるようになります。';fields.push(empty)}for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+id+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}),{trackUnsaved:true})};
 $('cancelModal').onclick=()=>{
     if(modalSaving)return;
