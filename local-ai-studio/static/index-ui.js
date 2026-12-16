@@ -119,17 +119,19 @@ $('addProject').onclick=()=>projectDialog();$('editProject').onclick=()=>{let p=
 // （推論中・他所有者チャット混在の409を無言で握り潰さない）。
 $('deleteProject').onclick=async()=>{
     const p=projects.find(x=>x.id===projectId);
-    if(busy||!p)return;
+    if(busy||!p||$('deleteProject').disabled)return;
     if(!confirm('プロジェクト「'+p.name+'」を削除しますか？\nチャット'
         +(p.chat_count??0)+'件は未分類へ移動し、参照リンクとプロジェクト共有の添付は解除されます。チャット自体は削除されません。'))return;
+    $('deleteProject').disabled=true;
     try{await api('/api/projects/'+p.id,{method:'DELETE'})}
-    catch(err){alert('削除できませんでした: '+err.message);return}
+    catch(err){alert('プロジェクト「'+p.name+'」を削除できませんでした: '+err.message+'。プロジェクトとチャットはそのままです。');return}
+    finally{$('deleteProject').disabled=false}
     resetChat();drafts.delete('new:'+p.id);
     projectId='';rememberProject();restoreDraft();await loadProjects();
 };
-$('rules').onclick=async()=>{let p=await api('/api/settings/rules');let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}),{trackUnsaved:true})};
+$('rules').onclick=async()=>{try{let p=await api('/api/settings/rules');let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}),{trackUnsaved:true})}catch(e){alert('グローバルルールを取得できませんでした: '+e.message+'。もう一度押して再試行してください。')}};
 $('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name+'（チャット'+(z.chat_count??0)+'件）');p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;rememberProject();await loadProjects()},{trackUnsaved:true})};
-$('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}let ids=await api('/api/chats/'+current+'/links');let choices=allChats.filter(x=>x.project_id===projectId&&x.id!==current);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];if(!choices.length){let empty=document.createElement('p');empty.textContent='同じプロジェクトに参照できる他のチャットがまだありません。先にこのプロジェクトで別のチャットを作ると、ここで選べるようになります。';fields.push(empty)}for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+current+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}),{trackUnsaved:true})};
+$('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}let ids;try{ids=await api('/api/chats/'+current+'/links')}catch(e){alert('関連チャット参照を取得できませんでした: '+e.message+'。もう一度押して再試行してください。');return}let choices=allChats.filter(x=>x.project_id===projectId&&x.id!==current);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];if(!choices.length){let empty=document.createElement('p');empty.textContent='同じプロジェクトに参照できる他のチャットがまだありません。先にこのプロジェクトで別のチャットを作ると、ここで選べるようになります。';fields.push(empty)}for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+current+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}),{trackUnsaved:true})};
 $('cancelModal').onclick=()=>{
     if(modalUnsaved()
         &&!confirm('未保存の変更があります。保存せずに閉じますか？入力内容は失われます。'))
@@ -256,7 +258,8 @@ $('accountSettings').onclick=async()=>{
     }catch(e){$('accountNotice').textContent=e.message}
 };
 $('accountLogout').onclick=async()=>{
-    if(busy||uploading||!confirm('ログアウトしますか？未送信の下書きは消えます。'))return;
+    if(busy||uploading||$('accountLogout').disabled||!confirm('ログアウトしますか？未送信の下書きは消えます。'))return;
+    $('accountLogout').disabled=true;
     try{
         if(remoteWeb){const r=await fetch(appPath('/session'),{method:'DELETE'});if(!r.ok)throw await responseError(r)}
         else{
@@ -265,7 +268,7 @@ $('accountLogout').onclick=async()=>{
             localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot);key='';
         }
         location.reload();
-    }catch(e){$('accountNotice').textContent=e.message}
+    }catch(e){$('accountLogout').disabled=false;$('accountNotice').textContent='ログアウトできませんでした: '+e.message+'。ログイン状態はそのままです。'}
 };
 // システム設定（他PC設定）画面への唯一の入口。戻る導線は遷移先の
 // 「← Local AI Studio」リンクが担う。
@@ -304,9 +307,10 @@ async function openAccountUsers(){
             const info=accountText(u.username+' / '+accountRoleLabel(u.role)+(u.disabled?' / 無効':' / 有効'));
             const edit=accountButton('編集',()=>openEdit(u),'ユーザー「'+u.username+'」を編集');
             const del=accountButton('削除',async()=>{
-                if(!confirm('ユーザー '+u.username+' を削除しますか？ 既存データは自動移管しません。この操作は取り消せません。'))return;
+                if(del.disabled||!confirm('ユーザー '+u.username+' を削除しますか？ 既存データは自動移管しません。この操作は取り消せません。'))return;
+                del.disabled=true;edit.disabled=true;
                 try{await api('/api/auth/users/'+encodeURIComponent(u.username),{method:'DELETE'});if(u.username===me.username){location.reload();return}$('modal').close();await openAccountUsers()}
-                catch(e){$('modalBody').querySelector('[role=alert]').textContent=e.message;$('modalBody').querySelector('[role=alert]').hidden=false}
+                catch(e){del.disabled=false;edit.disabled=false;$('modalBody').querySelector('[role=alert]').textContent='ユーザー「'+u.username+'」を削除できませんでした: '+e.message+'。ユーザーは削除されていません。';$('modalBody').querySelector('[role=alert]').hidden=false}
             },'ユーザー「'+u.username+'」を削除');row.append(info,edit,del);list.append(row)
         }
         accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,accountButton('＋ ユーザー登録',()=>openEdit(null))]);

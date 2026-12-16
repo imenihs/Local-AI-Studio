@@ -152,7 +152,8 @@ class ProjectUiUxTest(unittest.TestCase):
         self.assertIn("プロジェクト「'+p.name+'」を削除しますか？", self.js)
         self.assertIn("(p.chat_count??0)+'件は未分類へ移動し", self.js)
         self.assertIn('チャット自体は削除されません', self.js)
-        self.assertIn("alert('削除できませんでした: '+err.message)",
+        self.assertIn("プロジェクト「'+p.name+'」を削除できませんでした: '"
+                      "+err.message+'。プロジェクトとチャットはそのままです。'",
                       self.js)
 
 

@@ -224,5 +224,33 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("finally{b.disabled=false}", handlers)
 
 
+    def test_modal_open_failures_are_reported(self):
+        # モーダルを開くための取得失敗を未処理で無反応にせず、
+        # 何が取れなかったかと再試行方法を示す（タスクR）。
+        ui = self.js["index-ui.js"]
+        self.assertIn("グローバルルールを取得できませんでした: ", ui)
+        self.assertIn("関連チャット参照を取得できませんでした: ", ui)
+        handlers = self.js["index-handlers.js"]
+        self.assertIn("資料一覧を取得できませんでした: ", handlers)
+        self.assertIn("チャット要約を取得できませんでした: ", handlers)
+        self.assertIn("未要約分を更新できませんでした: ", handlers)
+        self.assertIn("表示中の要約はそのままです。", handlers)
+        self.assertIn("if(pg.disabled)return", handlers)
+        self.assertIn("ページを画像化できませんでした: ", handlers)
+
+    def test_project_user_logout_double_guard_and_named_failure(self):
+        # 削除・ログアウトの二重押しを防ぎ、失敗時は対象名と
+        # 残る状態を示す（タスクR）。
+        ui = self.js["index-ui.js"]
+        self.assertIn("$('deleteProject').disabled=true", ui)
+        self.assertIn("を削除できませんでした: '+err.message+"
+                      "'。プロジェクトとチャットはそのままです。", ui)
+        self.assertIn("if(del.disabled||!confirm('ユーザー '", ui)
+        self.assertIn("ユーザーは削除されていません。", ui)
+        self.assertIn("$('accountLogout').disabled=true", ui)
+        self.assertIn("ログアウトできませんでした: ", ui)
+        self.assertIn("ログイン状態はそのままです。", ui)
+
+
 if __name__ == "__main__":
     unittest.main()

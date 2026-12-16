@@ -109,5 +109,21 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertIn("差分を取得できませんでした: ", dev)
 
 
+    def test_dev_cancel_and_workflow_double_guard(self):
+        # 候補ジョブ中止と開発計画の登録・再開・中止は実行中の
+        # 二重押しを防ぎ、失敗時は対象名と次の確認手順を示す（タスクR）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        self.assertIn("if(!selected||$('cancelJob').disabled)return", dev)
+        self.assertIn("を中止できませんでした: ", dev)
+        self.assertIn('id="submitWorkflow"', dev)
+        self.assertIn("let workflowBusy=false", dev)
+        self.assertIn("if(workflowBusy)return", dev)
+        self.assertIn("開発計画を登録できませんでした: ", dev)
+        self.assertIn("入力内容は残っています。", dev)
+        self.assertIn("を再開できませんでした: ", dev)
+        self.assertIn("を中止できませんでした: '+e.message+"
+                      "'。一覧を更新して状態を確認してください。", dev)
+
+
 if __name__ == "__main__":
     unittest.main()
