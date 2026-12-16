@@ -4,9 +4,9 @@
 <html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Local AI Studio | 開発管理</title>
 <style>
 /* 開発管理画面のスタイル。状態バッジの色で実行中・完了・失敗を区別する。 */
-:root{color-scheme:dark;--bg:#181818;--panel:#222;--border:#444;--text:#e4e4e4;--muted:#a8a8a8;--accent:#86b8e8;--bad:#ffb4a9;--ok:#a5d6a7}*{box-sizing:border-box}body{margin:0;font:14px/1.55 system-ui,"Meiryo",sans-serif;background:var(--bg);color:var(--text)}header{padding:12px 22px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:15px;flex-wrap:wrap;background:#202020}h1{font-size:19px;margin:0}h2{font-size:16px;margin:0 0 10px}h3{font-size:14px;margin:12px 0 5px}small,.muted{color:var(--muted)}a{color:var(--accent)}button,input,select,textarea{font:inherit;color:inherit;background:#2b2b2b;border:1px solid #555;border-radius:3px;padding:7px 9px}button{cursor:pointer}button:hover:not(:disabled){background:#3a3a3a}button:disabled{opacity:.4;cursor:default}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--accent)}input,textarea,select{width:100%}textarea{resize:vertical;min-height:76px}label{display:block;margin:6px 0}label.inline{display:flex;gap:8px;align-items:center;margin:0}input[type=checkbox]{width:auto}.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.row>*{min-width:0}.spacer{flex:1}.layout{display:grid;grid-template-columns:minmax(270px,330px) minmax(0,1fr);max-width:1600px;margin:0 auto;gap:16px;padding:16px}.sidebar,.panel{background:var(--panel);border:1px solid var(--border);padding:14px;min-width:0}.sidebar{align-self:start}.panel{margin-bottom:12px}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px}.full{grid-column:1/-1}.metric{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.metric div{border-top:1px solid var(--border);padding:8px 4px;overflow-wrap:anywhere}.metric strong{display:block;font-size:17px;font-weight:600}.metric small{display:block}.notice{padding:8px 12px;border-left:3px solid var(--accent);background:#282c30;white-space:pre-wrap;overflow-wrap:anywhere}.error{color:var(--bad)}.ok{color:var(--ok)}.jobs{margin:8px 0;max-height:66vh;overflow:auto}.job{width:100%;display:block;text-align:left;margin-bottom:5px;white-space:normal;overflow-wrap:anywhere}.job.selected{border-color:var(--accent);background:#293747}.job span{display:block}.badge{font-size:12px;padding:2px 5px;border:1px solid #666;border-radius:3px;white-space:nowrap}.badge.running,.badge.queued{color:var(--accent)}.badge.needs_review,.badge.completed{color:var(--ok)}.badge.awaiting_review{color:#ffcc80}.badge.integrated{color:var(--muted)}.badge.active{color:var(--accent)}.badge.closed{color:var(--bad)}.badge.failed,.badge.cancelled,.badge.interrupted,.badge.blocked{color:var(--bad)}table{border-collapse:collapse;width:100%;table-layout:auto}th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;overflow-wrap:anywhere}th{font-weight:500;color:var(--muted)}#diffText .diff-add{color:#a5d6a7}#diffText .diff-del{color:#ffb4a9}#diffText .diff-hunk{color:#86b8e8}#diffText .diff-meta{color:#a8a8a8}pre{font:12px/1.55 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#191919;border:1px solid #353535;padding:10px;margin:6px 0;max-height:360px;overflow:auto}.tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--border);margin-bottom:10px}.tabs button{border-radius:3px 3px 0 0}.tabs button[aria-selected=true]{background:#304050;border-color:#7299be}.tab[hidden],[hidden]{display:none!important}.split{display:grid;grid-template-columns:1fr 1fr;gap:12px}.subtle{font-size:12px}.scrolltable{overflow:auto}.events{max-height:380px;overflow:auto}.events td:nth-child(1){width:90px;white-space:nowrap}.events td:nth-child(2){width:155px}.events td:nth-child(3){min-width:140px}.key{width:220px}.bar{height:7px;background:#444;margin:5px 0}.bar span{display:block;height:100%;background:var(--accent);max-width:100%}details{margin:8px 0}summary{cursor:pointer;color:var(--accent)}#globalError{margin:10px 16px;min-height:0}#globalError:empty{display:none}@media(max-width:920px){.layout{grid-template-columns:1fr}.jobs{max-height:35vh}.metric{grid-template-columns:repeat(2,1fr)}.split{grid-template-columns:1fr}}@media(max-width:520px){.layout{padding:8px;gap:8px}.fields{grid-template-columns:1fr}.key{width:100%}header{padding:10px}.panel,.sidebar{padding:10px}}
+:root{color-scheme:dark;--bg:#181818;--panel:#222;--border:#444;--text:#e4e4e4;--muted:#a8a8a8;--accent:#86b8e8;--bad:#ffb4a9;--ok:#a5d6a7}*{box-sizing:border-box}body{margin:0;font:14px/1.55 system-ui,"Meiryo",sans-serif;background:var(--bg);color:var(--text)}header{padding:12px 22px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:15px;flex-wrap:wrap;background:#202020}h1{font-size:19px;margin:0}h2{font-size:16px;margin:0 0 10px}h3{font-size:14px;margin:12px 0 5px}small,.muted{color:var(--muted)}a{color:var(--accent)}button,input,select,textarea{font:inherit;color:inherit;background:#2b2b2b;border:1px solid #555;border-radius:3px;padding:7px 9px}button{cursor:pointer}button:hover:not(:disabled){background:#3a3a3a}button:disabled{opacity:.4;cursor:default}button:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible{outline:2px solid var(--accent)}input,textarea,select{width:100%}textarea{resize:vertical;min-height:76px}label{display:block;margin:6px 0}label.inline{display:flex;gap:8px;align-items:center;margin:0}input[type=checkbox]{width:auto}.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.row>*{min-width:0}.spacer{flex:1}.layout{display:grid;grid-template-columns:minmax(270px,330px) minmax(0,1fr);max-width:1600px;margin:0 auto;gap:16px;padding:16px}.sidebar,.panel{background:var(--panel);border:1px solid var(--border);padding:14px;min-width:0}.sidebar{align-self:start}.panel{margin-bottom:12px}.fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 14px}.full{grid-column:1/-1}.metric{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}.metric div{border-top:1px solid var(--border);padding:8px 4px;overflow-wrap:anywhere}.metric strong{display:block;font-size:17px;font-weight:600}.metric small{display:block}.notice{padding:8px 12px;border-left:3px solid var(--accent);background:#282c30;white-space:pre-wrap;overflow-wrap:anywhere}.error{color:var(--bad)}.ok{color:var(--ok)}.jobs{margin:8px 0;max-height:66vh;overflow:auto}.job{width:100%;display:block;text-align:left;margin-bottom:5px;white-space:normal;overflow-wrap:anywhere}.job.selected{border-color:var(--accent);background:#293747}.job span{display:block}.badge{font-size:12px;padding:2px 5px;border:1px solid #666;border-radius:3px;white-space:nowrap}.badge.running,.badge.queued{color:var(--accent)}.badge.needs_review,.badge.completed{color:var(--ok)}.badge.awaiting_review{color:#ffcc80}.badge.integrated{color:var(--muted)}.badge.active{color:var(--accent)}.badge.closed{color:var(--bad)}.badge.failed,.badge.cancelled,.badge.interrupted,.badge.blocked{color:var(--bad)}table{border-collapse:collapse;width:100%;table-layout:auto}th,td{padding:6px 8px;border-bottom:1px solid var(--border);text-align:left;vertical-align:top;overflow-wrap:anywhere}th{font-weight:500;color:var(--muted)}#diffText .diff-add{color:#a5d6a7}#diffText .diff-del{color:#ffb4a9}#diffText .diff-hunk{color:#86b8e8}#diffText .diff-meta{color:#a8a8a8}pre{font:12px/1.55 Consolas,"Cascadia Mono",monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:#191919;border:1px solid #353535;padding:10px;margin:6px 0;max-height:360px;overflow:auto}.tabs{display:flex;gap:4px;flex-wrap:wrap;border-bottom:1px solid var(--border);margin-bottom:10px}.tabs button{border-radius:3px 3px 0 0}.tabs button[aria-selected=true]{background:#304050;border-color:#7299be}.tab[hidden],[hidden]{display:none!important}.split{display:grid;grid-template-columns:1fr 1fr;gap:12px}.subtle{font-size:12px}.scrolltable{overflow:auto}.events{max-height:380px;overflow:auto}.events td:nth-child(1){width:90px;white-space:nowrap}.events td:nth-child(2){width:155px}.events td:nth-child(3){min-width:140px}.key{width:220px}.accountBadge{font-size:13px;overflow-wrap:anywhere}.accountBadge.warn{color:#ffcc80}.bar{height:7px;background:#444;margin:5px 0}.bar span{display:block;height:100%;background:var(--accent);max-width:100%}details{margin:8px 0}summary{cursor:pointer;color:var(--accent)}#globalError{margin:10px 16px;min-height:0}#globalError:empty{display:none}@media(max-width:920px){.layout{grid-template-columns:1fr}.jobs{max-height:35vh}.metric{grid-template-columns:repeat(2,1fr)}.split{grid-template-columns:1fr}}@media(max-width:520px){.layout{padding:8px;gap:8px}.fields{grid-template-columns:1fr}.key{width:100%}header{padding:10px}.panel,.sidebar{padding:10px}}
 </style></head><body>
-<header><a href="./">← チャット</a><h1>Local AI Studio <small id="appVersion"></small> / 開発管理</h1><span class="spacer"></span><span id="healthText" class="muted">未接続</span><input class="key" id="key" type="password" autocomplete="off" placeholder="APIキー" aria-label="APIキー"><button id="connect">接続</button><button id="refresh">更新</button><label class="inline"><input type="checkbox" id="autoRefresh" checked>自動更新</label></header>
+<header><a href="./">← チャット</a><h1>Local AI Studio <small id="appVersion"></small> / 開発管理</h1><span class="spacer"></span><span id="healthText" class="muted">未接続</span><span id="accountBadge" class="accountBadge muted" role="timer" aria-live="off" title="ログイン主体・role・セッション期限">主体を確認中…</span><input class="key" id="key" type="password" autocomplete="off" placeholder="APIキー" aria-label="APIキー"><button id="connect">接続</button><button id="refresh">更新</button><label class="inline"><input type="checkbox" id="autoRefresh" checked>自動更新</label></header>
 <div id="globalError" class="notice error" role="alert"></div>
 <div class="layout"><aside class="sidebar"><h2>開発履歴</h2><div class="row"><button id="newJob">＋ ジョブ</button><button id="workflowList">開発計画</button></div><label>検索 <input id="search" placeholder="目標・ID・段階・エラー"></label><label>状態 <select id="filter"><option value="">すべて</option><option value="awaiting_review">承認待ち（真）</option><option value="integrated">統合済み（対応不要）</option><option value="needs_review">needs_review 全件（承認待ち＋統合済み）</option><option value="queued">待機中</option><option value="running">実行中</option><option value="failed">失敗</option><option value="cancelled">中止</option><option value="interrupted">中断</option></select></label><div class="jobs" id="jobs" aria-label="開発履歴"></div><div class="row"><button id="prev">前へ</button><span id="page" class="muted"></span><button id="next">次へ</button></div><p class="muted subtle">候補は「承認待ち（真）」で止まる。統合済み・失敗・中止・中断は対応不要で「破棄可」と表示するが、削除機能はない（履歴として残る）。検索では「統合済み」「承認待ち」「破棄可」でも絞れる。正式反映は、差分を確認して「正式反映」ボタンで承認する（許可ネットワークからの直接アクセスのみ。プロキシ経由では不可）。</p></aside>
 <main>
@@ -35,6 +35,67 @@ function error(e){text('globalError',e?String(e.message||e):'')}
 // 中継経由（remoteWeb）では Bearer キーを送らずセッションに任せる。
 async function api(path,options={}){let r=await fetch(appPath(path),{...options,cache:'no-store',headers:{...(remoteWeb||!key?{}:{Authorization:'Bearer '+key}),'Content-Type':'application/json',...(options.headers||{})}});if(r.status===204)return null;let data;try{data=await r.json()}catch{throw Error('HTTP '+r.status)}if(!r.ok){const err=Error(typeof data.detail==='string'?data.detail:(data.error||'HTTP '+r.status));err.status=r.status;throw err}return data}
 const post=(path,obj)=>api(path,{method:'POST',body:JSON.stringify(obj)});
+// アカウント共通表示（担当AO）。メイン画面（担当AL/AK）と同じ主体・
+// role・期限の文言契約で /api/auth/me を表示する。新規共有JSは公開
+// ページ列挙（app.py/mcp_gateway.py）と配信経路の変更が要るため作らず、
+// dev/remote 両画面に同じ DOM id・文言で置き、テストで parity を固定する。
+// 取得失敗で画面本体を止めず、前主体の表示を残さない。username は
+// textContent 経由でのみ表示する（innerHTML を使わない）。
+let accountExpiresAt=null,accountTimer=null,accountLabel='主体を確認中…';
+const accountRoleLabel=role=>({admin:'管理者',operator:'開発者',chat:'チャット利用者'})[role]||'不明';
+function accountRemaining(seconds){
+    if(seconds<=0)return '期限切れ';
+    const total=Math.ceil(seconds);
+    if(total<60)return 'あと約'+total+'秒';
+    const minutes=Math.ceil(total/60);
+    if(minutes<60)return 'あと約'+minutes+'分';
+    const hours=Math.floor(minutes/60),rest=minutes%60;
+    return 'あと約'+hours+'時間'+(rest?rest+'分':'');
+}
+function renderAccountBadge(){
+    const el=$('accountBadge');if(!el)return;
+    if(!accountExpiresAt){el.textContent=accountLabel;el.classList.remove('warn');return}
+    const seconds=(accountExpiresAt-Date.now())/1000;
+    if(seconds<=0){
+        el.textContent=accountLabel+' / セッション期限切れ。再度ログインしてください';
+        el.classList.add('warn');
+        if(accountTimer){clearInterval(accountTimer);accountTimer=null}
+        return;
+    }
+    const until=new Date(accountExpiresAt).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
+    const warn=seconds<=30*60;
+    el.classList.toggle('warn',warn);
+    const label=accountLabel+' / '+(warn?'まもなくセッション期限切れ ':'セッション期限 ')+until+'（'+accountRemaining(seconds)+'）'+(warn?'。再ログインで延長できます':'');
+    if(el.textContent!==label)el.textContent=label;
+    el.title='セッション期限: '+new Date(accountExpiresAt).toLocaleString('ja-JP');
+}
+function setAccountBadge(me){
+    const individual=!!me&&(me.kind==='user'||me.kind==='gateway_user')&&!!me.username;
+    const shared=!!me&&['api_key','gateway_key','mcp_key'].includes(me.kind);
+    if(individual)accountLabel=me.username+' / '+(me.kind==='gateway_user'?'中継ユーザー':'直接ユーザー')+' / '+accountRoleLabel(me.role)+' ('+me.role+')';
+    else if(shared)accountLabel='共有キー接続 / 個別アカウントではありません / '+accountRoleLabel(me.role)+'相当 ('+me.role+')';
+    else if(me)accountLabel='認証方式不明 / 権限を確認できません';
+    else accountLabel='未ログイン / 認証が必要';
+    // 残り秒数を優先し、ブラウザとサーバの時計ずれで残り時間がずれないようにする。
+    const remain=me?.session_expires_in_seconds,at=me?.session_expires_at;
+    if(typeof remain==='number'&&Number.isFinite(remain)&&remain>0)accountExpiresAt=Date.now()+remain*1000;
+    else if(typeof at==='number'&&Number.isFinite(at)&&at>0)accountExpiresAt=at*1000;
+    else accountExpiresAt=null;
+    if(!accountExpiresAt&&me)accountLabel+=' / セッション期限: 表示なし（中継・共有キーのため）';
+    if(accountTimer){clearInterval(accountTimer);accountTimer=null}
+    renderAccountBadge();
+    if(accountExpiresAt)accountTimer=setInterval(renderAccountBadge,1000);
+}
+async function loadAccountBadge(){
+    try{setAccountBadge(await api('/api/auth/me'))}
+    catch(e){
+        if(e.status===401)setAccountBadge(null);
+        else{accountExpiresAt=null;if(accountTimer){clearInterval(accountTimer);accountTimer=null}accountLabel='主体表示の取得失敗';renderAccountBadge()}
+    }
+}
+// 背景タブではタイマーが間引かれるため、戻った時点で即時再描画する。
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)renderAccountBadge()});
+
 // DOM 組み立ては textContent 経由で行い innerHTML を使わない（ジョブ名等の文字列による XSS 防止）。
 function node(tag,txt,cls){let n=document.createElement(tag);if(txt!=null)n.textContent=txt;if(cls)n.className=cls;return n}
 function metrics(target,rows){$(target).replaceChildren(...rows.map(([label,v,sub])=>{let d=node('div');d.append(node('small',label),node('strong',v));if(sub)d.append(node('small',sub));return d}))}
@@ -61,7 +122,7 @@ async function loadEvents(reset=false){if(!selected)return;const id=selected,gen
 // ジョブ選択。表示状態を初期化してから詳細とイベントを読み直す。
 async function selectJob(id){selected=id;generation++;cursor=0;events=[];diff='';diffLoadedFor=null;$('promoteStatus').hidden=true;text('diffText','未取得');text('diffNote','');$('saveDiff').disabled=true;text('eventDetail','行を選ぶと詳細を表示');let gen=generation;let r=await api(apiBase+'/jobs/'+id);if(gen!==generation)return;renderDetail(r);await loadEvents();await loadJobs()}
 // 定期更新の本体。多重実行を防ぎ、401 のときは未認証状態に戻して接続を促す。
-async function refresh(){if(refreshing||!signedIn)return;refreshing=true;try{await loadHealth();await loadJobs();if(selected){let id=selected,gen=generation;let r=await api(apiBase+'/jobs/'+id);if(gen===generation&&id===selected){renderDetail(r);await loadEvents()}}if(!$('workflowPanel').hidden)await loadWorkflows();error(null)}catch(e){if(e.status===401)signedIn=false;error(e);text('healthText',e.status===401?'認証が必要':'取得失敗')}finally{refreshing=false}}
+async function refresh(){if(refreshing||!signedIn)return;refreshing=true;try{await loadHealth();await loadJobs();if(selected){let id=selected,gen=generation;let r=await api(apiBase+'/jobs/'+id);if(gen===generation&&id===selected){renderDetail(r);await loadEvents()}}if(!$('workflowPanel').hidden)await loadWorkflows();error(null)}catch(e){if(e.status===401){signedIn=false;setAccountBadge(null)}error(e);text('healthText',e.status===401?'認証が必要':'取得失敗')}finally{refreshing=false}}
 // 接続。中継経由はセッションを確立してキー欄を空にし、自宅直接接続は sessionStorage にだけ保持する。
 $('connect').onclick=async()=>{
     const entered=$('key').value.trim();
@@ -72,9 +133,9 @@ $('connect').onclick=async()=>{
         }else{
             key=entered;await api(apiBase+'/health');sessionStorage.setItem(keySlot,key);
         }
-        signedIn=true;await refresh();
+        signedIn=true;await refresh();await loadAccountBadge();
     }catch(e){error(e);text('healthText','認証が必要')}
-};$('refresh').onclick=refresh;
+};$('refresh').onclick=()=>{loadAccountBadge();refresh()};
 let searchTimer;$('search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{offset=0;loadJobs().catch(error)},300)};$('filter').onchange=()=>{offset=0;loadJobs().catch(error)};$('prev').onclick=()=>{offset=Math.max(0,offset-pageSize);loadJobs().catch(error)};$('next').onclick=()=>{offset+=pageSize;loadJobs().catch(error)};
 // ジョブ投入フォーム。実装経路（mode）で必須欄を切り替える。
 function modeFields(){let m=$('mode').value;$('supervisorFields').hidden=m==='auto';$('rangeField').hidden=m==='patch';$('patchField').hidden=m!=='patch'}$('mode').onchange=()=>{$('localReview').checked=$('mode').value==='auto';modeFields()};
@@ -104,5 +165,5 @@ async function showGitDiff(staged){try{let d=await post(apiBase+'/git/diff',{sta
 $('gitDiff').onclick=()=>showGitDiff(false);$('gitDiffStaged').onclick=()=>showGitDiff(true);
 $('gitCommit').onclick=async()=>{let paths=lines('gitPaths'),message=$('gitMessage').value.trim();if(!paths.length||!message){text('gitNote','対象とメッセージが必要です');return}if(!confirm(paths.length+'件をコミットしますか？\n'+message))return;try{let r=await post(apiBase+'/git/commit',{confirm:true,paths,message});text('gitNote','コミット完了');$('gitMessage').value='';await loadGit()}catch(e){text('gitNote','コミット失敗: '+e.message)}};
 // 自動更新は 2 秒間隔。非表示タブでは止める（無駄な取得と表示競合の防止）。
-setInterval(()=>{if($('autoRefresh').checked&&!document.hidden)refresh()},2000);if(signedIn)refresh();
+setInterval(()=>{if($('autoRefresh').checked&&!document.hidden)refresh()},2000);loadAccountBadge();if(signedIn)refresh();
 </script></body></html>

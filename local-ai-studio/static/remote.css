@@ -71,3 +71,5 @@ td button{font-size:12px;margin:2px 4px 2px 0;min-height:30px;padding:5px 9px}
 .op-fields{margin:8px 0}.op-fields h4{margin:10px 0 4px;font-size:14px}.apply-file-row{border:1px solid var(--border);border-radius:7px;padding:10px 12px;margin:10px 0}.apply-file-row textarea{resize:vertical;font-family:ui-monospace,monospace}
 .dirty-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}.dirty-actions button{white-space:nowrap}input[readonly]{color:var(--muted);background:#242629}@media(max-width:550px){.dirty{align-items:flex-start;flex-direction:column}.dirty-actions{justify-content:flex-start}}
 .panel-back{display:inline-block;margin-bottom:10px;font-size:13px;color:var(--muted);padding:4px 9px;border-radius:6px}.panel-back:hover{color:var(--text);background:#343942}
+/* アカウント共通表示（担当AO）。主体・role・期限を上部バーに常時出す。 */
+.topbar-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end;min-width:0}.account-badge{color:var(--muted);font-size:13px;overflow-wrap:anywhere}.account-badge.warn{color:var(--warn)}

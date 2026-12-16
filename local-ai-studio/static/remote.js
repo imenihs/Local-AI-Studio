@@ -74,8 +74,10 @@ async function api(path, options = {}, retried = false) {
   }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(body.detail || body.error ||
+    const err = new Error(body.detail || body.error ||
       ("HTTP " + res.status + " " + res.statusText));
+    err.status = res.status;
+    throw err;
   }
   return body;
 }
@@ -84,6 +86,101 @@ const post = (path, data) => api(path, {
   headers: { "Content-Type": "application/json" },
   body: JSON.stringify(data),
 });
+// アカウント共通表示（担当AO）。メイン画面（担当AL/AK）と同じ主体・
+// role・期限の文言契約で /api/auth/me を表示する。新規共有JSは公開
+// ページ列挙（app.py/mcp_gateway.py）と配信経路の変更が要るため作らず、
+// dev/remote 両画面に同じ DOM id・文言で置き、テストで parity を固定する。
+// 取得失敗で画面本体を止めず、前主体の表示を残さない。username は
+// textContent 経由でのみ表示する（innerHTML を使わない）。
+let accountExpiresAt = null, accountTimer = null;
+let accountLabel = "主体を確認中…";
+const accountRoleLabel = (role) =>
+  ({ admin: "管理者", operator: "開発者", chat: "チャット利用者" })[role] || "不明";
+function accountRemaining(seconds) {
+  if (seconds <= 0) return "期限切れ";
+  const total = Math.ceil(seconds);
+  if (total < 60) return "あと約" + total + "秒";
+  const minutes = Math.ceil(total / 60);
+  if (minutes < 60) return "あと約" + minutes + "分";
+  const hours = Math.floor(minutes / 60), rest = minutes % 60;
+  return "あと約" + hours + "時間" + (rest ? rest + "分" : "");
+}
+function renderAccountBadge() {
+  const el = $("accountBadge");
+  if (!el) return;
+  if (!accountExpiresAt) {
+    el.textContent = accountLabel;
+    el.classList.remove("warn");
+    return;
+  }
+  const seconds = (accountExpiresAt - Date.now()) / 1000;
+  if (seconds <= 0) {
+    el.textContent = accountLabel + " / セッション期限切れ。再度ログインしてください";
+    el.classList.add("warn");
+    if (accountTimer) { clearInterval(accountTimer); accountTimer = null; }
+    return;
+  }
+  const until = new Date(accountExpiresAt).toLocaleTimeString("ja-JP",
+    { hour: "2-digit", minute: "2-digit" });
+  const warn = seconds <= 30*60;
+  el.classList.toggle("warn", warn);
+  const label = accountLabel + " / " +
+    (warn ? "まもなくセッション期限切れ " : "セッション期限 ") + until +
+    "（" + accountRemaining(seconds) + "）" +
+    (warn ? "。再ログインで延長できます" : "");
+  if (el.textContent !== label) el.textContent = label;
+  el.title = "セッション期限: " + new Date(accountExpiresAt).toLocaleString("ja-JP");
+}
+function setAccountBadge(me) {
+  const individual = !!me && (me.kind === "user" || me.kind === "gateway_user") && !!me.username;
+  const shared = !!me && ["api_key", "gateway_key", "mcp_key"].includes(me.kind);
+  if (individual) {
+    accountLabel = me.username + " / " +
+      (me.kind === "gateway_user" ? "中継ユーザー" : "直接ユーザー") + " / " +
+      accountRoleLabel(me.role) + " (" + me.role + ")";
+  } else if (shared) {
+    accountLabel = "共有キー接続 / 個別アカウントではありません / " +
+      accountRoleLabel(me.role) + "相当 (" + me.role + ")";
+  } else if (me) {
+    accountLabel = "認証方式不明 / 権限を確認できません";
+  } else {
+    accountLabel = "未ログイン / 認証が必要";
+  }
+  // 残り秒数を優先し、ブラウザとサーバの時計ずれで残り時間がずれないようにする。
+  const remain = me?.session_expires_in_seconds, at = me?.session_expires_at;
+  if (typeof remain === "number" && Number.isFinite(remain) && remain > 0) {
+    accountExpiresAt = Date.now() + remain * 1000;
+  } else if (typeof at === "number" && Number.isFinite(at) && at > 0) {
+    accountExpiresAt = at * 1000;
+  } else {
+    accountExpiresAt = null;
+  }
+  if (!accountExpiresAt && me) {
+    accountLabel += " / セッション期限: 表示なし（中継・共有キーのため）";
+  }
+  if (accountTimer) { clearInterval(accountTimer); accountTimer = null; }
+  renderAccountBadge();
+  if (accountExpiresAt) accountTimer = setInterval(renderAccountBadge, 1000);
+}
+async function loadAccountBadge() {
+  try {
+    setAccountBadge(await api("/api/auth/me"));
+  } catch (e) {
+    if (e.status === 401) {
+      setAccountBadge(null);
+    } else {
+      accountExpiresAt = null;
+      if (accountTimer) { clearInterval(accountTimer); accountTimer = null; }
+      accountLabel = "主体表示の取得失敗";
+      renderAccountBadge();
+    }
+  }
+}
+// 背景タブではタイマーが間引かれるため、戻った時点で即時再描画する。
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) renderAccountBadge();
+});
+
 
 // エラー時に「次にやること」を添える。サーバーの文言だけでは次の一手が
 // 分からないため、代表的な失敗を手順へ対応付ける（判定は表示専用で、
@@ -214,7 +311,7 @@ async function loadAgentJobs() {
 }
 
 $("refresh").onclick = async () => {
-  try { await loadStatus(); await loadSettings(); if (location.hash === "#flow-agent") await loadAgentJobs(); if (location.hash === "#backup") await loadBackup(); }
+  try { await loadAccountBadge(); await loadStatus(); await loadSettings(); if (location.hash === "#flow-agent") await loadAgentJobs(); if (location.hash === "#backup") await loadBackup(); }
   catch (e) { showError("settings-result", e); }
 };
 $("ssh-target").onchange = updateStepBadges;
@@ -756,4 +853,5 @@ window.addEventListener("hashchange", () => {
     loadAudit().catch((e) => showError("audit-result", e));
 });
 if (location.hash === "#audit") loadAudit().catch((e) => showError("audit-result", e));
+loadAccountBadge();
 loadStatus().then(() => { if (location.hash === "#flow-agent") return loadAgentJobs(); }).catch((e) => { $("status-cards").textContent = "状態取得に失敗しました。"; showError("settings-result", e); });
