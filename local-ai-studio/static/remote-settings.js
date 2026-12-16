@@ -313,9 +313,8 @@ function renderSettingsAgents(agents) {
         show("settings-result", await post(
           "/api/v1/remote/agents/" + b.dataset.agentEdit + "/rename",
           { name: name.trim(), confirm: true }));
-        await loadSettings();
-        // 変更成功後の状態再読込失敗を変更失敗と混同させない。
-        try { await loadStatus(); }
+        // 変更成功後の一覧・状態再読込失敗を変更失敗と混同させない。
+        try { await loadSettings(); await loadStatus(); }
         catch (_) { $("settings-result").textContent +=
           "\n\n名前は変更しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
       } catch (e) { showError("settings-result", new Error(
@@ -331,10 +330,9 @@ function renderSettingsAgents(agents) {
       try {
         show("settings-result", await post(
           "/api/v1/remote/agents/" + b.dataset.revoke + "/revoke", { confirm: true }));
-        await loadSettings();
-        // 失効成功後の状態再読込失敗を失効失敗と混同させない
+        // 失効成功後の一覧・状態再読込失敗を失効失敗と混同させない
         // （押し直すと失効済みへの再実行になる）。
-        try { await loadStatus(); }
+        try { await loadSettings(); await loadStatus(); }
         catch (_) { $("settings-result").textContent +=
           "\n\n失効は完了しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
       } catch (e) { showError("settings-result", new Error(
@@ -497,9 +495,11 @@ $("set-agent-register").onclick = async () => {
   if (!confirm(`エージェント「${name}」を登録し、トークンを発行しますか？` +
       (wantBundle ? "\n配置バンドルも同時に生成してダウンロードします。" : ""))) return;
   $("set-agent-register").disabled = true;
+  let registered = null;
   try {
     const r = await post("/api/v1/remote/agents",
       bundle ? { name, confirm: true, bundle } : { name, confirm: true });
+    registered = r;
     if (r.bundle_base64) {
       // トークンはバンドル内設定にだけ入る。画面へは平文を出さない。
       const bytes = Uint8Array.from(atob(r.bundle_base64),
@@ -522,9 +522,22 @@ $("set-agent-register").onclick = async () => {
         `agent_id: ${r.agent_id}\ntoken: ${r.token}\n` +
         "※トークンはこの一度だけ表示されます。対象PCのエージェント設定へ控えてください。");
     }
-    await loadSettings();
-    await loadStatus();
-  } catch (e) { showError("settings-result", e); }
+    // 登録成功後の一覧・状態再読込失敗を登録失敗と混同させない
+    // （押し直すと別のエージェントとトークンが発行される）。
+    try { await loadSettings(); await loadStatus(); }
+    catch (e) { show("settings-result",
+      "エージェント「" + name + "」の登録は完了しましたが、一覧・状態表示を" +
+      "再読み込みできませんでした: " + e.message +
+      "。「状態を更新」を押してください。再登録は不要です。"); }
+  } catch (e) {
+    if (registered) showError("settings-result", new Error(
+      "エージェント「" + name + "」の登録は完了しました（agent_id: " +
+      registered.agent_id + "）が、トークン表示に失敗しました: " + e.message +
+      "。再登録すると別のエージェントとトークンが発行されます。" +
+      "まず「状態を更新」で登録済みか確認し、トークンを控えられていない" +
+      "場合は失効してから再登録してください。"));
+    else showError("settings-result", e);
+  }
   finally { $("set-agent-register").disabled = false; }
 };
 
@@ -566,7 +579,10 @@ async function saveSettings() {
     renderSettings();
     sshProbeTarget = agentProbeTarget = githubVerification = null;
     setDirty(false);
-    loadStatus().catch((e) => showError("settings-result", e));
+    // 保存成功後の状態再読込失敗で保存成功表示を上書きしない。
+    loadStatus().catch(() => { $("settings-result").textContent +=
+      "\n\n設定は保存しましたが、状態表示を再読み込みできませんでした。" +
+      "「状態を更新」を押してください。再保存は不要です。"; });
   } catch (e) { showError("settings-result", e); }
   finally {
     savingSettings = false;

@@ -326,11 +326,20 @@ async function loadAgentJobs() {
       if (b.disabled) return;
       if (!confirm("ジョブ「" + (b.dataset.operation || "") + " / " + b.dataset.cancel + "」のキャンセルを要求しますか？実行中の処理は対象PC側で中止されます。")) return;
       b.disabled = true;
+      let cancelled = false;
       try {
         show("agent-result", await api("/api/v1/remote/agent/jobs/" + encodeURIComponent(b.dataset.cancel), { method: "DELETE" }));
+        cancelled = true;
         await loadAgentJobs();
-      } catch(e) { showError("agent-result",e); }
-      finally { b.disabled = false; }
+      } catch(e) {
+        // キャンセル成功後の再読込失敗で成功表示を上書きしない。
+        if (cancelled) $("agent-result").textContent +=
+          "\n\nキャンセル要求は完了しましたが、ジョブ一覧を再読み込み" +
+          "できませんでした: " + e.message +
+          "。「ジョブ一覧を更新」を押してください。再キャンセルは不要です。";
+        else showError("agent-result",e);
+      }
+      finally { if (!cancelled) b.disabled = false; }
     };
   });
 }
@@ -383,16 +392,25 @@ $("agent-probe").onclick = async () => {
     return;
   }
   $("agent-probe").disabled = true;
+  let submitted = false;
   try {
     agentProbeTarget = null; updateStepBadges();
     const r = await post("/api/v1/remote/agent/jobs", {
       agent_id: agentId, operation: "probe", args: {},
     });
+    submitted = true;
     show("agent-result", "probeジョブを投入しました。下のジョブ一覧で done になれば接続OKです。" +
       "数十秒待って「ジョブ一覧を更新」を押してください。\n\n" +
       JSON.stringify(r, null, 2));
     await loadAgentJobs();
-  } catch (e) { showError("agent-result", e); }
+  } catch (e) {
+    // 投入成功後の再読込失敗を投入失敗と混同させない（再投入で重複する）。
+    if (submitted) $("agent-result").textContent +=
+      "\n\nprobeジョブは投入済みですが、ジョブ一覧を再読み込み" +
+      "できませんでした: " + e.message +
+      "。「ジョブ一覧を更新」を押してください。再投入は不要です。";
+    else showError("agent-result", e);
+  }
   finally { $("agent-probe").disabled = false; }
 };
 // 高度操作の意味欄。操作ごとに必要な欄だけを表示し、送信直前に
@@ -840,12 +858,22 @@ $("backup-create").onclick = async () => {
   if (!confirm("今すぐバックアップを作成しますか？\n保持期限を過ぎた古いバックアップ（最新分を除く）は作成時に削除されます。")) return;
   $("backup-create").disabled = true;
   show("backup-result", "作成中…");
+  let created = false;
   try {
     const r = await post("/api/v1/admin/backup/create", { confirm: true });
+    created = true;
     show("backup-result", "作成しました: " + r.backup +
       ((r.pruned || []).length ? "\n期限切れを削除: " + r.pruned.join("、") : ""));
     await loadBackup();
   } catch (e) {
+    // 作成成功後の一覧再読込失敗は、作成の成否不明として扱わない。
+    if (created) {
+      $("backup-result").textContent +=
+        "\n\nバックアップは作成しましたが、一覧を再読み込み" +
+        "できませんでした: " + e.message +
+        "。「状態を再読み込み」を押してください。再作成は不要です。";
+      return;
+    }
     // 502・接続不可では作成が届いたか分からない。状態を読み直せれば
     // 一覧で作成済みか確認でき、読めなければ再起動中として案内する。
     let reloaded = true;

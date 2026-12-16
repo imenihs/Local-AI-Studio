@@ -204,7 +204,7 @@ class RemoteUXTest(unittest.TestCase):
                        'ghExitRunning = false;'):
             self.assertIn(marker, js)
         self.assertIn('if (b.disabled) return;', js)
-        self.assertIn('finally { b.disabled = false; }', js)
+        self.assertIn('finally { if (!cancelled) b.disabled = false; }', js)
 
     def test_no_json_textarea_for_test_profiles_and_key_normalization(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
@@ -267,4 +267,28 @@ class RemoteUXTest(unittest.TestCase):
         self.assertIn('$("settings-discard").disabled = true;', settings)
         self.assertIn('破棄は完了しましたが、状態表示を再読み込み'
                       'できませんでした。', settings)
+
+    def test_agent_backup_settings_reload_split(self):
+        # エージェントジョブのキャンセル・probe投入・バックアップ作成・
+        # エージェント登録/名前変更/失効・設定保存は、成功後の再読込
+        # 失敗で成功表示を上書きせず、再実行を促さない（タスクV）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('キャンセル要求は完了しましたが、ジョブ一覧を再読み込み',
+                       '再キャンセルは不要です。',
+                       'probeジョブは投入済みですが、ジョブ一覧を再読み込み',
+                       'バックアップは作成しましたが、一覧を再読み込み',
+                       '再作成は不要です。'):
+            self.assertIn(marker, js)
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('try { await loadSettings(); await loadStatus(); }',
+                       'の登録は完了しましたが、一覧・状態表示を',
+                       '再登録は不要です。',
+                       '登録は完了しました（agent_id: ',
+                       '失効してから再登録してください。',
+                       '設定は保存しましたが、状態表示を再読み込み'
+                       'できませんでした。',
+                       '再保存は不要です。'):
+            self.assertIn(marker, settings)
+        self.assertNotIn('loadStatus().catch((e) => '
+                         'showError("settings-result", e))', settings)
 

@@ -150,6 +150,32 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertNotIn("text('diagnostic',e.message)", dev)
         self.assertNotIn("'差分取得失敗: '+e.message", dev)
 
+    def test_dev_promote_cancel_workflow_git_reload_split(self):
+        # 正式反映は差分取得中・反映中の二重押しを防ぎ、差分取得失敗時は
+        # 反映を実行せず、成功後の再読込失敗を失敗と混同させない。
+        # 中止・開発計画・Gitコミット/revertも成功後の再読込失敗を
+        # 区別し、再実行（特にrevertの打ち消しの打ち消し）を促さない
+        # （タスクV）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("let promoting=false",
+                       "if(!selected||!detail||promoting)return",
+                       "差分を取得できなかったため、正式反映は実行していません。",
+                       "正式反映は完了しましたが、一覧を更新できませんでした: ",
+                       "再反映は不要です。",
+                       "if(!promoted)$('promoteJob').disabled=false",
+                       "の中止は完了しましたが、一覧を更新できませんでした: ",
+                       "開発計画は登録済みです（ID: ",
+                       "再登録は不要です。",
+                       "の再開は完了しましたが、一覧を更新できませんでした: ",
+                       "入力中の開発計画JSONを入力例で置き換えますか？",
+                       "取り消し（revert）は完了しましたが、状態を再読み込み"
+                       "できませんでした: ",
+                       "打ち消しの打ち消しになるため、押し直さないでください。",
+                       "コミットは完了しましたが、状態を再読み込み"
+                       "できませんでした: ",
+                       "再コミットは不要です。"):
+            self.assertIn(marker, dev)
+
 
 if __name__ == "__main__":
     unittest.main()
