@@ -177,4 +177,5 @@
 | 2026-12-15 | 同上 | 監督AI V8 | remote.js / remote-settings.js 構文 | 合格 | new Functionによる非実行パース。ホスト専用構文検査器は未導入。 |
 | 2026-12-16 | 0.10.0候補 | 実機Windows・静的照合 | 入口漏れ照合 | 漏れなし（Studio116ルート+gateway全登録をstage1判定と突合）。試験列挙漏れ5経路追加、ユーザ管理ゲートをgateway_key中継にも適用 | 実HTTPプローブ未実施。認証後本番画面通し確認未実施 |
 | 2026-12-16 | 0.10.0候補 | 実機Windows関係回帰 | skip16分類 | POSIX専用統合13+POSIX権限1+POSIXパス1+symlink作成不可1と確定。全て未実施で合格扱いしない | Linux実行証跡なし。遠隔実行解禁・v0.11.1完了の前提としてLinux実行と本書記録が必要。Windows junction/reparse逸脱試験は不在 |
+| 2026-12-16 | eea7608 | 実機Windows関係回帰 | 第2段階(3) OS実体識別・終了証拠 | 238件合格・skip26・failure/error 0。junction拒否、Job Object全終了照会、証拠なし解放拒否を実assert | skipは未実施で合格扱いしない。孫プロセス包含・認証後本番画面通し確認・実行入口解禁は未実施 |
 |  |  |  |  |  |  |
