@@ -31,25 +31,131 @@ $('rules').onclick=async()=>{let p=await api('/api/settings/rules');let [a,r]=fi
 $('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name);p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;await loadProjects()})};
 $('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}let ids=await api('/api/chats/'+current+'/links');let choices=allChats.filter(x=>x.project_id===projectId&&x.id!==current);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+current+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}))};
 $('cancelModal').onclick=()=>$('modal').close();
-// /remote（他PC設定）への入口は admin/operator のユーザログイン時のみ表示する。
-// 判定は /api/auth/me の kind/role で行い、APIキー・中継キーセッションでは出さない。
-// ここは入口の出し分けだけで、権限の最終判定はサーバ側（ロール・共通ゲート）が行う。
-async function refreshRemoteLink(){
-    try{
-        const me=await api('/api/auth/me');
-        $('remoteSettings').hidden=!((me.kind==='user'||me.kind==='gateway_user')&&(me.role==='admin'||me.role==='operator'));
-    }catch{$('remoteSettings').hidden=true}
+// ログイン主体はサーバ応答だけを正とし、共有資格を個別管理者と混同しない。
+let accountMe=null;
+const accountIndividual=me=>!!me&&(me.kind==='user'||me.kind==='gateway_user')&&!!me.username;
+const accountRoleLabel=role=>({admin:'管理者',operator:'開発者',chat:'チャット利用者'})[role]||'不明';
+const accountPermissionLabels={chat:'チャット',dev:'開発',remote:'他PC操作',settings:'設定',admin:'管理'};
+function accountButton(label,action){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=action;return b}
+function accountText(text){const p=document.createElement('p');p.textContent=text;return p}
+function accountReadonly(title,fields){show(title,fields,async()=>{});$('modalForm').querySelector('button[type=submit]').hidden=true}
+function accountOpen(){ $('accountMenu').open=true; $('sidebar').classList.add('open'); $('accountMenu').querySelector('summary').focus(); }
+$('accountHeader').onclick=accountOpen;
+function renderAccount(me,notice=''){
+    accountMe=me;
+    const individual=accountIndividual(me),admin=individual&&me.role==='admin';
+    const categories=Array.isArray(me?.categories)?me.categories:[];
+    const kind=me?.kind;
+    const knownShared=['api_key','gateway_key','mcp_key'].includes(kind);
+    const name=individual?me.username:knownShared?'共有キー接続':me?'認証方式不明':'未ログイン';
+    $('accountName').textContent=name;
+    $('accountHeader').textContent=name;
+    $('accountKind').textContent=individual?(kind==='gateway_user'?'中継ユーザー':'直接ユーザー')+' / '+accountRoleLabel(me.role):knownShared?'個別アカウントではありません':me?'権限を確認できません':'ログインしてください';
+    $('accountPermissions').replaceChildren();
+    if(individual||knownShared)for(const k of categories){if(!accountPermissionLabels[k])continue;const span=document.createElement('span');span.textContent=accountPermissionLabels[k];$('accountPermissions').append(span)}
+    $('accountPermissions').hidden=!categories.length||!(individual||knownShared);
+    $('accountSettings').hidden=!(individual||knownShared);
+    $('accountUsers').hidden=!admin;
+    $('accountSystem').hidden=!admin;
+    $('accountLogout').hidden=!(individual||knownShared);
+    $('login').textContent=me?'ログイン方式・アカウント切替':'ログイン';
+    $('accountNotice').textContent=notice||(admin&&kind==='gateway_user'?'ユーザー管理は直接接続で操作できます。':'');
+    $('remoteSettings').hidden=!(individual&&(me.role==='admin'||me.role==='operator'));
 }
-// 初期化。401 ならログイン入力を開き、それ以外の失敗はステータス表示に留める。
+async function refreshRemoteLink(){
+    try{const me=await api('/api/auth/me');renderAccount(me);return me}
+    catch(e){renderAccount(null,e.status===401?'認証が必要です':'アカウント情報を取得できません。');throw e}
+}
 async function init(){
-    try{await loadProjects();signedIn=true;await refreshRemoteLink();await check()}
+    // 主体表示の取得失敗（401以外）でチャット自体を開けなくしない。
+    try{await refreshRemoteLink()}
+    catch(e){
+        if(e.status===401){signedIn=false;$('status').textContent='認証が必要';$('login').click();return}
+    }
+    try{signedIn=true;await loadProjects();await check()}
     catch(e){
         $('status').textContent=e.status===401?'認証が必要':e.message;
-        if(e.status===401)$('login').click();
+        if(e.status===401){signedIn=false;renderAccount(null,'認証が必要です');$('login').click()}
     }
 }
+$('accountSettings').onclick=async()=>{
+    if(busy||uploading)return;
+    try{
+        const me=await refreshRemoteLink();
+        const detail=[accountText(accountIndividual(me)?'ユーザー：'+me.username+' / '+accountRoleLabel(me.role):'共有キー接続（個別アカウントではありません）'),
+            accountText('権限カテゴリ：'+(me.categories||[]).map(k=>accountPermissionLabels[k]||k).join('、')),
+            accountText('権限カテゴリがあっても、資源割当や接続方式によって操作は制限されます。')];
+        if(typeof me.session_expires_at==='number')detail.push(accountText('セッション期限：'+new Date(me.session_expires_at*1000).toLocaleString('ja-JP')));
+        if(me.kind!=='user'){accountReadonly('アカウント設定',[...detail,accountText('パスワード変更は設置PCまたは許可ネットワークからの直接ユーザーログインで行ってください。')]);return}
+        const [a,currentPassword]=field('現在のパスワード','input',''),[b,newPassword]=field('新しいパスワード（8〜256文字）','input',''),[c,again]=field('新しいパスワード（確認）','input','');
+        for(const [el,auto] of [[currentPassword,'current-password'],[newPassword,'new-password'],[again,'new-password']]){el.type='password';el.autocomplete=auto;el.required=true;el.maxLength=256}
+        newPassword.minLength=again.minLength=8;
+        show('アカウント設定',[...detail,a,b,c,accountText('保存すると他端末のセッションは失効します。')],async()=>{
+            if(newPassword.value!==again.value)throw Error('新しいパスワードが一致しません。');
+            if(!confirm('パスワードを変更しますか？'))throw Error('変更を取り消しました。');
+            await api('/api/auth/password',{method:'POST',body:JSON.stringify({current_password:currentPassword.value,new_password:newPassword.value})});
+            currentPassword.value=newPassword.value=again.value='';$('accountNotice').textContent='パスワードを変更しました。';
+        });
+    }catch(e){$('accountNotice').textContent=e.message}
+};
+$('accountLogout').onclick=async()=>{
+    if(busy||uploading||!confirm('ログアウトしますか？'))return;
+    try{
+        if(remoteWeb){const r=await fetch(appPath('/session'),{method:'DELETE'});if(!r.ok)throw await responseError(r)}
+        else{
+            // キーとCookieの両方を消す。旧主体のキャッシュは再読込で破棄する。
+            const r=await fetch(appPath('/api/auth/logout'),{method:'POST',headers:bearer()});if(!r.ok)throw await responseError(r);
+            localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot);key='';
+        }
+        location.reload();
+    }catch(e){$('accountNotice').textContent=e.message}
+};
+$('accountSystem').onclick=()=>{location.href=appPath('/remote')};
+async function openAccountUsers(){
+    if(busy||uploading)return;
+    try{
+        const me=await refreshRemoteLink();
+        if(!accountIndividual(me)||me.role!=='admin')throw Error('管理者権限が必要です。');
+        if(me.kind!=='user'){accountReadonly('ユーザー管理',[accountText('ユーザー管理は許可ネットワークからの直接接続専用です。設置PC側のLocal AI Studioを開いてください。')]);return}
+        const data=await api('/api/auth/users');
+        const roles=(data.roles||[]).filter(r=>['admin','operator','chat'].includes(r));
+        const list=document.createElement('div');list.className='accountUserList';
+        const openEdit=user=>{
+            $('modal').close();
+            const [a,name]=field('ユーザー名','input',user?.username||''),[b,role]=field('ロール','select',''),[c,password]=field(user?'新しいパスワード（変更しない場合は空欄）':'パスワード（8〜256文字）','input','');
+            name.required=true;name.readOnly=!!user;name.maxLength=64;name.pattern='[A-Za-z0-9][A-Za-z0-9._-]{0,63}';
+            for(const r of roles)opt(role,r,accountRoleLabel(r)+' ('+r+')');role.value=user?.role||'chat';
+            password.type='password';password.autocomplete='new-password';password.minLength=8;password.maxLength=256;password.required=!user;
+            const fields=[a,b,c];
+            let disabled=null;
+            if(user){const label=document.createElement('label');disabled=document.createElement('input');disabled.type='checkbox';disabled.checked=!!user.disabled;label.append(disabled,document.createTextNode(' 無効化'));fields.push(label)}
+            fields.push(accountText('ロール変更・無効化・パスワード変更は既存セッションを失効させます。最後の管理者を削除・無効化・降格することはできません。'));
+            show(user?'ユーザー編集':'ユーザー登録',fields,async()=>{
+                if(!confirm((user?'変更':'登録')+'しますか？ '+name.value+' / '+accountRoleLabel(role.value)))throw Error('操作を取り消しました。');
+                const body={role:role.value,confirm:true};if(password.value)body.password=password.value;
+                if(user)body.disabled=disabled.checked;else body.username=name.value;
+                await api('/api/auth/users'+(user?'/'+encodeURIComponent(user.username):''),{method:user?'PATCH':'POST',body:JSON.stringify(body)});
+                password.value='';
+                if(user?.username===me.username){location.reload();return}
+                $('accountNotice').textContent='ユーザー設定を保存しました。';
+            });
+        };
+        for(const u of data.users||[]){
+            const row=document.createElement('div');row.className='accountUserRow';
+            const info=accountText(u.username+' / '+accountRoleLabel(u.role)+(u.disabled?' / 無効':' / 有効'));
+            const edit=accountButton('編集',()=>openEdit(u));
+            const del=accountButton('削除',async()=>{
+                if(!confirm('ユーザー '+u.username+' を削除しますか？ 既存データは自動移管しません。'))return;
+                try{await api('/api/auth/users/'+encodeURIComponent(u.username),{method:'DELETE'});if(u.username===me.username){location.reload();return}$('modal').close();await openAccountUsers()}
+                catch(e){$('modalBody').querySelector('[role=alert]').textContent=e.message;$('modalBody').querySelector('[role=alert]').hidden=false}
+            });row.append(info,edit,del);list.append(row)
+        }
+        accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,accountButton('＋ ユーザー登録',()=>openEdit(null))]);
+    }catch(e){$('accountNotice').textContent=e.message}
+}
+$('accountUsers').onclick=openAccountUsers;
 $('login').onclick=()=>{
-    if(busy)return;
+    if(busy||uploading)return;
     const [label,input]=field(remoteWeb?'Web UI 接続用キー または ログインコード':'自宅PCの api-key.txt の値','input',key);
     input.type='password';input.autocomplete='current-password';
     const [userLabel,userInput]=field('ユーザ名（ユーザログインの場合）','input','');
@@ -64,7 +170,7 @@ $('login').onclick=()=>{
         keyHint.textContent='設置PCの runtime/keys/web-ui-connection-key.txt の内容か、自宅PCの「APIキー設定」で表示した8桁のログインコードを入力してください。';
         fields.push(keyHint);
     }
-    if((!remoteWeb&&key)||(remoteWeb&&signedIn)){
+    if((!remoteWeb&&key&&!accountIndividual(accountMe))||(remoteWeb&&signedIn&&accountMe?.kind==='gateway_key')){
         // Phone login without pasting the key: show a short-lived 8-digit code (login_code.py).
         // Home PC asks Studio; a browser signed in through the home server asks the relay.
         const phone=document.createElement('button');
@@ -118,7 +224,7 @@ $('login').onclick=()=>{
         };
         fields.push(logout);
     }
-    show('APIキー設定',fields,async()=>{
+    show('ログイン・接続方式の切替',fields,async()=>{
         const username=userInput.value.trim();
         if(username){
             // ユーザログイン。直接接続は Studio の /api/auth/login、中継経由は
@@ -127,7 +233,7 @@ $('login').onclick=()=>{
             const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password:passInput.value})});
             if(!response.ok)throw await responseError(response);
             if(!remoteWeb){key='';localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot)}
-            signedIn=true;passInput.value='';$('input').value='';drafts.clear();resetChat();await loadProjects();await refreshRemoteLink();await check();
+            passInput.value='';$('input').value='';drafts.clear();resetChat();location.reload();
             return;
         }
         const raw=input.value.trim();
@@ -144,6 +250,6 @@ $('login').onclick=()=>{
             catch(err){key=previous;throw err}
             localStorage.setItem(keySlot,key);sessionStorage.removeItem(keySlot);
         }
-        signedIn=true;input.value='';$('input').value='';drafts.clear();resetChat();await loadProjects();await refreshRemoteLink();await check();
+        input.value='';$('input').value='';drafts.clear();resetChat();location.reload();
     });
 };
