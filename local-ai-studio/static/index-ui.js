@@ -277,9 +277,14 @@ function renderAccount(me,notice=''){
     $('accountNotice').textContent=notice||(admin&&kind==='gateway_user'?'ユーザー管理は直接接続で操作できます。':'');
     updateSessionExpiry(me);
 }
+let accountRefreshTicket=0;
 async function refreshRemoteLink(){
-    try{const me=await api('/api/auth/me');renderAccount(me);return me}
-    catch(e){renderAccount(null,e.status===401?'認証が必要です':'アカウント情報を取得できません。');throw e}
+    // 初期化・アカウント設定・ユーザー管理が重なったとき、遅れて
+    // 返った古い主体情報や古い失敗が新しいアカウント表示を
+    // 上書きしないようにする（戻り値自体は呼び出し側へ返す）。
+    const ticket=++accountRefreshTicket;
+    try{const me=await api('/api/auth/me');if(ticket===accountRefreshTicket)renderAccount(me);return me}
+    catch(e){if(ticket===accountRefreshTicket)renderAccount(null,e.status===401?'認証が必要です':'アカウント情報を取得できません。');throw e}
 }
 async function init(){
     // 主体表示の取得失敗（401以外）でチャット自体を開けなくしない。

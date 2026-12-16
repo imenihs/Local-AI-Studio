@@ -352,3 +352,20 @@ class RemoteUXTest(unittest.TestCase):
                        'if (ticket !== accountBadgeTicket) return;'):
             self.assertIn(marker, js)
 
+    def test_audit_conditions_frozen_and_model_reload_failure_split(self):
+        # 監査検索中は条件欄も固定し、表示結果と条件・次ページを
+        # 食い違わせない。モデル更新後の一覧再読込失敗は黙って
+        # 捨てず、更新成功時は再更新不要を明示する（タスクAA）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('for (const id of ["audit-q", "audit-event", "audit-status",',
+                       '$(id).disabled = true;',
+                       '$(id).disabled = false;',
+                       '$("audit-entries").setAttribute("aria-busy", "true");',
+                       '$("audit-entries").removeAttribute("aria-busy");',
+                       'モデル一覧を再読み込みできませんでした: ',
+                       '表示中の一覧は更新前のままです。',
+                       '更新自体は完了しているため、再更新は不要です。',
+                       '再更新する前に、一覧で現在のdigestを確認してください。'):
+            self.assertIn(marker, js)
+        self.assertNotIn('await loadModels(true).catch(() => {});', js)
+

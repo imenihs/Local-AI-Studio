@@ -160,7 +160,16 @@ function renderEvents(){const last=(kind)=>[...events].reverse().find(e=>e.kind=
 let eventsTicket=0;
 async function loadEvents(reset=false){if(!selected)return;const id=selected,gen=generation,ticket=++eventsTicket;if(reset){cursor=0;events=[]}let pages=0;do{let p=await api(apiBase+'/jobs/'+id+'/events?after='+cursor+'&limit=200');if(selected!==id||generation!==gen||ticket!==eventsTicket)return;events.push(...p.events);cursor=p.next_after;events=events.slice(-1000);if(!p.has_more)break}while(++pages<6);renderEvents()}
 // ジョブ選択。表示状態を初期化してから詳細とイベントを読み直す。
-async function selectJob(id){if(unreadJobs.delete(id))renderJobNotify();selected=id;generation++;cursor=0;events=[];diff='';diffLoadedFor=null;diffTicket++;eventsTicket++;$('promoteStatus').hidden=true;text('diffText','未取得');text('diffNote','');$('saveDiff').disabled=true;text('eventDetail','行を選ぶと詳細を表示');let gen=generation;let r=await api(apiBase+'/jobs/'+id);if(gen!==generation)return;renderDetail(r);await loadEvents();await loadJobs()}
+async function selectJob(id){if(unreadJobs.delete(id))renderJobNotify();selected=id;generation++;cursor=0;events=[];diff='';diffLoadedFor=null;diffTicket++;eventsTicket++;$('promoteStatus').hidden=true;text('diffText','未取得');text('diffNote','');$('saveDiff').disabled=true;text('eventDetail','行を選ぶと詳細を表示');
+// 選択直後から旧ジョブの詳細で中止・再試行・継承・正式反映を
+// 押せないようにする（対象IDだけ先に切り替わり、確認文や差分
+// ハッシュが旧ジョブのままになる取り違え防止）。取得失敗時も
+// 無効のままにして、選び直しで再試行できることを示す。
+detail=null;for(const b of ['cancelJob','retryJob','extendJob','promoteJob'])$(b).disabled=true;$('detail').hidden=false;text('jobTitle','ジョブ詳細を読み込み中…');text('jobMeta',id.slice(0,8));text('jobNotice','');
+let gen=generation;let r;
+try{r=await api(apiBase+'/jobs/'+id)}catch(e){if(gen===generation){text('jobTitle','ジョブ詳細を取得できませんでした');text('jobNotice','一覧からこのジョブを選び直して再試行してください。表示中の旧詳細では操作できません。')}throw e}
+if(gen!==generation)return;renderDetail(r);
+try{await loadEvents();await loadJobs()}catch(e){if(gen===generation)throw new Error('ジョブ詳細は表示しましたが、イベント履歴または一覧を更新できませんでした: '+e.message+'。「更新」を押して確認してください。ジョブの再投入は不要です。');throw e}}
 // 定期更新の本体。多重実行を防ぎ、401 のときは未認証状態に戻して接続を促す。
 async function refresh(){if(refreshing||!signedIn)return;refreshing=true;try{await loadHealth();await loadJobs();if(selected){let id=selected,gen=generation;let r=await api(apiBase+'/jobs/'+id);if(gen===generation&&id===selected){renderDetail(r);await loadEvents()}}if(!$('workflowPanel').hidden)await loadWorkflows();error(null)}catch(e){if(e.status===401){signedIn=false;setAccountBadge(null)}error(e);text('healthText',e.status===401?'認証が必要':'取得失敗')}finally{refreshing=false}}
 // 接続。中継経由はセッションを確立してキー欄を空にし、自宅直接接続は sessionStorage にだけ保持する。

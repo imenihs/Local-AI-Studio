@@ -341,8 +341,10 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn('<caption>config定義済みモデルの更新状態</caption>', js)
         self.assertIn('aria-label="モデル更新の進捗"', html)
         # 更新後は先に更新中を解いてから再取得し、ボタンが無効のまま
-        # 残らない。失敗時も理由なく止めたボタンは戻す。
-        self.assertIn('modelsUpdating = false;\n    await loadModels(true)', js)
+        # 残らない。再取得失敗は握り潰さず結果へ追記する（タスクAA）。
+        # 失敗時も理由なく止めたボタンは戻す。
+        self.assertIn('modelsUpdating = false;\n    try {\n      await loadModels(true);', js)
+        self.assertIn('モデル一覧を再読み込みできませんでした: ', js)
         self.assertIn('[data-model-update]:not([title])', js)
         # 中継経由でも画面が使えるよう、ゲートウェイ許可リストへ
         # admin/models だけ狭く通す（admin配下全体は開けない）。

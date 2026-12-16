@@ -960,6 +960,11 @@ async function loadAudit() {
   $("audit-search").disabled = true;
   $("audit-prev").disabled = true;
   $("audit-next").disabled = true;
+  // 検索中に条件を変えると、表示結果と画面上の条件・次ページの
+  // 条件が食い違うため、完了まで条件欄も固定する。
+  for (const id of ["audit-q", "audit-event", "audit-status",
+      "audit-operation"]) $(id).disabled = true;
+  $("audit-entries").setAttribute("aria-busy", "true");
   $("audit-result").textContent = "検索中…";
   try {
     const params = new URLSearchParams({ limit: String(AUDIT_LIMIT),
@@ -1002,6 +1007,9 @@ async function loadAudit() {
   } finally {
     auditLoading = false;
     $("audit-search").disabled = false;
+    for (const id of ["audit-q", "audit-event", "audit-status",
+        "audit-operation"]) $(id).disabled = false;
+    $("audit-entries").removeAttribute("aria-busy");
   }
 }
 function runAudit(nextOffset) {
@@ -1214,8 +1222,20 @@ async function updateModel(alias, model) {
     }
     // 先に更新中を解いてから再取得しないと、描画された更新ボタンが
     // 無効のまま残り、再読み込みするまで次の更新を始められない。
+    // 再取得失敗を黙って捨てると古いdigestの一覧が最新に見えるため、
+    // 更新結果へ追記して区別する（成功時は再更新不要を明示）。
     modelsUpdating = false;
-    await loadModels(true).catch(() => {});
+    try {
+      await loadModels(true);
+    } catch (e) {
+      $("models-result").textContent +=
+        "\n\nモデル一覧を再読み込みできませんでした: " + e.message +
+        "。表示中の一覧は更新前のままです。「一覧を再読み込み」を" +
+        "押してdigestを確認してください。" +
+        (finalEvent.type === "done" && finalEvent.ok
+          ? "更新自体は完了しているため、再更新は不要です。"
+          : "再更新する前に、一覧で現在のdigestを確認してください。");
+    }
   } finally {
     modelsUpdating = false;
     $("models-check").disabled = false;

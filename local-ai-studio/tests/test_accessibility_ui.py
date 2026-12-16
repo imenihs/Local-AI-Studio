@@ -214,6 +214,19 @@ class AccessibilityUiTest(unittest.TestCase):
                        "diffTicket++;eventsTicket++;"):
             self.assertIn(marker, dev)
 
+    def test_dev_select_job_clears_stale_detail_actions(self):
+        # ジョブ選択直後・詳細取得失敗時に、旧ジョブの詳細で
+        # 中止・再試行・継承・正式反映を押せないこと。詳細表示後の
+        # イベント/一覧更新失敗は詳細取得失敗と区別する（タスクAA）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("detail=null;for(const b of ['cancelJob','retryJob','extendJob','promoteJob'])$(b).disabled=true;",
+                       "text('jobTitle','ジョブ詳細を読み込み中…')",
+                       "text('jobTitle','ジョブ詳細を取得できませんでした')",
+                       "表示中の旧詳細では操作できません。",
+                       "ジョブ詳細は表示しましたが、イベント履歴または一覧を更新できませんでした: ",
+                       "ジョブの再投入は不要です。"):
+            self.assertIn(marker, dev)
+
 
 if __name__ == "__main__":
     unittest.main()

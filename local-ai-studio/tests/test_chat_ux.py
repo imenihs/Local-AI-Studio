@@ -447,6 +447,16 @@ class ChatUxTest(unittest.TestCase):
                        "}finally{chatJobPolling=false}"):
             self.assertIn(marker, run)
 
+    def test_account_refresh_stale_response_guard(self):
+        # アカウント情報取得が重なったとき、古い応答・古い失敗が
+        # 新しい主体表示を上書きしない（タスクAA）。
+        ui = self.js["index-ui.js"]
+        for marker in ("let accountRefreshTicket=0;",
+                       "const ticket=++accountRefreshTicket;",
+                       "if(ticket===accountRefreshTicket)renderAccount(me);return me",
+                       "if(ticket===accountRefreshTicket)renderAccount(null,"):
+            self.assertIn(marker, ui)
+
 
 if __name__ == "__main__":
     unittest.main()
