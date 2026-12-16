@@ -90,7 +90,24 @@
     </label>
     <label>ジョブID <input id="ssh-job" placeholder="例: job-001"></label>
     <label>基準SHA <input id="ssh-sha" placeholder="40桁SHA"></label>
-    <label>パラメータ(JSON) <input id="ssh-params" value="{}"></label>
+    <div id="ssh-op-fields" class="op-fields">
+      <p id="ssh-op-note" class="note" role="status"></p>
+      <label data-ssh-field="paths">対象ファイルパス（1行に1つ、最大8件）
+        <textarea id="ssh-paths" rows="4" placeholder="例: src/app.py"></textarea>
+        <small class="hint">プロジェクトルートからの相対パス（/区切り）。read_instructionsでは空欄可、read_filesでは必須です。</small></label>
+      <label data-ssh-field="directory">対象ディレクトリ（任意、空欄ならルート）
+        <input id="ssh-directory" placeholder="例: src">
+        <small class="hint">プロジェクトルートからの相対パス（/区切り）。</small></label>
+      <label data-ssh-field="profile">テストプロファイル名
+        <input id="ssh-profile" placeholder="例: default">
+        <small class="hint">接続先に登録済みの固定プロファイル名。任意コマンドは指定できません。</small></label>
+      <div data-ssh-field="files">
+        <h4>適用ファイル（最大8件）</h4>
+        <p class="hint">上書き前提として、既存ファイルのSHA-256か「新規ファイル」を各ファイルで指定します。</p>
+        <div id="ssh-file-rows"></div>
+        <button type="button" id="ssh-file-add">＋ 適用ファイル</button>
+      </div>
+    </div>
     <button id="ssh-plan">dry-run計画</button>
     <button id="ssh-run">実行</button>
   </details>
@@ -142,7 +159,33 @@
         <option>remove_worktree</option><option>cancel_checks</option>
       </select>
     </label>
-    <label>引数(JSON) <input id="agent-args" value="{}"></label>
+    <div id="agent-op-fields" class="op-fields">
+      <p id="agent-op-note" class="note" role="status"></p>
+      <label data-agent-field="workspace">ワークスペース名（任意、空欄なら登録が1件のときだけ自動）
+        <input id="agent-workspace" placeholder="例: my-project">
+        <small class="hint">対象PCのエージェント設定に登録済みの名前です。パスではありません。</small></label>
+      <label data-agent-field="worktree_id">worktree ID
+        <input id="agent-worktree" placeholder="例: job-001">
+        <small class="hint">create_worktreeで付けたID。作成時は新規IDを指定します。</small></label>
+      <label data-agent-field="base_sha">基準SHA
+        <input id="agent-sha" placeholder="40桁SHA"></label>
+      <label data-agent-field="paths">対象ファイルパス（1行に1つ、最大8件）
+        <textarea id="agent-paths" rows="4" placeholder="例: src/app.py"></textarea>
+        <small class="hint">ワークスペースルートからの相対パス（/区切り）。read_instructionsでは空欄可、read_filesでは必須です。</small></label>
+      <label data-agent-field="directory">対象ディレクトリ（任意、空欄ならルート）
+        <input id="agent-directory" placeholder="例: src">
+        <small class="hint">ワークスペースルートからの相対パス（/区切り）。</small></label>
+      <label data-agent-field="profile">テストプロファイル名
+        <input id="agent-profile" placeholder="例: default">
+        <small class="hint">対象PCに登録済みの固定プロファイル名。任意コマンドは指定できません。</small></label>
+      <label class="check" data-agent-field="force"><input type="checkbox" id="agent-force"> 変更が残っていても強制削除する</label>
+      <div data-agent-field="files">
+        <h4>適用ファイル（最大8件）</h4>
+        <p class="hint">上書き前提として、既存ファイルのSHA-256か「新規ファイル」を各ファイルで指定します。</p>
+        <div id="agent-file-rows"></div>
+        <button type="button" id="agent-file-add">＋ 適用ファイル</button>
+      </div>
+    </div>
     <button id="agent-submit">ジョブ投入</button>
   </details>
 </section>

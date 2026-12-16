@@ -98,7 +98,7 @@ function nextAction(message) {
     [/host key|known_hosts|ホスト鍵/i, "対象PCのホスト鍵が未登録か変わっています。このPCのターミナルで一度 ssh 接続して鍵を確認・登録してから再実行してください。"],
     [/Permission denied|認証|鍵ファイル|key_file|identity/i, "ユーザー名と鍵ファイルパス（~/.ssh/config の User / IdentityFile と同じか）、対象PC側に公開鍵が登録されているかを確認してください。"],
     [/timed out|timeout|接続できません|Connection refused|unreachable|名前解決/i, "ホスト（IP）とポートが正しいか、対象PCが起動してSSHが待ち受けているか、LAN/VPNに接続できているかを確認してください。"],
-    [/JSON|SyntaxError/i, "JSON欄の書式（引用符・カンマ・波括弧）を確認してください。入力例をそのまま書き換えるのが確実です。"],
+    [/入力エラー/, "エラー文に示した欄を直してから、もう一度実行してください。送信はまだ行われていません。"],
     [/SHA|40桁/, "コミットSHAは40桁のフルSHAで入力してください（短縮形は使えません）。"],
     [/競合|CONFLICTING|DIRTY|mergeable/i, "競合は自動解決しません。GitHub上で競合を解消し、新しい先端SHAを再検証してから進めてください。"],
     [/gh |gh CLI|auth login/i, "このPCで gh auth login が済んでいるか、git の認証（SSH鍵／資格情報ヘルパー）が通るかを確認してください。"],
@@ -269,29 +269,285 @@ $("agent-probe").onclick = async () => {
   } catch (e) { showError("agent-result", e); }
   finally { $("agent-probe").disabled = false; }
 };
+// 高度操作の意味欄。操作ごとに必要な欄だけを表示し、送信直前に
+// サーバーの固定操作形式（SSH=params/files、エージェント=args）へ変換する。
+// JSONを直接書かせず、不正・不足は送信前に明示エラーで止める。
+const SSH_OP_FIELDS = {
+  probe: [], repo_state: [], read_instructions: ["paths"],
+  list_files: ["directory"], read_files: ["paths"],
+  create_worktree: [], apply_files: ["files"], run_checks: ["profile"],
+  collect_diff: [], remove_worktree: [], cancel_checks: [],
+  cleanup_expired_worktrees: [],
+};
+const AGENT_OP_FIELDS = {
+  probe: [], repo_state: ["workspace"],
+  read_instructions: ["workspace", "paths"],
+  list_files: ["workspace", "directory"],
+  read_files: ["workspace", "worktree_id", "paths"],
+  create_worktree: ["workspace", "worktree_id", "base_sha"],
+  apply_files: ["worktree_id", "files"],
+  run_checks: ["worktree_id", "profile"],
+  collect_diff: ["worktree_id"], remove_worktree: ["worktree_id", "force"],
+  cancel_checks: ["worktree_id"],
+};
+const SSH_OP_NOTES = {
+  probe: "追加の引数はありません。",
+  repo_state: "追加の引数はありません。",
+  read_instructions: "対象パスは任意です。空欄ならルートの指示書だけを読みます。",
+  list_files: "対象ディレクトリは任意です。",
+  read_files: "対象ファイルパスが必須です。",
+  create_worktree: "ジョブIDと基準SHAが必須です。",
+  apply_files: "ジョブIDと基準SHA、適用ファイルが必須です。",
+  run_checks: "ジョブIDとテストプロファイル名が必須です。",
+  collect_diff: "ジョブIDが必須です。",
+  remove_worktree: "ジョブIDが必須です。worktreeを破棄します。",
+  cancel_checks: "ジョブIDが必須です。",
+  cleanup_expired_worktrees: "追加の引数はありません。ジョブIDを入れるとそのジョブは破棄対象から除外されます。",
+};
+const AGENT_OP_NOTES = {
+  probe: "追加の引数はありません。",
+  repo_state: "ワークスペース名は任意です（登録が複数ある場合は必須）。",
+  read_instructions: "ワークスペース名と対象パスは任意です。",
+  list_files: "ワークスペース名と対象ディレクトリは任意です。",
+  read_files: "対象ファイルパスが必須です。worktree IDを入れるとそのworktree内を読みます。",
+  create_worktree: "worktree IDと基準SHAが必須です。",
+  apply_files: "worktree IDと適用ファイルが必須です。",
+  run_checks: "worktree IDとテストプロファイル名が必須です。",
+  collect_diff: "worktree IDが必須です。",
+  remove_worktree: "worktree IDが必須です。worktreeを破棄します。",
+  cancel_checks: "worktree IDが必須です。",
+};
+function updateOpFields(prefix, spec, notes) {
+  const operation = $(prefix + "-operation").value;
+  const visible = new Set(spec[operation] || []);
+  document.querySelectorAll("[data-" + prefix + "-field]").forEach((el) => {
+    el.hidden = !visible.has(el.dataset[prefix + "Field"]);
+  });
+  $(prefix + "-op-note").textContent = notes[operation] || "";
+}
+const inputError = (message) => new Error("入力エラー: " + message);
+function requireText(id, label) {
+  const value = $(id).value.trim();
+  if (!value) throw inputError(label + "を入力してください");
+  return value;
+}
+function checkRelativePath(path, label) {
+  if (path.includes("\\") || path.startsWith("/") || path.startsWith("-") ||
+      /^[A-Za-z]:/.test(path) ||
+      path.split("/").some((part) => ["", ".", ".."].includes(part))) {
+    throw inputError(label + "は相対パス（/区切り、..なし）で入力してください: " + path);
+  }
+  return path;
+}
+function parsePaths(id, label, required) {
+  const paths = $(id).value.split(/\r?\n/).map((line) => line.trim())
+    .filter(Boolean);
+  if (required && !paths.length) {
+    throw inputError(label + "を1行に1つ入力してください");
+  }
+  if (paths.length > 8) throw inputError(label + "は最大8件です");
+  paths.forEach((path) => checkRelativePath(path, label));
+  if (new Set(paths).size !== paths.length) {
+    throw inputError(label + "に重複があります");
+  }
+  return paths;
+}
+function optionalDirectory(id) {
+  const value = $(id).value.trim();
+  return value ? checkRelativePath(value, "対象ディレクトリ") : "";
+}
+function checkProfile(id) {
+  const value = requireText(id, "テストプロファイル名");
+  if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value)) {
+    throw inputError("テストプロファイル名は英数字と - _（最大64文字）で入力してください");
+  }
+  return value;
+}
+function checkJobId(value, label, required) {
+  if (!value && required) throw inputError(label + "を入力してください");
+  if (value && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value)) {
+    throw inputError(label + "は英数字と - _（最大64文字）で入力してください");
+  }
+  return value;
+}
+function checkBaseSha(value, required) {
+  const sha = value.trim().toLowerCase();
+  if (!sha && required) throw inputError("基準SHAを入力してください");
+  if (sha && !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) {
+    throw inputError("基準SHAは40桁（または64桁）のフルSHAで入力してください");
+  }
+  return sha;
+}
+// 適用ファイル行。パス・内容・上書き前提を意味ごとに分ける。
+function addApplyFileRow(containerId) {
+  const row = document.createElement("div");
+  row.className = "apply-file-row";
+  const make = (tag, className, labelText, attrs = {}) => {
+    const label = document.createElement("label");
+    label.textContent = labelText;
+    const input = document.createElement(tag);
+    input.className = className;
+    Object.assign(input, attrs);
+    label.append(input);
+    row.append(label);
+    return input;
+  };
+  make("input", "apply-path", "ファイルパス（相対パス）",
+       { placeholder: "例: src/app.py" });
+  make("textarea", "apply-content", "ファイル内容（全文）", { rows: 6 });
+  make("input", "apply-expected", "既存ファイルのSHA-256（上書き前提）",
+       { placeholder: "64桁の16進数" });
+  const absentLabel = document.createElement("label");
+  absentLabel.className = "check";
+  const absent = document.createElement("input");
+  absent.type = "checkbox";
+  absent.className = "apply-absent";
+  absentLabel.append(absent, "新規ファイル（まだ存在しない）");
+  row.append(absentLabel);
+  const remove = document.createElement("button");
+  remove.type = "button";
+  remove.textContent = "このファイルを削除";
+  remove.onclick = () => row.remove();
+  row.append(remove);
+  $(containerId).append(row);
+}
+function collectApplyFiles(containerId, absentKey) {
+  const rows = [...$(containerId).querySelectorAll(".apply-file-row")];
+  const files = [];
+  for (const row of rows) {
+    const path = row.querySelector(".apply-path").value.trim();
+    const content = row.querySelector(".apply-content").value;
+    const expected = row.querySelector(".apply-expected").value.trim()
+      .toLowerCase();
+    const absent = row.querySelector(".apply-absent").checked;
+    if (!path && !content && !expected && !absent) continue;
+    if (!path) throw inputError("適用ファイルのパスを入力してください");
+    checkRelativePath(path, "適用ファイルのパス");
+    if (expected && absent) {
+      throw inputError(path + ": SHA-256と「新規ファイル」は同時に指定できません");
+    }
+    if (!expected && !absent) {
+      throw inputError(path + ": 既存ファイルのSHA-256か「新規ファイル」のどちらかを指定してください");
+    }
+    if (expected && !/^[0-9a-f]{64}$/.test(expected)) {
+      throw inputError(path + ": SHA-256は64桁の16進数で入力してください");
+    }
+    const file = { path, content };
+    if (expected) file.expected_sha256 = expected;
+    file[absentKey] = absent;
+    files.push(file);
+  }
+  if (!files.length) throw inputError("適用ファイルを1件以上入力してください");
+  if (files.length > 8) throw inputError("適用ファイルは最大8件です");
+  const paths = files.map((file) => file.path);
+  if (new Set(paths).size !== paths.length) {
+    throw inputError("適用ファイルのパスに重複があります");
+  }
+  return files;
+}
+function buildSshOperation() {
+  const operation = $("ssh-operation").value;
+  const jobRequired = ["create_worktree", "apply_files", "run_checks",
+    "collect_diff", "remove_worktree", "cancel_checks"].includes(operation);
+  const jobId = checkJobId($("ssh-job").value.trim(), "ジョブID", jobRequired);
+  const shaRequired = ["create_worktree", "apply_files"].includes(operation);
+  const baseSha = checkBaseSha($("ssh-sha").value, shaRequired);
+  const params = {};
+  let files;
+  if (operation === "read_instructions") {
+    params.paths = parsePaths("ssh-paths", "対象ファイルパス", false);
+  } else if (operation === "read_files") {
+    params.paths = parsePaths("ssh-paths", "対象ファイルパス", true);
+  } else if (operation === "list_files") {
+    const directory = optionalDirectory("ssh-directory");
+    if (directory) params.directory = directory;
+  } else if (operation === "run_checks") {
+    params.profile = checkProfile("ssh-profile");
+  } else if (operation === "apply_files") {
+    files = collectApplyFiles("ssh-file-rows", "expect_absent");
+  }
+  const payload = {
+    target: requireText("ssh-target", "ターゲット"), operation,
+    job_id: jobId || null, base_sha: baseSha || null, params,
+  };
+  if (files) payload.files = files;
+  return payload;
+}
+function buildAgentJob() {
+  const operation = $("agent-operation").value;
+  const args = {};
+  const workspace = $("agent-workspace").value.trim();
+  const worktreeId = () => checkJobId(
+    $("agent-worktree").value.trim(), "worktree ID", true);
+  if (operation === "repo_state") {
+    if (workspace) args.workspace = workspace;
+  } else if (operation === "read_instructions") {
+    if (workspace) args.workspace = workspace;
+    args.files = parsePaths("agent-paths", "対象ファイルパス", false);
+  } else if (operation === "list_files") {
+    if (workspace) args.workspace = workspace;
+    const directory = optionalDirectory("agent-directory");
+    if (directory) args.directory = directory;
+  } else if (operation === "read_files") {
+    if (workspace) args.workspace = workspace;
+    const worktree = $("agent-worktree").value.trim();
+    if (worktree) args.worktree_id = checkJobId(worktree, "worktree ID", false);
+    args.files = parsePaths("agent-paths", "対象ファイルパス", true);
+  } else if (operation === "create_worktree") {
+    if (workspace) args.workspace = workspace;
+    args.worktree_id = worktreeId();
+    args.base_sha = checkBaseSha($("agent-sha").value, true);
+  } else if (operation === "apply_files") {
+    args.worktree_id = worktreeId();
+    args.files = collectApplyFiles("agent-file-rows", "must_not_exist");
+  } else if (operation === "run_checks") {
+    args.worktree_id = worktreeId();
+    args.profile = checkProfile("agent-profile");
+  } else if (operation === "remove_worktree") {
+    args.worktree_id = worktreeId();
+    if ($("agent-force").checked) args.force = true;
+  } else if (["collect_diff", "cancel_checks"].includes(operation)) {
+    args.worktree_id = worktreeId();
+  }
+  return {
+    agent_id: requireText("agent-id", "エージェントID"),
+    operation, args,
+  };
+}
+addApplyFileRow("ssh-file-rows");
+addApplyFileRow("agent-file-rows");
+$("ssh-file-add").onclick = () => addApplyFileRow("ssh-file-rows");
+$("agent-file-add").onclick = () => addApplyFileRow("agent-file-rows");
+$("ssh-operation").onchange = () =>
+  updateOpFields("ssh", SSH_OP_FIELDS, SSH_OP_NOTES);
+$("agent-operation").onchange = () =>
+  updateOpFields("agent", AGENT_OP_FIELDS, AGENT_OP_NOTES);
+updateOpFields("ssh", SSH_OP_FIELDS, SSH_OP_NOTES);
+updateOpFields("agent", AGENT_OP_FIELDS, AGENT_OP_NOTES);
 $("ssh-plan").onclick = async () => {
   try {
+    // dry-run計画は標準操作列の計画。対象パス・プロファイル欄の
+    // 現在値をそのまま使い、ジョブID不足は送信前に明示する。
+    const jobId = checkJobId($("ssh-job").value.trim(), "ジョブID", true);
+    const baseSha = checkBaseSha($("ssh-sha").value, false);
     show("ssh-result", await post("/api/v1/remote/ssh/plan", {
-      target: $("ssh-target").value, job_id: $("ssh-job").value,
-      files: [], base_sha: $("ssh-sha").value || null,
+      target: requireText("ssh-target", "ターゲット"), job_id: jobId,
+      files: parsePaths("ssh-paths", "対象ファイルパス", false),
+      profile: $("ssh-profile").value.trim() || null,
+      base_sha: baseSha || null,
     }));
   } catch (e) { showError("ssh-result", e); }
 };
 $("ssh-run").onclick = async () => {
   try {
-    show("ssh-result", await post("/api/v1/remote/ssh/operation", {
-      target: $("ssh-target").value, operation: $("ssh-operation").value,
-      job_id: $("ssh-job").value || null, base_sha: $("ssh-sha").value || null,
-      params: JSON.parse($("ssh-params").value || "{}"),
-    }));
+    show("ssh-result", await post(
+      "/api/v1/remote/ssh/operation", buildSshOperation()));
   } catch (e) { showError("ssh-result", e); }
 };
 $("agent-submit").onclick = async () => {
   try {
-    show("agent-result", await post("/api/v1/remote/agent/jobs", {
-      agent_id: $("agent-id").value, operation: $("agent-operation").value,
-      args: JSON.parse($("agent-args").value || "{}"),
-    }));
+    show("agent-result", await post(
+      "/api/v1/remote/agent/jobs", buildAgentJob()));
     loadAgentJobs();
   } catch (e) { showError("agent-result", e); }
 };

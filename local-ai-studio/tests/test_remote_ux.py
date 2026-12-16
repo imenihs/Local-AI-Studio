@@ -52,6 +52,26 @@ class RemoteUXTest(unittest.TestCase):
         self.assertIn('実行前確認', html)
         self.assertIn('割当済み資源のみ可', js)
 
+    def test_advanced_operation_fields_are_not_json(self):
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        # 高度操作の引数はJSON直接入力ではなく操作ごとの意味欄で入力する。
+        for old_id in ('ssh-params', 'agent-args'):
+            self.assertNotIn(f'id="{old_id}"', html)
+        self.assertNotIn('JSON.parse($("ssh-params")', js)
+        self.assertNotIn('JSON.parse($("agent-args")', js)
+        for field_id in ('ssh-paths', 'ssh-directory', 'ssh-profile',
+                         'ssh-file-rows', 'agent-workspace',
+                         'agent-worktree', 'agent-sha', 'agent-paths',
+                         'agent-directory', 'agent-profile',
+                         'agent-force', 'agent-file-rows'):
+            self.assertIn(f'id="{field_id}"', html)
+        # 送信直前変換と明示エラー（必須・重複・前提競合）がJS側にある。
+        for marker in ('buildSshOperation', 'buildAgentJob',
+                       'collectApplyFiles', 'expect_absent',
+                       'must_not_exist', '入力エラー'):
+            self.assertIn(marker, js)
+
     def test_agent_workspace_fields_and_direct_save(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
         js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
