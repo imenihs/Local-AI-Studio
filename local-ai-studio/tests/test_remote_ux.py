@@ -197,11 +197,11 @@ class RemoteUXTest(unittest.TestCase):
         # GitHub出口操作（ブランチ/PR/マージ/削除）とジョブキャンセルは
         # 実行中に二重送信できないこと（タスクQ）。
         js = (ROOT / 'remote.js').read_text(encoding='utf-8')
-        for marker in ('let ghExitRunning = false',
-                       'if (ghExitRunning) return;',
-                       'GH_EXIT_BUTTONS.forEach',
+        for marker in ('let ghBusy = false;',
+                       'if (ghBusy) return;',
+                       'GH_BUTTONS.forEach',
                        '実行中…完了するまで他の出口操作はできません',
-                       'ghExitRunning = false;'):
+                       'setGhBusy(false);'):
             self.assertIn(marker, js)
         self.assertIn('if (b.disabled) return;', js)
         self.assertIn('finally { if (!cancelled) b.disabled = false; }', js)
@@ -368,4 +368,27 @@ class RemoteUXTest(unittest.TestCase):
                        '再更新する前に、一覧で現在のdigestを確認してください。'):
             self.assertIn(marker, js)
         self.assertNotIn('await loadModels(true).catch(() => {});', js)
+
+    def test_github_verify_exit_mutual_exclusion_and_backup_creating_guard(self):
+        # GitHub検証と出口操作は同じ入力を共有するため相互に止め、
+        # 実行中は入力欄も固定して結果の対象を取り違えない。
+        # バックアップ作成中は状態再読込で作成ボタンを再有効化
+        # しない（タスクAB）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('let ghBusy = false;',
+                       'const GH_BUTTONS = ["github-verify", "github-exit-status",',
+                       'const GH_INPUTS = ["github-source", "github-sha", "github-base-sha",',
+                       '"github-pr-body", "github-merge-method"];',
+                       'function setGhBusy(busy) {',
+                       'GH_INPUTS.forEach((id) => { $(id).disabled = busy; });',
+                       '$("github-result").setAttribute("aria-busy", "true");',
+                       'let backupCreating = false;',
+                       'if (!backupConfigured || backupCreating) return;',
+                       'backupCreating = true;',
+                       '!backupConfigured || backupRunning || backupCreating',
+                       '$("backup-result").setAttribute("aria-busy", "true");',
+                       'backupCreating = false;'):
+            self.assertIn(marker, js)
+        self.assertNotIn('ghExitRunning', js)
+        self.assertNotIn('$("github-verify").disabled = true;', js)
 

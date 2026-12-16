@@ -756,13 +756,32 @@ function ghGuard({ sha = false, baseSha = false, job = false } = {}) {
   if (job && !$("github-job").value.trim()) return "ジョブIDを入力してください（検証記録の束縛に使います）";
   return "";
 }
+// 検証と出口操作（ブランチ/PR/マージ/削除）は同じ入力（ソース・SHA・
+// ジョブ・プロファイル等）を共有するため、どちらか実行中は両方の
+// ボタンと入力欄を止める。検証中にマージしたり、実行中に入力を
+// 変えて結果の対象を取り違えたりする経路を塞ぐ（タスクAB）。
+let ghBusy = false;
+const GH_BUTTONS = ["github-verify", "github-exit-status",
+  "github-branch-create", "github-pr-create", "github-pr-merge",
+  "github-branch-delete"];
+const GH_INPUTS = ["github-source", "github-sha", "github-base-sha",
+  "github-job", "github-profile", "github-pr-number", "github-pr-title",
+  "github-pr-body", "github-merge-method"];
+function setGhBusy(busy) {
+  ghBusy = busy;
+  GH_BUTTONS.forEach((id) => { $(id).disabled = busy; });
+  GH_INPUTS.forEach((id) => { $(id).disabled = busy; });
+  if (busy) $("github-result").setAttribute("aria-busy", "true");
+  else $("github-result").removeAttribute("aria-busy");
+}
 $("github-verify").onclick = async () => {
+  if (ghBusy) return;
   const problem = ghGuard({ sha: true, job: true });
   if (problem) { showError("github-result", new Error(problem)); return; }
   try {
     const selection = githubSelection();
     githubVerification = null; updateStepBadges();
-    $("github-verify").disabled = true;
+    setGhBusy(true);
     show("github-result", "指定コミットを検証中…");
     const result = await post("/api/v1/remote/github/verify", {
       source: $("github-source").value, sha: $("github-sha").value,
@@ -772,7 +791,7 @@ $("github-verify").onclick = async () => {
     if (v.passed === true && v.status === "pass") githubVerification = selection;
     updateStepBadges();
     show("github-result", (githubVerification ? "検証合格" : "検証未合格（" + (v.status || "不明") + "）") + "\n\n" + JSON.stringify(result, null, 2));
-  } catch (e) { showError("github-result", e); } finally { $("github-verify").disabled = false; }
+  } catch (e) { showError("github-result", e); } finally { setGhBusy(false); }
 };
 
 // B方式の出口実行。書き込み系は確認ダイアログを経て confirm=true で送る。
@@ -783,25 +802,20 @@ const ghCommon = () => ({
   job_id: $("github-job").value,
   profile: $("github-profile").value || "default",
 });
-let ghExitRunning = false;
-const GH_EXIT_BUTTONS = ["github-exit-status", "github-branch-create",
-  "github-pr-create", "github-pr-merge", "github-branch-delete"];
 async function ghExit(path, data, confirmText, guard = {}) {
   // 出口操作はブランチ作成・PR作成/マージ/削除を含むため、実行中は
   // 全ボタンを止めて二重送信（PRの二重作成試行など）を防ぐ。
-  if (ghExitRunning) return;
+  if (ghBusy) return;
   const problem = ghGuard(guard);
   if (problem) { showError("github-result", new Error(problem)); return; }
   if (confirmText && !confirm(confirmText)) return;
-  ghExitRunning = true;
-  GH_EXIT_BUTTONS.forEach((id) => { $(id).disabled = true; });
+  setGhBusy(true);
   show("github-result", "実行中…完了するまで他の出口操作はできません。");
   try {
     show("github-result", await post(path, data));
   } catch (e) { showError("github-result", e); }
   finally {
-    ghExitRunning = false;
-    GH_EXIT_BUTTONS.forEach((id) => { $(id).disabled = false; });
+    setGhBusy(false);
   }
 }
 $("github-exit-status").onclick = () => ghExit(
@@ -839,6 +853,7 @@ $("github-branch-delete").onclick = () => ghExit(
 // 保存先の指定は config.local.json 側（画面からパスを受け取らない）。
 let backupConfigured = false;
 let backupRunning = false;
+let backupCreating = false;
 function backupWhen(value) {
   return value ? new Date(value).toLocaleString("ja-JP") : "—";
 }
@@ -856,7 +871,9 @@ async function loadBackup() {
   if (ticket !== backupLoadTicket) return;
   backupConfigured = !!s.configured;
   backupRunning = !!s.running;
-  $("backup-create").disabled = !backupConfigured || backupRunning;
+  // 作成中に状態を再読み込みしても、サーバー側 running がまだ
+  // 立っていない瞬間の応答で作成ボタンを再有効化しない（タスクAB）。
+  $("backup-create").disabled = !backupConfigured || backupRunning || backupCreating;
   if (!s.configured) {
     // 未指定・設定不正は理由と直し方をそのまま出す。作成はできない。
     $("backup-status").innerHTML =
@@ -894,9 +911,11 @@ async function loadBackup() {
 $("backup-reload").onclick = () =>
   loadBackup().catch((e) => showError("backup-result", e));
 $("backup-create").onclick = async () => {
-  if (!backupConfigured) return;
+  if (!backupConfigured || backupCreating) return;
   if (!confirm("今すぐバックアップを作成しますか？\n保持期限を過ぎた古いバックアップ（最新分を除く）は作成時に削除されます。")) return;
+  backupCreating = true;
   $("backup-create").disabled = true;
+  $("backup-result").setAttribute("aria-busy", "true");
   show("backup-result", "作成中…");
   let created = false;
   try {
@@ -927,6 +946,8 @@ $("backup-create").onclick = async () => {
         "数十秒待って、「状態を再読み込み」を押してください。" +
         "一覧を確認するまでは作成を押し直さないでください。";
   } finally {
+    backupCreating = false;
+    $("backup-result").removeAttribute("aria-busy");
     $("backup-create").disabled = !backupConfigured || backupRunning;
   }
 };

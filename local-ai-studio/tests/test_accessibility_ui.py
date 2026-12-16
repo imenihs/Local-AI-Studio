@@ -162,7 +162,7 @@ class AccessibilityUiTest(unittest.TestCase):
                        "差分を取得できなかったため、正式反映は実行していません。",
                        "正式反映は完了しましたが、一覧を更新できませんでした: ",
                        "再反映は不要です。",
-                       "if(!promoted)$('promoteJob').disabled=false",
+                       "if(!promoted&&selected===id&&detail?.id===id&&detail.status==='needs_review')$('promoteJob').disabled=false",
                        "の中止は完了しましたが、一覧を更新できませんでした: ",
                        "開発計画は登録済みです（ID: ",
                        "再登録は不要です。",
@@ -226,6 +226,22 @@ class AccessibilityUiTest(unittest.TestCase):
                        "ジョブ詳細は表示しましたが、イベント履歴または一覧を更新できませんでした: ",
                        "ジョブの再投入は不要です。"):
             self.assertIn(marker, dev)
+
+
+    def test_dev_cancel_promote_busy_not_reenabled_by_refresh_or_reselect(self):
+        # 中止・正式反映の実行中に自動更新（renderDetail）や別ジョブ
+        # 選択が挟まっても、ボタンを再有効化して旧対象・別対象で
+        # 押し直せる状態にしない（タスクAB）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("let cancelling=false;",
+                       "cancelling=true;$('cancelJob').disabled=true;",
+                       "$('cancelJob').disabled=cancelling||!activeStates.includes(r.status);",
+                       "$('promoteJob').disabled=promoting||r.status!=='needs_review'||promoted;",
+                       "finally{cancelling=false;if(!cancelled&&selected===id&&detail?.id===id&&activeStates.includes(detail.status))$('cancelJob').disabled=false}",
+                       "if(!promoted&&selected===id&&detail?.id===id&&detail.status==='needs_review')$('promoteJob').disabled=false"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("finally{if(!cancelled)$('cancelJob').disabled=false}", dev)
+        self.assertNotIn("if(!promoted)$('promoteJob').disabled=false", dev)
 
 
 if __name__ == "__main__":
