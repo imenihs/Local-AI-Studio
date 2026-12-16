@@ -13,6 +13,10 @@ MAX_TEXT=300000
 # Office(ZIP)のエントリ数上限。展開サイズが上限内でも、数万エントリの
 # ZIPはパーサ側でメモリ・時間を食うため、開く前に数で弾く。
 MAX_ZIP_ENTRIES=2000
+# XLSXの共有文字列(sharedStrings.xml)はopenpyxlが全件をメモリへ載せるため、
+# 展開合計上限(100MB)内でも単体で圧迫し得る。抽出上限30万文字に対して
+# 十分大きい16MiBで、開く前に弾く。
+MAX_SHARED_STRINGS=16*1024*1024
 
 # 抽出テキストは上限で切り捨てる前提だが、切り捨て前に全文をjoinすると
 # 巨大文書(展開100MB級)でメモリを圧迫する。集める段階で上限到達したら止める。
@@ -50,6 +54,7 @@ def extract(name,raw):
             infos=z.infolist()
             if len(infos)>MAX_ZIP_ENTRIES:raise ValueError('ZIPエントリ数上限超過')
             if sum(i.file_size for i in infos)>100*1024*1024:raise ValueError('展開サイズ上限超過')
+            if ext=='.xlsx' and any(i.filename.replace('\\','/').lower().endswith('xl/sharedstrings.xml') and i.file_size>MAX_SHARED_STRINGS for i in infos):raise ValueError('共有文字列サイズ上限超過')
         if ext=='.docx':
             d=Document(io.BytesIO(raw))
             def docx_parts():

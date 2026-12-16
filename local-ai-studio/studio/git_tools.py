@@ -211,6 +211,115 @@ class GitTools:
                 or name in ('credentials', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa')
                 or name.startswith(('credentials.', 'id_rsa.', 'id_ed25519.', 'id_ecdsa.', 'id_dsa.')))
 
+    # --- diff の秘密保護 ---------------------------------------------------
+    # paths 明示時は check_paths が拒否対象を弾くが、commit 指定・paths
+    # 省略時はコミット全体が対象になり、過去に誤って混入した拒否対象
+    # ファイル(.env・config.local.json・鍵・DB 等)の中身まで表示されて
+    # しまう。既知の鍵値 redact だけでは未知の秘密は守れないため、
+    # diff 出力のファイル単位セクションで a/b 両側のパスを denied() に
+    # 照合し、該当セクションは本文ごと伏せる。作業ツリー/staged 差分
+    # (paths 省略)にも同じ後処理を適用する。
+    @classmethod
+    def _stat_denied(cls, path):
+        # --stat の rename 表記 'old => new' / 'dir/{old => new}/file' は
+        # 両側を候補にして、どちらかが拒否対象なら伏せる。
+        path = path.strip().strip('"')
+        candidates = [path]
+        brace = re.search(r'\{([^{}]*) => ([^{}]*)\}', path)
+        if brace:
+            candidates = [path[:brace.start()] + brace.group(i)
+                          + path[brace.end():] for i in (1, 2)]
+        elif ' => ' in path:
+            candidates = path.split(' => ')
+        return any(cls.denied(c.strip().strip('"'))
+                   for c in candidates if c.strip())
+
+    @classmethod
+    def _section_denied(cls, section):
+        paths = []
+        first = section[0].rstrip('\r\n')
+        if first.startswith('diff --cc '):
+            paths.append(first[len('diff --cc '):].strip())
+        elif first.startswith('diff --combined '):
+            paths.append(first[len('diff --combined '):].strip())
+        else:
+            rest = first[len('diff --git '):].strip().strip('"')
+            if rest.startswith('a/'):
+                # パスに空白があると a/b の境界は曖昧なため、これは補助。
+                # 主判定は下の ---/+++ と rename/copy 行で行う。
+                idx = rest.rfind(' b/')
+                if idx > 0:
+                    paths += [rest[2:idx], rest[idx + 3:]]
+                else:
+                    paths.append(rest[2:])
+        for line in section[1:]:
+            if line.startswith('@@'):
+                break
+            stripped = line.rstrip('\r\n')
+            matched = False
+            for prefix in ('--- ', '+++ '):
+                if stripped.startswith(prefix):
+                    target = stripped[len(prefix):].strip().strip('"')
+                    if target[:2] in ('a/', 'b/'):
+                        target = target[2:]
+                    paths.append(target)
+                    matched = True
+                    break
+            if matched:
+                continue
+            for prefix in ('rename from ', 'rename to ',
+                           'copy from ', 'copy to '):
+                if stripped.startswith(prefix):
+                    paths.append(stripped[len(prefix):].strip().strip('"'))
+                    break
+            else:
+                binary = re.match(
+                    r'Binary files (?:a/(.*)|/dev/null) and '
+                    r'(?:b/(.*)|/dev/null) differ', stripped)
+                if binary:
+                    paths += [g for g in binary.groups() if g]
+        return any(cls.denied(p) for p in paths if p and p != '/dev/null')
+
+    @classmethod
+    def _hide_denied_diff(cls, text):
+        out, section, in_stat = [], None, False
+
+        def flush():
+            nonlocal section
+            if section is None:
+                return
+            if cls._section_denied(section):
+                out.append('diff --git <refused file> '
+                           '(content hidden: secret, runtime or '
+                           'generated file)\n')
+            else:
+                out.extend(section)
+            section = None
+
+        for line in text.splitlines(keepends=True):
+            if line.startswith(('diff --git ', 'diff --cc ',
+                                'diff --combined ')):
+                flush()
+                section, in_stat = [line], False
+            elif section is not None:
+                section.append(line)
+            elif line.rstrip('\r\n') == '---':
+                # git show --stat の区切り。以降の統計行もパスを伏せる
+                # (コミットメッセージ本文は対象にしない)。
+                in_stat = True
+                out.append(line)
+            elif in_stat and line.strip():
+                stat = re.match(r' (.+?) \| ', line)
+                if stat and cls._stat_denied(stat.group(1)):
+                    out.append(' <refused file> | (hidden)\n')
+                else:
+                    out.append(line)
+            else:
+                in_stat = False
+                out.append(line)
+        flush()
+        return ''.join(out)
+
     # パスはリポジトリ相対のみ。絶対パス・親参照・先頭ハイフン
     # （gitオプションとして解釈される形）を拒否し、拒否リストも照合する。
     def check_path(self, path):
@@ -375,7 +484,8 @@ class GitTools:
                 # 親ディレクトリ側の変更を混ぜない。単一コミット表示は
                 # コミット全体が対象のため限定しない。
                 args += ['--', self._scope_pathspec()]
-            out = self.redact(self.run(*args))
+            # 拒否対象ファイルのセクション本文を伏せてから鍵値 redact。
+            out = self.redact(self._hide_denied_diff(self.run(*args)))
         return {'total_chars': len(out), 'offset': offset, 'text': out[offset:offset + limit],
                 'next_offset': offset + limit if offset + limit < len(out) else None}
 

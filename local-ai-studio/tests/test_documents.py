@@ -6,7 +6,10 @@ import zipfile
 
 from docx import Document
 
-from studio.documents import MAX_TEXT, MAX_ZIP_ENTRIES, extract
+from openpyxl import Workbook
+
+from studio.documents import (MAX_SHARED_STRINGS, MAX_TEXT,
+                              MAX_ZIP_ENTRIES, extract)
 
 
 class DocumentsBoundTest(unittest.TestCase):
@@ -29,6 +32,23 @@ class DocumentsBoundTest(unittest.TestCase):
         kind, text, _ = extract('a.docx', buf.getvalue())
         self.assertEqual(kind, 'text')
         self.assertIn('こんにちは', text)
+
+    def test_xlsx_normal_still_extracts(self):
+        wb = Workbook()
+        wb.active.append(['こんにちは', 42])
+        buf = io.BytesIO()
+        wb.save(buf)
+        kind, text, _ = extract('a.xlsx', buf.getvalue())
+        self.assertEqual(kind, 'text')
+        self.assertIn('こんにちは', text)
+
+    def test_xlsx_shared_strings_capped(self):
+        # openpyxl が全件載せる共有文字列だけが巨大な XLSX は開く前に弾く。
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, 'w', zipfile.ZIP_DEFLATED) as z:
+            z.writestr('xl/sharedStrings.xml', 'x' * (MAX_SHARED_STRINGS + 1))
+        with self.assertRaisesRegex(ValueError, '共有文字列'):
+            extract('big.xlsx', buf.getvalue())
 
     def test_zip_entry_count_capped(self):
         buf = io.BytesIO()

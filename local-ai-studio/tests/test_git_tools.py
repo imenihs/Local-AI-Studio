@@ -101,6 +101,29 @@ class GitToolsTest(unittest.TestCase):
         second = self.g.diff(offset=first['next_offset'], limit=1000)
         self.assertNotEqual(first['text'], second['text'])
 
+    def test_diff_hides_denied_files_in_commit_and_worktree(self):
+        # 過去に誤混入した拒否対象ファイルは、commit指定・paths省略でも
+        # 内容(と統計行のパス)を表示しない。通常ファイルは従来どおり見える。
+        (self.root / '.env').write_text('TOKEN=unknown-secret-value-xyz\n')
+        (self.root / 'config.local.json').write_text('{"ssh": "hidden-setting"}\n')
+        (self.root / 'ok.py').write_text('print(9)\n')
+        git(self.root, 'add', '-f', '.env', 'config.local.json', 'ok.py')
+        git(self.root, 'commit', '-qm', 'add files')
+        head = git(self.root, 'rev-parse', '--short', 'HEAD').strip()
+        text = self.g.diff(commit=head)['text']
+        self.assertNotIn('unknown-secret-value-xyz', text)
+        self.assertNotIn('hidden-setting', text)
+        self.assertNotIn('.env', text)
+        self.assertNotIn('config.local.json', text)
+        self.assertIn('<refused file>', text)
+        self.assertIn('+print(9)', text)
+        # 作業ツリー差分(paths省略)でも同じく伏せる。
+        (self.root / '.env').write_text('TOKEN=changed-secret-value-xyz\n')
+        (self.root / 'a.py').write_text('print(7)\n')
+        text = self.g.diff()['text']
+        self.assertNotIn('changed-secret-value-xyz', text)
+        self.assertIn('+print(7)', text)
+
     def make_remote(self):
         """Bare remote plus a second clone that can push new commits."""
         tmp = Path(self.root).parent
