@@ -114,6 +114,56 @@ $('importFile').onchange=async()=>{
 };
 $('devJobs').onclick=()=>{location.href=appPath('/dev')};
 $('remoteSettings').onclick=()=>{location.href=appPath('/remote')};
-$('gpuInfo').onclick=async()=>{try{let x=await api('/api/v1/vram'),out=document.createElement('pre');out.style.cssText='white-space:pre-wrap;max-height:50vh;overflow:auto';out.textContent=JSON.stringify(x,null,2);let [a,m]=field('モデル','select',''),[b,c]=field('計測コンテキスト','select','');for(let k of ['qwen','gemma','mellum'])opt(m,k,k);for(let k of [4096,8192,16384,24576,32768])opt(c,k,k);let run=document.createElement('button');run.type='button';run.textContent='短時間の実測プローブ';run.onclick=async()=>{run.disabled=true;try{out.textContent='測定中…';out.textContent=JSON.stringify(await api('/api/v1/vram/benchmark',{method:'POST',body:JSON.stringify({model:m.value,num_ctx:Number(c.value)})}),null,2)}catch(e){out.textContent=e.message}finally{run.disabled=false}};show('GPU測定（全コンテキスト保証ではない）',[a,b,run,out],async()=>{})}catch(e){alert(e.message)}};
+// モデル選択と思考設定の連動（担当AV）。Mellumは思考（thinking）非対応
+// （healthのthinking_supported=false）のため、選択中は思考設定を無効化して
+// 理由をtitleで示す。元の思考設定値は保持し、他モードへ戻すとそのまま使える。
+// 選択は次回訪問時に復元する（保存値が現在の選択肢に無ければ無視する）。
+const modeSelect=$('mode'),effortSelect=$('effort');
+const modelPrefKey='localai_model_pref';
+function syncEffortAvailability(){
+    const noThinking=modeSelect.value==='mellum';
+    effortSelect.disabled=noThinking;
+    effortSelect.title=noThinking?'Mellumは思考（thinking）非対応のため思考設定は使えません':'思考の深さ（思考対応モデルのみ）';
+    effortSelect.setAttribute('aria-disabled',String(noThinking));
+}
+function saveModelPref(){try{localStorage.setItem(modelPrefKey,JSON.stringify({mode:modeSelect.value,effort:effortSelect.value}))}catch{}}
+(function restoreModelPref(){
+    try{
+        const pref=JSON.parse(localStorage.getItem(modelPrefKey)||'null');
+        if(pref&&[...modeSelect.options].some(o=>o.value===pref.mode))modeSelect.value=pref.mode;
+        if(pref&&[...effortSelect.options].some(o=>o.value===pref.effort))effortSelect.value=pref.effort;
+    }catch{}
+    syncEffortAvailability();
+})();
+modeSelect.onchange=()=>{syncEffortAvailability();saveModelPref()};
+effortSelect.onchange=saveModelPref;
+// VRAM表示の要約（担当AV）。生JSONだけでは使用率や読込中モデルが読み取りにくい
+// ため、要点を先に出し、生JSONは詳細（details）として残す。取得失敗は
+// 「なし」と混同しないよう不明・エラーとして明示する。
+function vramSummaryText(x){
+    const lines=[],gpu=x&&x.gpu;
+    if(gpu){
+        const pct=gpu.total_mib?Math.round(gpu.used_mib/gpu.total_mib*100):null;
+        lines.push('GPU: '+(gpu.name||'不明'));
+        lines.push('VRAM使用: '+gpu.used_mib+' / '+gpu.total_mib+' MiB'+(pct===null?'':'（'+pct+'%）')+'、空き '+gpu.free_mib+' MiB');
+    }else lines.push('GPU: 取得できませんでした');
+    if(Array.isArray(x&&x.loaded_models)){
+        if(x.loaded_models.length)for(const m of x.loaded_models)lines.push('読込中: '+m.name+(m.size_vram!=null?'（VRAM '+Math.round(m.size_vram/1048576)+' MiB）':'')+(m.context_length?'、コンテキスト '+m.context_length:''));
+        else lines.push('読込中モデル: なし');
+    }else lines.push('読込中モデル: 不明（取得失敗）');
+    if(x&&x.errors&&x.errors.length)lines.push('エラー: '+x.errors.join(' / '));
+    if(x&&x.measured_at)lines.push('測定時刻: '+new Date(x.measured_at*1000).toLocaleTimeString());
+    return lines.join('\n');
+}
+function benchmarkSummaryText(x){
+    const lines=['実測プローブ: '+x.model+' / コンテキスト '+x.num_ctx+' / 結果 '+(x.status==='pass'?'合格（短時間プローブ）':x.status)];
+    if(x.sampled_peak_mib!=null)lines.push('VRAMピーク: '+x.sampled_peak_mib+' MiB'+(x.sampled_min_free_mib!=null?'、最小空き '+x.sampled_min_free_mib+' MiB':''));
+    if(x.load_seconds!=null)lines.push('読込時間: '+x.load_seconds.toFixed(1)+' 秒');
+    if(x.generation_tps!=null)lines.push('生成速度: '+x.generation_tps+' t/s');
+    if(x.error)lines.push('エラー: '+x.error);
+    lines.push('※短時間プローブは全コンテキスト保証ではない');
+    return lines.join('\n');
+}
+$('gpuInfo').onclick=async()=>{try{let x=await api('/api/v1/vram'),out=document.createElement('pre');out.style.cssText='white-space:pre-wrap;max-height:50vh;overflow:auto';out.textContent=vramSummaryText(x);let raw=document.createElement('details'),rawTitle=document.createElement('summary'),rawBody=document.createElement('pre');rawTitle.textContent='生データ（JSON）';rawBody.style.cssText='white-space:pre-wrap;max-height:40vh;overflow:auto';rawBody.textContent=JSON.stringify(x,null,2);raw.append(rawTitle,rawBody);let [a,m]=field('モデル','select',''),[b,c]=field('計測コンテキスト','select','');for(let k of ['qwen','gemma','mellum'])opt(m,k,k);for(let k of [4096,8192,16384,24576,32768])opt(c,k,k);let run=document.createElement('button');run.type='button';run.textContent='短時間の実測プローブ';run.onclick=async()=>{run.disabled=true;try{out.textContent='測定中…';let result=await api('/api/v1/vram/benchmark',{method:'POST',body:JSON.stringify({model:m.value,num_ctx:Number(c.value)})});out.textContent=benchmarkSummaryText(result);rawBody.textContent=JSON.stringify(result,null,2)}catch(e){out.textContent=e.message}finally{run.disabled=false}};show('GPU測定（全コンテキスト保証ではない）',[out,a,b,run,raw],async()=>{})}catch(e){alert(e.message)}};
 
 init();setInterval(()=>{if(signedIn)check()},15000);
