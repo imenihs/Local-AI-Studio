@@ -5,7 +5,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from studio.test_runner import run_regressions, select_related_tests
+from studio.test_runner import (regression_timeout, run_regressions,
+                                select_related_tests)
 
 
 class RegressionScopeTest(unittest.TestCase):
@@ -106,3 +107,45 @@ class VerificationLevelTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             asyncio.run(run_regressions(
                 self.candidate, self.config, verification_level='everything'))
+
+class RegressionTimeoutTest(unittest.TestCase):
+    """full は180秒では完走しないため範囲別タイムアウトを固定する。"""
+
+    def test_defaults_related_180_full_1800(self):
+        self.assertEqual(regression_timeout({}, 'related'), 180)
+        self.assertEqual(regression_timeout({}, 'full'), 1800)
+
+    def test_legacy_timeout_kept_for_related_but_full_has_floor(self):
+        # 従来経路は test_timeout_seconds 既定180を渡す。related は現行維持、
+        # full は180のままでは全件がtimeout未完になるため1800を下限にする。
+        self.assertEqual(regression_timeout({}, 'related', 180), 180)
+        self.assertEqual(regression_timeout({}, 'related', 300), 300)
+        self.assertEqual(regression_timeout({}, 'full', 180), 1800)
+
+    def test_config_override_wins(self):
+        config = {'development': {'regression_timeouts': {'related': 60, 'full': 900}}}
+        self.assertEqual(regression_timeout(config, 'related', 180), 60)
+        self.assertEqual(regression_timeout(config, 'full', 180), 900)
+
+    def test_invalid_config_rejected_not_silently_defaulted(self):
+        for raw in ({'full': 5}, {'full': 1801}, {'full': True},
+                    {'full': '1800'}, {'everything': 60}, 'full'):
+            with self.assertRaises(ValueError, msg=repr(raw)):
+                regression_timeout(
+                    {'development': {'regression_timeouts': raw}}, 'full')
+
+    def test_invalid_scope_and_timeout_rejected(self):
+        with self.assertRaises(ValueError):
+            regression_timeout({}, 'none')
+        with self.assertRaises(ValueError):
+            regression_timeout({}, 'related', 0)
+
+    def test_full_run_reports_effective_timeout(self):
+        RegressionScopeTest.setUp(self)
+        result = asyncio.run(run_regressions(
+            self.candidate, {'development': {}},
+            changed_files=['studio/alpha.py'], verification_level='full',
+            timeout=180))
+        self.assertEqual(result['test_scope'], 'full')
+        self.assertEqual(result['timeout_seconds'], 1800)
+

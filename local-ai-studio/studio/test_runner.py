@@ -55,6 +55,43 @@ _DOC_EXTS={'.md','.rst','.txt','.csv'}
 _SCRIPT_EXTS={'.bat','.cmd','.ps1','.sh'}
 _SCRIPT_TEST_HINTS=('start.bat','stop.bat','reboot','process_tree','run_logged','start-mcp','start-studio','start-ollama')
 VERIFICATION_LEVELS=('none','related','full')
+
+# 回帰タイムアウトは範囲で分ける。全件 (full) は関係テスト数百件で
+# 既に180秒近くかかるため、related と同じ180秒では完走しない。
+# 既定は related=180秒 / full=1800秒。development.regression_timeouts
+# {"related": 秒, "full": 秒} でローカル設定から上書きできる。
+# 不正な設定は黙って既定へ戻さず明示エラーにする (設定したつもりで
+# 効いていない状態を作らないため)。
+DEFAULT_REGRESSION_TIMEOUTS = {'related': 180, 'full': 1800}
+
+
+def regression_timeout(config, scope, timeout=None):
+    """実効回帰タイムアウト秒を返す。scope は 'related' か 'full'。
+
+    timeout 引数は従来経路 (development.test_timeout_seconds、既定180)
+    から渡る値で、related ではそのまま使う。full では180秒のままでは
+    全件が完走しないため、regression_timeouts.full の明示設定が無い
+    限り既定1800秒を下限とする (timeout がそれより大きければそちら)。
+    """
+    if scope not in DEFAULT_REGRESSION_TIMEOUTS:
+        raise ValueError('regression timeout scope must be related or full: ' + str(scope))
+    raw = (config.get('development') or {}).get('regression_timeouts')
+    configured = {}
+    if raw is not None:
+        if not isinstance(raw, dict) or set(raw) - set(DEFAULT_REGRESSION_TIMEOUTS):
+            raise ValueError('development.regression_timeouts must be an object with related/full keys only')
+        for key, value in raw.items():
+            if type(value) is not int or not 10 <= value <= 1800:
+                raise ValueError(f'Invalid development.regression_timeouts.{key}: integer 10..1800 required')
+            configured[key] = value
+    if scope in configured:
+        return configured[scope]
+    if timeout is not None and (type(timeout) is not int or not 10 <= timeout <= 1800):
+        raise ValueError('regression timeout must be an integer 10..1800')
+    if scope == 'full':
+        return max(DEFAULT_REGRESSION_TIMEOUTS['full'], timeout or 0)
+    return timeout if timeout is not None else DEFAULT_REGRESSION_TIMEOUTS['related']
+
 def select_related_tests(candidate,changed_files,explicit=False):
     candidate=Path(candidate);changed=[str(x).replace('\\','/') for x in (changed_files or [])]
     if changed and all(Path(x).suffix.lower() in _DOC_EXTS for x in changed):
@@ -95,7 +132,7 @@ def select_related_tests(candidate,changed_files,explicit=False):
         return {'test_scope':'full','selected_tests':[],'selection_reason':'関係テストを特定できない変更があるため全件実行: '+', '.join(unmapped or changed)}
     return {'test_scope':'related','selected_tests':sorted(selected),'selection_reason':'変更ファイルに関係するテストのみ実行: '+', '.join(f'{t}←{selected[t]}' for t in sorted(selected))}
 
-async def run_regressions(candidate,config,timeout=180,changed_files=None,full_regression=False,verification_level=None):
+async def run_regressions(candidate,config,timeout=None,changed_files=None,full_regression=False,verification_level=None):
     # 検証範囲は呼び出し側 (監督AI) が指定できる。none=構文のみ、
     # related=関係テストのみ、full=全件。full_regression=true は互換のため full。
     if verification_level is not None and verification_level not in VERIFICATION_LEVELS:
@@ -109,8 +146,10 @@ async def run_regressions(candidate,config,timeout=180,changed_files=None,full_r
         selection=select_related_tests(candidate,changed_files,explicit=level=='related')
         if selection['test_scope'] in ('skipped','related') and not selection['selected_tests']:
             return {'status':'not_applicable','test_count':0,**selection,'verification_level':level or 'related','detail':selection['selection_reason']}
+    # 実効タイムアウトは選択範囲 (full/related) で決める。full は既定1800秒。
+    effective_timeout=regression_timeout(config,'full' if selection['test_scope']=='full' else 'related',timeout)
     if not host_execution_enabled(config):
-        return {'status':'skipped',**selection,'verification_level':level or ('related' if selection['test_scope']!='full' else 'full'),'detail':'Host execution requires explicit local opt-in; run in a disposable VM for untrusted changes.'}
+        return {'status':'skipped','timeout_seconds':effective_timeout,**selection,'verification_level':level or ('related' if selection['test_scope']!='full' else 'full'),'detail':'Host execution requires explicit local opt-in; run in a disposable VM for untrusted changes.'}
     # Isolated database and config; no credentials in the copied environment.
     # 子プロセス環境は必要最小限のホワイトリスト。APIキー等が環境経由で
     # テストコード（＝候補コード）へ渡る経路を塞ぐ。
@@ -122,7 +161,7 @@ async def run_regressions(candidate,config,timeout=180,changed_files=None,full_r
         argv=[sys.executable,'-m','unittest']+(['discover'] if selection['test_scope']=='full' else ['tests.'+t for t in selection['selected_tests']])+['-v']
         # 資源上限（Job Object / rlimit）付きで候補内だけ実行する。
         state,returncode=await asyncio.to_thread(
-            _run_guarded,argv,candidate,env,timeout,output,
+            _run_guarded,argv,candidate,env,effective_timeout,output,
             execution_limits(config))
         size=output.tell();output.seek(max(0,size-12000));log=output.read().decode('utf-8',errors='replace')
     # unittest returns 0 if it found no tests: don't report that as successful verification.
@@ -132,7 +171,7 @@ async def run_regressions(candidate,config,timeout=180,changed_files=None,full_r
     m=re.findall(r'Ran (\d+) tests? in',log)
     count=int(m[-1]) if m else None
     if state=='pass' and (count is None or count<(30 if selection['test_scope']=='full' else 1)):state='fail'
-    return {'status':state,'returncode':returncode,'execution_limits':execution_limits(config),'test_count':count,'log_tail':log,'output_truncated':size>12000,'scope':'candidate Python unittest suite; host execution explicitly enabled','verification_level':level or ('related' if selection['test_scope']!='full' else 'full'),**selection}
+    return {'status':state,'returncode':returncode,'timeout_seconds':effective_timeout,'execution_limits':execution_limits(config),'test_count':count,'log_tail':log,'output_truncated':size>12000,'scope':'candidate Python unittest suite; host execution explicitly enabled','verification_level':level or ('related' if selection['test_scope']!='full' else 'full'),**selection}
 
 
 # 自プロジェクトのスナップショットは既知のソースだけを写す許可リスト方式。
