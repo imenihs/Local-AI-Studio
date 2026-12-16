@@ -71,7 +71,7 @@ class DelegateWorkspaceTest(unittest.TestCase):
         (conflict / 'CLAUDE.md').write_text('規約A\n', encoding='utf-8')
         (conflict / 'Agents.md').write_text('規約B\n', encoding='utf-8')
         self.project = project
-        config = {'models': {}, 'development': {
+        config = {'models': {'qwen': 'q', 'gemma': 'g', 'mellum': 'm'}, 'thinking_models': ['qwen', 'gemma'], 'development': {
             'enabled': True,
             'workspaces': {'self': str(base), 'project': str(project),
                            'empty': str(empty), 'conflict': str(conflict)}}}
@@ -83,8 +83,8 @@ class DelegateWorkspaceTest(unittest.TestCase):
             return conn
         self.seen = []
 
-        async def ask(role, prompt):
-            self.seen.append((role, prompt))
+        async def ask(role, prompt, model=None, thinking=None):
+            self.seen.append((role, prompt, model, thinking))
             return 'answer'
         app = FastAPI()
         install(app, db, base, config, ask=ask, url='http://127.0.0.1:11434')
@@ -120,7 +120,7 @@ class DelegateWorkspaceTest(unittest.TestCase):
         expected = hashlib.sha256(
             (self.project / 'CLAUDE.md').read_bytes()).hexdigest()
         self.assertEqual(result['project_instructions'][0]['sha256'], expected)
-        role, prompt = self.seen[-1]
+        role, prompt = self.seen[-1][:2]
         self.assertEqual(role, 'code')
         self.assertIn('日本語コメント必須', prompt)
         self.assertIn('strict_types', prompt)
@@ -166,6 +166,37 @@ class DelegateWorkspaceTest(unittest.TestCase):
             'role': 'planning', 'prompt': '計画', 'workspace': 'empty'})
         self.assertEqual(r.status_code, 400, r.text)
 
+
+    def test_model_thinking_override(self):
+        # 上書き指定がaskへ渡り、結果にも記録される。
+        result, error = self.call('delegate_code', {
+            'prompt': 'x', 'model': 'qwen', 'thinking': False})
+        self.assertFalse(error, result)
+        self.assertEqual(result['model'], 'qwen')
+        self.assertEqual(result['thinking'], False)
+        self.assertEqual(self.seen[-1][2:], ('qwen', False))
+        # 既定は役割固定モデル（code=mellum）・thinking未指定。
+        result, error = self.call('delegate_code', {'prompt': 'x'})
+        self.assertFalse(error, result)
+        self.assertEqual(result['model'], 'mellum')
+        self.assertIsNone(result['thinking'])
+        self.assertEqual(self.seen[-1][2:], (None, None))
+        # 未知モデル・thinking非対応へのthinking=trueはモデル未呼び出しでエラー。
+        before = len(self.seen)
+        for arguments in ({'prompt': 'x', 'model': 'unknown'},
+                          {'prompt': 'x', 'model': 'mellum', 'thinking': True},
+                          {'prompt': 'x', 'thinking': 'yes'}):
+            result, error = self.call('delegate_code', arguments)
+            self.assertTrue(error, arguments)
+        self.assertEqual(len(self.seen), before)
+        # スキーマにmodel/thinkingが露出する。
+        r = self.client.post('/mcp', json={
+            'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+        tools = {t['name']: t for t in r.json()['result']['tools']}
+        for name in ('delegate_code', 'submit_development_job'):
+            props = tools[name]['inputSchema']['properties']
+            self.assertIn('model', props, name)
+            self.assertIn('thinking', props, name)
 
 if __name__ == '__main__':
     unittest.main()

@@ -63,7 +63,7 @@ class JobSubmitMixin:
         cfg=self.config.get('development',{})
         if not cfg.get('enabled',False):raise ValueError('Development disabled; enable locally in config.json')
         if not isinstance(request,dict):raise ValueError('Expected object')
-        if set(request)-{'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','parent_job_id','client_request_id','retry_of','test_profile','full_regression','verification_level','auto_promote','remote'}:raise ValueError('Unknown development request field')
+        if set(request)-{'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','parent_job_id','client_request_id','retry_of','test_profile','full_regression','verification_level','auto_promote','remote','model','thinking'}:raise ValueError('Unknown development request field')
         if len(json.dumps(request,ensure_ascii=False).encode('utf-8'))>1_500_000:raise ValueError('Development request too large')
         # 冪等キー: 同一キー・同一内容の再送は既存ジョブを返し、二重実行を防ぐ。
         # 同一キーで内容が違う場合は、取り違えとして明示的に拒否する。
@@ -73,6 +73,9 @@ class JobSubmitMixin:
             duplicate=self._duplicate_result(key,fingerprint)
             if duplicate:return duplicate
         if len(self.active)>=max(1,min(16,int(cfg.get('max_queued_jobs',4)))):raise ValueError('Development queue full')
+        # model/thinking上書きは投入時点で検証し、未知モデルを後段で代替しない。
+        from ..delegation import validate_override
+        validate_override(self.config,request.get('model'),request.get('thinking'))
         goal=request.get('goal');files=request.get('files');workspace=request.get('workspace','self');new_files=request.get('new_files',[])
         mode=request.get('mode','auto');deterministic=mode==DETERMINISTIC_MODE
         max_files=self.supervisor_patch_max_files() if deterministic else 8
@@ -180,7 +183,7 @@ class JobSubmitMixin:
             if len(inherit_set|set(files)|set(new_files))>MAX_FILES_PER_OP:raise ValueError(f'remote verification supports at most {MAX_FILES_PER_OP} files including inherited candidate files')
             self.remote_service.validate_remote_job(remote_spec)
         retry_of=request.get('retry_of')
-        request={'goal':goal,'files':files+new_files,'new_files':new_files,'workspace':workspace,'mode':mode,'plan':plan,'acceptance':acceptance,'ranges':ranges,'local_review':review,'base_hashes':base_hashes,'parent_job_id':parent_id,'test_profile':resolved_profile['name'] if resolved_profile else None,'full_regression':full_regression,'verification_level':verification_level,'auto_promote':auto_promote}
+        request={'goal':goal,'files':files+new_files,'new_files':new_files,'workspace':workspace,'mode':mode,'plan':plan,'acceptance':acceptance,'ranges':ranges,'local_review':review,'base_hashes':base_hashes,'parent_job_id':parent_id,'test_profile':resolved_profile['name'] if resolved_profile else None,'full_regression':full_regression,'verification_level':verification_level,'auto_promote':auto_promote,'model':request.get('model'),'thinking':request.get('thinking')}
         if mode in PATCH_MODES:request['patches']=patches
         if remote_spec is not None:request['remote']=remote_spec
         if retry_of:request['retry_of']=retry_of

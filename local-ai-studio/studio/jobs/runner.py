@@ -64,7 +64,8 @@ class JobRunnerMixin:
             step=c.execute('INSERT INTO agent_steps(job_id,role,status,elapsed,created) VALUES (?,?,?,?,?)',(id,role,'running',0,time.time())).lastrowid;c.commit()
         try:
             trace.emit('step_started',deadline_seconds=deadline)
-            result=await asyncio.wait_for(self.ask(role,text),deadline);status='completed';return result
+            req=self.raw_request(id);ov={k:req.get(k) for k in ('model','thinking') if req.get(k) is not None}
+            result=await asyncio.wait_for(self.ask(role,text,**ov) if ov else self.ask(role,text),deadline);status='completed';return result
         except asyncio.TimeoutError:
             status='timeout';trace.emit('step_timeout',deadline_seconds=deadline);raise RuntimeError(role+' timeout after '+str(deadline)+' seconds') from None
         except asyncio.CancelledError:status='cancelled';raise

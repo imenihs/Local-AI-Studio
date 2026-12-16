@@ -17,7 +17,7 @@ import httpx
 from fastapi import HTTPException
 
 from .context import ceiling as _context_ceiling, plan as _context_plan
-from .delegation import model_for as specialist_model
+from .delegation import model_for as specialist_model, validate_override
 from .ide_protocol import context_cost
 from .inference import native_chat
 from .ollama_servers import OllamaServers
@@ -272,12 +272,16 @@ def install(S):
     # 次の専門モデルはオーケストレータ（run_engine / 開発ジョブ側）が開始する。
 
     # 専門モデル呼び出し。役割ごとに thinking／回答予算を固定し、GPU ロック内で実行する。
-    async def ask_specialist(role,prompt):
-        alias=specialist_model(role,S.CONFIG)
+    async def ask_specialist(role,prompt,model=None,thinking=None):
+        # 上書き指定時のみ役割固定モデル・thinking設定を変える。既定は現行維持。
+        validate_override(S.CONFIG,model,thinking,role=role)
+        alias=model or specialist_model(role,S.CONFIG)
         trace=development_trace.get()
         # Development control tasks are short and structured. General delegated design remains unchanged.
         budgets={'planning':(False,0,768),'test_design':(False,0,768),'code':(False,0,4096),'review':(False,0,1024),'design':(True,1024,2048)}
         think,t,a=budgets.get(role,(False,0,1024)) if trace else (role in ('design','review','test_design'),2048,4096 if role=='code' else 2048)
+        if thinking is not None:
+            think=thinking; t=2048 if thinking else 0
         pol=Policy(thinking=think,thinking_budget=t,answer_budget=a,auto_retry=not bool(trace))
         with closing(S.db()) as c:
             row=c.execute("SELECT value FROM settings WHERE key='global_rules'").fetchone();rules=row[0] if row else ''
