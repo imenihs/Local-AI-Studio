@@ -15,8 +15,8 @@ Windows PC の GPU で動かす、単一ユーザー用のローカル AI 作業
    - `local-ai-studio\.venv` を作り、[requirements.txt](local-ai-studio/requirements.txt) を入れる（Python は `py -3` → `python` の順に探す。別の Python を使うときは `setup.bat -Python <python.exe のパス>`）
    - Ollama の Windows 版 zip を GitHub の公式リリースから `ollama\bin` に取得し、SHA-256 を照合する（既定は動作確認した版。`setup.bat -OllamaVersion latest` で最新版）
    - 設定の `models` にあるモデルのうち、未取得のものを `ollama pull` する（`-SkipModels` で省略）
-2. [start.bat](start.bat) で起動し、ブラウザーで `http://127.0.0.1:8765/` を開く。Ollamaとアプリはウインドウなし（非表示）で起動し、ログは `runtime\logs` に日時付き・日次ファイル（`studio-YYYY-MM-DD.log` / `ollama-<ポート>-YYYY-MM-DD.log`、追記、14日保持）で出る。MCPゲートウェイのログは `runtime\mcp-gateway\logs\gateway-YYYY-MM-DD.log`。起動に失敗したときはログフォルダが開く。従来どおりウインドウで見たい場合は `start.bat --foreground`。初回起動時に作られる `local-ai-studio\api-key.txt` の値を「APIキー設定」に入力する。
-3. 停止は [stop.bat](stop.bat)。
+2. [start.bat](start.bat) で起動し、ブラウザーで `http://127.0.0.1:8765/` を開く。Ollamaとアプリはウインドウなし（非表示）で起動し、ログは `runtime\logs` に日時付き・日次ファイル（`studio-YYYY-MM-DD.log` / `ollama-<ポート>-YYYY-MM-DD.log`、追記、14日保持）で出る。MCPゲートウェイのログは `runtime\mcp-gateway\logs\gateway-YYYY-MM-DD.log`。起動結果はバージョン付きで通知され、`runtime\logs\startup.log` にも日時付きで残る。失敗時もフォルダやウインドウは開かず、通知にログの場所が出る。従来どおりウインドウで見たい場合は `start.bat --foreground`。初回起動時に作られる `local-ai-studio\api-key.txt` の値を「APIキー設定」に入力する。
+3. 停止は [stop.bat](stop.bat)、再起動は [reboot.bat](reboot.bat)。スクリプトから呼ぶときは `setup.bat` / `stop.bat` / `reboot.bat` に `--no-pause` を付けるとキー入力待ちをしない。
 
 ## 設定
 

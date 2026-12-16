@@ -1,12 +1,21 @@
 @echo off
 rem Starts Local AI Studio (gateway + Ollama + app) without leaving windows open.
-rem Double-clicking relaunches this script hidden; on failure the log folder
-rem (runtime\logs) is opened instead. Pass --foreground to run in this window.
+rem Double-clicking relaunches this script hidden. The result (with version)
+rem is reported by balloon notification and runtime\logs\startup.log; no
+rem folder or window is opened, even on failure. The notification names the
+rem log location. Pass --foreground to run in this window.
 setlocal
+if not "%~2"=="" goto :usage
+if "%~1"=="" goto :hidden
 if /i "%~1"=="--foreground" goto :run
 if /i "%~1"=="--hidden-run" goto :run
+goto :usage
+:hidden
 powershell.exe -NoProfile -ExecutionPolicy Bypass -Command "Start-Process -FilePath '%~f0' -ArgumentList '--hidden-run' -WindowStyle Hidden"
 exit /b %ERRORLEVEL%
+:usage
+echo [ERROR] Usage: start.bat [--foreground]
+exit /b 2
 
 :run
 if /i "%~1"=="--hidden-run" set "LOCALAI_HIDDEN_LAUNCH=1"
@@ -14,11 +23,9 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0local-ai-studio\to
 if errorlevel 1 (
   echo [ERROR] Could not start the Web and MCP gateway. Check runtime\mcp-gateway\logs.
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0local-ai-studio\tools\show_startup_result.ps1" -Status fail -Message "[ERROR] Local AI Studio gateway failed to start. Logs: runtime\mcp-gateway\logs"
-  if defined LOCALAI_HIDDEN_LAUNCH (
-    if exist "%~dp0runtime\mcp-gateway\logs" start "" explorer.exe "%~dp0runtime\mcp-gateway\logs"
-  ) else (
-    pause
-  )
+  rem Hidden/no-pause runs must not open Explorer or wait for a key:
+  rem show_startup_result.ps1 already notified and logged the log location.
+  if not defined LOCALAI_HIDDEN_LAUNCH if not defined LOCALAI_NO_PAUSE pause
   exit /b 1
 )
 call "%~dp0local-ai-studio\start.bat"
