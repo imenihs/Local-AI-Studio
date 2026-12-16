@@ -11,6 +11,13 @@ def render_markdown(p:dict):
     # Preserve math as text tokens so Markdown does not consume TeX backslashes.
     def math_rule(state:StateInline,silent:bool):
         pos=state.pos;src=state.src
+        # エスケープされた \$ はリテラルのドル記号。バックスラッシュを落とすと
+        # 表示側が $..$ のペアを数式と誤認するため、\$ のまま温存する
+        # （表示側 convertInlineMath と MathJax の processEscapes が処理する）。
+        if src.startswith('\\$',pos):
+            if not silent:
+                token=state.push('text','',0);token.content='\\$'
+            state.pos=pos+2;return True
         for opening,closing in (('$$','$$'),('\\[','\\]'),('\\(','\\)'),('$','$')):
             if not src.startswith(opening,pos):continue
             end=src.find(closing,pos+len(opening))
@@ -34,7 +41,8 @@ def render_markdown(p:dict):
         return highlight(code,lexer,HtmlFormatter(nowrap=True))
     # 生HTML・リンク・画像・自動リンクを無効化し、モデル出力経由のスクリプト注入や外部参照を塞ぐ。
     # 入力長にも上限を掛け、巨大本文で描画処理を圧迫しない。
-    md=MarkdownIt('commonmark',{'html':False,'linkify':False,'highlight':highlight_code}).enable('table').disable(['image','link','autolink'])
+    # 表と打ち消し（~~..~~、モデル出力で頻出）は有効化する。
+    md=MarkdownIt('commonmark',{'html':False,'linkify':False,'highlight':highlight_code}).enable(['table','strikethrough']).disable(['image','link','autolink'])
     md.inline.ruler.before('escape','local_math',math_rule)
     return {'html':md.render(str(p.get('text',''))[:200000])}
 

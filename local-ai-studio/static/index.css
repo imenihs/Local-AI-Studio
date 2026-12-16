@@ -66,3 +66,23 @@ button,select,form,dialog,.user,.chip{border:1px solid CanvasText}
 :focus-visible{outline-color:Highlight}
 .active{outline:2px solid Highlight}
 }
+/* Markdown本文の読みやすさ（画面のみ。印刷は上の印刷規則を正とする）。
+   見出しを本文スケールへ抑え、段落・リストの余白、インラインコードの地色、
+   表見出しの地色とセル内折り返しを付ける。地色は両テーマで使える中間灰。 */
+@media screen{
+.rendered>:first-child{margin-top:0}
+.rendered>:last-child{margin-bottom:0}
+.rendered p,.rendered ul,.rendered ol,.rendered blockquote{margin:.6em 0}
+.rendered h1,.rendered h2,.rendered h3,.rendered h4,.rendered h5,.rendered h6{line-height:1.35;margin:.9em 0 .4em}
+.rendered h1{font-size:1.5em}
+.rendered h2{font-size:1.3em}
+.rendered h3{font-size:1.15em}
+.rendered h4,.rendered h5,.rendered h6{font-size:1em}
+.rendered ul,.rendered ol{padding-left:1.6em}
+.rendered li{margin:.2em 0}
+.rendered :not(pre)>code{background:rgba(127,127,127,.2);padding:.1em .35em;border-radius:5px;overflow-wrap:anywhere}
+.rendered th{background:rgba(127,127,127,.18)}
+.rendered td,.rendered th{overflow-wrap:anywhere}
+.rendered hr{border:0;border-top:1px solid var(--border);margin:1em 0}
+.codeLang{margin-right:auto;align-self:center;font-size:12px;color:var(--muted);font-family:Consolas,monospace}
+}

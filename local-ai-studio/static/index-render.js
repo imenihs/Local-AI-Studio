@@ -21,13 +21,15 @@ function applyHtml(el,html){
     el.innerHTML=html;
     el.classList.add('rendered');
     for(const pre of el.querySelectorAll('pre')){
-        const code=pre.textContent,tools=document.createElement('div'),b=document.createElement('button'),d=document.createElement('button');
+        const code=pre.textContent,tools=document.createElement('div'),b=document.createElement('button'),d=document.createElement('button'),label=document.createElement('span');
         tools.className='codeTools';
+        // 言語名を左端に表示し、何のコードか一目で分かるようにする。
+        label.className='codeLang';label.textContent=((pre.querySelector('code')?.className||'').match(/language-(\S+)/)||[])[1]||'コード';
         b.type='button';b.className='copyCode';b.textContent='コードをコピー';
-        b.onclick=async()=>{try{await navigator.clipboard.writeText(code);b.textContent='コピー済み'}catch{alert('コピーできませんでした')}};
+        b.onclick=async()=>{try{await navigator.clipboard.writeText(code);b.textContent='コピー済み';setTimeout(()=>b.textContent='コードをコピー',2000)}catch{alert('コピーできませんでした')}};
         d.type='button';d.textContent='ダウンロード';
         d.onclick=()=>{const name=prompt('ファイル名',codeFileName(pre));if(name&&name.trim())saveBlob(new Blob([code],{type:'text/plain;charset=utf-8'}),name.trim())};
-        tools.append(b,d);pre.before(tools);
+        tools.append(label,b,d);pre.before(tools);
     }
 }
 // Markdown 描画はサーバへ依頼する。失敗時はプレーンテキスト表示に落とし、回答自体は失わない。

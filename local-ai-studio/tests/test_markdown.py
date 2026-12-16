@@ -155,5 +155,58 @@ class SafetyTest(unittest.TestCase):
 
 
 
+class MarkdownDisplayTest(unittest.TestCase):
+    """打ち消し・表・コード・\$ 温存と、表示側CSS/JSの契約。"""
+
+    def test_strikethrough_rendered(self):
+        out = html('~~旧案~~ と **新案**')
+        self.assertIn('<s>旧案</s>', out)
+        self.assertIn('<strong>新案</strong>', out)
+
+    def test_strikethrough_not_in_code_or_math(self):
+        self.assertNotIn('<s>', html('`~~x~~`'))
+        out = html('$a~~b$')
+        self.assertIn('$a~~b$', out)
+        self.assertNotIn('<s>', out)
+
+    def test_escaped_dollar_preserved_for_display_side(self):
+        # \$ のバックスラッシュを落とすと表示側が $..$ を数式と誤認する。
+        self.assertIn(r'\$x_1\$', html(r'\$x_1\$'))
+        self.assertIn(r'\$5', html(r'価格は \$5 です'))
+
+    def test_table_rendered_with_alignment(self):
+        out = html('| 名前 | 値 |\n| --- | ---: |\n| a | 1 |')
+        self.assertIn('<table>', out)
+        self.assertIn('<th>名前</th>', out)
+        self.assertIn('text-align:right', out)
+        self.assertIn('>1</td>', out)
+
+    def test_code_block_highlight_and_language_class(self):
+        out = html('```python\nx = 1\n```')
+        self.assertIn('language-python', out)
+        self.assertIn('<span class=', out)  # pygments のハイライトspan
+        self.assertIn('<code>x</code>', html('`x`'))
+
+    def test_unknown_language_falls_back_to_plain_code(self):
+        out = html('```no-such-lang\nhello\n```')
+        self.assertIn('hello', out)
+
+    def test_links_and_images_stay_disabled(self):
+        self.assertNotIn('<a ', html('[x](https://example.com)'))
+        self.assertNotIn('<img', html('![x](https://example.com/a.png)'))
+
+    def test_display_css_and_code_label_contract(self):
+        css = (ROOT / 'static' / 'index.css').read_text(encoding='utf-8')
+        render = (ROOT / 'static' / 'index-render.js').read_text(encoding='utf-8')
+        # インラインコードの地色・表見出し・見出しスケール（画面のみ）。
+        self.assertIn('.rendered :not(pre)>code', css)
+        self.assertIn('.rendered th{background:', css)
+        self.assertIn('.rendered h1{font-size:1.5em}', css)
+        self.assertIn('.codeLang{', css)
+        # コードブロックの言語ラベルと、コピー後ラベルの復帰。
+        self.assertIn("label.className='codeLang'", render)
+        self.assertIn("setTimeout(()=>b.textContent='コードをコピー',2000)", render)
+
+
 if __name__ == '__main__':
     unittest.main()
