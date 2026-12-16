@@ -65,7 +65,7 @@ async function readRun(v,response){
                 const toolMarks={start:'▶ ',ok:'✓ ',error:'✕ ',confirmation_required:'⚠ '};
                 const toolItem=stageItem(v.stages,(toolMarks[x.phase]||'')+'ツール：'+x.text,x.detail);
                 toolItem.classList.add('toolStage','tool-'+(x.phase||'ok'));
-                setProgress(x.phase==='start'?x.text+'…':x.phase==='error'?'ツールが失敗しました。回答を生成中…':x.phase==='confirmation_required'?'実行前確認が必要です。回答を生成中…':'回答を生成中…');
+                setProgress(x.phase==='start'?x.text+'…':x.phase==='error'?'ツールが失敗しました。回答を生成中…':x.phase==='confirmation_required'?'実行前確認が必要です。提示内容を確認し、よければ次のメッセージで承認してください…':'回答を生成中…');
                 // 投入したジョブ／開始したテストは完了通知の監視対象にする。
                 if(x.job_id)watchChatJob(x.job_id,x.job_status);
                 if(x.test_run_id)watchChatTest(x.test_run_id,x.test_status);
@@ -205,6 +205,11 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 const watchedChatJobs=new Map(),watchedChatTests=new Map(),watchedChatExecutions=new Map();
 let chatJobPollTimer=null;
 const chatJobLabels={needs_review:'承認待ちになりました',failed:'失敗しました',cancelled:'中止されました',interrupted:'中断しました',running:'実行中です'};
+// テスト・実行系・検証の状態も生の英語値だけで出さず日本語化する（未知値は生値を残す）。
+const chatRunLabels={completed:'完了しました',passed:'合格しました',pass:'合格',failed:'失敗しました',fail:'不合格',cancelled:'中止されました',timeout:'時間上限を超えました',error:'エラーになりました',skipped:'未実行です',not_run:'未実行です'};
+function chatRunLabel(status){return chatRunLabels[status]||status}
+// 完了通知は通常の発言と違い、スクリーンリーダーにも届くよう live region にする。
+function notifyChat(text){const el=msg('assistant',text);el.classList.add('jobNotice');el.setAttribute('role','status');el.setAttribute('aria-live','polite');return el}
 function watchChatJob(id,status){
     if(!id||watchedChatJobs.has(id))return;
     watchedChatJobs.set(id,status||null);startChatJobPolling();
@@ -253,9 +258,9 @@ async function pollChatJobs(){
         }
         watchedChatJobs.delete(job.id);
         if(before===job.status&&!promoted)continue;
-        const verification=job.verification?`検証: ${job.verification.status}（回帰: ${job.verification.regressions?.status??'—'}）`:'';
+        const verification=job.verification?`検証: ${chatRunLabel(job.verification.status)}（回帰: ${job.verification.regressions?.status?chatRunLabel(job.verification.regressions.status):'—'}）`:'';
         const changed=job.changed_files?.length?'変更: '+job.changed_files.join(', '):'';
-        msg('assistant','【ジョブ通知】ジョブ '+job.id.slice(0,8)+' が'+(promoted?'正式反映済みです':(chatJobLabels[job.status]||job.status))+'。'+[changed,verification,job.error?'エラー: '+job.error:''].filter(Boolean).join(' ')+' 差分・詳細は「差分を見せて」と聞くか開発画面で確認できます。');
+        notifyChat('【ジョブ通知】ジョブ '+job.id.slice(0,8)+' が'+(promoted?'正式反映済みです':(chatJobLabels[job.status]||job.status))+'。'+[changed,verification,job.error?'エラー: '+job.error:''].filter(Boolean).join(' ')+' 差分・詳細は「差分を見せて」と聞くか開発画面で確認できます。');
     }
     // 権限外・未知で返らなかった監視対象は溜め込まない。
     if(data.jobs)for(const id of [...watchedChatJobs.keys()]){
@@ -268,7 +273,7 @@ async function pollChatJobs(){
         watchedChatTests.delete(run.test_run_id);
         if(before===run.status)continue;
         const result=run.result||{};
-        msg('assistant','【テスト通知】テスト実行 '+run.test_run_id.slice(0,8)+'（ジョブ '+String(run.id||'').slice(0,8)+'）: '+run.status+(result.test_count!=null?'（'+result.test_count+'件）':'')+(result.detail?' '+result.detail:''));
+        notifyChat('【テスト通知】テスト実行 '+run.test_run_id.slice(0,8)+'（ジョブ '+String(run.id||'').slice(0,8)+'）: '+chatRunLabel(run.status)+(result.test_count!=null?'（'+result.test_count+'件）':'')+(result.detail?' '+result.detail:''));
     }
     if(data.test_runs)for(const id of [...watchedChatTests.keys()]){
         if(!data.test_runs.some(r=>r.test_run_id===id))watchedChatTests.delete(id);
@@ -280,7 +285,7 @@ async function pollChatJobs(){
         watchedChatExecutions.delete(run.execution_id);
         if(before===run.status)continue;
         const detail=run.error||run.result?.error_message||run.result?.error||'';
-        msg('assistant','【実行通知】'+(run.label||run.kind||'実行系')+'（実行ID '+run.execution_id.slice(0,8)+'）: '+run.status+(detail?' '+detail:'')+(run.audit_error?' 監査記録エラー: '+run.audit_error:''));
+        notifyChat('【実行通知】'+(run.label||run.kind||'実行系')+'（実行ID '+run.execution_id.slice(0,8)+'）: '+chatRunLabel(run.status)+(detail?' '+detail:'')+(run.audit_error?' 監査記録エラー: '+run.audit_error:''));
     }
     if(data.executions)for(const id of [...watchedChatExecutions.keys()]){
         if(!data.executions.some(r=>r.execution_id===id))watchedChatExecutions.delete(id);

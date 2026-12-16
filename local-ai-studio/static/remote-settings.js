@@ -45,7 +45,7 @@ function editorChanged(e) {
 document.addEventListener("input", editorChanged);
 document.addEventListener("change", editorChanged);
 window.addEventListener("beforeunload", e => {
-  if (settingsDirty || pendingEditors.size) { e.preventDefault(); e.returnValue = ""; }
+  if (settingsDirty || pendingEditors.size || grantDirty) { e.preventDefault(); e.returnValue = ""; }
 });
 function resetEditor(kind) {
   const editor = $(kind + "-editor");
@@ -578,6 +578,16 @@ document.querySelectorAll(".settings-save-btn").forEach((b) => {
 
 // 資源割当（管理UI）。新規付与は初回帰属確認を明示してからPUTする。
 let grantState = null;
+// 資源割当は上部の「設定を保存」の対象外で別保存のため、未保存表示と
+// 二重送信防止を割当側でも持つ（チェック変更だけでは保存されない）。
+let grantDirty = false;
+let savingGrants = false;
+function refreshGrantDirty() {
+  $("grant-dirty").hidden = !grantDirty;
+  $("grant-save").disabled = savingGrants;
+  $("grant-reload").disabled = savingGrants;
+}
+function setGrantDirty(dirty) { grantDirty = dirty; refreshGrantDirty(); }
 async function loadGrants() {
   try {
     grantState = await api("/api/v1/admin/resource-grants");
@@ -590,7 +600,9 @@ function currentGrantUser() {
   return grantState?.users.find(u => u.user_id === $("grant-user").value);
 }
 function renderGrants() {
+  setGrantDirty(false);
   const user = currentGrantUser();
+  if (user) $("grant-user").dataset.currentName = user.username;
   const box = $("grant-resources");
   if (!user) { box.textContent = "対象ユーザーがいません。"; return; }
   box.replaceChildren(...grantState.available.map(name => {
@@ -608,14 +620,28 @@ function renderGrants() {
     (grantState.diagnostics.map(d => `${d.workspace}:${d.state}`).join("、") || "なし") +
     " / 実行可否: " + (user.workspaces.length ? "割当済み資源のみ可（実行前確認・資源上限あり）" : "不可（割当なし）");
 }
-$("grant-user").onchange = renderGrants;
+$("grant-resources").addEventListener("change", () => setGrantDirty(true));
+$("grant-user").onchange = () => {
+  // 未保存の割当変更を黙って捨てて別ユーザーの表示へ切り替えない。
+  if (grantDirty && !confirm("未保存の割当変更があります。保存せずにユーザーを切り替えますか？変更は破棄されます。")) {
+    $("grant-user").value = grantState.users.find(u =>
+      [...document.querySelectorAll("[data-grant-resource]")].length &&
+      u.username === $("grant-user").dataset.currentName)?.user_id
+      || $("grant-user").value;
+    return;
+  }
+  $("grant-user").dataset.currentName = currentGrantUser()?.username || "";
+  renderGrants();
+};
 $("grant-reload").onclick = loadGrants;
 $("grant-save").onclick = async () => {
+  if (savingGrants) return;
   const user = currentGrantUser();
   if (!user) return;
   const wanted = [...document.querySelectorAll("[data-grant-resource]:checked")]
     .map(el => el.value);
   if (!confirm(`${user.username} の割当を [${wanted.join(", ") || "なし"}] にしますか？\n付けた資源は本人が実行前確認のうえ資源上限の範囲で実行できるようになり、外した資源は実行できなくなります。`)) return;
+  savingGrants = true; refreshGrantDirty();
   try {
     // 新規付与分だけ初回帰属確認（発行→明示確定）を先に行う。
     for (const name of wanted.filter(n => !user.workspaces.includes(n))) {
@@ -637,6 +663,7 @@ $("grant-save").onclick = async () => {
     show("grant-result", `保存しました。revision ${r.revision}。割当済み資源は本人が実行前確認のうえ実行できます。`);
     await loadGrants();
   } catch (e) { showError("grant-result", e); await loadGrants(); }
+  finally { savingGrants = false; refreshGrantDirty(); }
 };
 loadGrants();
 loadSettings();

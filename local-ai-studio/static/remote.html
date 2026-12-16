@@ -33,7 +33,7 @@
     </header>
     <div class="content">
       <div class="feedback-area">
-        <div id="dirty-banner" class="dirty" hidden><span id="dirty-message">未保存の変更があります。</span><div class="dirty-actions"><button type="button" id="settings-discard">変更を破棄</button><button type="button" id="settings-save" class="settings-save-btn primary" title="SSH・エージェント・GitHub・共通設定をまとめて保存します。資源割当・バックアップ設定は対象外です" aria-label="設定を保存（SSH・エージェント・GitHub・共通設定をまとめて保存。資源割当・バックアップ設定は対象外）">設定を保存</button></div></div>
+        <div id="dirty-banner" class="dirty" role="status" aria-live="polite" hidden><span id="dirty-message">未保存の変更があります。</span><div class="dirty-actions"><button type="button" id="settings-discard">変更を破棄</button><button type="button" id="settings-save" class="settings-save-btn primary" title="SSH・エージェント・GitHub・共通設定をまとめて保存します。資源割当・バックアップ設定は対象外です" aria-label="設定を保存（SSH・エージェント・GitHub・共通設定をまとめて保存。資源割当・バックアップ設定は対象外）">設定を保存</button></div></div>
         <pre id="settings-result" class="result feedback" role="status" aria-live="polite"></pre>
       </div>
       <section id="status" class="remote-panel" aria-labelledby="overview-heading">
@@ -272,6 +272,7 @@
     <label>ユーザー <select id="grant-user"></select></label>
     <div id="grant-resources"><p class="note">読み込み中…</p></div>
     <p id="grant-diagnostics" class="note"></p>
+    <p id="grant-dirty" class="note" role="status" aria-live="polite" hidden>未保存の割当変更があります。「割当を保存」で確定します（上部の「設定を保存」の対象外で、ユーザーを切り替えると破棄されます）。</p>
     <button type="button" id="grant-reload">再読み込み</button>
     <button type="button" id="grant-save" class="primary" title="上部の「設定を保存」とは別に、資源割当だけを保存します" aria-label="割当を保存（資源割当だけを保存。上部の設定を保存とは別）">割当を保存</button>
     <pre id="grant-result" class="result" role="status" aria-live="polite"></pre>

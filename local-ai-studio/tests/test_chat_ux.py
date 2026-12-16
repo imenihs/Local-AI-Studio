@@ -95,7 +95,7 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(mark, run)
         self.assertIn("'tool-'+(x.phase||'ok')", run)
         self.assertIn("ツールが失敗しました。回答を生成中…", run)
-        self.assertIn("実行前確認が必要です。回答を生成中…", run)
+        self.assertIn("実行前確認が必要です。提示内容を確認し、よければ次のメッセージで承認してください…", run)
         self.assertIn(".stage.tool-error{color:#ff9b9b}", self.css)
         self.assertIn(".stage.tool-error{color:#b91c1c}", self.css)
         # 検索はタイトル＋本文が対象。placeholder等を実範囲へそろえる。
@@ -138,6 +138,22 @@ class ChatUxTest(unittest.TestCase):
         self.assertNotIn("show('GPU測定", ui)
         # 判定はハッシュ比較で、入力値の平文コピーを保持しない。
         self.assertIn("function modalValuesHash()", ui)
+
+    def test_job_notifications_are_live_and_japanese(self):
+        # ジョブ/テスト/実行の完了通知は live region で読み上げられ、
+        # 状態は生の英語値だけで出さない（タスクN）。
+        run = self.js["index-run.js"]
+        self.assertIn("function notifyChat(text)", run)
+        self.assertIn("el.setAttribute('aria-live','polite')", run)
+        self.assertIn("function chatRunLabel(status)", run)
+        for marker in ("notifyChat('【ジョブ通知】",
+                       "notifyChat('【テスト通知】",
+                       "notifyChat('【実行通知】",
+                       "chatRunLabel(run.status)",
+                       "次のメッセージで承認してください"):
+            self.assertIn(marker, run)
+        self.assertNotIn("msg('assistant','【ジョブ通知】", run)
+        self.assertNotIn("msg('assistant','【テスト通知】", run)
 
     def test_destructive_confirms_name_target_and_irreversibility(self):
         self.assertIn("資料「'+f.name+'」を完全に削除しますか？"

@@ -48,6 +48,21 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertIn("#chatSearch{font-size:16px}", mobile)
         self.assertIn("@media(prefers-reduced-motion:reduce)", self.css)
 
+    def test_dev_tabs_and_deadline_progress_are_accessible(self):
+        # dev画面のタブは role/aria-controls/矢印キー移動を持ち、
+        # 制限時間バーは progressbar として割合が読めること（タスクN）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for name in ("live", "events", "diff", "verify", "request"):
+            self.assertIn(f'role="tab" id="tabbtn-{name}"', dev)
+            self.assertIn(f'aria-controls="tab-{name}"', dev)
+            self.assertIn(f'id="tab-{name}" class="tab" role="tabpanel" '
+                          f'aria-labelledby="tabbtn-{name}"', dev)
+        self.assertIn("e.key==='ArrowRight'", dev)
+        self.assertIn("b.tabIndex=on?0:-1", dev)
+        self.assertIn('id="deadlineProgress" role="progressbar"', dev)
+        self.assertIn("setAttribute('aria-valuenow'", dev)
+        self.assertIn('<th scope="col">役割</th>', dev)
+
     def test_text_colors_meet_wcag_aa_contrast(self):
         variables = dict(re.findall(r"--(bg|side|muted|accent):(#[0-9a-fA-F]{6})",
                                     self.css))

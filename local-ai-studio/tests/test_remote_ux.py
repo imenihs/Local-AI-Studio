@@ -157,6 +157,23 @@ class RemoteUXTest(unittest.TestCase):
                       '登録エージェントなし', '（保存で反映）'):
             self.assertNotIn(stale, settings)
 
+    def test_grant_unsaved_state_and_double_submit_guard(self):
+        # 資源割当は別保存のため、未保存表示・切替確認・二重送信防止を
+        # 割当側でも持ち、未保存バナー自体も読み上げられること（タスクN）。
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        self.assertIn('id="dirty-banner" class="dirty" role="status" '
+                      'aria-live="polite"', html)
+        self.assertIn('id="grant-dirty"', html)
+        self.assertIn('上部の「設定を保存」の対象外', html)
+        for marker in ('let grantDirty = false', 'let savingGrants = false',
+                       'function refreshGrantDirty()',
+                       '$("grant-resources").addEventListener("change"',
+                       '未保存の割当変更があります。保存せずにユーザーを切り替えますか',
+                       'if (savingGrants) return;',
+                       'grantDirty) { e.preventDefault()'):
+            self.assertIn(marker, js)
+
     def test_no_json_textarea_for_test_profiles_and_key_normalization(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
         js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
