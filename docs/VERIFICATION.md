@@ -175,4 +175,6 @@
 | 2026-12-15 | 84e53f013e654bcc8861f3bceb9da3c7 | Windows候補環境 | 関連回帰 | 99件中85件成功、14件未実施、failure/error 0 | test_remote_browserを選定、旧候補から1件増えskip不変。試験個別ログは末尾切り捨て。POSIX専用・symlink条件等のskipあり。 |
 | 2026-12-15 | 同上 | 隔離ブラウザ・固定API fixture | 管理者/閲覧者のDOM操作、遷移、保存取消/破棄、設定保持、対象別検証表示、狭幅 | 関連回帰合格 | 実設定・認証済み本番との通信なし。本番の通し確認は未実施。 |
 | 2026-12-15 | 同上 | 監督AI V8 | remote.js / remote-settings.js 構文 | 合格 | new Functionによる非実行パース。ホスト専用構文検査器は未導入。 |
+| 2026-12-16 | 0.10.0候補 | 実機Windows・静的照合 | 入口漏れ照合 | 漏れなし（Studio116ルート+gateway全登録をstage1判定と突合）。試験列挙漏れ5経路追加、ユーザ管理ゲートをgateway_key中継にも適用 | 実HTTPプローブ未実施。認証後本番画面通し確認未実施 |
+| 2026-12-16 | 0.10.0候補 | 実機Windows関係回帰 | skip16分類 | POSIX専用統合13+POSIX権限1+POSIXパス1+symlink作成不可1と確定。全て未実施で合格扱いしない | Linux実行証跡なし。遠隔実行解禁・v0.11.1完了の前提としてLinux実行と本書記録が必要。Windows junction/reparse逸脱試験は不在 |
 |  |  |  |  |  |  |
