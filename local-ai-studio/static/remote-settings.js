@@ -15,7 +15,7 @@ function refreshDirty() {
   $("dirty-banner").hidden = !settingsDirty && !pendingEditors.size;
   $("dirty-message").textContent = pendingEditors.size
     ? "登録・編集フォームに未反映の入力があります。先に一覧へ反映するか、入力を取り消してください。"
-    : "未保存の設定変更があります。";
+    : "未保存の設定変更があります。「設定を保存」でSSH・エージェント・GitHub・共通設定をまとめて保存します（資源割当・バックアップ設定は対象外）。";
   $("settings-save").disabled = !configEditable || savingSettings || !settingsDirty || pendingEditors.size > 0;
   $("settings-discard").disabled = savingSettings || (!settingsDirty && !pendingEditors.size);
 }
@@ -58,12 +58,24 @@ function resetEditor(kind) {
   // テストプロファイル行は動的生成のため、空の1行へ戻す。
   renderProfileRows("set-" + kind + "-profile-rows", {});
   pendingEditors.delete(editor.id);
-  $(kind === "ssh" ? "set-ssh-add" : "set-gh-add").textContent = "保存";
+  // 編集終了時は見出しと保存ボタンの文言を新規登録時の表示へ戻す。
+  const labels = {
+    ssh: ["ssh-editor-summary", "＋ SSH接続先を登録・編集", "set-ssh-add", "この接続先を保存（設定全体）"],
+    gh: ["gh-editor-summary", "＋ GitHubソースを登録・編集", "set-gh-add", "このソースを保存（設定全体）"],
+  };
+  const [summaryId, summaryText, addId, addText] = labels[kind];
+  $(summaryId).textContent = summaryText;
+  $(addId).textContent = addText;
   editor.open = false;
   refreshDirty();
 }
 document.querySelectorAll("[data-discard-editor]").forEach(b => {
-  b.onclick = () => resetEditor(b.dataset.discardEditor);
+  b.onclick = () => {
+    const kind = b.dataset.discardEditor;
+    resetEditor(kind);
+    // 閉じたフォーム内にフォーカスを残さず、一覧側の見出しへ戻す。
+    $(kind + "-editor-summary").focus();
+  };
 });
 
 // 必須項目の不足をまとめて示し、最初の不足欄へフォーカスする。
@@ -190,8 +202,8 @@ function renderSettings(syncFields = true) {
           : `${esc(r.worktree_retention_days || 7)}日（全体）`;
         return `<tr><td>${esc(n)}</td><td>${esc(t.user)}@${esc(t.host)}:${esc(t.port || 22)}</td>` +
           `<td>${t.allowed ? "許可" : "未許可"}</td><td>${retention}</td>` +
-          `<td><button data-ssh-edit="${esc(n)}">編集</button>` +
-          `<button data-ssh-del="${esc(n)}">削除</button></td></tr>`;
+          `<td><button data-ssh-edit="${esc(n)}" aria-label="SSH接続先「${esc(n)}」を編集">編集</button>` +
+          `<button data-ssh-del="${esc(n)}" aria-label="SSH接続先「${esc(n)}」を削除">削除</button></td></tr>`;
       }).join("") + "</table>"
     : "<p>SSHターゲット未登録</p>";
   const ghNames = Object.keys(r.github_sources || {});
@@ -202,8 +214,8 @@ function renderSettings(syncFields = true) {
         return `<tr><td>${esc(n)}</td><td>${esc(g.branch)}</td>` +
           `<td>${esc(g.base_branch || "main")}</td>` +
           `<td>${g.allow_github_write ? "許可" : "未許可"}</td>` +
-          `<td><button data-gh-edit="${esc(n)}">編集</button>` +
-          `<button data-gh-del="${esc(n)}">削除</button></td></tr>`;
+          `<td><button data-gh-edit="${esc(n)}" aria-label="GitHubソース「${esc(n)}」を編集">編集</button>` +
+          `<button data-gh-del="${esc(n)}" aria-label="GitHubソース「${esc(n)}」を削除">削除</button></td></tr>`;
       }).join("") + "</table>"
     : "<p>GitHubソース未登録</p>";
   document.querySelectorAll("[data-ssh-del]").forEach((b) => {
@@ -240,10 +252,13 @@ function renderSettings(syncFields = true) {
       $("set-ssh-retention").value = t.worktree_retention_days ?? "";
       $("set-ssh-allowed").checked = !!t.allowed;
       renderProfileRows("set-ssh-profile-rows", t.test_profiles || {});
-      $("set-ssh-add").textContent = `ターゲット「${n}」を更新して保存`;
+      $("set-ssh-add").textContent = `ターゲット「${n}」を更新して保存（設定全体）`;
+      $("ssh-editor-summary").textContent =
+        `「${n}」を編集中（名前は変更できません。別名にする場合は新規登録して旧名を削除）`;
       $("ssh-step1").scrollIntoView({ behavior: "smooth" });
+      $("set-ssh-host").focus();
       show("settings-result",
-        `「${n}」を編集中です。内容を変更して保存してください。`);
+        `「${n}」を編集中です。名前は変更できません。内容を変更して保存してください。`);
     };
   });
   document.querySelectorAll("[data-gh-edit]").forEach((b) => {
@@ -264,10 +279,13 @@ function renderSettings(syncFields = true) {
       $("set-gh-check").checked = !!g.allow_check_execution;
       $("set-gh-write").checked = !!g.allow_github_write;
       renderProfileRows("set-gh-profile-rows", g.test_profiles || {});
-      $("set-gh-add").textContent = `ソース「${n}」を更新して保存`;
+      $("set-gh-add").textContent = `ソース「${n}」を更新して保存（設定全体）`;
+      $("gh-editor-summary").textContent =
+        `「${n}」を編集中（名前は変更できません。別名にする場合は新規登録して旧名を削除）`;
       $("gh-step1").scrollIntoView({ behavior: "smooth" });
+      $("set-gh-repo").focus();
       show("settings-result",
-        `「${n}」を編集中です。内容を変更して保存してください。`);
+        `「${n}」を編集中です。名前は変更できません。内容を変更して保存してください。`);
     };
   });
   $("settings-body").textContent =
@@ -280,8 +298,8 @@ function renderSettingsAgents(agents) {
     ? "<table><tr><th>名前 / ID</th><th>接続状態</th><th>最終通信</th><th>管理</th></tr>" +
       agents.map((a) => `<tr><td>${esc(a.name)}<br><small class="note">${esc(a.agent_id)}</small></td>` +
         `<td>${esc(agentLabel(a))}</td><td>${esc(agentLastSeen(a))}</td>` +
-        `<td><button data-agent-edit="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}">名前を変更</button>` +
-        `${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}">失効</button>`}</td></tr>`
+        `<td><button data-agent-edit="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}" aria-label="エージェント「${esc(a.name)}」の名前を変更">名前を変更</button>` +
+        `${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}" aria-label="エージェント「${esc(a.name)}」を失効">失効</button>`}</td></tr>`
       ).join("") + "</table>"
     : "<p>登録エージェントなし</p>";
   // 名前は表示用の呼び名。変更しても対象PC側の設定・トークンはそのまま使える。

@@ -52,6 +52,27 @@ class RemoteUXTest(unittest.TestCase):
         self.assertIn('実行前確認', html)
         self.assertIn('割当済み資源のみ可', js)
 
+    def test_settings_save_scope_back_and_edit_labels(self):
+        # 保存範囲（設定全体か資源割当だけか）・概要へ戻る導線・
+        # 編集/削除の対象名が画面文言だけで分かること。
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        self.assertEqual(html.count('class="panel-back" href="#status"'), 6)
+        self.assertIn('資源割当・バックアップ設定は対象外', html)
+        self.assertIn('資源割当は対象外で、「割当を保存」で別に保存', html)
+        self.assertIn('この接続先を保存（設定全体）', html)
+        self.assertIn('このソースを保存（設定全体）', html)
+        self.assertIn('id="ssh-editor-summary"', html)
+        self.assertIn('id="gh-editor-summary"', html)
+        self.assertIn('まとめて保存します（資源割当・バックアップ設定は対象外）', js)
+        for marker in ('SSH接続先「${esc(n)}」を編集', 'SSH接続先「${esc(n)}」を削除',
+                       'GitHubソース「${esc(n)}」を編集', 'GitHubソース「${esc(n)}」を削除',
+                       'エージェント「${esc(a.name)}」の名前を変更',
+                       '名前は変更できません。別名にする場合は新規登録して旧名を削除',
+                       '$(kind + "-editor-summary").focus()',
+                       '$("set-ssh-host").focus()', '$("set-gh-repo").focus()'):
+            self.assertIn(marker, js)
+
     def test_advanced_operation_fields_are_not_json(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
         js = (ROOT / 'remote.js').read_text(encoding='utf-8')
