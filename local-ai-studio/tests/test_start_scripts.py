@@ -48,6 +48,60 @@ class StartScriptsTest(unittest.TestCase):
         self.assertIn('[OK] Web and MCP gateway stopped. Port $port released. Logs:',
                       read('start-mcp-gateway.ps1'))
 
+
+    def test_no_explorer_auto_open_on_failure(self):
+        # 起動失敗でログフォルダ(Explorer)を勝手に開かない。
+        # 結果は通知+startup.log+ログ場所表示で伝える(CLAUDE.md)。
+        studio = Path(__file__).resolve().parent.parent
+        for name in ('start.bat', 'stop.bat'):
+            src = (studio / name).read_text(encoding='utf-8')
+            self.assertNotIn('explorer.exe', src.lower(), name)
+        # ルート側は候補環境(selfのみ複製)では無いことがあるため、
+        # 実リポジトリで実行されるときだけ検証する。
+        project = studio.parent
+        for name in ('start.bat', 'setup.bat', 'stop.bat', 'reboot.bat'):
+            path = project / name
+            if path.is_file():
+                self.assertNotIn('explorer.exe',
+                                 path.read_text(encoding='utf-8').lower(),
+                                 name)
+
+    def test_startup_result_shows_version_from_single_source(self):
+        # 起動通知/startup.logのバージョンは studio/version.py の
+        # APP_VERSION から読み、スクリプト側に固定値を持たない。
+        src = read('show_startup_result.ps1')
+        self.assertIn('version.py', src)
+        self.assertIn('APP_VERSION', src)
+        self.assertNotRegex(src, r'\bv[0-9]+\.[0-9]+\.[0-9]+\b')
+        studio = Path(__file__).resolve().parent.parent
+        for name in ('start.bat', 'stop.bat'):
+            bat = (studio / name).read_text(encoding='utf-8')
+            self.assertNotRegex(bat, r'\bv[0-9]+\.[0-9]+\.[0-9]+\b', name)
+
+    def test_unknown_options_and_no_pause(self):
+        # 未知引数で起動/停止せず明示エラーにし、--no-pause整合を保つ。
+        studio = Path(__file__).resolve().parent.parent
+        inner_start = (studio / 'start.bat').read_text(encoding='utf-8')
+        self.assertIn('takes no options', inner_start)
+        self.assertIn('LOCALAI_NO_PAUSE', inner_start)
+        inner_stop = (studio / 'stop.bat').read_text(encoding='utf-8')
+        self.assertIn('--no-pause', inner_stop)
+        self.assertIn('Usage:', inner_stop)
+        project = studio.parent
+        checks = {
+            'start.bat': ('Usage: start.bat', 'LOCALAI_NO_PAUSE'),
+            'setup.bat': ('--no-pause', 'NO_PAUSE'),
+            'stop.bat': ('Usage: stop.bat', '--no-pause'),
+            'reboot.bat': ('Usage: reboot.bat', 'LOCALAI_NO_PAUSE'),
+        }
+        for name, needles in checks.items():
+            path = project / name
+            if not path.is_file():
+                continue  # 候補環境(selfのみ複製)ではルート側が無い
+            src = path.read_text(encoding='utf-8')
+            for needle in needles:
+                self.assertIn(needle, src, f'{name}: {needle}')
+
     def test_process_tree_helper_exists(self):
         src = read('process_tree.ps1')
         for func in ('Get-DescendantProcessId', 'Stop-ProcessTree',

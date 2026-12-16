@@ -3,6 +3,10 @@ rem Starts Local AI Studio on 127.0.0.1:8765.
 rem - Uses the project venv (.venv) and the project-local Ollama (..\ollama\bin, models in ..\ollama\models).
 rem - Run ..\setup.bat once first to create both.
 setlocal
+if "%~1"=="" goto :args_ok
+echo [ERROR] local-ai-studio\start.bat takes no options. Use ..\start.bat --foreground.
+exit /b 2
+:args_ok
 cd /d "%~dp0"
 
 set "OLLAMA_DIR=%~dp0..\ollama"
@@ -41,11 +45,8 @@ echo [OK] Local AI Studio started. Web UI: http://127.0.0.1:8765/ Logs: ..\runti
 exit /b 0
 
 :fail
-rem Hidden launch (from the root start.bat): no console to pause in, so open
-rem the log folder instead. Direct launch: keep the window open with pause.
-if defined LOCALAI_HIDDEN_LAUNCH (
-  if exist "%~dp0..\runtime\logs" start "" explorer.exe "%~dp0..\runtime\logs"
-) else (
-  pause
-)
+rem Hidden/no-pause launch: never open Explorer or wait for a key. The root
+rem start.bat reports the failure (with the log location) by notification
+rem and runtime\logs\startup.log. Direct launch keeps the window with pause.
+if not defined LOCALAI_HIDDEN_LAUNCH if not defined LOCALAI_NO_PAUSE pause
 exit /b 1
