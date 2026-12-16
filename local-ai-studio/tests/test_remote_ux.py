@@ -104,6 +104,24 @@ class RemoteUXTest(unittest.TestCase):
         self.assertIn('await saveSettings()', js)
         self.assertIn('readOnly = true', js)
 
+    def test_connection_failure_message_is_specific(self):
+        # 再起動の瞬間の502や接続不可が「HTTP 502 Bad Gateway」だけの
+        # 汎用表示にならず、原因と次の行動（待って状態確認してから
+        # 再実行）が出ること。バックアップ作成失敗時も状態を読み直して
+        # 作成済みかどうかを一覧で確認できる案内になること。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('サーバーに接続できませんでした',
+                       'アプリが再起動中または停止している可能性',
+                       'SERVER_UNREACHABLE',
+                       '現在の状態を再読み込みしました',
+                       '一覧を確認するまでは作成を押し直さないでください',
+                       'backupRunning'):
+            self.assertIn(marker, js)
+        # 接続不可の案内はSSH向け「接続できません」ヒントより先に
+        # 判定しないと、対象PC確認という的外れな案内になる。
+        self.assertLess(js.index('サーバーに接続できませんでした|HTTP 50'),
+                        js.index('対象PCが起動してSSHが待ち受けているか'))
+
     def test_no_json_textarea_for_test_profiles_and_key_normalization(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
         js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')

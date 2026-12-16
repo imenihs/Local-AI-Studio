@@ -68,15 +68,34 @@ function askKey() {
 async function api(path, options = {}, retried = false) {
   const headers = { ...(options.headers || {}),
     ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}) };
-  const res = await fetch(appPath(path), { ...options, headers });
+  let res;
+  try {
+    res = await fetch(appPath(path), { ...options, headers });
+  } catch (e) {
+    // 再起動中・停止中・ネットワーク切断では fetch 自体が失敗する。
+    // 生の "Failed to fetch" では原因も次の行動も分からないため言い換える。
+    const err = new Error("サーバーに接続できませんでした。" +
+      "アプリが再起動中または停止しているか、ネットワークが切れている" +
+      "可能性があります（" + (e && e.message ? e.message : e) + "）");
+    err.connection = true;
+    throw err;
+  }
   if (res.status === 401 && !retried && await askKey()) {
     return api(path, options, true);
   }
   const body = await res.json().catch(() => ({}));
   if (!res.ok) {
-    const err = new Error(body.detail || body.error ||
-      ("HTTP " + res.status + " " + res.statusText));
+    // 502/503/504 は中継・プロキシがアプリへ届かなかった応答で、
+    // アプリ側のエラー文は入っていない。再起動の瞬間に起きやすい。
+    const gateway = [502, 503, 504].includes(res.status) &&
+      !body.detail && !body.error;
+    const err = new Error(body.detail || body.error || (gateway
+      ? "サーバーに接続できませんでした（HTTP " + res.status + "）。" +
+        "アプリが再起動中または停止している可能性があります"
+      : "HTTP " + res.status + " " + res.statusText));
     err.status = res.status;
+    err.code = body.code || (gateway ? "SERVER_UNREACHABLE" : null);
+    err.connection = gateway;
     throw err;
   }
   return body;
@@ -188,6 +207,7 @@ document.addEventListener("visibilitychange", () => {
 function nextAction(message) {
   const m = String(message || "");
   const rules = [
+    [/サーバーに接続できませんでした|HTTP 50[234]/, "数十秒待ってから「状態を再読み込み」などで再確認してください。作成・保存などの操作は、実行されたかどうかを状態表示で確認してから再実行してください（届いていた場合の二重実行を避けるため）。戻らない場合はアプリが起動しているか確認してください。"],
     [/401|Unauthorized|APIキー/, "トップ画面（/）でログインし直すか、APIキー設定を確認してください。"],
     [/403|Forbidden|許可ネットワーク|admin/, "設定変更は許可ネットワーク（localhost/LAN/VPN）直接アクセスか、adminロールでのログインが必要です。トップ画面でadminログインしてから開き直してください。"],
     [/無効です|有効化/, "該当方式の「有効化」チェックを入れて「設定を保存」を押してから、もう一度実行してください。"],
@@ -726,6 +746,7 @@ $("github-branch-delete").onclick = () => ghExit(
 // バックアップ（担当Y）。状態表示と確認付き手動作成だけを行い、
 // 保存先の指定は config.local.json 側（画面からパスを受け取らない）。
 let backupConfigured = false;
+let backupRunning = false;
 function backupWhen(value) {
   return value ? new Date(value).toLocaleString("ja-JP") : "—";
 }
@@ -738,7 +759,8 @@ function backupSize(bytes) {
 async function loadBackup() {
   const s = await api("/api/v1/admin/backup/status");
   backupConfigured = !!s.configured;
-  $("backup-create").disabled = !backupConfigured || !!s.running;
+  backupRunning = !!s.running;
+  $("backup-create").disabled = !backupConfigured || backupRunning;
   if (!s.configured) {
     // 未指定・設定不正は理由と直し方をそのまま出す。作成はできない。
     $("backup-status").innerHTML =
@@ -786,10 +808,20 @@ $("backup-create").onclick = async () => {
       ((r.pruned || []).length ? "\n期限切れを削除: " + r.pruned.join("、") : ""));
     await loadBackup();
   } catch (e) {
+    // 502・接続不可では作成が届いたか分からない。状態を読み直せれば
+    // 一覧で作成済みか確認でき、読めなければ再起動中として案内する。
+    let reloaded = true;
+    try { await loadBackup(); } catch (_) { reloaded = false; }
     showError("backup-result", e);
-    loadBackup().catch(() => {});
+    $("backup-result").textContent += reloaded
+      ? "\n\n現在の状態を再読み込みしました。一覧に今の時刻の" +
+        "バックアップがあれば作成済みです。無ければ、もう一度" +
+        "「今すぐバックアップを作成」を押してください。"
+      : "\n\n状態もまだ読み込めません。アプリの再起動が終わるまで" +
+        "数十秒待って、「状態を再読み込み」を押してください。" +
+        "一覧を確認するまでは作成を押し直さないでください。";
   } finally {
-    if (backupConfigured) $("backup-create").disabled = false;
+    $("backup-create").disabled = !backupConfigured || backupRunning;
   }
 };
 window.addEventListener("hashchange", () => {

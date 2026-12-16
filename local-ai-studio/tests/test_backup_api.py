@@ -14,6 +14,7 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from studio import backup as backup_core
 from studio import backup_api, user_auth
 from studio.backup_api import (BackupConfigError, BackupRunningError,
                                BackupService, parse_backup_config)
@@ -179,6 +180,47 @@ class BackupServiceTests(unittest.TestCase):
         self.assertFalse(status['last_run']['ok'])
         self.assertTrue(status['last_run']['error'])
         self.assertIsNotNone(status['next_run_at'])
+
+    def test_full_flow_create_list_prune_verify_restore(self):
+        # 隔離環境での通し確認: 期限切れが残った状態で手動作成し、
+        # 一覧・保持期限・prune・検証・復旧（dry-run→実行）まで通す。
+        # 実機の保存先には書かない（dest は一時ディレクトリ）。
+        now = datetime.now()
+        for days_ago in (40, 30):
+            stamp = now - timedelta(days=days_ago)
+            folder = self.dest / ('localai-backup-' +
+                                  stamp.strftime('%Y%m%d-%H%M%S'))
+            folder.mkdir(parents=True)
+            (folder / 'manifest.json').write_text(
+                '{"files": []}', encoding='utf-8')
+        result = self.service.run_once('manual')
+        # keep_min=2 のため新しい順2件（今回・30日前）が残り、
+        # 期限切れの40日前だけが作成時に削除される。
+        self.assertEqual(len(result['pruned']), 1)
+        status = self.service.status()
+        self.assertEqual(len(status['backups']), 2)
+        self.assertEqual(status['backups'][0]['name'],
+                         Path(result['backup']).name)
+        self.assertTrue(status['last_run']['ok'])
+        # 作成物は manifest ハッシュ検証を通り、復旧は dry-run では
+        # 何も変えず、confirm で退避コピー付きで置き換える。
+        folder = Path(result['backup'])
+        manifest = backup_core.verify_backup(folder)
+        self.assertTrue(manifest['files'])
+        (self.base / 'config.json').write_text('{"changed": true}',
+                                               encoding='utf-8')
+        plan = backup_core.restore_backup(folder, self.base)
+        self.assertFalse(plan['executed'])
+        self.assertIn('{"changed": true}',
+                      (self.base / 'config.json').read_text(
+                          encoding='utf-8'))
+        done = backup_core.restore_backup(folder, self.base, confirm=True)
+        self.assertTrue(done['executed'])
+        self.assertEqual((self.base / 'config.json').read_text(
+            encoding='utf-8'), '{}')
+        safety = Path(done['safety_copy']) / 'config.json'
+        self.assertIn('{"changed": true}',
+                      safety.read_text(encoding='utf-8'))
 
     def test_scheduler_creates_when_no_backup_exists(self):
         service = BackupService(
