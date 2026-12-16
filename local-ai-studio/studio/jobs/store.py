@@ -29,6 +29,38 @@ def _num(value):
     return number if number==number and abs(number)!=float('inf') else None
 
 
+# ジョブ状態の表示分類。一覧・詳細・絞り込みで共通の判定を1箇所に集約する。
+# status=needs_review の中には「真の承認待ち」と、auto_promote や手動承認で
+# 既に統合済みのものが混在する。統合済みを承認待ちと表示すると、対応が
+# 必要な候補の件数を見誤るため、promotion.json の status=promoted、または
+# 統合完了を示す stage の完全一致/接頭辞で integrated に分ける。
+# 'auto-promoting' のような処理中 stage や、壊れた promotion.json は
+# 統合済みにしない(不明なものを対応不要と誤表示しないため)。
+CATEGORY_LABELS={'awaiting_review':'承認待ち（真）','integrated':'統合済み',
+                 'active':'実行中・待機','failed':'失敗','closed':'中止・中断'}
+# 対応不要・破棄可として表示してよい分類。削除機能は作らず表示のみ。
+DISPOSABLE_CATEGORIES=('integrated','failed','closed')
+# 検索語から分類への対応。日本語の分類名で一覧を絞れるようにする。
+CATEGORY_SEARCH={'統合済み':'integrated','承認待ち':'awaiting_review',
+                 '承認待ち（真）':'awaiting_review','破棄可':'disposable'}
+
+def _job_category(status,stage,promotion_status=None):
+    if status in ('queued','running'):return 'active'
+    if status=='needs_review':
+        stage=stage if isinstance(stage,str) else ''
+        if promotion_status=='promoted' or stage=='auto-promoted' or stage.startswith('auto-promoted '):
+            return 'integrated'
+        return 'awaiting_review'
+    if status=='failed':return 'failed'
+    if status in ('cancelled','interrupted'):return 'closed'
+    return 'active'
+
+def _category_fields(status,stage,promotion_status=None):
+    category=_job_category(status,stage,promotion_status)
+    return {'category':category,'category_label':CATEGORY_LABELS[category],
+            'disposable':category in DISPOSABLE_CATEGORIES}
+
+
 class JobStoreMixin:
     def __init__(self,db,base,config,ask,remote_service=None):
         self.db=db;self.base=base;self.config=config;self.ask=ask;self.active={};self.run_gate=asyncio.Lock();self.events_store=Events(db,config,base)
@@ -154,6 +186,8 @@ class JobStoreMixin:
                     if not isinstance(data,dict):raise ValueError('promotion journal is not an object')
                     result['promotion']={'status':data.get('status'),'changed':data.get('changed',[]) if isinstance(data.get('changed',[]),list) else []}
                 except (OSError,ValueError):result['promotion']={'status':'unknown','changed':[]}
+            result.update(_category_fields(result['status'],result.get('stage'),
+                                           (result.get('promotion') or {}).get('status')))
             result['next_action']=self.next_action(result)
             # パッチ本文は照会応答へ返さない。大きな本文や秘密を含み得る内容を
             # 状態確認のたびに外部へ流さないための秘匿であり、実体はDBに残る。
@@ -164,6 +198,7 @@ class JobStoreMixin:
     # 特にタイムアウト系は「同じジョブの単純再送」を勧めず、原因確認を促す。
     def next_action(result):
         status=result['status'];error=result.get('error') if isinstance(result.get('error'),str) else '';stage=result.get('stage') if isinstance(result.get('stage'),str) else ''
+        if result.get('category')=='integrated':return '統合済みのため対応不要です。候補は破棄可の表示のみで、削除機能はありません。差分と検証結果は履歴として確認できます。'
         if status=='queued':return 'GPU/development queue: inspect current job or cancel queued job.'
         if status=='running' and result.get('current_model_state')=='model_idle_timeout':return f'モデル応答が{MODEL_IDLE_TIMEOUT_SECONDS}秒間停止。モデルとサーバの状態を確認し、必要ならキャンセル後に手動再試行。'
         if status=='running':return 'Inspect events and last model activity; stage deadlines are enforced.'
@@ -181,10 +216,23 @@ class JobStoreMixin:
     # owner_id 指定時は本人条件をSQLのWHEREでLIMIT/OFFSETより前に
     # 効かせる。直近N件を取ってから絞ると、他人の新しいジョブで
     # 本人の古いジョブが一覧から押し出されてしまうため。
+    def _promotion_status(self,id):
+        # 一覧分類用の軽量判定。壊れた journal は 'unknown' とし、統合済みにしない。
+        journal=Path(self.base)/'.localai-work'/id/'promotion.json'
+        if not journal.is_file():return None
+        try:
+            data=json.loads(journal.read_text(encoding='utf-8'))
+        except (OSError,ValueError):
+            return 'unknown'
+        return data.get('status') if isinstance(data,dict) else 'unknown'
     def list(self,limit=30,offset=0,status=None,q=None,owner_id=None):
         if type(limit)!=int or type(offset)!=int or not 1<=limit<=100 or offset<0:raise ValueError('Invalid job page')
-        if status is not None and status not in ('queued','running','needs_review','failed','cancelled','interrupted'):raise ValueError('Invalid job status')
+        # awaiting_review/integrated は needs_review の内訳を示す疑似状態。
+        if status is not None and status not in ('queued','running','needs_review','failed','cancelled','interrupted','awaiting_review','integrated'):raise ValueError('Invalid job status')
         if owner_id is not None and (not isinstance(owner_id,str) or not owner_id):raise ValueError('Invalid job owner')
+        if q is not None and (not isinstance(q,str) or len(q)>200):raise ValueError('Invalid search query')
+        # 分類名での検索(統合済み/承認待ち/破棄可)は SQL ではなく分類後に絞る。
+        category_filter=status if status in ('awaiting_review','integrated') else CATEGORY_SEARCH.get(q.strip()) if isinstance(q,str) else None
         with closing(self.db()) as c:
             # 性能: request 全文 (パッチ本文を含む大容量JSON) を取得して
             # Python で parse せず、表示に要る goal/mode と破損判定だけを
@@ -200,16 +248,30 @@ class JobStoreMixin:
                 # json_extract は壊れたJSONで例外になるため json_valid で守る
                 # (壊れた1件で本人一覧全体が落ちないようにする)。
                 clauses.append("json_valid(request) AND json_extract(request,'$.owner_id')=?");params.append(owner_id)
-            if status:clauses.append('status=?');params.append(status)
-            if q is not None:
-                if not isinstance(q,str) or len(q)>200:raise ValueError('Invalid search query')
-                if q.strip():
-                    # 壊れた request 1件で検索全体を落とさない(json_valid で守る)。
-                    clauses.append("instr(lower(id||' '||coalesce(stage,'')||' '||coalesce(error,'')||' '||coalesce(CASE WHEN json_valid(request) THEN json_extract(request,'$.goal') END,'')),lower(?))>0");params.append(q.strip())
+            if category_filter in ('awaiting_review','integrated'):
+                clauses.append('status=?');params.append('needs_review')
+            elif status:clauses.append('status=?');params.append(status)
+            if isinstance(q,str) and q.strip() and q.strip() not in CATEGORY_SEARCH:
+                # 壊れた request 1件で検索全体を落とさない(json_valid で守る)。
+                clauses.append("instr(lower(id||' '||coalesce(stage,'')||' '||coalesce(error,'')||' '||coalesce(CASE WHEN json_valid(request) THEN json_extract(request,'$.goal') END,'')),lower(?))>0");params.append(q.strip())
             if clauses:sql+=' WHERE '+' AND '.join(clauses)
+            # 分類で絞る場合は LIMIT 前に分類する必要があるため全件取得してから切る。
+            # 対象は needs_review 等に限られ、件数は運用規模(数百件)で問題ない。
+            if category_filter:
+                cursor=c.execute(sql+' ORDER BY created DESC',params)
+            else:
+                cursor=c.execute(sql+' ORDER BY created DESC LIMIT ? OFFSET ?',(*params,limit,offset))
             rows=[]
-            for r in c.execute(sql+' ORDER BY created DESC LIMIT ? OFFSET ?',(*params,limit,offset)):
-                row=dict(r);row['data_corrupt']=['request'] if row.pop('_corrupt') else [];rows.append(row)
+            for r in cursor:
+                row=dict(r);row['data_corrupt']=['request'] if row.pop('_corrupt') else []
+                promotion_status=self._promotion_status(row['id']) if row['status']=='needs_review' else None
+                row.update(_category_fields(row['status'],row.get('stage'),promotion_status))
+                rows.append(row)
+            if category_filter=='disposable':
+                rows=[row for row in rows if row['disposable']]
+            elif category_filter:
+                rows=[row for row in rows if row['category']==category_filter]
+            if category_filter:rows=rows[offset:offset+limit]
             return rows
     def events(self,id,after=0,limit=200):
         self.get(id);return self.events_store.page(id,after,limit)
