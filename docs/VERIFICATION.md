@@ -178,4 +178,5 @@
 | 2026-12-16 | 0.10.0候補 | 実機Windows・静的照合 | 入口漏れ照合 | 漏れなし（Studio116ルート+gateway全登録をstage1判定と突合）。試験列挙漏れ5経路追加、ユーザ管理ゲートをgateway_key中継にも適用 | 実HTTPプローブ未実施。認証後本番画面通し確認未実施 |
 | 2026-12-16 | 0.10.0候補 | 実機Windows関係回帰 | skip16分類 | POSIX専用統合13+POSIX権限1+POSIXパス1+symlink作成不可1と確定。全て未実施で合格扱いしない | Linux実行証跡なし。遠隔実行解禁・v0.11.1完了の前提としてLinux実行と本書記録が必要。Windows junction/reparse逸脱試験は不在 |
 | 2026-12-16 | eea7608 | 実機Windows関係回帰 | 第2段階(3) OS実体識別・終了証拠 | 238件合格・skip26・failure/error 0。junction拒否、Job Object全終了照会、証拠なし解放拒否を実assert | skipは未実施で合格扱いしない。孫プロセス包含・認証後本番画面通し確認・実行入口解禁は未実施 |
+| 2026-12-16 | f55b207 | 実機Windows関係回帰 | 第2段階(4) 実行隔離検証 | tests/test_execution_isolation.py 2件合格・skipなし・failure/error 0。親終了後も孫残存で証拠不完全・解放拒否・解除RESOURCE_BUSY、guard停止で孫heartbeat停止・active=0・証拠付き解放、予約通しを実assert | OSアカウント/ACL・ネットワーク・資源上限の隔離は未成立のため実行入口解禁なし。認証後本番画面通し確認は未実施 |
 |  |  |  |  |  |  |
