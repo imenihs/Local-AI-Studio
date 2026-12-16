@@ -166,3 +166,10 @@
 - タスクAF＋0.23.0→0.24.0版上げジョブ65e0a1b2は06:38にverification failedで再投入待ち。統合・0.24.0実効は未確認。
 - 未実施（完了扱いしない）: 認証後本番画面通し確認（VERIFICATION未確認項目5件含む）、main統合、needs_review候補の破棄判定（削除未実施）、現HEADでのskip49 Linux代替実行、0.23.0のfull回帰結果記録（未確認）。skipは未実施であり合格扱いしない。相手連絡はしない（単独進行）。
 
+## 2026-12-17 07:39時点の現行状態（自己確認run記録）
+
+- 06:39以降: タスクAF＋0.23.0→0.24.0版上げ（69eda07、初回verification failed後に再投入で統合）、タスクAG（2bb3baa）・AH（93cc9a6、初回verification failed後に再投入で統合）を統合した。
+- タスクAI＋0.24.0→0.25.0版上げ（378da49 07:20、verification failed 2件後に失敗候補の継承修正を含め再投入で統合）、タスクAJ品質・UX改善（13b9808 07:38、verification failed 2件後に再投入で統合）を統合し07:39:18再起動。health/studio_status version 0.25.0・audit_retention_days=90・active_jobs 0、git feat/external-workspaceはoriginと同期・clean（HEAD 13b9808）。
+- 未実施（完了扱いしない）: 認証後本番画面通し確認（VERIFICATION未確認項目5件含む）、main統合、needs_review候補の破棄判定（削除未実施）、現HEADでのskip49 Linux代替実行、0.25.0のfull回帰結果記録（未確認）。skipは未実施であり合格扱いしない。相手連絡はしない（単独進行）。
+
+
