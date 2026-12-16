@@ -365,3 +365,7 @@
 ## 担当AS宣言（2026-12-17、第12波・国際化・文言整合）
 
 - 担当AS: UI文言の不整合・英語混在・用語統一を点検し改善する（ユーザ→ユーザー統一、role/admin/thinking等の英語残りの日本語化、状態表示の日本語化）。対象ファイルは local-ai-studio/static/index-ui.js・static/remote.js・static/remote.html・static/dev.html・tests/test_ui_wording.py（新規）・本欄のみ。担当AR対象（index.html・index-handlers.js・CHANGELOG.md等）とは重ならない。同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
+
+## 担当AQ宣言（2026-12-17、第12波・通知・状態表示改善）
+
+- 担当AQ: 開発ジョブの完了・失敗・承認待ちの画面通知を点検し改善する（状態遷移の通知バナー＋aria-live、未読件数のタブタイトル表示と新着マーク、タブ復帰時の即時更新で離席中の遷移を通知）。対象ファイルは local-ai-studio/static/dev.html（通知ロジックのみ。担当ASの文言整合範囲とは分け、AS統合が先行したら再取得して再投入する）・tests/test_job_notification_ui.py（新規）・本欄のみ。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
