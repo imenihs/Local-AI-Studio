@@ -305,26 +305,41 @@ function renderSettingsAgents(agents) {
   // 名前は表示用の呼び名。変更しても対象PC側の設定・トークンはそのまま使える。
   document.querySelectorAll("[data-agent-edit]").forEach((b) => {
     b.onclick = async () => {
+      if (b.disabled) return;
       const name = prompt("新しい登録名", b.dataset.agentName || "");
       if (name === null || !name.trim() || name.trim() === b.dataset.agentName) return;
+      b.disabled = true;
       try {
         show("settings-result", await post(
           "/api/v1/remote/agents/" + b.dataset.agentEdit + "/rename",
           { name: name.trim(), confirm: true }));
-        loadSettings();
-        loadStatus().catch(() => {});
-      } catch (e) { showError("settings-result", e); }
+        await loadSettings();
+        // 変更成功後の状態再読込失敗を変更失敗と混同させない。
+        try { await loadStatus(); }
+        catch (_) { $("settings-result").textContent +=
+          "\n\n名前は変更しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
+      } catch (e) { showError("settings-result", new Error(
+        "エージェント「" + (b.dataset.agentName || "") + "」の名前を変更できませんでした: " + e.message)); }
+      finally { b.disabled = false; }
     };
   });
   document.querySelectorAll("[data-revoke]").forEach((b) => {
     b.onclick = async () => {
+      if (b.disabled) return;
       if (!confirm(`エージェント「${b.dataset.agentName || ""}」（${b.dataset.revoke}）を失効しますか？その端末は接続できなくなり、再び使うには再登録が必要です。`)) return;
+      b.disabled = true;
       try {
         show("settings-result", await post(
           "/api/v1/remote/agents/" + b.dataset.revoke + "/revoke", { confirm: true }));
         await loadSettings();
-        await loadStatus();
-      } catch (e) { showError("settings-result", e); }
+        // 失効成功後の状態再読込失敗を失効失敗と混同させない
+        // （押し直すと失効済みへの再実行になる）。
+        try { await loadStatus(); }
+        catch (_) { $("settings-result").textContent +=
+          "\n\n失効は完了しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
+      } catch (e) { showError("settings-result", new Error(
+        "エージェント「" + (b.dataset.agentName || "") + "」を失効できませんでした: " + e.message)); }
+      finally { b.disabled = false; }
     };
   });
 }
@@ -560,7 +575,9 @@ async function saveSettings() {
   }
 }
 $("settings-discard").onclick = async () => {
-  if (savingSettings || !confirm("保存していない設定変更と編集入力を破棄しますか？")) return;
+  if (savingSettings || $("settings-discard").disabled ||
+      !confirm("保存していない設定変更と編集入力を破棄しますか？")) return;
+  $("settings-discard").disabled = true;
   // 再取得が成功するまでは編集中の状態を捨てない。
   try {
     const data = await api("/api/v1/remote/settings");
@@ -569,8 +586,12 @@ $("settings-discard").onclick = async () => {
     renderSettings(); renderSettingsAgents(data.agents || []);
     setDirty(false); setConfigEditable(true);
     show("settings-result", "未保存の変更を破棄し、保存済み設定を読み込みました。");
-    await loadStatus();
+    // 破棄成功後の状態再読込失敗を破棄失敗と混同させない。
+    try { await loadStatus(); }
+    catch (_) { $("settings-result").textContent +=
+      "\n\n破棄は完了しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
   } catch (e) { showError("settings-result", e); }
+  finally { $("settings-discard").disabled = false; }
 };
 document.querySelectorAll(".settings-save-btn").forEach((b) => {
   b.onclick = saveSettings;

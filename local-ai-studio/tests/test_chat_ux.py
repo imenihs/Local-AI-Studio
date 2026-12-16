@@ -277,5 +277,36 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("finally{ren.disabled=false}", core)
 
 
+    def test_send_prepare_double_guard_and_named_failure(self):
+        # チャット作成・履歴読み直しの準備区間でも busy にして
+        # 二重送信を防ぎ、失敗時は入力が残ることを示す（タスクT）。
+        run = self.js["index-run.js"]
+        self.assertNotIn("alert(err.message)", run)
+        self.assertIn("busy=true;updateSendButton();", run)
+        self.assertIn("busy=false;updateSendButton();alert('送信できませんでした: '",
+                      run)
+        self.assertIn("入力内容と添付はそのままです。もう一度送信してください。",
+                      run)
+
+    def test_account_login_double_guard_and_named_failure(self):
+        # アカウント設定・ユーザー管理・ログインコード・モーダル内
+        # ログアウトの二重押しを防ぎ、失敗を生エラー文だけで
+        # 出さない（タスクT）。ログインコードは連打で表示中の
+        # コードが無効化される競合も防ぐ。
+        ui = self.js["index-ui.js"]
+        self.assertNotIn("alert(err.message)", ui)
+        self.assertNotIn("$('accountNotice').textContent=e.message", ui)
+        self.assertNotIn("out.textContent=err.message", ui)
+        for marker in ("$('accountSettings').disabled=true",
+                       "アカウント設定を開けませんでした: ",
+                       "$('accountUsers').disabled=true",
+                       "ユーザー管理を開けませんでした: ",
+                       "if(phone.disabled)return",
+                       "ログインコードを表示できませんでした: ",
+                       "if(logout.disabled)return",
+                       "ログアウトできませんでした: "):
+            self.assertIn(marker, ui)
+
+
 if __name__ == "__main__":
     unittest.main()

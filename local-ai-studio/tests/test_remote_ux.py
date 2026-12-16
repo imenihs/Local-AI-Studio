@@ -238,3 +238,33 @@ class RemoteUXTest(unittest.TestCase):
             self.assertIn(marker, js)
         self.assertIn('await loadAgentJobs();', js)
 
+    def test_agent_rename_revoke_double_guard_and_reload_split(self):
+        # エージェント名前変更・失効は実行中の二重押しを防ぎ、
+        # 成功後の状態再読込失敗を操作失敗と混同しない（タスクT）。
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('の名前を変更できませんでした: ',
+                       '名前は変更しましたが、状態表示を再読み込み'
+                       'できませんでした。',
+                       'を失効できませんでした: ',
+                       '失効は完了しましたが、状態表示を再読み込み'
+                       'できませんでした。',
+                       'loadStatus().catch(() => {})'):
+            if marker.startswith('loadStatus'):
+                self.assertNotIn(marker, settings)
+            else:
+                self.assertIn(marker, settings)
+
+    def test_refresh_and_discard_double_guard_and_wording(self):
+        # 「状態を更新」と設定破棄の二重押しを防ぎ、破棄成功後の
+        # 再読込失敗を区別する。接続失敗案内のボタン名は実ボタン
+        # 「状態を更新」にそろえる（タスクT）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        self.assertIn('if ($("refresh").disabled) return;', js)
+        self.assertIn('状態を更新できませんでした: ', js)
+        self.assertIn('表示中の状態は更新前のままです', js)
+        self.assertNotIn('「状態を再読み込み」などで再確認', js)
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        self.assertIn('$("settings-discard").disabled = true;', settings)
+        self.assertIn('破棄は完了しましたが、状態表示を再読み込み'
+                      'できませんでした。', settings)
+

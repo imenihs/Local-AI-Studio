@@ -207,7 +207,7 @@ document.addEventListener("visibilitychange", () => {
 function nextAction(message) {
   const m = String(message || "");
   const rules = [
-    [/サーバーに接続できませんでした|HTTP 50[234]/, "数十秒待ってから「状態を再読み込み」などで再確認してください。作成・保存などの操作は、実行されたかどうかを状態表示で確認してから再実行してください（届いていた場合の二重実行を避けるため）。戻らない場合はアプリが起動しているか確認してください。"],
+    [/サーバーに接続できませんでした|HTTP 50[234]/, "数十秒待ってから「状態を更新」などで再確認してください。作成・保存などの操作は、実行されたかどうかを状態表示で確認してから再実行してください（届いていた場合の二重実行を避けるため）。戻らない場合はアプリが起動しているか確認してください。"],
     [/401|Unauthorized|APIキー/, "トップ画面（/）でログインし直すか、APIキー設定を確認してください。"],
     [/403|Forbidden|許可ネットワーク|admin/, "設定変更は許可ネットワーク（localhost/LAN/VPN）直接アクセスか、adminロールでのログインが必要です。トップ画面でadminログインしてから開き直してください。"],
     [/無効です|有効化/, "該当方式の「有効化」チェックを入れて「設定を保存」を押してから、もう一度実行してください。"],
@@ -336,8 +336,12 @@ async function loadAgentJobs() {
 }
 
 $("refresh").onclick = async () => {
+  if ($("refresh").disabled) return;
+  $("refresh").disabled = true;
   try { await loadAccountBadge(); await loadStatus(); await loadSettings(); if (location.hash === "#flow-agent") await loadAgentJobs(); if (location.hash === "#backup") await loadBackup(); if (location.hash === "#models") await loadModels(false); }
-  catch (e) { showError("settings-result", e); }
+  catch (e) { showError("settings-result", new Error(
+    "状態を更新できませんでした: " + e.message + "。表示中の状態は更新前のままです")); }
+  finally { $("refresh").disabled = false; }
 };
 $("ssh-target").onchange = updateStepBadges;
 $("agent-probe-target").onchange = () => { agentProbeTarget = null; updateStepBadges(); loadAgentJobs().catch(e => showError("agent-result", e)); };

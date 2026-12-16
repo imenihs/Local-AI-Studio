@@ -238,7 +238,8 @@ async function init(){
     }
 }
 $('accountSettings').onclick=async()=>{
-    if(busy||uploading)return;
+    if(busy||uploading||$('accountSettings').disabled)return;
+    $('accountSettings').disabled=true;
     try{
         const me=await refreshRemoteLink();
         const detail=[accountText(accountIndividual(me)?'ユーザー：'+me.username+' / '+accountRoleLabel(me.role):'共有キー接続（個別アカウントではありません）'),
@@ -255,7 +256,7 @@ $('accountSettings').onclick=async()=>{
             updateSessionExpiry(await api('/api/auth/password',{method:'POST',body:JSON.stringify({current_password:currentPassword.value,new_password:newPassword.value})}));
             currentPassword.value=newPassword.value=again.value='';$('accountNotice').textContent='パスワードを変更しました。';
         },{trackUnsaved:true});
-    }catch(e){$('accountNotice').textContent=e.message}
+    }catch(e){$('accountNotice').textContent='アカウント設定を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{$('accountSettings').disabled=false}
 };
 $('accountLogout').onclick=async()=>{
     if(busy||uploading||$('accountLogout').disabled||!confirm('ログアウトしますか？未送信の下書きは消えます。'))return;
@@ -274,7 +275,8 @@ $('accountLogout').onclick=async()=>{
 // 「← Local AI Studio」リンクが担う。
 $('accountSystem').onclick=()=>{location.href=appPath('/remote')};
 async function openAccountUsers(){
-    if(busy||uploading)return;
+    if(busy||uploading||$('accountUsers').disabled)return;
+    $('accountUsers').disabled=true;
     try{
         const me=await refreshRemoteLink();
         if(!accountIndividual(me)||me.role!=='admin')throw Error('管理者権限が必要です。');
@@ -314,7 +316,7 @@ async function openAccountUsers(){
             },'ユーザー「'+u.username+'」を削除');row.append(info,edit,del);list.append(row)
         }
         accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,accountButton('＋ ユーザー登録',()=>openEdit(null))]);
-    }catch(e){$('accountNotice').textContent=e.message}
+    }catch(e){$('accountNotice').textContent='ユーザー管理を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{$('accountUsers').disabled=false}
 }
 $('accountUsers').onclick=openAccountUsers;
 $('login').onclick=()=>{
@@ -340,6 +342,8 @@ $('login').onclick=()=>{
         phone.type='button';phone.textContent='スマホ用ログインコードを表示';
         const out=document.createElement('p');out.hidden=true;
         phone.onclick=async()=>{
+            if(phone.disabled)return;
+            phone.disabled=true;
             try{
                 let r;
                 if(remoteWeb){
@@ -349,7 +353,7 @@ $('login').onclick=()=>{
                 }else r=await api('/api/remote-login-code');
                 const until=new Date(r.expires*1000).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
                 out.textContent='ログインコード: '+r.code.slice(0,4)+' '+r.code.slice(4)+'（'+until+' まで有効・1回限り。押すたびに新しいコードになる）。ログインしたい端末で '+r.url+' を開き、「APIキー設定」に入力してください。';
-            }catch(err){out.textContent=err.message}
+            }catch(err){out.textContent='ログインコードを表示できませんでした: '+err.message+'。もう一度押して再試行してください。'}finally{phone.disabled=false}
             out.hidden=false;
         };
         fields.push(phone,out);
@@ -364,14 +368,16 @@ $('login').onclick=()=>{
         const logout=document.createElement('button');
         logout.type='button';logout.textContent='ログアウト';
         logout.onclick=async()=>{
+            if(logout.disabled)return;
+            logout.disabled=true;
             try{
                 const response=await fetch(appPath('/session'),{method:'DELETE'});
                 if(!response.ok)throw await responseError(response);
                 location.reload();
             }catch(err){
                 const feedback=$('modalBody').querySelector('[role=alert]');
-                feedback.textContent=err.message;feedback.hidden=false;
-            }
+                feedback.textContent='ログアウトできませんでした: '+err.message+'。ログイン状態はそのままです。';feedback.hidden=false;
+            }finally{logout.disabled=false}
         };
         fields.push(logout);
     }
@@ -379,11 +385,13 @@ $('login').onclick=()=>{
         const logout=document.createElement('button');
         logout.type='button';logout.textContent='ユーザーログアウト';
         logout.onclick=async()=>{
+            if(logout.disabled)return;
+            logout.disabled=true;
             try{
                 const response=await fetch('/api/auth/logout',{method:'POST'});
                 if(!response.ok)throw await responseError(response);
                 location.reload();
-            }catch(err){alert(err.message)}
+            }catch(err){alert('ログアウトできませんでした: '+err.message+'。ログイン状態はそのままです。')}finally{logout.disabled=false}
         };
         fields.push(logout);
     }

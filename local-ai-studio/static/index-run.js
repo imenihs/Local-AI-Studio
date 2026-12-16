@@ -164,10 +164,13 @@ $('form').onsubmit=async e=>{
     if(!text)return;
     const mode=$('mode').value,effort=$('effort').value||null,cloud=mode==='cloud';
     if(cloud&&!confirm('入力した文章'+(attached.length?'と添付ファイル（'+attached.map(x=>x.name).join(', ')+'）':'')+'をOpenAIへ送信します。機密情報がないことを確認してください。続行しますか？'))return;
+    // チャット作成・履歴読み直しの間も busy にして二重送信を防ぐ
+    // （busy は通常 runChat で立つため、この準備区間が穴だった）。
+    busy=true;updateSendButton();
     try{
         if(!current)current=(await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})})).id;
         if(newer!==null)await showHistory();
-    }catch(err){alert(err.message);return}
+    }catch(err){busy=false;updateSendButton();alert('送信できませんでした: '+err.message+'。入力内容と添付はそのままです。もう一度送信してください。');return}
     const sentIds=attached.map(x=>x.id),chat=current;
     $('input').value='';drafts.delete(chat);drafts.delete('new:'+projectId);updateSendButton();
     const v=liveView(text+(attached.length?'\n添付: '+attached.map(x=>x.name).join(', '):''));
