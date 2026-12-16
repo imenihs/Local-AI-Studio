@@ -407,6 +407,7 @@
 ## 担当BA宣言（2026-12-17、第15波・Markdown表示改善）
 
 - 担当BA（Markdown）: Markdown描画・数式・表・コード表示を点検し改善する。対象ファイルは local-ai-studio/studio/markdown.py・static/index-render.js・static/index.css・tests/test_markdown.py・本欄のみ。同名の担当BA（プレースホルダ一般例置換）とは別作業で、対象ファイルの同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
+- 担当BA（Markdown）完了: Markdown表示改善3件を統合（b32b090、候補09891cdeと同一差分diff_chars 6481、関係270件pass・skipped18、差分監査済み4ファイルのみ、JS構文node --check・CSS括弧均衡済み）。(1)数式: エスケープ\$を温存し表示側convertInlineMath/MathJax processEscapesへ渡す（従来はバックスラッシュが落ち\$x\$等が数式化）。打ち消し~~..~~を有効化（リンク・画像・生HTML無効は維持、コード/数式内は不変）。(2)コード: ブロック左端に言語ラベル表示、コピー済み表示を2秒で復帰。(3)表・本文: @media screenで見出しを本文スケールへ、段落/リスト余白、インラインコード地色、表見出し地色とセル折り返し、hr（印刷規則不変）。tests/test_markdown.pyへ表整列・ハイライト/言語クラス・未知言語フォールバック・CSS/JS契約含め追加。ローカルAI委任はmellum（thinking=false）で点検し差分監査で大半棄却（既存実装の誤認）、ハイライトテスト不足のみ採用。認証後本番画面確認は未実施。skipは未実施であり合格扱いしない。
 
 ## 担当BB宣言（2026-12-17、第15波・エラー復旧UX改善）
 
