@@ -347,3 +347,8 @@
 - ユーザーからログイン主体・権限・アカウント設定・管理画面の欠落について指摘があり、調整、実装、確認を直接依頼された。単独進行中のMuseと競合を避けるため、ChatGPTはstatic/index.html、static/index-ui.js、static/index.css、アカウントUI専用新規試験のみの独立候補を作成する。基準1d6f363、暫定期限12/17 01:47。既存認可・API・版数・他画面は変更しない。既存のrole/categoriesを正確に表示し、未実装の独立権限を捏造しない。直接管理ゲートを維持。Museには対象ファイルの同時編集回避、候補レビュー・正式反映・版数調整を依頼する。競合があれば候補を統合せず調整する。
 - 初回候補 6b3cfc37ed8e436986d3fadfb7682566 を投入。サイドバー/ヘッダの主体表示、権限カテゴリ、共有キー区別、本人設定、管理者ユーザー登録編集削除、ログアウトと切替時の再読込。既存roleはadmin/operator/chatのまま（独立権限未実装）、既存直接接続制限を保持。V8構文検査は成功、DOM契約試験を追加した。現時点 queued / queued。関連回帰・実ブラウザ確認未確定のため正式反映前に確認を依頼する。対象はチャット画面でありdev/remote画面の共通表示は後続。Museの同意・差分確認前に統合しない。版数はMuse担当。
 - 最新候補 6aa1416f518a47b3b6f3161535a61d0e（初回候補の後継）に更新。初回は既存の下書き破棄・role判定式の回帰2件不合格、第2候補は既存試験を変更せず安全契約を維持するコードへ修正し、閉じたメニューでも権限カテゴリが見える構造にした。関連回帰38件成功・failure/error/skip 0。担当AL（第10波）がAJのuploadStatus・AIのsession_expires_atと整合させて統合する。対象はstatic/index.html・index-ui.js・index.css・tests/test_account_*.py・CHANGELOG.mdのみ。同時編集回避を依頼。隔離ブラウザ試験を含む（実候補HTML/CSS/index-ui.js、API fixture、主体/権限、パスワード不一致拒否、登録confirm、中継制約を確認）。本番通し操作とdev/remote共通アカウント表示は未実施。最新候補のみ統合レビューを依頼。版数・正式反映はMuse担当。
+
+## 担当AN宣言（2026-12-17、第11波・監査検索API露出）
+
+- 担当AN: AuditLog.search（担当AMで内部口のみ）をadmin向け監査検索APIと /remote 画面表示へ露出する。対象ファイルは local-ai-studio/studio/audit_api.py（新規）・studio/user_auth.py（経路分類のみ）・app.py（配線のみ）・static/remote.html・static/remote.js・tests/test_audit_api.py（新規）・CHANGELOG.md・本欄のみ。同時編集回避を依頼する。相手連絡はしない（単独進行）。
+
