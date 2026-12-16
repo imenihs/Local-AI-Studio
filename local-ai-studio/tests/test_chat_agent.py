@@ -1,0 +1,315 @@
+# -*- coding: utf-8 -*-
+"""チャットエージェント段階1（docs/CHAT_AGENT_DESIGN.md）の回帰テスト。
+
+ツールループ・権限（admin/operator/chat）・異常時（ツール失敗・上限）を
+固定する。実モデルは使わず、推論を差し替えて tool_calls を流す。
+"""
+import json
+import unittest
+
+from studio.chat_agent import (ChatAgentTools, access_level,
+                               allowed_tool_names, parse_tool_call)
+from studio.ownership import Scope
+from tests.test_web_sources import AppCopyCase
+
+CONFIG = {'development': {'enabled': True}}
+ADMIN = Scope('user', owner_id='admin-id', username='owner', role='admin')
+OPERATOR = Scope('user', owner_id='op-id', username='family', role='operator')
+CHAT = Scope('user', owner_id='chat-id', username='guest', role='chat')
+SHARED = Scope('shared')
+
+
+class FakeJobs:
+    def __init__(self):
+        self.submitted = []
+        self.requests = {'own-job': {'owner_id': 'op-id', 'goal': 'g'},
+                         'other-job': {'owner_id': 'someone', 'goal': 'g'}}
+
+    def workspace_files(self, workspace):
+        return {'workspace': workspace, 'files': ['a.py'], 'truncated': False}
+
+    def read_source(self, workspace, name, start, end):
+        if name == 'missing.py':
+            raise ValueError('File missing or too large: ' + name)
+        return {'workspace': workspace, 'file': name, 'start': start,
+                'end': end, 'total_lines': end, 'text': 'body\n'}
+
+    def list(self, limit, offset, status, q, owner_id=None):
+        return [{'id': 'own-job', 'status': 'queued', 'owner_id': owner_id}]
+
+    def raw_request(self, job_id):
+        if job_id not in self.requests:
+            raise KeyError(job_id)
+        return self.requests[job_id]
+
+    def get(self, job_id):
+        return {'id': job_id, 'status': 'needs_review', 'stage': 'review',
+                'error': None, 'request': {'goal': 'g', 'files': ['a.py'],
+                                           'workspace': 'self', 'mode': 'auto',
+                                           'patches': {'a.py': 'secret'}},
+                'result': {'changed': ['a.py']}, 'next_action': 'review it',
+                'promotion': None}
+
+    def diff(self, job_id, offset, limit):
+        return {'offset': offset, 'total_chars': 4, 'text': 'diff',
+                'status': 'needs_review', 'complete': True}
+
+    def submit(self, payload, owner_id=None):
+        self.submitted.append((payload, owner_id))
+        return {'id': 'new-job', 'status': 'queued'}
+
+
+class FakeGrants:
+    def list_for(self, owner_id):
+        return ['self'] if owner_id == 'op-id' else []
+
+
+class FakeGit:
+    def status(self):
+        return {'status': '## main\n'}
+
+    def log(self, limit, path):
+        return {'log': 'abc subject'}
+
+    def diff(self, paths, staged, commit, offset, limit):
+        return {'text': 'git diff', 'total_chars': 8}
+
+
+class FakeRemote:
+    def status(self):
+        return {'ssh_enabled': True, 'ssh_targets': ['target']}
+
+
+def make_tools(config=None):
+    jobs = FakeJobs()
+    tools = ChatAgentTools(jobs, lambda workspace=None: FakeGit(),
+                           FakeGrants(), FakeRemote(), config or CONFIG,
+                           health=lambda: {'version': 'test'})
+    return tools, jobs
+
+
+class PermissionTest(unittest.TestCase):
+    def test_roles(self):
+        self.assertEqual(access_level(ADMIN), 'admin')
+        self.assertEqual(access_level(SHARED), 'admin')
+        self.assertEqual(access_level(OPERATOR), 'operator')
+        self.assertIsNone(access_level(CHAT))
+        self.assertIsNone(access_level(Scope('denied')))
+        self.assertIsNone(access_level(None))
+
+    def test_chat_role_gets_no_tools(self):
+        self.assertEqual(allowed_tool_names(CHAT, CONFIG), [])
+        tools, _ = make_tools()
+        self.assertEqual(tools.definitions(CHAT), [])
+        result = tools.execute(CHAT, 'list_workspace_files', {})
+        self.assertIn('error', result)
+
+    def test_operator_has_no_git_or_remote(self):
+        names = allowed_tool_names(OPERATOR, CONFIG)
+        self.assertIn('read_workspace_source', names)
+        self.assertIn('submit_development_job', names)
+        for name in ('git_status', 'git_log', 'git_diff', 'remote_status'):
+            self.assertNotIn(name, names)
+        tools, _ = make_tools()
+        self.assertIn('error', tools.execute(OPERATOR, 'remote_status', {}))
+
+    def test_admin_and_shared_get_read_tools(self):
+        for scope in (ADMIN, SHARED):
+            names = allowed_tool_names(scope, CONFIG)
+            self.assertIn('git_status', names)
+            self.assertIn('remote_status', names)
+
+    def test_disabled_config_gets_no_tools(self):
+        off = {'development': {'enabled': False}}
+        self.assertEqual(allowed_tool_names(ADMIN, off), [])
+        off2 = {'development': {'enabled': True,
+                                'chat_agent': {'enabled': False}}}
+        self.assertEqual(allowed_tool_names(ADMIN, off2), [])
+
+
+class ExecuteTest(unittest.TestCase):
+    def test_operator_workspace_grant(self):
+        tools, _ = make_tools()
+        self.assertIn('files', tools.execute(
+            OPERATOR, 'list_workspace_files', {'workspace': 'self'}))
+        result = tools.execute(OPERATOR, 'list_workspace_files',
+                               {'workspace': 'project'})
+        self.assertEqual(result.get('error'), 'RESOURCE_NOT_AVAILABLE')
+
+    def test_operator_own_job_only(self):
+        tools, _ = make_tools()
+        own = tools.execute(OPERATOR, 'get_development_job', {'id': 'own-job'})
+        self.assertEqual(own['status'], 'needs_review')
+        self.assertNotIn('patches', json.dumps(own))
+        other = tools.execute(OPERATOR, 'get_development_job',
+                              {'id': 'other-job'})
+        self.assertEqual(other.get('error'), 'Unknown job')
+        listed = tools.execute(OPERATOR, 'list_development_jobs', {})
+        self.assertEqual(listed['jobs'][0]['owner_id'], 'op-id')
+
+    def test_operator_submit_requires_confirmation(self):
+        tools, jobs = make_tools()
+        args = {'goal': '直す', 'files': ['a.py'], 'workspace': 'self'}
+        result = tools.execute(OPERATOR, 'submit_development_job', args)
+        self.assertEqual(result['status'], 'confirmation_required')
+        self.assertEqual(jobs.submitted, [])
+        result = tools.execute(OPERATOR, 'submit_development_job',
+                               {**args, 'confirm': True})
+        self.assertEqual(result['id'], 'new-job')
+        payload, owner_id = jobs.submitted[0]
+        self.assertEqual(owner_id, 'op-id')
+        self.assertEqual(payload['mode'], 'auto')
+        self.assertNotIn('auto_promote', payload)
+        self.assertNotIn('remote', payload)
+
+    def test_admin_submit_is_candidate_only(self):
+        tools, jobs = make_tools()
+        result = tools.execute(ADMIN, 'submit_development_job',
+                               {'goal': '直す', 'files': ['a.py']})
+        self.assertEqual(result['status'], 'queued')
+        payload, owner_id = jobs.submitted[0]
+        self.assertIsNone(owner_id)
+        # auto_promote 等は引数自体が無いため未知引数として拒否される。
+        bad = tools.execute(ADMIN, 'submit_development_job',
+                            {'goal': 'x', 'files': ['a.py'],
+                             'auto_promote': True})
+        self.assertIn('error', bad)
+        self.assertEqual(len(jobs.submitted), 1)
+
+    def test_unknown_tool_and_bad_args_are_errors_not_exceptions(self):
+        tools, _ = make_tools()
+        self.assertIn('error', tools.execute(ADMIN, 'ssh_operation', {}))
+        self.assertIn('error', tools.execute(
+            ADMIN, 'read_workspace_source', {'file': 'missing.py'}))
+        self.assertIn('error', tools.execute(
+            ADMIN, 'read_workspace_source', {}))
+
+    def test_parse_tool_call(self):
+        name, args = parse_tool_call(
+            {'function': {'name': 'git_status', 'arguments': {'workspace': 'self'}}})
+        self.assertEqual((name, args), ('git_status', {'workspace': 'self'}))
+        name, args = parse_tool_call(
+            {'function': {'name': 'git_status', 'arguments': '{"workspace": "self"}'}})
+        self.assertEqual(args, {'workspace': 'self'})
+        with self.assertRaises(ValueError):
+            parse_tool_call({'function': {'arguments': {}}})
+
+
+class ChatLoopTest(AppCopyCase):
+    """Web UI チャット経路でツールループが回ることを固定する。"""
+
+    def setUp(self):
+        super().setUp()
+        dev = self.m.CONFIG.setdefault('development', {})
+        dev.update({'enabled': True, 'allow_source_read': True,
+                    'workspaces': {'self': str(self.m.BASE)}})
+        self.calls = []
+
+    def install_infer(self, script):
+        """script: 呼び出し回ごとのフレーム列を返す関数。"""
+        async def infer(h, model, messages, stream=False, **extra):
+            self.calls.append((messages, extra))
+            for frame in script(len(self.calls), messages):
+                yield frame
+        self.m.infer = infer
+
+    @staticmethod
+    def tool_frame(name, args):
+        return {'message': {'content': '', 'tool_calls': [
+            {'function': {'name': name, 'arguments': args}}]},
+            'done': False}
+
+    @staticmethod
+    def text_frames(text):
+        return [{'message': {'content': text}, 'done': False},
+                {'done': True, 'done_reason': 'stop'}]
+
+    def chat(self, text='調べて'):
+        cid = self.c.post('/api/chats', json={}).json()['id']
+        r = self.c.post('/api/chat', json={
+            'chat_id': cid, 'text': text, 'mode': 'qwen',
+            'reasoning_effort': 'none'})
+        r.raise_for_status()
+        events = [json.loads(x) for x in r.text.splitlines() if x.strip()]
+        return cid, events
+
+    def test_tool_result_returns_to_model_and_is_recorded(self):
+        def script(n, messages):
+            if n == 1:
+                return [self.tool_frame('list_workspace_files',
+                                        {'workspace': 'self'}),
+                        {'done': True, 'done_reason': 'stop'}]
+            tool_msgs = [m for m in messages if m.get('role') == 'tool']
+            assert tool_msgs and 'app.py' in tool_msgs[0]['content']
+            return self.text_frames('app.py があります。')
+        self.install_infer(script)
+        cid, events = self.chat()
+        kinds = [e['type'] for e in events]
+        self.assertIn('tool', kinds)
+        tool_events = [e for e in events if e['type'] == 'tool']
+        self.assertEqual([e['phase'] for e in tool_events], ['start', 'ok'])
+        self.assertEqual(events[-1]['type'], 'done')
+        # ツール定義がモデルへ渡っている。
+        self.assertIn('tools', self.calls[0][1])
+        names = {t['function']['name'] for t in self.calls[0][1]['tools']}
+        self.assertIn('list_workspace_files', names)
+        self.assertIn('submit_development_job', names)
+        # 実行記録が保存済み回答に残り、次ターンの文脈になる。
+        msgs = self.c.get(f'/api/chats/{cid}/messages').json()['messages']
+        self.assertIn('【ツール実行記録】', msgs[-1]['content'])
+        self.assertIn('list_workspace_files: ok', msgs[-1]['content'])
+
+    def test_tool_error_recovers(self):
+        def script(n, messages):
+            if n == 1:
+                return [self.tool_frame('read_workspace_source',
+                                        {'file': 'no-such-file.py'}),
+                        {'done': True, 'done_reason': 'stop'}]
+            return self.text_frames('そのファイルはありませんでした。')
+        self.install_infer(script)
+        cid, events = self.chat()
+        tool_events = [e for e in events if e['type'] == 'tool']
+        self.assertEqual(tool_events[-1]['phase'], 'error')
+        self.assertEqual(events[-1]['type'], 'done')
+
+    def test_submit_job_shows_id_in_chat(self):
+        agent = self.m.dev_jobs.chat_agent
+        original = agent.execute
+        agent.execute = lambda scope, name, args: (
+            {'id': 'job-123', 'status': 'queued', 'workspace': 'self'}
+            if name == 'submit_development_job' else original(scope, name, args))
+        self.addCleanup(setattr, agent, 'execute', original)
+
+        def script(n, messages):
+            if n == 1:
+                return [self.tool_frame('submit_development_job',
+                                        {'goal': '直す', 'files': ['app.py']}),
+                        {'done': True, 'done_reason': 'stop'}]
+            return self.text_frames('ジョブ job-123 を投入しました。')
+        self.install_infer(script)
+        cid, events = self.chat('直して')
+        tool_events = [e for e in events if e['type'] == 'tool']
+        self.assertEqual(tool_events[-1].get('job_id'), 'job-123')
+        self.assertEqual(tool_events[-1].get('job_status'), 'queued')
+        msgs = self.c.get(f'/api/chats/{cid}/messages').json()['messages']
+        self.assertIn('ジョブID: job-123', msgs[-1]['content'])
+
+    def test_tool_loop_is_bounded(self):
+        self.m.CONFIG['development']['chat_agent'] = {
+            'max_tool_calls': 2, 'max_rounds': 4}
+
+        def script(n, messages):
+            if 'tools' in self.calls[-1][1]:
+                return [self.tool_frame('get_development_health', {}),
+                        {'done': True, 'done_reason': 'stop'}]
+            return self.text_frames('上限に達したためここまでで回答します。')
+        self.install_infer(script)
+        cid, events = self.chat()
+        self.assertEqual(events[-1]['type'], 'done')
+        tool_events = [e for e in events
+                       if e['type'] == 'tool' and e['phase'] == 'ok']
+        self.assertEqual(len(tool_events), 2)
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -26,6 +26,7 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
 from .agent_server import AgentError
 from .promotion import promote_candidate
 from .studio_control import StudioControl
+from .chat_agent import ChatAgentTools
 from .user_auth import is_admin_session
 from .resource_grants_api import install_resource_grants
 from .context import ceiling
@@ -818,4 +819,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             except Exception as e:result={'error':jobs.events_store.clean(str(e))[:2000]};error=True
             return reply({'content':[{'type':'text','text':json.dumps(result,ensure_ascii=False)}],'isError':error})
         return {'jsonrpc':'2.0','id':id,'error':{'code':-32601,'message':'Method not found'}}
+    # チャットエージェント段階1の実行器。engine が S.dev_jobs 経由で使う。
+    # 実処理は既存 jobs / git / grants / remote への委譲のみ。
+    jobs.chat_agent=ChatAgentTools(jobs,git_for,grants,remote,config,health=health)
     return jobs

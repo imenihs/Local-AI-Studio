@@ -57,6 +57,11 @@ async function readRun(v,response){
                 stageItem(v.stages,x.model+'：'+x.text,x.detail);
                 if(!x.detail&&!x.text.startsWith('推論予算'))setProgress(x.model+' · '+x.text);
                 break;
+            case 'tool':
+                // チャットエージェントのツール進捗（実行中／完了／失敗／確認待ち）。
+                stageItem(v.stages,'ツール：'+x.text,x.detail);
+                setProgress(x.phase==='start'?x.text+'…':'回答を生成中…');
+                break;
             case 'metrics':
                 v.meta.textContent=x.model+' / '+x.mode+' / '+(x.tps??'—')+' t/s';
                 break;

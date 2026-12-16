@@ -16,6 +16,7 @@ from contextlib import closing
 import httpx
 from fastapi import HTTPException
 
+from .chat_agent import SYSTEM_GUIDANCE, chat_agent_config, parse_tool_call
 from .context import ceiling as _context_ceiling, plan as _context_plan
 from .delegation import model_for as specialist_model, record_partial_answer, reset_partial_answer, validate_override
 from .ide_protocol import context_cost
@@ -26,6 +27,14 @@ from .schemas import Policy
 from .storage import normalize_chat_title
 from .telemetry import current as development_trace
 from .web_sources import sources_for as web_sources_for
+
+
+# ツール結果をモデルへ戻す際の文字数上限。切り詰めた事実を明記し、
+# モデルが範囲を絞って再取得できるようにする（黙って欠落させない）。
+def _tool_result_text(result,cap=8000):
+    text=json.dumps(result,ensure_ascii=False,default=str)
+    if len(text)<=cap:return text
+    return text[:cap]+f'\n…（ツール結果を{cap}文字で切り詰めました。全{len(text)}文字。範囲を絞って再取得してください）'
 
 
 def install(S):
@@ -235,17 +244,94 @@ def install(S):
                             yield S.event('stage',model=final_model,text='回答生成')
                             final_policy=policy.model_copy(deep=True)
                             if generation_cap is not None and final_policy.answer_budget is None:final_policy.answer_budget=generation_cap
-                            async for d in S.checked(h,final_model,final_context,'integration' if mode in ('detail','review','code') else 'answer',final_policy,allow_length=True,generation_cap=generation_cap):
-                                if d.get('progress'):
-                                    if d['progress']=='plan':yield S.event('stage',model=final_model,text=f"推論予算: ctx={d['plan']['options']['num_ctx']} / generation={d['plan']['options']['num_predict']} / attempt={d['attempt']+1}")
+                            # チャットエージェント段階1（docs/CHAT_AGENT_DESIGN.md）:
+                            # Web UI チャットの最終回答だけに読み取り系ツール＋
+                            # 候補ジョブ投入を渡し、結果をモデルへ戻すループ。
+                            # 権限判定は chat_agent 側（chat ロールはツールなし）。
+                            agent=getattr(getattr(S,'dev_jobs',None),'chat_agent',None)
+                            agent_cfg=chat_agent_config(S.CONFIG)
+                            tools=[]
+                            if web_progress and agent is not None and final_model in agent_cfg['models']:
+                                tools=agent.definitions(scope)
+                            messages=final_context
+                            if tools:
+                                messages=[dict(m) for m in final_context]
+                                for m in messages:
+                                    if m.get('role')=='system':
+                                        m['content']=m.get('content','')+SYSTEM_GUIDANCE;break
+                                else:
+                                    messages.insert(0,{'role':'system','content':SYSTEM_GUIDANCE.strip()})
+                            tool_records=[];tool_calls_done=0
+                            for round_no in range(agent_cfg['max_rounds']+1):
+                                use_tools=tools if round_no<agent_cfg['max_rounds'] and tool_calls_done<agent_cfg['max_tool_calls'] else []
+                                round_content='';round_calls=[];seen_calls=set()
+                                try:
+                                    async for d in S.checked(h,final_model,messages,'integration' if mode in ('detail','review','code') else 'answer',final_policy,allow_length=True,generation_cap=generation_cap,**({'tools':use_tools} if use_tools else {})):
+                                        if d.get('progress'):
+                                            if d['progress']=='plan':yield S.event('stage',model=final_model,text=f"推論予算: ctx={d['plan']['options']['num_ctx']} / generation={d['plan']['options']['num_predict']} / attempt={d['attempt']+1}")
+                                            else:
+                                                yield S.thinking_event(final_model,d,'最終回答') if web_progress else S.event('thinking',model=final_model,chars=d['chars'])
+                                            continue
+                                        msg=d.get('message',{})
+                                        chunk=msg.get('content','') or '';round_content+=chunk;answer+=chunk
+                                        if chunk:yield S.event('token',text=chunk)
+                                        for call in msg.get('tool_calls') or []:
+                                            # 同一呼び出しの重複フレームで二重実行しない。
+                                            key=json.dumps(call,sort_keys=True,ensure_ascii=False,default=str)
+                                            if key not in seen_calls:seen_calls.add(key);round_calls.append(call)
+                                        if d.get('done'):
+                                            finish='length' if d.get('done_reason')=='length' else 'stop'
+                                            ns=d.get('eval_duration',0);yield S.event('metrics',tps=round(d.get('eval_count',0)*1e9/ns,1) if ns else None,mode=mode,model=final_model)
+                                except ValueError as e:
+                                    # ツール込みで文脈容量が足りない場合だけ、
+                                    # 警告を出してツールなし回答へ劣化させる。
+                                    if use_tools and not tool_records and not round_content and 'context budget' in str(e):
+                                        yield S.event('warning',text='ツール付きでは文脈容量が不足するため、ツールなしで回答します')
+                                        tools=[];continue
+                                    raise
+                                if not round_calls or not use_tools:break
+                                calls=round_calls[:agent_cfg['max_tool_calls']-tool_calls_done]
+                                messages=messages+[{'role':'assistant','content':round_content,'tool_calls':calls}]
+                                for call in calls:
+                                    tool_calls_done+=1
+                                    try:
+                                        name,args=parse_tool_call(call)
+                                    except Exception as e:
+                                        name,args='(不正なツール呼び出し)',{};result={'error':str(e) or type(e).__name__}
                                     else:
-                                        yield S.thinking_event(final_model,d,'最終回答') if web_progress else S.event('thinking',model=final_model,chars=d['chars'])
-                                    continue
-                                chunk=d.get('message',{}).get('content','');answer+=chunk
-                                if chunk:yield S.event('token',text=chunk)
-                                if d.get('done'):
-                                    finish='length' if d.get('done_reason')=='length' else 'stop'
-                                    ns=d.get('eval_duration',0);yield S.event('metrics',tps=round(d.get('eval_count',0)*1e9/ns,1) if ns else None,mode=mode,model=final_model)
+                                        yield S.event('tool',phase='start',name=name,text=name+' を実行中',detail=json.dumps(args,ensure_ascii=False,default=str)[:500])
+                                        try:
+                                            # ジョブ投入は asyncio タスク生成を伴うため
+                                            # イベントループ上で実行する（検証＋登録のみ）。
+                                            # 読み取り系はスレッドで実行しタイムアウトを掛ける。
+                                            if name=='submit_development_job':
+                                                result=agent.execute(scope,name,args)
+                                            else:
+                                                result=await asyncio.wait_for(asyncio.to_thread(agent.execute,scope,name,args),agent_cfg['tool_timeout_seconds'])
+                                        except asyncio.TimeoutError:
+                                            result={'error':f"ツール実行が{agent_cfg['tool_timeout_seconds']}秒でタイムアウトしました（処理自体は継続している可能性があり、結果は破棄しました）"}
+                                    if isinstance(result,dict) and result.get('error'):status='error'
+                                    elif isinstance(result,dict) and result.get('status')=='confirmation_required':status='confirmation_required'
+                                    else:status='ok'
+                                    record={'name':name,'status':status}
+                                    if isinstance(result,dict) and result.get('id'):
+                                        record['job_id']=result['id'];record['job_status']=result.get('status')
+                                    tool_records.append(record)
+                                    label={'ok':'完了','error':'失敗','confirmation_required':'実行前確認が必要'}[status]
+                                    yield S.event('tool',phase=status,name=name,text=f'{name} {label}',detail=json.dumps(result,ensure_ascii=False,default=str)[:1000],job_id=record.get('job_id'),job_status=record.get('job_status'))
+                                    messages.append({'role':'tool','tool_name':name,'content':_tool_result_text(result)})
+                                if tool_calls_done>=agent_cfg['max_tool_calls'] or round_no>=agent_cfg['max_rounds']-1:
+                                    messages.append({'role':'user','content':'ツール呼び出し上限に達しました。これまでの結果で最終回答を作り、未確認事項は未確認と明記してください。'})
+                            if tool_records and answer.strip():
+                                # 実行記録を確定文として残し、保存済み履歴と
+                                # 会話要約を通じて次ターンへジョブID等を引き継ぐ。
+                                lines=[]
+                                for record in tool_records:
+                                    line=f"- {record['name']}: {record['status']}"
+                                    if record.get('job_id'):line+=f"（ジョブID: {record['job_id']}、状態: {record.get('job_status')}）"
+                                    lines.append(line)
+                                footer='\n\n【ツール実行記録】\n'+'\n'.join(lines)
+                                answer+=footer;yield S.event('token',text=footer)
                         if not answer.strip() and finish!='length':raise RuntimeError('モデルの回答が空です')
                     if finish=='length':yield S.event('warning',text='生成上限に到達しました。回答は途中までです。')
                     if persist:
