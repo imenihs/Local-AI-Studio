@@ -246,8 +246,8 @@ def is_admin_session(principal):
             and principal.get('role') == 'admin')
 
 
-# 第1段階（docs/MULTIUSER_DESIGN.md 第6.1節）: 実行隔離と個別資格が
-# 成立するまで、個別ユーザ主体の開発実行経路と共有資格の発行を閉じる。
+# 第1段階（docs/MULTIUSER_DESIGN.md 第6.1節）+ 家族限定解禁（6.3節）:
+# 共有資格の発行は閉じたまま、割当済み資源の実行経路だけを事故防止付きで開く。
 # 共有保守資格（api_key / mcp_key / gateway_key）は従来経路を維持し、
 # 主体を区別できない場合は fail closed（拒否）に倒す。
 INDIVIDUAL_KINDS = frozenset({'user', 'gateway_user'})
@@ -255,6 +255,30 @@ SHARED_KINDS = frozenset({'api_key', 'mcp_key', 'gateway_key'})
 # 渡すと共有資格そのものになる発行・配布経路（IDE接続キー、ログインコード）。
 SHARED_CREDENTIAL_PATHS = frozenset(
     {'/api/continue-config', '/api/remote-login-code'})
+
+
+_FAMILY_JOB = re.compile(
+    r'^/api/v1/dev/jobs/[^/]+(?:/(?:events|diff|source|retry))?$')
+
+
+def _family_execution_path(method, path):
+    """家族向けに解禁する実行経路の形かどうか（割当判定は別層）。"""
+    if (method, path) in {
+            ('GET', '/api/v1/dev/resources'),
+            ('GET', '/api/v1/dev/health'),
+            ('POST', '/api/v1/dev/read-source'),
+            ('POST', '/api/v1/dev/jobs'),
+            ('GET', '/api/v1/dev/jobs'),
+            ('POST', '/api/v1/delegate'),
+            ('POST', '/api/v1/verify')}:
+        return True
+    if method == 'GET' and re.fullmatch(
+            r'/api/v1/dev/workspaces/[^/]+/files', path):
+        return True
+    if _FAMILY_JOB.fullmatch(path):
+        # promote は正式反映であり実行解禁に含めない。
+        return method in ('GET', 'POST', 'DELETE')
+    return False
 
 
 def stage1_denial(principal, method, path):
@@ -278,8 +302,11 @@ def stage1_denial(principal, method, path):
     if path in SHARED_CREDENTIAL_PATHS or (
             method == 'POST' and path == '/api/v1/remote/agents'):
         return 'SHARED_CREDENTIAL_ISSUANCE_CLOSED'
-    # 本人資源一覧だけは表示専用で開く。実行経路は開かない。
-    if method == 'GET' and path == '/api/v1/dev/resources':
+    # 家族限定・事故防止前提の解禁（2026-12-16ユーザ決定、設計6.3節）。
+    # 割当済み資源のジョブ実行経路だけを開く。割当・所有者・実行前確認の
+    # 実判定は integration 側で行い、ここでは経路の形だけを許可する。
+    # 正式反映・git・workflow・IDE・VRAM・remote・MCP・未知経路は閉じたまま。
+    if _family_execution_path(method, path):
         return None
     if required_category(path) in ('dev', 'remote', 'admin'):
         return 'EXECUTION_NOT_AVAILABLE'

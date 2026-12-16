@@ -622,13 +622,11 @@ class GatewayUserLoginTest(unittest.TestCase):
             sent.headers['x-localai-gateway-sig']))
 
     def test_admin_user_and_key_session_still_work(self):
-        # 第1段階: admin個別ユーザは開発経路もログインコード発行も不可。
+        # 家族限定解禁: admin個別ユーザはジョブ一覧可、ログインコード発行は不可。
         # 共有保守資格（Web UIキーセッション）は従来どおり使える。
         self.assertEqual(self.login('root', 'root-password').status_code, 204)
-        before = len(self.upstream)
         self.assertEqual(self.c.get(
-            self.prefix + '/api/v1/dev/jobs', headers=self.origin).status_code, 403)
-        self.assertEqual(len(self.upstream), before)
+            self.prefix + '/api/v1/dev/jobs', headers=self.origin).status_code, 200)
         self.assertEqual(self.c.get(
             self.prefix + '/session/code', headers=self.origin).status_code, 401)
         # 従来の Web UI キーセッションもそのまま使える

@@ -14,9 +14,10 @@ from studio import ownership, user_auth
 EXEC = 'EXECUTION_NOT_AVAILABLE'
 ISSUE = 'SHARED_CREDENTIAL_ISSUANCE_CLOSED'
 
-# 個別ユーザへ閉じる開発実行経路（REST入口の全列挙）。
-DEV_PATHS = (
+# 家族限定で開く実行経路（割当・所有者・確認は integration 側で判定）。
+FAMILY_OPEN_PATHS = (
     ('GET', '/api/v1/dev/health'),
+    ('GET', '/api/v1/dev/resources'),
     ('GET', '/api/v1/dev/workspaces/self/files'),
     ('POST', '/api/v1/dev/read-source'),
     ('POST', '/api/v1/dev/jobs'),
@@ -26,8 +27,13 @@ DEV_PATHS = (
     ('POST', '/api/v1/dev/jobs/some-id/retry'),
     ('POST', '/api/v1/dev/jobs/some-id/source'),
     ('GET', '/api/v1/dev/jobs/some-id/diff'),
-    ('POST', '/api/v1/dev/jobs/some-id/promote'),
     ('DELETE', '/api/v1/dev/jobs/some-id'),
+    ('POST', '/api/v1/delegate'),
+    ('POST', '/api/v1/verify'),
+)
+# 個別ユーザへ閉じたままの開発経路。
+DEV_PATHS = (
+    ('POST', '/api/v1/dev/jobs/some-id/promote'),
     ('POST', '/api/v1/dev/workflows'),
     ('GET', '/api/v1/dev/workflows'),
     ('POST', '/api/v1/dev/workflows/some-id/resume'),
@@ -37,8 +43,6 @@ DEV_PATHS = (
     ('POST', '/api/v1/dev/git/commit'),
     ('POST', '/api/v1/dev/git/revert'),
     ('GET', '/api/v1/dev/ide-diagnostics'),
-    ('POST', '/api/v1/delegate'),
-    ('POST', '/api/v1/verify'),
     ('GET', '/api/v1/vram'),
     ('GET', '/api/v1/vram/policy'),
     ('GET', '/api/v1/vram/history'),
@@ -101,6 +105,13 @@ class Stage1DenialTest(unittest.TestCase):
             for role in ('chat', 'operator', 'admin'):
                 yield {'kind': kind, 'username': 'someone',
                        'user_id': 'uid-1', 'role': role}
+
+    def test_family_execution_paths_open_at_route_layer(self):
+        for principal in self.principals():
+            for method, path in FAMILY_OPEN_PATHS:
+                self.assertIsNone(
+                    user_auth.stage1_denial(principal, method, path),
+                    (principal, method, path))
 
     def test_individual_dev_and_remote_paths_closed(self):
         for principal in self.principals():

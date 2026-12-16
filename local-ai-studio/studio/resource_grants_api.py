@@ -1,9 +1,9 @@
 # -*- coding: utf-8 -*-
-"""資源割当の管理API・本人一覧（第2段階、実行入口は閉じたまま）。
+"""資源割当の管理API・本人一覧（第2段階、家族限定で実行解禁）。
 
 管理面は個別adminの直接ログイン＋許可ネットワーク直接アクセスだけ。
 共有保守資格・中継申告・中継キーでは開かない。本人一覧は割当済み
-資源名だけを返し、実行可否は常に不可（隔離未成立）として明示する。
+資源だけ実行可能として返し、実行前確認（confirm=true）を必須とする。
 """
 import sqlite3
 from contextlib import closing
@@ -75,7 +75,7 @@ def install_resource_grants(app, db, base, config):
                            'revision': grants.revision_for(user['user_id'])})
         return {'users': result, 'available': grants.available(),
                 'diagnostics': grants.diagnostics(),
-                'execution_available': False}
+                'execution_available': True}
 
     @app.get('/api/v1/admin/resource-grants/diagnostics')
     def admin_diagnostics(request: Request):
@@ -129,11 +129,11 @@ def install_resource_grants(app, db, base, config):
                 actor_id=actor['user_id'], require_claim=True)
         except ResourceGrantError as e:
             return grant_error(e, actor['user_id'], user_id, 'replace')
-        return {**result, 'execution_available': False}
+        return {**result, 'execution_available': True}
 
     @app.get('/api/v1/dev/resources')
     def own_resources(request: Request):
-        # 本人一覧だけ。割当済みでも実行入口は閉じたまま。
+        # 本人一覧。割当済み資源だけ実行可能（家族限定・事故防止前提）。
         p = principal(request)
         if p.get('kind') not in ('user', 'gateway_user') \
                 or not p.get('user_id'):
@@ -145,10 +145,12 @@ def install_resource_grants(app, db, base, config):
         except sqlite3.Error:
             return _error(503, 'AUTHORIZATION_UNAVAILABLE',
                           '認可基盤を利用できません')
-        return {'resources': [{'id': name, 'operations': [],
-                               'execution_available': False}
+        return {'resources': [{'id': name,
+                               'operations': ['submit_job', 'read_source'],
+                               'execution_available': True,
+                               'requires_confirmation': True}
                               for name in names],
-                'execution_available': False,
-                'code': 'EXECUTION_NOT_AVAILABLE'}
+                'execution_available': bool(names),
+                'requires_confirmation': True}
 
     return grants

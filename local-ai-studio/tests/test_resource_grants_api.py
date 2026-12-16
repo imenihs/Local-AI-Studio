@@ -101,7 +101,7 @@ class ApiTest(unittest.TestCase):
     def test_direct_admin_flow_and_personal_list(self):
         r = self.client.get('/api/v1/admin/resource-grants')
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertFalse(r.json()['execution_available'])
+        self.assertTrue(r.json()['execution_available'])
         # 共有資格・中継は管理面を開けない。
         for kind in ('api_key', 'gateway_user', 'gateway_key'):
             r = self.client.get('/api/v1/admin/resource-grants',
@@ -125,12 +125,13 @@ class ApiTest(unittest.TestCase):
             'local_workspace_ids': ['a'], 'expected_revision': revision,
             'confirm': True})
         self.assertEqual(r.status_code, 200, r.text)
-        # 本人一覧は名前のみ、実行不可。
+        # 本人一覧は割当済みだけ実行可能、実行前確認必須。
         r = self.client.get('/api/v1/dev/resources', headers={
             'x-test-role': 'operator', 'x-test-uid': 'alice-id'})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()['resources'][0]['id'], 'a')
-        self.assertFalse(r.json()['execution_available'])
+        self.assertTrue(r.json()['execution_available'])
+        self.assertTrue(r.json()['requires_confirmation'])
         # 他人の一覧は見えない。
         r = self.client.get('/api/v1/dev/resources', headers={
             'x-test-role': 'operator', 'x-test-uid': 'bob-id'})
