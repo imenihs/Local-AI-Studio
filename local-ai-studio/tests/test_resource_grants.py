@@ -299,3 +299,72 @@ class WorkspaceGrantTest(unittest.TestCase):
         for owner in ('alice-id', 'bob-id'):
             with self.assertRaises(ResourceGrantError):
                 grants.replace(owner, ['alias-a'])
+
+
+class Stage2FoundationTest(WorkspaceGrantTest):
+    """第2段階内部基盤: revision・監査・予約。実行入口は開かない。"""
+
+    def test_revision_replace_and_audit(self):
+        self.assertEqual(self.grants.revision_for('alice-id'), 0)
+        out = self.grants.replace_with_revision('alice-id', ['a'], 0,
+                                                actor_id='admin-id')
+        self.assertEqual(out, {'workspaces': ['a'], 'revision': 1,
+                               'changed': True})
+        # 同一集合は変更なし・revision不変。
+        out = self.grants.replace_with_revision('alice-id', ['a'], 1)
+        self.assertFalse(out['changed'])
+        self.assertEqual(self.grants.revision_for('alice-id'), 1)
+        # stale revisionは拒否し、割当も監査成功行も増えない。
+        with self.assertRaises(ResourceGrantError) as cm:
+            self.grants.replace_with_revision('alice-id', [], 0)
+        self.assertEqual(cm.exception.code, 'REVISION_CONFLICT')
+        self.assertEqual(self.grants.list_for('alice-id'), ['a'])
+        with closing(self.db()) as c:
+            rows = c.execute("SELECT operation,result_code FROM dev_grant_audit").fetchall()
+        self.assertEqual(rows, [('replace', 'OK')])
+
+    def test_reservation_blocks_removal_and_overlap(self):
+        self.grants.replace_with_revision('alice-id', ['a'], 0)
+        made = self.grants.reserve('alice-id', ['a'], 'op-1')
+        self.assertEqual(made[0]['state'], 'held')
+        # 冪等再送は同じ予約を返し、異なる要求は拒否。
+        self.assertEqual(self.grants.reserve('alice-id', ['a'], 'op-1'), made)
+        with self.assertRaises(ResourceGrantError):
+            self.grants.reserve('alice-id', ['b'], 'op-1')
+        # 予約中の解除はRESOURCE_BUSYで全体不変。
+        with self.assertRaises(ResourceGrantError) as cm:
+            self.grants.replace_with_revision('alice-id', [], 1)
+        self.assertEqual(cm.exception.code, 'RESOURCE_BUSY')
+        self.assertEqual(self.grants.list_for('alice-id'), ['a'])
+        self.assertEqual(self.grants.revision_for('alice-id'), 1)
+        # 未割当資源は予約できない。
+        with self.assertRaises(ResourceGrantError):
+            self.grants.reserve('alice-id', ['b'], 'op-2')
+
+    def test_reservation_state_machine_requires_evidence(self):
+        self.grants.replace_with_revision('alice-id', ['a'], 0)
+        rid = self.grants.reserve('alice-id', ['a'], 'op-1')[0]['reservation_id']
+        # 証拠なし解放・未起動確認なし期限解放・旧世代はすべて拒否。
+        for call in (lambda: self.grants.release(rid),
+                     lambda: self.grants.expire_held(rid),
+                     lambda: self.grants.dispatch(rid, generation=99)):
+            with self.assertRaises(ResourceGrantError):
+                call()
+        self.assertEqual(self.grants.dispatch(rid)['state'], 'running')
+        # runningは期限解放できない。
+        with self.assertRaises(ResourceGrantError):
+            self.grants.expire_held(rid, not_dispatched=True)
+        self.assertEqual(self.grants.begin_drain(rid)['state'], 'draining')
+        self.assertEqual(
+            self.grants.release(rid, evidence=True)['state'], 'released')
+        # 解放後は解除できる。
+        out = self.grants.replace_with_revision('alice-id', [], 1)
+        self.assertEqual(out['revision'], 2)
+
+    def test_denial_audit_is_separate(self):
+        self.assertTrue(self.grants.record_denial_audit(
+            'admin-id', 'alice-id', 'replace', 'REVISION_CONFLICT', 'corr-1'))
+        with closing(self.db()) as c:
+            rows = c.execute(
+                "SELECT operation,result_code,correlation_id FROM dev_grant_audit").fetchall()
+        self.assertEqual(rows, [('replace', 'REVISION_CONFLICT', 'corr-1')])
