@@ -12,27 +12,40 @@ def _urls(url):
 # 外部コマンドは引数配列で直接実行し、タイムアウト時は確実に終了させる。
 async def measure(url, gpu_index=0):
     out={'measured_at':time.time(),'gpu':None,'loaded_models':None,'errors':[]}
-    try:
+    # 性能: Ollama /api/ps (複数サーバ) と nvidia-smi は互いに独立なので
+    # 直列に待たず並行に測る。loaded_models の順序 (URL順) と、片方が
+    # 失敗しても他方を返す部分結果・errors の記録は従来どおり維持する。
+    async def _ollama():
         async with httpx.AsyncClient(timeout=5,trust_env=False) as h:
-            out['loaded_models']=[]
-            for u in _urls(url):
-                r=await h.get(u+'/api/ps');r.raise_for_status();out['loaded_models']+=[{k:m.get(k) for k in ('name','digest','size','size_vram','context_length')} for m in r.json().get('models',[])]
-            for m in out['loaded_models']:
+            async def _ps(u):
+                r=await h.get(u+'/api/ps');r.raise_for_status()
+                return [{k:m.get(k) for k in ('name','digest','size','size_vram','context_length')} for m in r.json().get('models',[])]
+            models=[]
+            for part in await asyncio.gather(*(_ps(u) for u in _urls(url))):
+                models+=part
+            for m in models:
                 if isinstance(m['size'],int) and isinstance(m['size_vram'],int):m['non_gpu_bytes_estimate']=max(0,m['size']-m['size_vram'])
-    except Exception as e:out['errors'].append('Ollama /api/ps: '+type(e).__name__)
-    exe=shutil.which('nvidia-smi')
-    if exe:
+            return models
+    async def _gpu():
+        exe=shutil.which('nvidia-smi')
+        if not exe:raise FileNotFoundError('nvidia-smi unavailable')
         proc=None
         try:
             proc=await asyncio.create_subprocess_exec(exe,'-i',str(int(gpu_index)),'--query-gpu=name,uuid,memory.total,memory.used,memory.free,driver_version','--format=csv,noheader,nounits',stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
             stdout,_=await asyncio.wait_for(proc.communicate(),5)
             if proc.returncode:raise RuntimeError('nvidia-smi failed')
             name,uuid,total,used,free,driver=[x.strip() for x in stdout.decode().strip().split(',')]
-            out['gpu']={'name':name,'uuid':uuid,'total_mib':int(total),'used_mib':int(used),'free_mib':int(free),'driver':driver}
-        except Exception as e:out['errors'].append('nvidia-smi: '+type(e).__name__)
+            return {'name':name,'uuid':uuid,'total_mib':int(total),'used_mib':int(used),'free_mib':int(free),'driver':driver}
         finally:
             if proc and proc.returncode is None:proc.kill();await proc.wait()
-    else:out['errors'].append('nvidia-smi unavailable')
+    ollama,gpu=await asyncio.gather(_ollama(),_gpu(),return_exceptions=True)
+    for _r in (ollama,gpu):
+        if isinstance(_r,asyncio.CancelledError):raise _r
+    if isinstance(ollama,BaseException):out['errors'].append('Ollama /api/ps: '+type(ollama).__name__)
+    else:out['loaded_models']=ollama
+    if isinstance(gpu,FileNotFoundError):out['errors'].append('nvidia-smi unavailable')
+    elif isinstance(gpu,BaseException):out['errors'].append('nvidia-smi: '+type(gpu).__name__)
+    else:out['gpu']=gpu
     return out
 
 # 明示実行のプローブ。実行中1秒間隔でVRAMを採取し、ピークと最小空きを記録する。
