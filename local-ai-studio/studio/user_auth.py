@@ -115,7 +115,10 @@ def hash_password(password):
 
 def verify_password(password, stored):
     """保存ハッシュと照合する。形式不正・過大パラメータは不一致として扱う。"""
-    if not isinstance(password, str) or not isinstance(stored, str):
+    # hash_password 側の上限(256文字)を超える入力は正解になり得ない。
+    # 未認証のログイン口で巨大パスワードを scrypt に食わせないため先に弾く。
+    if not isinstance(password, str) or len(password) > 256 \
+            or not isinstance(stored, str):
         return False
     try:
         scheme, n, r, p, salt_b64, digest_b64 = stored.split('$')
@@ -449,8 +452,11 @@ class UserStore:
     def verify_credentials(self, username, password):
         """資格照合。成功時は公開ユーザ情報、失敗時は None（理由は区別しない）。"""
         with closing(self.db_factory()) as c:
+            # 登録規則に合わないユーザ名は存在し得ないのでDB照会自体を省く
+            # (巨大文字列をクエリ・制限キーへ流さない)。ダミー照合は下で実施。
             row = c.execute('SELECT * FROM auth_users WHERE username=?',
-                            (username,)).fetchone() if isinstance(username, str) else None
+                            (username,)).fetchone() \
+                if isinstance(username, str) and _USERNAME.match(username) else None
         # ユーザ不在でもダミー照合で同じ計算量にし、存在有無を時間で漏らさない。
         ok = verify_password(password, row['password_hash'] if row else _DUMMY_HASH)
         if not ok or row is None or row['disabled']:

@@ -10,6 +10,18 @@ from pptx import Presentation
 from openpyxl import load_workbook
 MAX_UPLOAD=20*1024*1024
 MAX_TEXT=300000
+# Office(ZIP)のエントリ数上限。展開サイズが上限内でも、数万エントリの
+# ZIPはパーサ側でメモリ・時間を食うため、開く前に数で弾く。
+MAX_ZIP_ENTRIES=2000
+
+# 抽出テキストは上限で切り捨てる前提だが、切り捨て前に全文をjoinすると
+# 巨大文書(展開100MB級)でメモリを圧迫する。集める段階で上限到達したら止める。
+def _collect(parts):
+    out=[];size=0
+    for part in parts:
+        out.append(part);size+=len(part)+1
+        if size>=MAX_TEXT:break
+    return '\n'.join(out)
 TEXT_EXT={'.txt','.md','.csv','.json','.xml','.yaml','.yml','.log','.ini','.cfg','.c','.h','.cpp','.hpp','.cs','.py','.js','.ts','.html','.css','.sql','.php','.dbc','.net','.cir','.sp','.lib','.rst','.bat','.ps1','.sh','.toml','.svg'}
 
 # 拡張子で処理を分ける。未対応形式や抽出不能はValueErrorで呼び出し側に理由を返す。
@@ -30,22 +42,29 @@ def extract(name,raw):
         if '\x00' in text:raise ValueError('バイナリ形式非対応')
     # テキストが取れないPDF（スキャン画像等）は生データを返し、画像として扱う判断を呼び出し側に委ねる。
     elif ext=='.pdf':
-        reader=PdfReader(io.BytesIO(raw));text='\n'.join(f'【ページ {i+1}】\n'+(p.extract_text() or '') for i,p in enumerate(reader.pages[:200]))
+        reader=PdfReader(io.BytesIO(raw));text=_collect(f'【ページ {i+1}】\n'+(p.extract_text() or '') for i,p in enumerate(reader.pages[:200]))
         if not re.search(r'[^\s【】ページ0-9]',text):return 'pdf','',raw
     # Office形式はZIPなので、展開前に合計展開サイズを確認してZIP爆弾を防ぐ。
     elif ext in ('.docx','.xlsx','.pptx'):
         with zipfile.ZipFile(io.BytesIO(raw)) as z:
-            if sum(i.file_size for i in z.infolist())>100*1024*1024:raise ValueError('展開サイズ上限超過')
+            infos=z.infolist()
+            if len(infos)>MAX_ZIP_ENTRIES:raise ValueError('ZIPエントリ数上限超過')
+            if sum(i.file_size for i in infos)>100*1024*1024:raise ValueError('展開サイズ上限超過')
         if ext=='.docx':
-            d=Document(io.BytesIO(raw));text='\n'.join(p.text for p in d.paragraphs)+'\n'+'\n'.join(' | '.join(c.text for c in row.cells) for t in d.tables for row in t.rows)
+            d=Document(io.BytesIO(raw))
+            def docx_parts():
+                yield from (p.text for p in d.paragraphs)
+                yield from (' | '.join(c.text for c in row.cells) for t in d.tables for row in t.rows)
+            text=_collect(docx_parts())
         elif ext=='.pptx':
-            deck=Presentation(io.BytesIO(raw));parts=[]
-            for i,slide in enumerate(deck.slides):
-                parts.append(f'【スライド {i+1}】')
-                for shape in slide.shapes:
-                    if shape.has_text_frame:parts.append(shape.text)
-                    if shape.has_table:parts.extend(' | '.join(c.text for c in row.cells) for row in shape.table.rows)
-            text='\n'.join(parts)
+            deck=Presentation(io.BytesIO(raw))
+            def pptx_parts():
+                for i,slide in enumerate(deck.slides):
+                    yield f'【スライド {i+1}】'
+                    for shape in slide.shapes:
+                        if shape.has_text_frame:yield shape.text
+                        if shape.has_table:yield from (' | '.join(c.text for c in row.cells) for row in shape.table.rows)
+            text=_collect(pptx_parts())
         else:
             # Excelは読み取り専用・計算済み値のみで開き、行数・列数・総文字数に上限を掛ける。
             w=load_workbook(io.BytesIO(raw),read_only=True,data_only=True);parts=[];size=0

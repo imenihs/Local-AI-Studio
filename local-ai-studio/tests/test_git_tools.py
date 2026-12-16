@@ -79,7 +79,9 @@ class GitToolsTest(unittest.TestCase):
     def test_refusals(self):
         (self.root / 'a.py').write_text('print(3)\n')
         for paths in (['../x'], ['/etc/passwd'], ['C:/x'], ['-p'], ['runtime/keys/k.txt'], ['api-key.txt'],
-                      ['data.sqlite3'], ['.env'], ['backup/x.py'], ['unchanged.py'], []):
+                      ['data.sqlite3'], ['.env'], ['backup/x.py'], ['unchanged.py'], [],
+                      ['config.local.json'], ['sub/app.local.json'], ['.ssh/id_rsa'],
+                      ['id_ed25519'], ['credentials.json'], ['chats.db']):
             with self.assertRaises(ValueError, msg=paths):
                 self.g.commit(paths, 'x')
         with self.assertRaises(ValueError):

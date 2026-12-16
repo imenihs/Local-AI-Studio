@@ -54,6 +54,13 @@ class HashAndClassificationTest(unittest.TestCase):
             'x', 'scrypt$1073741824$8$1$AAAAAAAAAAAAAAAAAAAAAA==$' + 'A' * 43 + '='))
         with self.assertRaises(UserAuthError):
             user_auth.hash_password('short')
+        # 上限超えパスワードは scrypt を回さず不一致(ログイン口の資源枯渇防止)
+        self.assertFalse(user_auth.verify_password('x' * 257, stored))
+        store = memory_store()
+        store.create_user('alice', 'correct horse battery', 'chat')
+        self.assertIsNone(store.verify_credentials('alice', 'x' * 100000))
+        self.assertIsNone(store.verify_credentials('a' * 100000, 'whatever123'))
+        self.assertIsNotNone(store.verify_credentials('alice', 'correct horse battery'))
 
     def test_required_category(self):
         cases = {
