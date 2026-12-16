@@ -1,4 +1,9 @@
-"""隔離ブラウザで /remote の画面操作を検証する。実設定、鍵、実ネットワークは使わない。"""
+"""隔離ブラウザで /remote の画面操作を検証する。実設定、鍵、実ネットワークは使わない。
+
+家族限定解禁の画面導線（資源割当パネル表示、実行前確認、
+割当なし不可表示）も固定API fixtureで検証する。これは実ログインを
+伴う認証後本番画面通し確認の代替にはならない。
+"""
 import functools
 import http.server
 import os
@@ -28,8 +33,15 @@ let fixtureRemote = {
 };
 const fixtureAgents = [{agent_id:'a1',name:'Online PC',online:true,last_seen_at:1700000000},
  {agent_id:'a2',name:'Offline PC',online:false,last_seen_at:1600000000}];
-let calls=[], approvals=true, jobs=[{job_id:'p1',agent_id:'a1',operation:'probe',status:'done',result:{ok:true}}];
-window.confirm = () => approvals;
+let fixtureGrants = {
+ users:[
+  {user_id:'u-family-a',username:'family-a',role:'operator',disabled:false,workspaces:['self'],revision:3},
+  {user_id:'u-family-b',username:'family-b',role:'operator',disabled:false,workspaces:[],revision:1}],
+ available:['self','project'],
+ diagnostics:[{workspace:'self',state:'active'}],
+ execution_available:true};
+let calls=[], approvals=true, confirmMessages=[], jobs=[{job_id:'p1',agent_id:'a1',operation:'probe',status:'done',result:{ok:true}}];
+window.confirm = message => {confirmMessages.push(String(message)); return approvals;};
 window.fetch = async (url, opts={}) => {
  const path=new URL(url,location.href).pathname, method=opts.method||'GET';
  const payload=opts.body?JSON.parse(opts.body):null;
@@ -51,6 +63,26 @@ window.fetch = async (url, opts={}) => {
  if(path.endsWith('/remote/ssh/operation'))return respond({status:'succeeded'});
  if(path.endsWith('/remote/agent/jobs'))return respond({jobs});
  if(path.endsWith('/remote/github/verify'))return respond({verification:{passed:true,status:'pass'}});
+ if(path.endsWith('/api/v1/admin/resource-grants')){
+   if(fixtureRole==='reader')return respond({detail:'Forbidden'},403);
+   return respond(fixtureGrants);
+ }
+ if(path.endsWith('/api/v1/admin/resource-grants/confirmations')){
+   if(!payload.user_id||!payload.workspace)throw Error('missing confirmation target');
+   return respond({confirmation_id:'fixture-confirmation'});
+ }
+ if(path.endsWith('/confirmations/fixture-confirmation/confirm')){
+   if(payload.confirm!==true)throw Error('missing confirm');
+   return respond({confirmed:true});
+ }
+ if(path.includes('/api/v1/admin/resource-grants/')&&method==='PUT'){
+   if(payload.confirm!==true)throw Error('missing confirm');
+   const user=fixtureGrants.users.find(u=>path.endsWith('/'+u.user_id));
+   if(!user)throw Error('unknown grant user');
+   if(payload.expected_revision!==user.revision)throw Error('revision mismatch');
+   user.workspaces=[...payload.local_workspace_ids]; user.revision+=1;
+   return respond({revision:user.revision,execution_available:true});
+ }
  throw Error('unexpected API: '+path);
 };
 """
@@ -67,7 +99,7 @@ CHECK = r"""
  const badge=step=>document.querySelector('[data-step="'+step+'"] .badge').textContent;
  try {
   await tick(); await tick();
-  for(const id of ['status','flow-ssh','flow-agent','flow-github','settings']) await nav(id);
+  for(const id of ['status','flow-ssh','flow-agent','flow-github','settings','resource-grants']) await nav(id);
   await nav('flow-ssh');
   if(fixtureRole==='reader'){
    assert(el('ssh-editor').hidden,'reader editor hidden');
@@ -106,6 +138,50 @@ CHECK = r"""
    input('set-ssh-host','not-saved'); el('settings-discard').click();await tick();
    assert(fixtureRemote.ssh_targets.alpha.host==='192.168.1.9','discard no write');
    assert(el('dirty-banner').hidden,'discard clears dirty');
+  }
+  // 家族限定解禁の画面導線: 資源割当パネル・実行前確認・割当なし不可表示。
+  await nav('resource-grants');
+  const grantBox=name=>document.querySelector('[data-grant-resource="'+name+'"]');
+  const grantDiag=()=>el('grant-diagnostics').textContent;
+  if(fixtureRole==='reader'){
+   assert(!document.querySelector('[data-grant-resource]'),'reader no grant checkboxes');
+   assert(el('grant-result').textContent.includes('Forbidden'),'reader grant error shown');
+  } else {
+   assert(el('grant-user').options.length===2,'grant users listed');
+   assert(el('grant-user').value==='u-family-a','grant first user');
+   assert(grantBox('self').checked && !grantBox('project').checked,'assigned checkbox state');
+   assert(grantDiag().includes('revision 3'),'grant revision shown');
+   assert(grantDiag().includes('self:active'),'grant diagnostics shown');
+   assert(grantDiag().includes('割当済み資源のみ可（実行前確認・資源上限あり）'),'assigned executable note');
+   el('grant-user').value='u-family-b';
+   el('grant-user').dispatchEvent(new Event('change'));await tick();
+   assert(!grantBox('self').checked && !grantBox('project').checked,'unassigned checkbox state');
+   assert(grantDiag().includes('不可（割当なし）'),'unassigned not executable note');
+   // 実行前確認を取消したら割当は保存されない。
+   grantBox('project').checked=true;
+   approvals=false;confirmMessages.length=0;
+   el('grant-save').click();await tick();
+   assert(confirmMessages.length===1 && confirmMessages[0].includes('実行前確認') && confirmMessages[0].includes('資源上限'),'pre-execution confirm text');
+   assert(!calls.some(c=>c.method==='PUT'&&c.path.includes('resource-grants')),'cancelled grant no PUT');
+   assert(grantDiag().includes('不可（割当なし）'),'cancelled grant still unassigned');
+   // 承認すると初回帰属確認→PUT(confirm=true)の順で保存される。
+   approvals=true;confirmMessages.length=0;
+   el('grant-save').click();await tick();await tick();
+   assert(confirmMessages.some(m=>m.includes('内容帰属')),'attribution confirm shown');
+   const grantCalls=calls.filter(c=>c.path.includes('resource-grants'));
+   // 再読込GETが挟まるため、書込系だけの順序で帰属確認→PUTを固定する。
+   const order=grantCalls.filter(c=>c.method!=='GET')
+     .map(c=>c.method+' '+c.path.split('/').slice(-1)[0]);
+   assert(JSON.stringify(order.slice(-3))===JSON.stringify(['POST confirmations','POST confirm','PUT u-family-b']),'grant save order '+order.join(','));
+   const put=grantCalls.filter(c=>c.method==='PUT').slice(-1)[0];
+   assert(put.payload.confirm===true && put.payload.expected_revision===1,'grant PUT confirm+revision');
+   assert(JSON.stringify(put.payload.local_workspace_ids)===JSON.stringify(['project']),'grant PUT resources');
+   assert(el('grant-result').textContent.includes('保存しました'),'grant saved message');
+   assert(grantDiag().includes('割当済み資源のみ可'),'granted executable note');
+   // 全解除すると割当なし不可表示に戻る。
+   grantBox('project').checked=false;
+   el('grant-save').click();await tick();await tick();
+   assert(grantDiag().includes('不可（割当なし）'),'revoked back to unassigned note');
   }
   await nav('flow-ssh');
   el('ssh-target').value='alpha';el('ssh-probe').click();await tick();
