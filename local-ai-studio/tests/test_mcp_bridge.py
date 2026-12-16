@@ -75,6 +75,22 @@ class McpBridgeBytePassthroughTest(unittest.TestCase):
         self.assertEqual(err, b'')
         self.assertIn('依頼🙂', sent['data'].decode('utf-8'))
 
+    def test_broken_line_and_notification_do_not_reuse_previous_id(self):
+        # 壊れた行で前回のidへ応答したり、id:null通知へ応答したりしない。
+        def fake_urlopen(req, timeout=900):
+            if b'"id": 1' in req.data:
+                return _FakeResponse(b'{"jsonrpc":"2.0","id":1,"result":{}}')
+            raise urllib.error.URLError('down')
+
+        lines = (b'{"jsonrpc":"2.0","id":1,"method":"ping"}\n'
+                 b'not json\n'
+                 b'\n'
+                 b'{"jsonrpc":"2.0","id":null,"method":"ping"}\n'
+                 b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+        out, err = _run_bridge(lines, fake_urlopen)
+        self.assertEqual(out, b'{"jsonrpc":"2.0","id":1,"result":{}}\n')
+        self.assertNotEqual(err, b'')  # 壊れた行・通知の失敗は標準エラー側へ
+
     def test_error_response_is_ascii_json(self):
         def fake_urlopen(req, timeout=900):
             raise urllib.error.URLError('接続できない🙂')

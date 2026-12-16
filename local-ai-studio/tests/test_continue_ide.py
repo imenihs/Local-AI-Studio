@@ -7,6 +7,7 @@ import httpx
 from fastapi.testclient import TestClient
 
 import mcp_gateway
+from studio.ide_protocol import compact_ide_results, native_ide_messages
 from tests.test_web_sources import AppCopyCase
 
 P = mcp_gateway.PREFIX
@@ -79,6 +80,47 @@ class WorkspaceChat(AppCopyCase):
             self.assertNotEqual(model['apiKey'], self.m.API_KEY)
         self.assertEqual(profile['models'][0]['capabilities'], ['tool_use'])
 
+    def test_invalid_ide_payload_is_400_and_recorded_in_diagnostics(self):
+        cid = self.chat()
+        url = f'/ide/{cid}/v1/chat/completions'
+        base = {'model': 'qwen', 'messages': [{'role': 'user', 'content': 'hi'}]}
+        # function.name欠落は診断記録でのKeyError(500)でなく入口で400。
+        r = self.c.post(url, json={**base, 'tools': [{'type': 'function', 'function': {}}]})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('function.name', r.json()['error']['message'])
+        # streamの文字列"false"をTrueにしない。
+        r = self.c.post(url, json={**base, 'stream': 'false'})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('stream', r.json()['error']['message'])
+        # response_formatの形崩れもKeyErrorの生メッセージでなく400。
+        r = self.c.post(url, json={**base, 'response_format': {'type': 'json_schema', 'json_schema': {}}})
+        self.assertEqual(r.status_code, 400)
+        self.assertIn('json_schema.schema', r.json()['error']['message'])
+        history = self.m.dev_jobs.events_store.ide_history()
+        errors = [h for h in history if h.get('phase') == 'error']
+        self.assertGreaterEqual(len(errors), 3)
+        self.assertTrue(all(h.get('model') == 'qwen' and h.get('error_type') for h in errors[:3]))
+
+    def test_team_mode_request_is_recorded_in_diagnostics(self):
+        cid = self.chat()
+
+        def fake_payload(chat_id, p, scope=None):
+            return ({'messages': [{'role': 'system', 'content': 's'}] + p['messages'],
+                     'stream': False, 'max_tokens': 128,
+                     '_diagnostics': {'context': 4096, 'input_estimate': 10,
+                                      'generation': 128, 'compacted_results': 0}}, False)
+
+        async def fake_completion(req, scope=None):
+            return {'ok': True}
+        self.m.ide_payload = fake_payload
+        self.m.completion = fake_completion
+        r = self.c.post(f'/ide/{cid}/v1/chat/completions',
+                        json={'model': 'review', 'messages': [{'role': 'user', 'content': 'hi'}]})
+        self.assertEqual(r.status_code, 200)
+        history = self.m.dev_jobs.events_store.ide_history()
+        self.assertTrue(any(h.get('phase') == 'request' and h.get('transport') == 'team'
+                            and h.get('model') == 'review' for h in history))
+
     def test_context_length_leaves_room_for_studio(self):
         # What Continue may send, in Studio's estimate, plus Studio's own system prompt,
         # minimum output and margin must stay within the model limit.
@@ -89,6 +131,50 @@ class WorkspaceChat(AppCopyCase):
                 sent = length - min(1000, length * 0.02) - min(1000, max_tokens)
                 self.assertLessEqual(sent * self.m.CONTINUE_TOKEN_RATIO + system + 512 + 256, cap, (cap, system))
                 self.assertGreater(length, cap * 0.55)
+
+
+class IdeProtocolTest(unittest.TestCase):
+    def _round(self, name, cid, text):
+        return [{'role': 'assistant', 'content': None,
+                 'tool_calls': [{'id': cid, 'type': 'function',
+                                 'function': {'name': name, 'arguments': '{}'}}]},
+                {'role': 'tool', 'tool_call_id': cid, 'content': text}]
+
+    def test_compact_covers_continue_read_tools_but_keeps_errors(self):
+        long_text = 'x' * 2000
+        for name in ('file_glob_search', 'ls', 'view_diff', 'fetch_url_content', 'read_skill'):
+            messages = (self._round(name, 'a', long_text)
+                        + self._round('read_file', 'b', long_text))
+            compacted = list(compact_ide_results(messages))
+            self.assertEqual(compacted, [1], name)  # 最新ラウンド(b)は残す
+            self.assertIn('省略', messages[1]['content'])
+            self.assertEqual(messages[3]['content'], long_text)
+        # 日本語エラー結果は省略しない(単語境界が効かない問題の回帰)。
+        messages = (self._round('read_file', 'a', 'エラーが発生しました\n' + long_text)
+                    + self._round('read_file', 'b', long_text))
+        self.assertEqual(list(compact_ide_results(messages)), [])
+        # 書き込み系は省略しない。
+        messages = (self._round('edit_existing_file', 'a', long_text)
+                    + self._round('read_file', 'b', long_text))
+        self.assertEqual(list(compact_ide_results(messages)), [])
+
+    def test_native_messages_validation(self):
+        call = {'id': 'a', 'type': 'function',
+                'function': {'name': 'read_file', 'arguments': ''}}
+        native = native_ide_messages([
+            {'role': 'assistant', 'content': None, 'tool_calls': [call]},
+            {'role': 'tool', 'tool_call_id': 'a', 'content': 'ok'}])
+        self.assertEqual(native[0]['tool_calls'][0]['function']['arguments'], {})
+        self.assertEqual(native[1]['tool_name'], 'read_file')
+        # 非assistantのtool_calls、function欠落、不正JSON引数は理由付きValueError。
+        for bad in ({'role': 'user', 'content': 'x', 'tool_calls': [call]},
+                    {'role': 'assistant', 'content': None,
+                     'tool_calls': [{'id': 'a', 'type': 'function'}]},
+                    {'role': 'assistant', 'content': None, 'tool_calls': [
+                        {'id': 'a', 'type': 'function',
+                         'function': {'name': 'read_file', 'arguments': '{bad'}}]}):
+            with self.assertRaises(ValueError):
+                native_ide_messages([bad])
 
 
 class RelayAllowsAuto(unittest.TestCase):

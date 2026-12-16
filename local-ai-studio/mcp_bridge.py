@@ -15,6 +15,10 @@ def main():
     # 入出力はバイト列のまま扱う。テキスト入出力だとWindowsのロケール(cp932)で
     # 復号・再符号化され、UTF-8の日本語や絵文字入りRPCが化けたり落ちたりするため。
     for line in sys.stdin.buffer:
+        if not line.strip():continue
+        # 前行のrequestを持ち越さない。壊れた行で前回のidへエラー応答すると
+        # クライアント側の対応付けが崩れる。
+        request=None
         try:
             request=json.loads(line);headers={'Authorization':'Bearer '+key,'Content-Type':'application/json','Accept':'application/json, text/event-stream'}
             req=urllib.request.Request(url,data=json.dumps(request,ensure_ascii=False).encode('utf-8'),headers=headers)
@@ -24,7 +28,8 @@ def main():
                     sys.stdout.buffer.write(raw if raw.endswith(b'\n') else raw+b'\n')
                     sys.stdout.buffer.flush()
         except Exception as e:
-            if isinstance(locals().get('request'),dict) and 'id' in request:
+            # idが無い/nullの通知には応答を作らない(JSON-RPC)。
+            if isinstance(request,dict) and request.get('id') is not None:
                 sys.stdout.buffer.write(json.dumps({'jsonrpc':'2.0','id':request['id'],'error':{'code':-32000,'message':str(e)}}).encode('utf-8')+b'\n')
                 sys.stdout.buffer.flush()
             else:

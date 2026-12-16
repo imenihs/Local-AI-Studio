@@ -148,6 +148,12 @@ def install(S):
     def ide_error(message,status=400):
         return JSONResponse({'error':{'message':message,'type':'invalid_request_error' if status<500 else 'server_error','code':None}},status_code=status)
 
+    def ide_diag_error(mode,error_type,transport=None):
+        # 失敗も診断に残す。本文・引数・認証情報は記録せず、種別だけにする。
+        # 診断記録の失敗で本来のエラー応答を壊さない。
+        try:S.dev_jobs.events_store.ide(phase='error',transport=transport or S.CONFIG.get('ide_transport','native'),model=mode if isinstance(mode,str) and len(mode)<=32 else 'unknown',tool_names=[],error_type=error_type)
+        except Exception:pass
+
     def ide_system(c,ch):
         # プロジェクトルールは同一所有者のものだけ（他人のルールを混ぜない）。
         r=c.execute('SELECT rules FROM projects WHERE id=? AND owner_id IS ?',(ch['project_id'],ch['owner_id'])).fetchone()
@@ -171,7 +177,19 @@ def install(S):
             if isinstance(m.get('content'),list) and all(isinstance(x,dict) and x.get('type')=='text' and isinstance(x.get('text'),str) for x in m['content']):
                 m['content']='\n'.join(x['text'] for x in m['content'])
             if not isinstance(m.get('content'),str) and not (m.get('role')=='assistant' and m.get('content') is None and m.get('tool_calls')):raise ValueError('IDE gateway supports text messages only')
-        if not isinstance(tools,list) or any(not isinstance(t,dict) or t.get('type')!='function' for t in tools):raise ValueError('Only function tools are supported')
+        # function.name欠落を後段の診断記録でKeyError(500)にしない。入口で弾く。
+        if not isinstance(tools,list) or any(not isinstance(t,dict) or t.get('type')!='function' or not isinstance(t.get('function'),dict) or not isinstance(t['function'].get('name'),str) or not t['function']['name'] for t in tools):raise ValueError('Only function tools with function.name are supported')
+        if 'stream' in p and not isinstance(p['stream'],bool):raise ValueError('stream must be a boolean')
+        # response_formatの形も重い処理の前に検証し、KeyErrorの生メッセージを返さない。
+        fmt=p.get('response_format');schema=None
+        if fmt:
+            if not isinstance(fmt,dict):raise ValueError('response_format must be an object')
+            if fmt.get('type')=='json_object':schema='json'
+            elif fmt.get('type')=='json_schema':
+                spec=fmt.get('json_schema')
+                if not isinstance(spec,dict) or not isinstance(spec.get('schema'),dict):raise ValueError('response_format.json_schema.schema is required')
+                schema=spec['schema']
+            elif fmt.get('type') not in (None,'text'):raise ValueError('Unsupported response_format type')
         if p.get('tool_choice') not in (None,'auto','none'):raise ValueError('Ollama does not support forced tool_choice')
         if p.get('tool_choice')=='none':tools=[]
         has_tools=bool(tools or any(m.get('tool_calls') or m['role']=='tool' for m in messages))
@@ -195,10 +213,6 @@ def install(S):
         alias='qwen' if mode not in S.MODELS else mode
         pol=S.request_policy(Chat(chat_id=id,text='IDE',reasoning_effort=p.get('reasoning_effort'),localai=Policy(**p.get('localai',{}))))
         if pol.answer_budget is None:pol.answer_budget=maximum
-        fmt=p.get('response_format');schema=None
-        if fmt:
-            if fmt.get('type')=='json_object':schema='json'
-            elif fmt.get('type')=='json_schema':schema=fmt['json_schema']['schema']
         def assemble(system_text):
             return native_ide_messages([{'role':'system','content':system_text}]+normalized)
         def make_plan(system_text,adaptive=False):
@@ -256,28 +270,37 @@ def install(S):
     # 生成が切り捨てられた場合は部分的なツール呼び出しを出さない。
     @S.app.post('/ide/{id}/v1/chat/completions')
     async def ide_completion(id:str,request:Request):
-        scope=request_scope(request)
+        scope=request_scope(request);p=None
         if id!=IDE_AUTO:settings=S.ide_settings(id,scope)
         try:
             raw=await request.body()
-            if len(raw)>2*1024*1024:return S.ide_error('IDE request exceeds 2 MiB',413)
+            if len(raw)>2*1024*1024:
+                S.ide_diag_error('unknown','RequestTooLarge');return S.ide_error('IDE request exceeds 2 MiB',413)
             p=json.loads(raw)
             if not isinstance(p,dict):return S.ide_error('Expected JSON object')
             if id==IDE_AUTO:
                 id=S.ide_workspace_chat(p.get('messages'))
-                if id is None:return S.ide_error(f'Local AI Studio: このフォルダに {IDE_RULE_FILE} がありません。Web UI で使うチャットを開き、「VS Code」からルールファイルをダウンロードして、開いているフォルダの {IDE_RULE_FILE} に置いてください。')
+                if id is None:
+                    S.ide_diag_error(p.get('model','qwen'),'RuleFileMissing');return S.ide_error(f'Local AI Studio: このフォルダに {IDE_RULE_FILE} がありません。Web UI で使うチャットを開き、「VS Code」からルールファイルをダウンロードして、開いているフォルダの {IDE_RULE_FILE} に置いてください。')
                 try:settings=S.ide_settings(id,scope)
-                except HTTPException:return S.ide_error(f'Local AI Studio: {IDE_RULE_FILE} のチャット {id} が見つかりません（削除された可能性）。Web UI からルールファイルを取り直してください。',404)
+                except HTTPException:
+                    S.ide_diag_error(p.get('model','qwen'),'RuleChatNotFound');return S.ide_error(f'Local AI Studio: {IDE_RULE_FILE} のチャット {id} が見つかりません（削除された可能性）。Web UI からルールファイルを取り直してください。',404)
             payload,has_tools=await asyncio.to_thread(S.ide_payload,id,p,scope)
-        except (ValueError,TypeError,KeyError,AttributeError) as e:return S.ide_error(str(e))
-        mode=p.get('model','qwen');messages=payload['messages'][1:]
+        except (ValueError,TypeError,KeyError,AttributeError) as e:
+            # 検証エラーも診断に残し、get_ide_diagnosticsで失敗を追えるようにする。
+            S.ide_diag_error(p.get('model','qwen') if isinstance(p,dict) else 'unknown',type(e).__name__);return S.ide_error(str(e))
+        mode=p.get('model','qwen');messages=payload['messages'][1:];diagnostics=payload['_diagnostics']
         if mode in ('auto','detail','review','code'):
             if has_tools:return S.ide_error('Team modes do not accept tools')
             if any(m['role'] not in ('system','user','assistant') for m in messages) or messages[-1]['role']!='user':return S.ide_error('Team mode requires a final user text message')
             # Legacy team controller owns its context and generation settings. Refuse requests that would exceed its conservative budget instead of losing IDE context silently.
-            if ide_cost(payload['messages'])+900>S.context_ceiling('qwen')-S.output_tokens():return S.ide_error('Team context too long; use a direct model or reduce input')
+            if ide_cost(payload['messages'])+900>S.context_ceiling('qwen')-S.output_tokens():
+                S.ide_diag_error(mode,'TeamContextTooLong','team');return S.ide_error('Team context too long; use a direct model or reduce input')
+            # チームモードも診断に残す(従来はrequestイベント自体が無かった)。
+            S.dev_jobs.events_store.ide(phase='request',transport='team',model=mode,tool_names=[],context=diagnostics,stream=bool(p.get('stream')))
             try:return await S.completion(Completion(model=mode,messages=messages,chat_id=id,persist=settings['record'],stream=bool(p.get('stream')),reasoning_effort=p.get('reasoning_effort'),localai=Policy(**p.get('localai',{})),max_tokens=payload['max_tokens']),scope)
-            except (ValueError,TypeError) as e:return S.ide_error(str(e))
+            except (ValueError,TypeError) as e:
+                S.ide_diag_error(mode,type(e).__name__,'team');return S.ide_error(str(e))
         # The final native payload and resolved plan are shared by preflight and transport.
         # No second independent budget calculation after conversion to native messages.
         diagnostics=payload['_diagnostics']
@@ -291,6 +314,7 @@ def install(S):
             from studio.ide_legacy import fixed_context,openai_payload,events as legacy_events
             legacy_ctx=int(S.CONFIG.get('ide_legacy_context',4096));required=diagnostics['input_estimate']+diagnostics['generation']+diagnostics['margin']
             if not required<=legacy_ctx<=diagnostics['limit']:
+                S.ide_diag_error(mode,'LegacyContextMismatch','ollama_openai')
                 return S.ide_error('Legacy fixed context does not fit the Python context plan; use native transport or configure a verified fixed context')
             headers.update({'X-LocalAI-IDE-Transport':'ollama_openai','X-LocalAI-Context':str(legacy_ctx)})
             body=openai_payload(payload,payload['_plan'])
@@ -408,6 +432,7 @@ def install(S):
     S.ide_models = ide_models
     S.ide_client = ide_client
     S.ide_error = ide_error
+    S.ide_diag_error = ide_diag_error
     S.ide_system = ide_system
     S.global_rules_text = global_rules_text
     S.ide_system_text = ide_system_text
