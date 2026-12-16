@@ -183,7 +183,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 応答だけ表示する。Git状態の再取得で手編集したコミット
         # 対象を黙って上書きしない（タスクX）。
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
-        for marker in ("let jobsTicket=0;",
+        for marker in ("let jobsTicket=0,jobsNextAvailable=false;",
                        "if(ticket!==jobsTicket)return;",
                        "let workflowsTicket=0;",
                        "if(ticket!==workflowsTicket)return;",
@@ -320,6 +320,32 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(marker, dev)
         self.assertNotIn("jobSubmitting=true;$('submitJob').disabled=true;", dev)
         self.assertNotIn("$('resumeWorkflow').disabled=!['blocked','interrupted'].includes(w.status)", dev)
+
+    def test_dev_stale_failure_and_paging_guards(self):
+        # 古い取得の失敗で新しい表示へエラーを上書きせず、ページ移動は
+        # 失敗時に表示中のページへ戻して次回に飛ばさない。未選択・
+        # 未読込では中止・再試行・継承・前へ・次へを無効化し、件数表示は
+        # 読み上げ通知にする（タスクAF）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ('<button id="prev" disabled>前へ</button>',
+                       '<span id="page" class="muted" aria-live="polite"></span>',
+                       '<button id="next" disabled>次へ</button>',
+                       '<button id="cancelJob" disabled>中止</button>',
+                       '<button id="retryJob" disabled>再試行設定</button>',
+                       '<button id="extendJob" disabled>候補を継承</button>',
+                       "catch(e){if(ticket!==jobsTicket)return;throw e}",
+                       "catch(e){if(selected!==id||generation!==gen||ticket!==eventsTicket)return;throw e}",
+                       "catch(e){if(gen!==generation)return;",
+                       "catch(e){if(ticket!==workflowsTicket)return;throw e}",
+                       "catch(e){if(ticket!==gitTicket)return;throw e}",
+                       "let jobsPaging=false;",
+                       "async function loadJobsPage(nextOffset){if(jobsPaging)return;",
+                       "if(offset===nextOffset)offset=prevOffset;",
+                       "$('next').disabled=!jobsNextAvailable;",
+                       "$('prev').onclick=()=>loadJobsPage(",
+                       "$('next').onclick=()=>loadJobsPage(offset+pageSize)"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("$('next').onclick=()=>{offset+=pageSize;", dev)
 
 
 if __name__ == "__main__":

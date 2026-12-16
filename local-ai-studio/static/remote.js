@@ -407,14 +407,18 @@ window.addEventListener("hashchange", () => { if (location.hash === "#flow-agent
 
 // 手順3の接続確認。probe の成否を言葉で示し、失敗時は次の一手を添える。
 $("ssh-probe").onclick = async () => {
+  if ($("ssh-probe").disabled) return;
   const target = $("ssh-target").value;
   if (!target) {
     showError("ssh-result", new Error("ターゲットが未登録です"));
     return;
   }
   sshProbeTarget = null; updateStepBadges();
+  // 確認中に対象を切り替えると、結果と選択中の対象が食い違うため固定する。
   $("ssh-probe").disabled = true;
-  show("ssh-result", "接続確認中…");
+  $("ssh-target").disabled = true;
+  $("ssh-result").setAttribute("aria-busy", "true");
+  show("ssh-result", "接続確認中…（対象: " + target + "）");
   try {
     const r = await post("/api/v1/remote/ssh/operation", {
       target, operation: "probe", job_id: null, base_sha: null, params: {},
@@ -430,7 +434,11 @@ $("ssh-probe").onclick = async () => {
         JSON.stringify(r, null, 2) +
         "\n\n次にやること: " + nextAction(JSON.stringify(r)));
     }
-  } catch (e) { showError("ssh-result", e); } finally { $("ssh-probe").disabled = false; }
+  } catch (e) { showError("ssh-result", e); } finally {
+    $("ssh-probe").disabled = false;
+    $("ssh-target").disabled = false;
+    $("ssh-result").removeAttribute("aria-busy");
+  }
 };
 $("agent-probe").onclick = async () => {
   if ($("agent-probe").disabled) return;
@@ -439,7 +447,10 @@ $("agent-probe").onclick = async () => {
     showError("agent-result", new Error("エージェントが未登録です"));
     return;
   }
+  // 投入中に対象を切り替えると、一覧の絞り込みと結果が食い違うため固定する。
   $("agent-probe").disabled = true;
+  $("agent-probe-target").disabled = true;
+  $("agent-result").setAttribute("aria-busy", "true");
   let submitted = false;
   try {
     agentProbeTarget = null; updateStepBadges();
@@ -459,7 +470,11 @@ $("agent-probe").onclick = async () => {
       "。「ジョブ一覧を更新」を押してください。再投入は不要です。";
     else showError("agent-result", e);
   }
-  finally { $("agent-probe").disabled = false; }
+  finally {
+    $("agent-probe").disabled = false;
+    $("agent-probe-target").disabled = false;
+    $("agent-result").removeAttribute("aria-busy");
+  }
 };
 // 高度操作の意味欄。操作ごとに必要な欄だけを表示し、送信直前に
 // サーバーの固定操作形式（SSH=params/files、エージェント=args）へ変換する。

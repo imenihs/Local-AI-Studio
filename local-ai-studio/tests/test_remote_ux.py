@@ -439,3 +439,20 @@ class RemoteUXTest(unittest.TestCase):
                        '$("grant-diagnostics").textContent = "";',
                        '対象ユーザーがいないため、割当は保存していません。'):
             self.assertIn(marker, js)
+
+    def test_probe_freezes_target_during_check(self):
+        # 接続確認中に対象を切り替えると結果と選択が食い違うため、
+        # SSH／エージェントとも対象欄を固定し、結果欄へ aria-busy を
+        # 付け、SSH側にも二重実行ガードを入れる（タスクAF）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('if ($("ssh-probe").disabled) return;',
+                       '$("ssh-target").disabled = true;',
+                       '$("ssh-target").disabled = false;',
+                       '$("ssh-result").setAttribute("aria-busy", "true");',
+                       '$("ssh-result").removeAttribute("aria-busy");',
+                       '接続確認中…（対象: " + target + "）',
+                       '$("agent-probe-target").disabled = true;',
+                       '$("agent-probe-target").disabled = false;',
+                       '$("agent-result").setAttribute("aria-busy", "true");',
+                       '$("agent-result").removeAttribute("aria-busy");'):
+            self.assertIn(marker, js)
