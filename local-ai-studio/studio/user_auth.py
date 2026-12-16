@@ -162,6 +162,12 @@ def required_category(path):
     if path == '/api/v1/admin/resource-grants' or path.startswith(
             '/api/v1/admin/resource-grants/'):
         return 'settings'
+    # バックアップ状態・手動作成（担当Y）。保存先パスと config.local.json
+    # を含むため設定系とし、admin 以外へは開かない。実ゲートは
+    # backup_api 側（adminセッション／許可ネットワーク直接）。
+    if path == '/api/v1/admin/backup' or path.startswith(
+            '/api/v1/admin/backup/'):
+        return 'settings'
     if (path == '/api/v1/remote/settings'
             or path == '/api/v1/remote/agents'
             or path.startswith('/api/v1/remote/agents/')

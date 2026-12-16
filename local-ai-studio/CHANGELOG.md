@@ -37,6 +37,7 @@
 - アクセシビリティ・表示品質（担当U）: 記号のみボタン等へのaria属性、:focus-visible、モバイルでのタップ領域・入力欄ズーム回避・prefers-reduced-motion対応を追加した（コントラストは実測でAA合格のため色変更なし）。
 - バックアップ・復旧（担当V）: DB online backup＋integrity確認、config・needs_review候補の退避（鍵は除外）、manifest検証、保持14日/最新3件のprune、dry-run既定＋退避付き復旧を実装し、手順をdocs/BACKUP_RESTORE.mdへ記録した。
 - 全回帰728件OKを確認した（skipは未実施であり合格扱いしない）。認証後本番画面の通し確認とmain統合は未実施。
+- バックアップWeb UI・定期実行（担当Y）: `/remote` 管理メニューにバックアップ画面を追加し、保存先・保持期限（最新keep_min件の保護明示）・次回定期実行・直近成否の表示と、確認付き手動作成を実装した。保存先は `config.local.json` の `backup.destination` で指定し未指定・不正は明示エラーで作成しない。定期実行は既定24時間ごと（0で無効）のアプリ内スレッドで、手動作成と直列化し失敗時も次回へ進む。表示・作成はadminセッション／許可ネットワーク直接のみ。
 - delegate部分結果保持（担当Z）: engineが生成途中のcontentを上限65536字で保持し（thinking除外・再試行時リセット）、deadline超過・モデル無通信等の失敗時にMCP/RESTのエラー結果へpartial_answer（秘匿処理済み・切捨てフラグ・failure_code付き）として返す。
 
 ## 0.10.0（候補・未リリース）

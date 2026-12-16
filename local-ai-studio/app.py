@@ -41,6 +41,7 @@ from studio import (attachments_api, chats_api, engine, ide_api, memory,
 from studio.integration import install as install_v071
 from studio.runtime import (CONTINUE_TOKEN_RATIO, MODES, SYSTEM, URL,
                               Incomplete, StudioContext)
+from studio.backup_api import install_backup
 from studio.body_limit import BodyLimitMiddleware
 from studio.schemas import Chat, Policy
 from studio.storage import (initialize_chat_db, normalize_chat_title,
@@ -244,6 +245,12 @@ ide_api.install(S)
 dev_jobs = install_v071(app, db, BASE, CONFIG, S.ask_specialist,
                         S.SERVERS.urls(), S.benchmark_probe, lock)
 S.dev_jobs = dev_jobs
+
+# バックアップ管理APIと定期実行（担当Y）。保存先は config.local.json の
+# backup.destination で指定し、未指定なら作成しない（明示エラー）。
+# 設定は実行のたびに読み直すため、保存先変更に再起動は不要。
+S.backup_service = install_backup(
+    app, BASE, lambda: local_config.load(BASE), config=CONFIG)
 
 # 従来の app モジュール属性として公開する（テスト・外部からの参照互換）。
 # 差し替え（m.infer = fake など）は下の転送機構が S へも反映する。

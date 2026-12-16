@@ -1,0 +1,233 @@
+# -*- coding: utf-8 -*-
+"""バックアップ管理API・定期実行の回帰テスト（担当Y）。
+
+保存先未指定の明示エラー、状態表示（保持期限・keep_min保護）、
+手動作成の二重実行防止、定期実行の起動・失敗時継続、認可分類を
+一時ディレクトリで確認する。実機の保存先には一切書かない。
+"""
+import sqlite3
+import tempfile
+import threading
+import time
+import unittest
+from contextlib import closing
+from datetime import datetime, timedelta
+from pathlib import Path
+
+from studio import backup_api, user_auth
+from studio.backup_api import (BackupConfigError, BackupRunningError,
+                               BackupService, parse_backup_config)
+
+
+def _make_base(root):
+    base = root / 'app'
+    base.mkdir()
+    with closing(sqlite3.connect(base / 'chats.sqlite3')) as conn:
+        conn.execute('CREATE TABLE chats(id TEXT PRIMARY KEY)')
+        conn.commit()
+    (base / 'config.json').write_text('{}', encoding='utf-8')
+    return base
+
+
+class BackupConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.base = _make_base(self.root)
+        self.dest = self.root / 'backups'
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_unconfigured_is_explicit_error_not_default_dest(self):
+        for config in ({}, {'backup': {}}, {'backup': {'destination': '  '}}):
+            with self.assertRaises(BackupConfigError) as ctx:
+                parse_backup_config(config, self.base)
+            self.assertEqual(ctx.exception.code, 'BACKUP_NOT_CONFIGURED')
+            self.assertIn('config.local.json', str(ctx.exception))
+        # 未指定のまま何も作られていないこと。
+        self.assertFalse(self.dest.exists())
+
+    def test_invalid_settings_are_explicit(self):
+        cases = [
+            {'backup': {'destinaton': str(self.dest)}},          # 打ち間違い
+            {'backup': {'destination': 'relative/path'}},        # 相対パス
+            {'backup': {'destination': str(self.base / 'bk')}},  # アプリ内
+            {'backup': {'destination': str(self.dest),
+                        'retention_days': True}},               # bool
+            {'backup': {'destination': str(self.dest),
+                        'keep_min': 0}},
+            {'backup': {'destination': str(self.dest),
+                        'schedule_interval_hours': -1}},
+            {'backup': 'x'},
+        ]
+        for config in cases:
+            with self.assertRaises(BackupConfigError, msg=str(config)):
+                parse_backup_config(config, self.base)
+
+    def test_defaults_and_explicit_values(self):
+        settings = parse_backup_config(
+            {'backup': {'destination': str(self.dest)}}, self.base)
+        self.assertEqual(settings['retention_days'], 14)
+        self.assertEqual(settings['keep_min'], 3)
+        self.assertEqual(settings['schedule_interval_hours'], 24)
+        settings = parse_backup_config(
+            {'backup': {'destination': str(self.dest),
+                        'schedule_interval_hours': 0}}, self.base)
+        self.assertEqual(settings['schedule_interval_hours'], 0)
+
+    def test_backup_routes_are_settings_category(self):
+        # admin ユーザセッションで到達でき、operator/chat には開かない。
+        for path in ('/api/v1/admin/backup/status',
+                     '/api/v1/admin/backup/create'):
+            self.assertEqual(user_auth.required_category(path), 'settings')
+            self.assertTrue(user_auth.role_allows('admin', path))
+            self.assertFalse(user_auth.role_allows('operator', path))
+            self.assertFalse(user_auth.role_allows('chat', path))
+            principal = {'kind': 'user', 'role': 'admin', 'user_id': 'u1'}
+            self.assertIsNone(
+                user_auth.stage1_denial(principal, 'GET', path))
+
+
+class BackupServiceTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.base = _make_base(self.root)
+        self.dest = self.root / 'backups'
+        self.config = {'backup': {'destination': str(self.dest),
+                                  'retention_days': 14, 'keep_min': 2,
+                                  'schedule_interval_hours': 24}}
+        self.service = BackupService(self.base, lambda: self.config)
+
+    def tearDown(self):
+        self.service.stop()
+        self.tmp.cleanup()
+
+    def test_status_unconfigured_shows_reason_and_creates_nothing(self):
+        service = BackupService(self.base, lambda: {})
+        status = service.status()
+        self.assertFalse(status['configured'])
+        self.assertEqual(status['code'], 'BACKUP_NOT_CONFIGURED')
+        self.assertIn('未指定', status['error'])
+        with self.assertRaises(BackupConfigError):
+            service.run_once('manual')
+        self.assertFalse(self.dest.exists())
+
+    def test_manual_create_and_status_with_retention(self):
+        result = self.service.run_once('manual')
+        self.assertTrue(Path(result['backup']).is_dir())
+        status = self.service.status()
+        self.assertTrue(status['configured'])
+        self.assertEqual(status['destination'], str(self.dest))
+        self.assertTrue(status['schedule_enabled'])
+        self.assertIsNotNone(status['next_run_at'])
+        self.assertTrue(status['last_run']['ok'])
+        self.assertEqual(status['last_run']['trigger'], 'manual')
+        self.assertEqual(len(status['backups']), 1)
+        entry = status['backups'][0]
+        created = datetime.fromisoformat(entry['created_at'])
+        expires = datetime.fromisoformat(entry['expires_at'])
+        self.assertEqual(expires - created, timedelta(days=14))
+        self.assertTrue(entry['protected_by_keep_min'])
+        self.assertGreater(entry['size_bytes'], 0)
+        self.assertIsNone(entry['error'])
+
+    def test_keep_min_protection_visible_in_status(self):
+        now = datetime(2026, 12, 16, 12, 0, 0)
+        for days_ago in (40, 30, 1):
+            stamp = now - timedelta(days=days_ago)
+            folder = self.dest / ('localai-backup-' +
+                                  stamp.strftime('%Y%m%d-%H%M%S'))
+            folder.mkdir(parents=True)
+            (folder / 'manifest.json').write_text(
+                '{"files": []}', encoding='utf-8')
+        backups = self.service.status()['backups']
+        self.assertEqual([b['protected_by_keep_min'] for b in backups],
+                         [True, True, False])
+
+    def test_concurrent_run_is_rejected(self):
+        entered = threading.Event()
+        release = threading.Event()
+        original = backup_api.backup_core.create_backup
+
+        def slow_create(*args, **kwargs):
+            entered.set()
+            release.wait(timeout=10)
+            return original(*args, **kwargs)
+
+        backup_api.backup_core.create_backup = slow_create
+        try:
+            worker = threading.Thread(
+                target=lambda: self.service.run_once('manual'))
+            worker.start()
+            self.assertTrue(entered.wait(timeout=10))
+            with self.assertRaises(BackupRunningError):
+                self.service.run_once('schedule')
+            self.assertTrue(self.service.status()['running'])
+        finally:
+            release.set()
+            worker.join(timeout=10)
+            backup_api.backup_core.create_backup = original
+
+    def test_failure_is_recorded_and_next_run_advances(self):
+        (self.base / 'config.local.json').write_text(
+            '{broken', encoding='utf-8')
+        with self.assertRaises(Exception):
+            self.service.run_once('schedule')
+        status = self.service.status()
+        self.assertFalse(status['last_run']['ok'])
+        self.assertTrue(status['last_run']['error'])
+        self.assertIsNotNone(status['next_run_at'])
+
+    def test_scheduler_creates_when_no_backup_exists(self):
+        service = BackupService(
+            self.base, lambda: self.config,
+            initial_delay_seconds=0, poll_seconds=0.05)
+        try:
+            service.start()
+            deadline = time.time() + 15
+            while time.time() < deadline:
+                if service.status()['backups']:
+                    break
+                time.sleep(0.05)
+            status = service.status()
+            self.assertEqual(len(status['backups']), 1)
+            self.assertEqual(status['last_run']['trigger'], 'schedule')
+            self.assertTrue(status['last_run']['ok'])
+        finally:
+            service.stop()
+
+    def test_scheduler_waits_when_latest_is_fresh(self):
+        self.service.run_once('manual')
+        service = BackupService(
+            self.base, lambda: self.config,
+            initial_delay_seconds=0, poll_seconds=0.05)
+        try:
+            service.start()
+            time.sleep(0.5)
+            # 最新が間隔内なら定期では作り直さない。
+            self.assertEqual(len(service.status()['backups']), 1)
+            self.assertIsNotNone(service.status()['next_run_at'])
+        finally:
+            service.stop()
+
+    def test_scheduler_disabled_with_zero_interval(self):
+        config = {'backup': {'destination': str(self.dest),
+                             'schedule_interval_hours': 0}}
+        service = BackupService(
+            self.base, lambda: config,
+            initial_delay_seconds=0, poll_seconds=0.05)
+        try:
+            service.start()
+            time.sleep(0.5)
+            status = service.status()
+            self.assertFalse(status['schedule_enabled'])
+            self.assertIsNone(status['next_run_at'])
+            self.assertEqual(status['backups'], [])
+        finally:
+            service.stop()
+
+
+if __name__ == '__main__':
+    unittest.main()
