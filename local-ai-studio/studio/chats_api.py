@@ -31,6 +31,34 @@ from .storage import normalize_chat_title
 from .version import APP_VERSION
 
 
+def _normalize_project_name(name):
+    """プロジェクト名は前後空白を除いて保存し、空白のみを拒否する。
+
+    空白だけの名前は一覧で見分けが付かず、切替・削除の対象を誤るため。
+    """
+    normalized = name.strip()
+    if not normalized:
+        raise HTTPException(
+            400, 'プロジェクト名を入力してください（空白のみは使えません）')
+    return normalized
+
+
+def _ensure_project_name_available(c, owner_id, name, exclude_id=None):
+    """同一所有者内の同名（大文字小文字を区別しない）を拒否する。
+
+    同名が並ぶと選択・移動先で見分けが付かない。所有者が違えば同名可
+    （一覧に所有者が表示される）。既存の同名をそのまま編集する場合は
+    呼び出し側で名前不変としてここを通さない。呼出側が BEGIN IMMEDIATE
+    で直列化している前提（同時作成でのすり抜け防止）。
+    """
+    for row in c.execute(
+            'SELECT id,name FROM projects WHERE owner_id IS ?', (owner_id,)):
+        if (row['id'] != exclude_id
+                and row['name'].strip().casefold() == name.casefold()):
+            raise HTTPException(
+                409, f'同じ名前のプロジェクト「{name}」が既にあります')
+
+
 def install(S):
     # チャット画面（static/index.html）を返す。認証は protect ミドルウェア側で、ここは素通し。
     @S.app.get('/')
@@ -405,32 +433,50 @@ def install(S):
     def projects(request: Request):
         scope = request_scope(request)
         clause, args = scope.sql_filter('projects.owner_id')
+        chat_clause, chat_args = scope.sql_filter('chats.owner_id')
         with closing(S.db()) as c:
+            # chat_count は切替・削除確認で影響範囲を示すための総数。
+            # 所有者範囲内のチャットだけ数え、他人の件数を漏らさない。
+            # チャット検索語とは無関係（検索中でも総数のまま）。
             rows = c.execute(
-                'SELECT projects.*, u.username AS owner_username'
+                'SELECT projects.*, u.username AS owner_username,'
+                ' (SELECT COUNT(*) FROM chats'
+                '  WHERE chats.project_id=projects.id'
+                f'  AND {chat_clause}) AS chat_count'
                 ' FROM projects'
                 ' LEFT JOIN auth_users u ON u.user_id=projects.owner_id'
-                f' WHERE {clause} ORDER BY projects.name', args)
+                f' WHERE {clause} ORDER BY projects.name',
+                (*chat_args, *args))
             return [decorate_owner(r, scope) for r in rows]
 
     @S.app.post('/api/projects')
     def add_project(p: Project, request: Request):
         scope = request_scope(request)
+        name = _normalize_project_name(p.name)
         project_id = str(uuid.uuid4())
         with closing(S.db()) as c:
+            c.execute('BEGIN IMMEDIATE')
+            _ensure_project_name_available(c, scope.new_owner_id, name)
             c.execute('INSERT INTO projects(id,name,rules,owner_id)'
                       ' VALUES (?,?,?,?)',
-                      (project_id, p.name, p.rules, scope.new_owner_id))
+                      (project_id, name, p.rules, scope.new_owner_id))
             c.commit()
         return {'id': project_id}
 
     @S.app.put('/api/projects/{id}')
     def edit_project(id: str, p: Project, request: Request):
         scope = request_scope(request)
+        name = _normalize_project_name(p.name)
         with closing(S.db()) as c:
-            S.get_project(c, id, scope)
+            c.execute('BEGIN IMMEDIATE')
+            project = S.get_project(c, id, scope)
+            # 既存の同名データでルールだけ直す編集を塞がないため、
+            # 名前が変わるときだけ重複を検査する。
+            if name.casefold() != project['name'].strip().casefold():
+                _ensure_project_name_available(
+                    c, project['owner_id'], name, exclude_id=id)
             c.execute('UPDATE projects SET name=?,rules=? WHERE id=?',
-                      (p.name, p.rules, id))
+                      (name, p.rules, id))
             c.commit()
         return {'ok': True}
 

@@ -17,18 +17,82 @@ function show(title,fields,save){
 function field(title,tag,value){let label=document.createElement('label');label.textContent=title;let el=document.createElement(tag);el.value=value||'';label.append(el);return [label,el]}
 function opt(select,value,text){let o=document.createElement('option');o.value=value;o.textContent=text;select.append(o)}
 // プロジェクト一覧と選択状態の同期。消えたプロジェクトが選択中なら未分類へ戻す。
-async function loadProjects(){projects=await api('/api/projects');$('project').replaceChildren();opt($('project'),'','未分類');for(let p of projects)opt($('project'),p.id,p.name+(p.owner_is_self?'':'［所有者: '+(p.owner_username||'なし')+'］'));if(!projects.some(p=>p.id===projectId))projectId='';$('project').value=projectId;await refresh()}
+// 選択は sessionStorage にだけ保持し、再読込では復元するがタブを閉じれば消える
+// （共有PCで前利用者の選択を残さない。下書きをメモリ内のみに置くのと同じ方針）。
+// 復元先が今の主体の一覧に無ければ（削除済み・別アカウント）未分類へ戻して保存も消す。
+const projectSlot='localai_project';
+function rememberProject(){
+    try{
+        if(projectId)sessionStorage.setItem(projectSlot,projectId);
+        else sessionStorage.removeItem(projectSlot);
+    }catch{}
+}
+// 未分類は実在のプロジェクトではないため編集・削除できず、押しても無反応に
+// ならないよう無効化して理由を title で示す。
+function syncProjectButtons(){
+    const selected=projects.find(p=>p.id===projectId);
+    for(const [id,label] of [['editProject','編集'],['deleteProject','削除']]){
+        const button=$(id);
+        button.disabled=!selected;
+        button.title=selected
+            ? 'プロジェクト「'+selected.name+'」を'+label
+            : '未分類は'+label+'できません。プロジェクトを選んでください';
+    }
+}
+async function loadProjects(){
+    projects=await api('/api/projects');
+    if(!projectId){
+        try{projectId=sessionStorage.getItem(projectSlot)||''}catch{}
+    }
+    if(!projects.some(p=>p.id===projectId))projectId='';
+    rememberProject();
+    $('project').replaceChildren();
+    opt($('project'),'','未分類');
+    for(let p of projects)opt($('project'),p.id,
+        p.name+'（チャット'+(p.chat_count??0)+'件）'
+        +(p.owner_is_self?'':'［所有者: '+(p.owner_username||'なし')+'］'));
+    $('project').value=projectId;
+    syncProjectButtons();
+    await refresh();
+}
 // 未送信の下書きはチャットごとに保持し、切替で別チャットへ持ち越さない（誤送信防止）。保存はメモリ内のみ。
 function draftKey(){return current||'new:'+projectId}
 function saveDraft(){const value=$('input').value;if(value)drafts.set(draftKey(),value);else drafts.delete(draftKey())}
 function restoreDraft(){$('input').value=drafts.get(draftKey())||'';updateSendButton()}
 function resetChat(){saveDraft();historyRequest++;loadingHistory=false;older=newer=null;current=null;attached=[];drawChips();clearMessages();$('input').value='';historyControls()}
-$('project').onchange=async()=>{if(uploading){$('project').value=projectId;return}const next=$('project').value;await detachRun();resetChat();projectId=next;restoreDraft();await refresh()};
-function projectDialog(p){if(busy)return;let [a,n]=field('プロジェクト名','input',p?.name),[b,r]=field('プロジェクトルール','textarea',p?.rules);n.required=true;show(p?'プロジェクト編集':'新規プロジェクト',[a,b],async()=>{let x=await api('/api/projects'+(p?'/'+p.id:''),{method:p?'PUT':'POST',body:JSON.stringify({name:n.value,rules:r.value})});resetChat();projectId=p?p.id:x.id;restoreDraft();await loadProjects()})}
+$('project').onchange=async()=>{if(uploading){$('project').value=projectId;return}const next=$('project').value;await detachRun();resetChat();projectId=next;rememberProject();syncProjectButtons();restoreDraft();await refresh()};
+function projectDialog(p){
+    if(busy)return;
+    let [a,n]=field('プロジェクト名（100文字まで）','input',p?.name),
+        [b,r]=field('プロジェクトルール（8000文字まで）','textarea',p?.rules);
+    n.required=true;n.maxLength=100;r.maxLength=8000;
+    const note=document.createElement('p');
+    note.className='hint';
+    note.textContent='ルールはこのプロジェクトのチャットに毎回適用されます。同じ名前のプロジェクトは作れません。';
+    show(p?'プロジェクト編集':'新規プロジェクト',[a,b,note],async()=>{
+        const name=n.value.trim();
+        if(!name)throw Error('プロジェクト名を入力してください（空白のみは使えません）。');
+        let x=await api('/api/projects'+(p?'/'+p.id:''),
+            {method:p?'PUT':'POST',body:JSON.stringify({name,rules:r.value})});
+        resetChat();projectId=p?p.id:x.id;rememberProject();restoreDraft();
+        await loadProjects();
+    });
+}
 $('addProject').onclick=()=>projectDialog();$('editProject').onclick=()=>{let p=projects.find(x=>x.id===projectId);if(p)projectDialog(p)};
-$('deleteProject').onclick=async()=>{if(busy||!projectId||!confirm('プロジェクトを削除し、チャットを未分類へ移動しますか？ 参照リンクは解除されます。'))return;await api('/api/projects/'+projectId,{method:'DELETE'});resetChat();projectId='';restoreDraft();await loadProjects()};
+// 削除確認には対象名と移動するチャット件数・解除範囲を明示し、失敗理由も出す
+// （推論中・他所有者チャット混在の409を無言で握り潰さない）。
+$('deleteProject').onclick=async()=>{
+    const p=projects.find(x=>x.id===projectId);
+    if(busy||!p)return;
+    if(!confirm('プロジェクト「'+p.name+'」を削除しますか？\nチャット'
+        +(p.chat_count??0)+'件は未分類へ移動し、参照リンクとプロジェクト共有の添付は解除されます。チャット自体は削除されません。'))return;
+    try{await api('/api/projects/'+p.id,{method:'DELETE'})}
+    catch(err){alert('削除できませんでした: '+err.message);return}
+    resetChat();drafts.delete('new:'+p.id);
+    projectId='';rememberProject();restoreDraft();await loadProjects();
+};
 $('rules').onclick=async()=>{let p=await api('/api/settings/rules');let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}))};
-$('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name);p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;await loadProjects()})};
+$('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name+'（チャット'+(z.chat_count??0)+'件）');p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+current,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;rememberProject();await loadProjects()})};
 $('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}let ids=await api('/api/chats/'+current+'/links');let choices=allChats.filter(x=>x.project_id===projectId&&x.id!==current);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+current+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}))};
 $('cancelModal').onclick=()=>$('modal').close();
 // ログイン主体はサーバ応答だけを正とし、共有資格を個別管理者と混同しない。
