@@ -11,3 +11,58 @@
 
 /* アカウントはチャット履歴の末尾に固定し、長い履歴は独立してスクロールする。 */
 #sidebar #list{flex:1;min-height:0;overflow:auto}#accountArea{margin-top:auto;border-top:1px solid var(--border);padding-top:8px;flex-shrink:0}#accountMenu>summary{display:flex;gap:8px;align-items:center;cursor:pointer;padding:8px;border-radius:8px;background:#303236;list-style:none}#accountMenu>summary::-webkit-details-marker{display:none}.accountIcon{font-size:20px;color:var(--accent)}.accountIdentity{min-width:0;display:grid;gap:2px}.accountIdentity strong,.accountIdentity small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.accountIdentity small{font-size:11px;color:var(--muted)}.accountPermissions{display:flex;gap:4px;flex-wrap:wrap;padding:6px 0}.accountPermissions span{font-size:11px;background:#3b3d41;border-radius:5px;padding:2px 6px}.accountActions{display:grid;gap:5px;margin-top:5px}.accountActions button{text-align:left;font-size:13px}.accountUserRow{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--border);padding:6px 0}.accountUserRow p{flex:1;min-width:0;overflow-wrap:anywhere;margin:0}.accountUserList{max-height:40vh;overflow:auto}#accountHeader{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}#accountArea [hidden]{display:none!important}@media(max-width:700px){#accountHeader{max-width:120px}}
+
+/* 表示テーマ（担当AY）: 既定は従来どおりダーク。OSがライト設定のときだけ
+   ライト配色へ切り替える。リンク色は両テーマでアクセント色にそろえる
+   （既定の青/紫はダーク背景で読みにくいため）。コードブロックは
+   ハイライト配色（index-highlight.css）の都合で両テーマともダーク地のまま。 */
+a{color:var(--accent)}
+@media(prefers-color-scheme:light){
+:root{color-scheme:light;--bg:#ffffff;--side:#eef0f3;--border:#c3c8cf;--muted:#4b5563;--accent:#1d4ed8}
+body{color:#1a1c1e}
+dialog{background:#ffffff;color:#1a1c1e;border-color:#9aa1a9}
+dialog input:not([type=checkbox]),dialog select{background:#ffffff;color:#1a1c1e;border-color:#9aa1a9}
+dialog textarea{border-color:#9aa1a9}
+button,select{background:#eef0f3}
+button:hover:not(:disabled){background:#e2e6eb}
+.active{background:#d7e3fb}
+.user{background:#e8eaed}
+.stage pre{color:#374151}
+#sessionExpiry.warn{color:#92400e}
+form{background:#f2f3f5}
+.send{background:#1d4ed8;color:#ffffff}
+#chatSearch{background:#ffffff}
+.rendered blockquote{border-left-color:#9aa1a9;color:#374151}
+.ideNote code,.ideRule{background:#eef0f3;color:#1a1c1e}
+.chip{background:#eef0f3;border-color:#9aa1a9}
+#accountMenu>summary{background:#e2e6eb}
+.accountPermissions span{background:#dfe3e8}
+}
+/* 印刷（担当AY）: 操作UIを除き、会話本文だけを白地黒文字で全展開する。
+   画面用の高さ・スクロール制限を外さないと本文が1ページ分で切れる。
+   ハイライトのトークン色は白地では読めないため黒へそろえる。 */
+@media print{
+@page{margin:15mm}
+:root{color-scheme:light;--bg:#ffffff;--side:#ffffff;--border:#999999;--muted:#333333;--accent:#000000}
+body{display:block;height:auto;background:#ffffff;color:#000000;font-size:12pt}
+aside,header,.composer,#historyNav,dialog,.codeTools{display:none!important}
+main{display:block}
+#scroll{overflow:visible}
+#messages{max-width:none;padding:0;gap:14pt}
+.user{background:#ffffff;border:1px solid #999999;break-inside:avoid}
+.stage,.meta{color:#333333}
+.stage pre{max-height:none;overflow:visible;color:#333333}
+.rendered pre{background:#ffffff;color:#000000;border:1px solid #999999;white-space:pre-wrap;overflow-wrap:anywhere;overflow:visible;break-inside:avoid}
+.rendered pre *{color:#000000!important;background:transparent!important}
+.rendered table{display:table;overflow:visible}
+.rendered td,.rendered th{border-color:#999999}
+.rendered blockquote{border-left-color:#999999;color:#333333}
+a{color:#000000;text-decoration:underline}
+}
+/* 強制カラーモード（Windows ハイコントラスト等）では背景色が消えるため、
+   部品の境界と現在位置をシステム色の線で示す。 */
+@media(forced-colors:active){
+button,select,form,dialog,.user,.chip{border:1px solid CanvasText}
+:focus-visible{outline-color:Highlight}
+.active{outline:2px solid Highlight}
+}

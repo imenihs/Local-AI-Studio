@@ -1,0 +1,90 @@
+"""印刷・表示テーマ（ライト配色・印刷・強制カラー）の回帰テスト（担当AY）。
+
+既定は従来どおりダーク固定の見た目を保ち、OS がライト設定のときだけ
+ライト配色へ切り替える。印刷では操作 UI を除いて本文を全展開する。
+"""
+import pathlib
+import re
+import unittest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+
+
+def _luminance(hex_color):
+    channels = [int(hex_color[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+    linear = [c / 12.92 if c <= 0.03928 else ((c + 0.055) / 1.055) ** 2.4
+              for c in channels]
+    return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+
+
+def _contrast(fg, bg):
+    hi, lo = sorted((_luminance(fg), _luminance(bg)), reverse=True)
+    return (hi + 0.05) / (lo + 0.05)
+
+
+def _media_block(css, query):
+    # 対象メディアクエリの開始から、次に現れる同階層の @media / 末尾まで。
+    start = css.index(query)
+    rest = css[start + len(query):]
+    nxt = rest.find("\n@media")
+    return rest if nxt < 0 else rest[:nxt]
+
+
+class PrintThemeUiTest(unittest.TestCase):
+    def setUp(self):
+        self.index = (ROOT / "static" / "index.css").read_text(encoding="utf-8")
+        self.remote = (ROOT / "static" / "remote.css").read_text(encoding="utf-8")
+
+    def test_dark_remains_the_default(self):
+        # ライト化は OS 設定追随のみで、既定のダーク配色は変えない。
+        for css in (self.index, self.remote):
+            self.assertIn(":root{color-scheme:dark;", css)
+            self.assertLess(css.index("color-scheme:dark"),
+                            css.index("@media(prefers-color-scheme:light)"))
+
+    def test_light_theme_contrast_meets_wcag_aa(self):
+        for css in (self.index, self.remote):
+            light = _media_block(css, "@media(prefers-color-scheme:light)")
+            self.assertIn("color-scheme:light", light)
+            variables = dict(re.findall(
+                r"--(bg|side|surface|muted|accent|text|good|warn|bad):"
+                r"(#[0-9a-fA-F]{6})", light))
+            backgrounds = [variables[k] for k in ("bg", "side", "surface")
+                           if k in variables]
+            for fg in ("muted", "accent", "text", "good", "warn", "bad"):
+                if fg not in variables:
+                    continue
+                for bg in backgrounds:
+                    self.assertGreaterEqual(
+                        _contrast(variables[fg], bg), 4.5,
+                        f"ライト配色 --{fg} on {bg} が WCAG AA 未満")
+
+    def test_print_expands_chat_without_operation_ui(self):
+        printed = _media_block(self.index, "@media print")
+        # サイドバー・ヘッダー・入力欄・履歴ナビ・ダイアログは印刷しない。
+        self.assertIn("aside,header,.composer,#historyNav,dialog,.codeTools"
+                      "{display:none!important}", printed)
+        # 画面用の高さ・スクロール制限を外し本文を全展開する。
+        self.assertIn("height:auto", printed)
+        self.assertIn("#scroll{overflow:visible}", printed)
+        self.assertIn("max-width:none", printed)
+        # 白地黒文字。ハイライトのトークン色も黒へそろえる。
+        self.assertIn("background:#ffffff;color:#000000", printed)
+        self.assertIn(".rendered pre *{color:#000000!important", printed)
+        self.assertIn("white-space:pre-wrap", printed)
+
+    def test_print_expands_remote_settings_without_navigation(self):
+        printed = _media_block(self.remote, "@media print")
+        self.assertIn(".remote-sidebar,button{display:none!important}", printed)
+        self.assertIn(".workspace{display:block;min-height:auto}", printed)
+        self.assertIn(".result{max-height:none;overflow:visible}", printed)
+
+    def test_forced_colors_keep_boundaries_visible(self):
+        for css in (self.index, self.remote):
+            forced = _media_block(css, "@media(forced-colors:active)")
+            self.assertIn("border:1px solid CanvasText", forced)
+            self.assertIn("outline-color:Highlight", forced)
+
+
+if __name__ == "__main__":
+    unittest.main()

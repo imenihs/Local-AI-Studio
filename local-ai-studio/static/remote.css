@@ -73,3 +73,40 @@ td button{font-size:12px;margin:2px 4px 2px 0;min-height:30px;padding:5px 9px}
 .panel-back{display:inline-block;margin-bottom:10px;font-size:13px;color:var(--muted);padding:4px 9px;border-radius:6px}.panel-back:hover{color:var(--text);background:#343942}
 /* アカウント共通表示（担当AO）。主体・role・期限を上部バーに常時出す。 */
 .topbar-actions{display:flex;align-items:center;gap:12px;flex-wrap:wrap;justify-content:flex-end;min-width:0}.account-badge{color:var(--muted);font-size:13px;overflow-wrap:anywhere}.account-badge.warn{color:var(--warn)}
+
+/* 表示テーマ（担当AY）: 既定は従来どおりダーク。OSがライト設定のときだけ
+   ライト配色へ切り替える（チャット画面 index.css と同じ基準・同じ色）。 */
+@media(prefers-color-scheme:light){
+:root{color-scheme:light;--bg:#ffffff;--side:#eef0f3;--surface:#f2f3f5;--border:#c3c8cf;--text:#1a1c1e;--muted:#4b5563;--accent:#1d4ed8;--good:#166534;--warn:#92400e;--bad:#b91c1c}
+button,select,input:not([type=checkbox]),textarea{background:#ffffff}
+button:hover:not(:disabled){background:#e2e6eb}
+.primary{background:var(--accent);color:#ffffff}
+.primary:hover:not(:disabled){background:#1e40af}
+.remote-sidebar nav a[aria-current=page]{background:#d7e3fb;border-color:#93b4f5;color:#1e3a8a}
+.dirty{border-color:#d9a441;background:#fdf3e0}
+.badge{background:#e2e6eb}
+.badge.done{background:#e7f4ec}
+.result{background:#f2f3f5}
+input[readonly]{background:#eef0f3}
+.panel-back:hover{background:#e2e6eb}
+}
+/* 印刷（担当AY）: ナビゲーションと操作ボタンを除き、設定内容を
+   白地黒文字で全展開する（入力欄の値は残す）。 */
+@media print{
+@page{margin:15mm}
+:root{color-scheme:light;--bg:#ffffff;--side:#ffffff;--surface:#ffffff;--border:#999999;--text:#000000;--muted:#333333;--accent:#000000;--good:#000000;--warn:#000000;--bad:#000000}
+body{background:#ffffff;color:#000000;font-size:12pt}
+.remote-sidebar,button{display:none!important}
+.workspace{display:block;min-height:auto}
+.content{max-width:none;padding:0}
+.feedback-area{position:static}
+.card,.step{break-inside:avoid}
+.result{max-height:none;overflow:visible}
+a{color:#000000;text-decoration:underline}
+}
+/* 強制カラーモードでは背景色が消えるため、境界と現在位置を線で示す。 */
+@media(forced-colors:active){
+button,select,input,textarea,.card,.step,.badge{border:1px solid CanvasText}
+:focus-visible{outline-color:Highlight}
+.remote-sidebar nav a[aria-current=page]{outline:2px solid Highlight}
+}
