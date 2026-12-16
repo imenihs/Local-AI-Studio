@@ -351,4 +351,6 @@
 ## 担当AN宣言（2026-12-17、第11波・監査検索API露出）
 
 - 担当AN: AuditLog.search（担当AMで内部口のみ）をadmin向け監査検索APIと /remote 画面表示へ露出する。対象ファイルは local-ai-studio/studio/audit_api.py（新規）・studio/user_auth.py（経路分類のみ）・app.py（配線のみ）・static/remote.html・static/remote.js・tests/test_audit_api.py（新規）・CHANGELOG.md・本欄のみ。同時編集回避を依頼する。相手連絡はしない（単独進行）。
+- 担当AN完了: 監査検索API露出を統合（aafa3e2、候補747912a0、関係581件pass・skipped39、差分監査済み9ファイルのみ、JS構文node --check済み）。GET /api/v1/admin/audit/search（adminセッション／許可ネットワーク直接のみ、中継キー・operator/chat拒否、許可リスト応答＋detail再マスク、壊れ行・truncated明示）と /remote 監査ログ画面（検索・絞り込み・50件ページング）を追加。中継許可リストへadmin/auditを狭く追加し、test_remote_uxのパネル件数を7へ更新した。認証後本番画面通し確認は未実施。
+
 
