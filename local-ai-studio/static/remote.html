@@ -73,7 +73,7 @@
     <h3>接続確認</h3>
     <p class="note">保存済みの接続先を選択します。未確認・失敗・成功を区別します。</p>
     <label>ターゲット <select id="ssh-target"></select></label>
-    <button id="ssh-probe" class="primary">接続を確認</button>
+    <button id="ssh-probe" class="primary" disabled title="SSH接続先を登録して選択すると接続確認できます">接続を確認</button>
     <pre id="ssh-result" class="result" role="status" aria-live="polite"></pre>
   </div>
     <details>
@@ -148,7 +148,7 @@
     <h3>接続確認・ジョブ</h3>
 
     <label>エージェント <select id="agent-probe-target"></select></label>
-    <button id="agent-probe" class="primary">接続を確認</button>
+    <button id="agent-probe" class="primary" disabled title="端末を登録して選択すると接続確認できます">接続を確認</button>
     <button id="agent-jobs-refresh">ジョブ一覧を更新</button>
     <div id="agent-jobs" class="table-scroll"><p class="note">端末を選択してください。</p></div>
     <pre id="agent-result" class="result" role="status" aria-live="polite"></pre>

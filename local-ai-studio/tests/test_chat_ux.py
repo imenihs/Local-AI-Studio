@@ -480,6 +480,17 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, core)
         self.assertNotIn("await detachRun();load(x.id)};", core)
 
+    def test_code_copy_double_guard_and_timer(self):
+        # コードコピーの連打を重ねず、前回の「コピー済み」復帰
+        # タイマーが次のコピー表示を消さないようにし、title も
+        # 読み上げ名とそろえる（タスクAH）。
+        render = self.js["index-render.js"]
+        for marker in ("let copyTimer=null;",
+                       "if(b.disabled)return;b.disabled=true;clearTimeout(copyTimer);",
+                       "b.title=b.ariaLabel;copyTimer=setTimeout(",
+                       "finally{b.disabled=false}"):
+            self.assertIn(marker, render)
+
 
 if __name__ == "__main__":
     unittest.main()

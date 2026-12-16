@@ -445,7 +445,7 @@ class RemoteUXTest(unittest.TestCase):
         # SSH／エージェントとも対象欄を固定し、結果欄へ aria-busy を
         # 付け、SSH側にも二重実行ガードを入れる（タスクAF）。
         js = (ROOT / 'remote.js').read_text(encoding='utf-8')
-        for marker in ('if ($("ssh-probe").disabled) return;',
+        for marker in ('if ($("ssh-probe").disabled || sshProbeRunning) return;',
                        '$("ssh-target").disabled = true;',
                        '$("ssh-target").disabled = false;',
                        '$("ssh-result").setAttribute("aria-busy", "true");',
@@ -474,3 +474,32 @@ class RemoteUXTest(unittest.TestCase):
             self.assertIn(marker, js)
         self.assertNotIn('$("agent-jobs-refresh").onclick = () => loadAgentJobs()', js)
         self.assertNotIn('$("backup-reload").onclick = () =>', js)
+
+    def test_probe_empty_state_and_advanced_input_freeze(self):
+        # 接続確認は対象未登録・未選択では押せないようにし、高度操作中は
+        # 入力欄と接続確認も固定して結果と入力の食い違いを防ぐ。
+        # 接続確認と高度操作は互いに重ねない（タスクAH）。
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        self.assertIn('<button id="ssh-probe" class="primary" disabled', html)
+        self.assertIn('<button id="agent-probe" class="primary" disabled', html)
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('function syncProbeButtons() {',
+                       'let sshProbeRunning = false;',
+                       'let agentProbeRunning = false;',
+                       '$("ssh-probe").disabled = sshProbeRunning || advancedRunning ||',
+                       '$("agent-probe").disabled = agentProbeRunning || advancedRunning ||',
+                       'SSH接続先が未登録です。手順1で接続先を登録して保存してから選択してください',
+                       'エージェントが未登録です。手順1で端末を登録してから選択してください',
+                       '高度操作の実行中は接続確認できません',
+                       '接続確認の実行中は高度操作を実行できません',
+                       'const ADVANCED_INPUTS = ["ssh-target", "ssh-operation", "ssh-job",',
+                       '"agent-probe-target", "agent-jobs-refresh"];',
+                       '"#ssh-file-rows input,#ssh-file-rows textarea,#ssh-file-rows button,"',
+                       '].filter((el) => el && !el.disabled);',
+                       'frozen.forEach((el) => { el.disabled = true; });',
+                       'frozen.forEach((el) => { el.disabled = false; });',
+                       '$(resultId).setAttribute("aria-busy", "true");',
+                       '$(resultId).removeAttribute("aria-busy");',
+                       '入力欄も固定しています'):
+            self.assertIn(marker, js)
+        self.assertNotIn('new Error("ターゲットが未登録です")', js)

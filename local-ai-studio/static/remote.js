@@ -320,6 +320,7 @@ async function loadStatus() {
   fillSelect("ssh-target", s.ssh_targets.map(n => [n,n]));
   fillSelect("github-source", s.github_sources.map(n => [n,n]));
   fillSelect("agent-probe-target", active.map(a => [a.agent_id, a.name || a.agent_id]));
+  syncProbeButtons();
   $("agents").innerHTML = listError ? "<p class='fail'>端末一覧を取得できません。状態を更新してください。</p>" : agents.length
     ? "<table><caption>登録端末の一覧</caption><tr><th scope='col'>名前</th><th scope='col'>接続状態</th><th scope='col'>最終通信</th></tr>" +
       agents.map(a => "<tr><td>" + htmlText(a.name || a.agent_id) + "</td><td>" + htmlText(agentLabel(a))
@@ -400,19 +401,37 @@ $("refresh").onclick = async () => {
     "「状態を更新」をもう一度押して再試行してください。")); }
   finally { $("refresh").disabled = false; }
 };
-$("ssh-target").onchange = updateStepBadges;
-$("agent-probe-target").onchange = () => { agentProbeTarget = null; updateStepBadges(); loadAgentJobs().catch(e => showError("agent-result", e)); };
+$("ssh-target").onchange = () => { updateStepBadges(); syncProbeButtons(); };
+$("agent-probe-target").onchange = () => { agentProbeTarget = null; updateStepBadges(); syncProbeButtons(); loadAgentJobs().catch(e => showError("agent-result", e)); };
+// 接続確認は対象が未登録・未選択の間は押せないようにする（押してから
+// 「未登録です」とだけ出る経路を塞ぐ）。確認中・高度操作中は、状態の
+// 再取得でボタンが再有効化されないよう実行中フラグでも止める（タスクAH）。
+let sshProbeRunning = false;
+let agentProbeRunning = false;
+function syncProbeButtons() {
+  $("ssh-probe").disabled = sshProbeRunning || advancedRunning ||
+    !$("ssh-target").value;
+  $("agent-probe").disabled = agentProbeRunning || advancedRunning ||
+    !$("agent-probe-target").value;
+}
 for (const id of ["github-source","github-sha","github-job","github-profile"]) $(id).addEventListener("input",updateStepBadges);
 window.addEventListener("hashchange", () => { if (location.hash === "#flow-agent") loadAgentJobs().catch(e => showError("agent-result", e)); });
 
 // 手順3の接続確認。probe の成否を言葉で示し、失敗時は次の一手を添える。
 $("ssh-probe").onclick = async () => {
-  if ($("ssh-probe").disabled) return;
-  const target = $("ssh-target").value;
-  if (!target) {
-    showError("ssh-result", new Error("ターゲットが未登録です"));
+  if ($("ssh-probe").disabled || sshProbeRunning) return;
+  if (advancedRunning) {
+    showError("ssh-result", new Error(
+      "高度操作の実行中は接続確認できません。完了してからもう一度押してください"));
     return;
   }
+  const target = $("ssh-target").value;
+  if (!target) {
+    showError("ssh-result", new Error(
+      "SSH接続先が未登録です。手順1で接続先を登録して保存してから選択してください"));
+    return;
+  }
+  sshProbeRunning = true;
   sshProbeTarget = null; updateStepBadges();
   // 確認中に対象を切り替えると、結果と選択中の対象が食い違うため固定する。
   $("ssh-probe").disabled = true;
@@ -435,18 +454,26 @@ $("ssh-probe").onclick = async () => {
         "\n\n次にやること: " + nextAction(JSON.stringify(r)));
     }
   } catch (e) { showError("ssh-result", e); } finally {
-    $("ssh-probe").disabled = false;
+    sshProbeRunning = false;
     $("ssh-target").disabled = false;
+    syncProbeButtons();
     $("ssh-result").removeAttribute("aria-busy");
   }
 };
 $("agent-probe").onclick = async () => {
-  if ($("agent-probe").disabled) return;
-  const agentId = $("agent-probe-target").value;
-  if (!agentId) {
-    showError("agent-result", new Error("エージェントが未登録です"));
+  if ($("agent-probe").disabled || agentProbeRunning) return;
+  if (advancedRunning) {
+    showError("agent-result", new Error(
+      "高度操作の実行中は接続確認できません。完了してからもう一度押してください"));
     return;
   }
+  const agentId = $("agent-probe-target").value;
+  if (!agentId) {
+    showError("agent-result", new Error(
+      "エージェントが未登録です。手順1で端末を登録してから選択してください"));
+    return;
+  }
+  agentProbeRunning = true;
   // 投入中に対象を切り替えると、一覧の絞り込みと結果が食い違うため固定する。
   $("agent-probe").disabled = true;
   $("agent-probe-target").disabled = true;
@@ -471,8 +498,9 @@ $("agent-probe").onclick = async () => {
     else showError("agent-result", e);
   }
   finally {
-    $("agent-probe").disabled = false;
+    agentProbeRunning = false;
     $("agent-probe-target").disabled = false;
+    syncProbeButtons();
     $("agent-result").removeAttribute("aria-busy");
   }
 };
@@ -736,16 +764,41 @@ updateOpFields("agent", AGENT_OP_FIELDS, AGENT_OP_NOTES);
 // 一覧再読込失敗は投入失敗と混同せず、成功表示へ追記する。
 let advancedRunning = false;
 const ADVANCED_BUTTONS = ["ssh-plan", "ssh-run", "agent-submit"];
+// 高度操作は開始時点の入力で実行されるため、実行中に入力を変えると
+// 結果と画面上の入力が食い違う。対象・操作・各欄・適用ファイル行と、
+// 同じ対象欄を使う接続確認もまとめて固定する（タスクAH）。元々無効
+// だった要素は完了後も無効のまま戻す。
+const ADVANCED_INPUTS = ["ssh-target", "ssh-operation", "ssh-job",
+  "ssh-sha", "ssh-paths", "ssh-directory", "ssh-profile", "ssh-file-add",
+  "ssh-probe", "agent-id", "agent-operation", "agent-workspace",
+  "agent-worktree", "agent-sha", "agent-paths", "agent-directory",
+  "agent-profile", "agent-force", "agent-file-add", "agent-probe",
+  "agent-probe-target", "agent-jobs-refresh"];
 async function runAdvanced(resultId, run) {
   if (advancedRunning) return;
+  if (sshProbeRunning || agentProbeRunning) {
+    showError(resultId, new Error(
+      "接続確認の実行中は高度操作を実行できません。確認が終わってからもう一度押してください"));
+    return;
+  }
   advancedRunning = true;
   ADVANCED_BUTTONS.forEach((id) => { $(id).disabled = true; });
-  show(resultId, "実行中…完了するまで他の高度操作はできません。");
+  const frozen = [...ADVANCED_INPUTS.map((id) => $(id)),
+    ...document.querySelectorAll(
+      "#ssh-file-rows input,#ssh-file-rows textarea,#ssh-file-rows button," +
+      "#agent-file-rows input,#agent-file-rows textarea," +
+      "#agent-file-rows button")].filter((el) => el && !el.disabled);
+  frozen.forEach((el) => { el.disabled = true; });
+  $(resultId).setAttribute("aria-busy", "true");
+  show(resultId, "実行中…完了するまで他の高度操作はできません。入力欄も固定しています。");
   try { await run(); }
   catch (e) { showError(resultId, e); }
   finally {
     advancedRunning = false;
     ADVANCED_BUTTONS.forEach((id) => { $(id).disabled = false; });
+    frozen.forEach((el) => { el.disabled = false; });
+    syncProbeButtons();
+    $(resultId).removeAttribute("aria-busy");
   }
 }
 $("ssh-plan").onclick = () => runAdvanced("ssh-result", async () => {

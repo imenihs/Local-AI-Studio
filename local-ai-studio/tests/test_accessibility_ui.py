@@ -280,10 +280,10 @@ class AccessibilityUiTest(unittest.TestCase):
                        "$('diagnostic').setAttribute('aria-busy','true');",
                        "function setGitControlsDisabled(v){",
                        "'gitPaths','gitMessage'])$(id).disabled=v}",
-                       "if(gitBusy&&!forcePaths)return;",
+                       "if((gitBusy||gitLoading||gitDiffLoading)&&!forcePaths)return;",
                        "gitBusy=true;gitTicket++;gitDiffTicket++;",
                        "if($('gitMessage').value.trim()===message)$('gitMessage').value='';",
-                       "async function showGitDiff(staged){if(gitBusy)return;"):
+                       "async function showGitDiff(staged){if(gitBusy||gitLoading||gitDiffLoading)return;"):
             self.assertIn(marker, dev)
         self.assertNotIn("$('loadDiff').onclick=async()=>{if(!selected)return;", dev)
 
@@ -365,6 +365,26 @@ class AccessibilityUiTest(unittest.TestCase):
                        "'refreshWorkflows','closeWorkflow','workflowList']"):
             self.assertIn(marker, dev)
         self.assertNotIn("$('reloadEvents').onclick=()=>loadEvents(true)", dev)
+
+    def test_dev_git_fetch_mutual_exclusion(self):
+        # Git状態取得と差分取得を重ねると完了順で表示が食い違い、
+        # 取得中にコミット/revertを始めると完了処理がボタン状態を
+        # 上書きする。取得同士とコミット/revertを相互に止め、
+        # 状態欄へ aria-busy を付ける（タスクAH）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("let gitLoading=false,gitDiffLoading=false;",
+                       "function setGitFetchDisabled(v){",
+                       "'gitDiffStaged','gitCommit'])$(id).disabled=v",
+                       "document.querySelectorAll('#gitCommits button')",
+                       "if((gitBusy||gitLoading||gitDiffLoading)&&!forcePaths)return;",
+                       "gitLoading=true;setGitFetchDisabled(true);",
+                       "$('gitStatus').setAttribute('aria-busy','true');",
+                       "$('gitStatus').removeAttribute('aria-busy');",
+                       "if(!gitBusy&&!gitDiffLoading)setGitFetchDisabled(false)",
+                       "gitDiffLoading=true;setGitFetchDisabled(true);",
+                       "finally{gitDiffLoading=false;",
+                       "if(!gitBusy&&!gitLoading)setGitFetchDisabled(false)"):
+            self.assertIn(marker, dev)
 
 
 if __name__ == "__main__":
