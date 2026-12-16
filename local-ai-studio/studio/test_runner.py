@@ -4,7 +4,7 @@
 # サブプロセスはセキュリティサンドボックスではない。そのため実行は
 # ローカル設定と環境変数の二重オプトインが揃った場合だけ許可し、
 # 未許可時は skipped として明示する（成功と混同させない）。
-import ast, asyncio, json, os, shutil, subprocess, sys, tempfile
+import ast, asyncio, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
 from agent.process_tree import (JobObjectError, normalize_limits,
@@ -81,14 +81,26 @@ VERIFICATION_LEVELS=('none','related','full')
 # 効いていない状態を作らないため)。
 DEFAULT_REGRESSION_TIMEOUTS = {'related': 180, 'full': 1800}
 
+# 関係回帰の段階延長: app.py 等の基盤変更では関係テストが数十モジュール
+# 選択され、固定180秒では完走せず timeout が頻発した。選択10件までは
+# 従来値、超過1件ごとに10秒を足し、上限600秒まで延ばす (59件で上限)。
+# regression_timeouts.related の明示設定は利用者の明示指定として連動
+# させず固定する。full は従来どおり1800秒で連動しない。
+RELATED_TIMEOUT_FREE_MODULES = 10
+RELATED_TIMEOUT_PER_MODULE = 10
+RELATED_TIMEOUT_CAP = 600
 
-def regression_timeout(config, scope, timeout=None):
+
+def regression_timeout(config, scope, timeout=None, selected_count=None):
     """実効回帰タイムアウト秒を返す。scope は 'related' か 'full'。
 
     timeout 引数は従来経路 (development.test_timeout_seconds、既定180)
-    から渡る値で、related ではそのまま使う。full では180秒のままでは
-    全件が完走しないため、regression_timeouts.full の明示設定が無い
-    限り既定1800秒を下限とする (timeout がそれより大きければそちら)。
+    から渡る値で、related の基準値になる。selected_count (関係テストの
+    選択モジュール数) が10件を超えたら超過分だけ段階延長し上限600秒
+    とする。ただし regression_timeouts.related の明示設定がある場合は
+    連動せず設定値を固定で使う。full では180秒のままでは全件が完走
+    しないため、regression_timeouts.full の明示設定が無い限り既定
+    1800秒を下限とする (timeout がそれより大きければそちら)。
     """
     if scope not in DEFAULT_REGRESSION_TIMEOUTS:
         raise ValueError('regression timeout scope must be related or full: ' + str(scope))
@@ -105,9 +117,17 @@ def regression_timeout(config, scope, timeout=None):
         return configured[scope]
     if timeout is not None and (type(timeout) is not int or not 10 <= timeout <= 1800):
         raise ValueError('regression timeout must be an integer 10..1800')
+    if selected_count is not None and (type(selected_count) is not int or selected_count < 0):
+        raise ValueError('selected_count must be a non-negative integer')
     if scope == 'full':
         return max(DEFAULT_REGRESSION_TIMEOUTS['full'], timeout or 0)
-    return timeout if timeout is not None else DEFAULT_REGRESSION_TIMEOUTS['related']
+    base = timeout if timeout is not None else DEFAULT_REGRESSION_TIMEOUTS['related']
+    if not selected_count:
+        return base
+    scaled = base + RELATED_TIMEOUT_PER_MODULE * max(
+        0, selected_count - RELATED_TIMEOUT_FREE_MODULES)
+    # 上限は段階延長の天井であり、基準値自体が上限超なら切り下げない。
+    return min(max(base, RELATED_TIMEOUT_CAP), scaled)
 
 def select_related_tests(candidate,changed_files,explicit=False):
     candidate=Path(candidate);changed=[str(x).replace('\\','/') for x in (changed_files or [])]
@@ -146,9 +166,16 @@ def select_related_tests(candidate,changed_files,explicit=False):
         else:
             module='.'.join(path.with_suffix('').parts) if path.suffix=='.py' else None
             script=path.suffix.lower() in _SCRIPT_EXTS
+            # 本文一致は境界付きにする。'app' の部分一致だと append /
+            # application / myapp.py 等の無関係な語まで拾い、app.py 変更で
+            # ほぼ全テストが選択されて180秒に収まらなくなる。import文・
+            # 文字列参照・ファイル名表記 (app.py / studio.alpha) は
+            # 境界付きでも拾える。
+            module_re=re.compile(r'(?<![\w.])'+re.escape(module)+r'(?!\w)') if module else None
+            name_re=re.compile(r'(?<![\w.-])'+re.escape(path.name)+r'(?!\w)')
             for t in tests:
                 text=_entry(t)[0]
-                if t.stem=='test_'+path.stem or (module and module in text) or path.name in text or (script and any(h in text for h in _SCRIPT_TEST_HINTS)):
+                if t.stem=='test_'+path.stem or (module_re and module_re.search(text)) or name_re.search(text) or (script and any(h in text for h in _SCRIPT_TEST_HINTS)):
                     hits.append(t.stem)
                 elif module:
                     # import 関係: from studio.x import / import studio.x.y
@@ -180,7 +207,7 @@ async def run_regressions(candidate,config,timeout=None,changed_files=None,full_
         if selection['test_scope'] in ('skipped','related') and not selection['selected_tests']:
             return {'status':'not_applicable','test_count':0,**selection,'verification_level':level or 'related','detail':selection['selection_reason']}
     # 実効タイムアウトは選択範囲 (full/related) で決める。full は既定1800秒。
-    effective_timeout=regression_timeout(config,'full' if selection['test_scope']=='full' else 'related',timeout)
+    effective_timeout=regression_timeout(config,'full' if selection['test_scope']=='full' else 'related',timeout,selected_count=len(selection['selected_tests']))
     if not host_execution_enabled(config):
         return {'status':'skipped','timeout_seconds':effective_timeout,**selection,'verification_level':level or ('related' if selection['test_scope']!='full' else 'full'),'detail':'Host execution requires explicit local opt-in; run in a disposable VM for untrusted changes.'}
     # Isolated database and config; no credentials in the copied environment.

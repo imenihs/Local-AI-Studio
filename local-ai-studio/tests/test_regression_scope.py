@@ -149,3 +149,84 @@ class RegressionTimeoutTest(unittest.TestCase):
         self.assertEqual(result['test_scope'], 'full')
         self.assertEqual(result['timeout_seconds'], 1800)
 
+
+class RelatedSelectionBoundaryTest(unittest.TestCase):
+    """短いモジュール名の部分一致で無関係なテストまで選ばない。"""
+
+    def setUp(self):
+        RegressionScopeTest.setUp(self)
+
+    def test_app_change_ignores_append_and_application_words(self):
+        (self.candidate / 'tests' / 'test_gamma.py').write_text(
+            'import unittest\n# append application myapp.py webapp\n'
+            'class T(unittest.TestCase):\n'
+            '    def test_ok(self): self.assertTrue(True)\n',
+            encoding='utf-8')
+        (self.candidate / 'tests' / 'test_delta.py').write_text(
+            'import unittest\n# import app を対象にする\n'
+            'class T(unittest.TestCase):\n'
+            '    def test_ok(self): self.assertTrue(True)\n',
+            encoding='utf-8')
+        (self.candidate / 'tests' / 'test_epsilon.py').write_text(
+            "import unittest\nTARGET = 'app.py'\n"
+            'class T(unittest.TestCase):\n'
+            '    def test_ok(self): self.assertTrue(True)\n',
+            encoding='utf-8')
+        sel = select_related_tests(self.candidate, ['app.py'], explicit=True)
+        self.assertEqual(sel['selected_tests'], ['test_delta', 'test_epsilon'])
+
+    def test_dotted_module_boundary(self):
+        (self.candidate / 'tests' / 'test_zeta.py').write_text(
+            'import unittest\n# studio.alphabet は別物\n'
+            'class T(unittest.TestCase):\n'
+            '    def test_ok(self): self.assertTrue(True)\n',
+            encoding='utf-8')
+        sel = select_related_tests(self.candidate, ['studio/alpha.py'])
+        self.assertEqual(sel['selected_tests'], ['test_alpha'])
+
+
+class RelatedTimeoutScalingTest(unittest.TestCase):
+    """選択件数連動の段階延長 (上限600秒) と明示設定の優先を固定する。"""
+
+    def test_scaling_boundaries(self):
+        self.assertEqual(regression_timeout({}, 'related', 180, selected_count=0), 180)
+        self.assertEqual(regression_timeout({}, 'related', 180, selected_count=10), 180)
+        self.assertEqual(regression_timeout({}, 'related', 180, selected_count=11), 190)
+        self.assertEqual(regression_timeout({}, 'related', 180, selected_count=30), 380)
+        self.assertEqual(regression_timeout({}, 'related', 180, selected_count=59), 600)
+        self.assertEqual(regression_timeout({}, 'related', 180, selected_count=200), 600)
+
+    def test_base_above_cap_is_not_cut_down(self):
+        self.assertEqual(regression_timeout({}, 'related', 900, selected_count=59), 900)
+        self.assertEqual(regression_timeout({}, 'related', 300, selected_count=59), 600)
+
+    def test_explicit_config_wins_over_scaling(self):
+        config = {'development': {'regression_timeouts': {'related': 60}}}
+        self.assertEqual(regression_timeout(config, 'related', 180, selected_count=59), 60)
+
+    def test_full_ignores_selected_count(self):
+        self.assertEqual(regression_timeout({}, 'full', 180, selected_count=59), 1800)
+
+    def test_invalid_selected_count_rejected(self):
+        for bad in (-1, True, '59', 1.5):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                regression_timeout({}, 'related', 180, selected_count=bad)
+
+    def test_run_reports_scaled_timeout(self):
+        RegressionScopeTest.setUp(self)
+        for i in range(19):
+            (self.candidate / 'tests' / f'test_extra{i}.py').write_text(
+                'import unittest\nfrom studio.alpha import VALUE\n'
+                'class T(unittest.TestCase):\n'
+                '    def test_ok(self): self.assertEqual(VALUE, 1)\n',
+                encoding='utf-8')
+        # 選択20件 (test_alpha + extra19) で 180+10*10=280秒。
+        # ホスト実行無効のため skipped だが実効タイムアウトは報告される。
+        result = asyncio.run(run_regressions(
+            self.candidate, {'development': {}},
+            changed_files=['studio/alpha.py'], verification_level='related',
+            timeout=180))
+        self.assertEqual(result['status'], 'skipped')
+        self.assertEqual(len(result['selected_tests']), 20)
+        self.assertEqual(result['timeout_seconds'], 280)
+
