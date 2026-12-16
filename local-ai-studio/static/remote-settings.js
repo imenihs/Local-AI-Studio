@@ -209,8 +209,8 @@ function renderSettings(syncFields = true) {
           : `${esc(r.worktree_retention_days || 7)}日（全体）`;
         return `<tr><td>${esc(n)}</td><td>${esc(t.user)}@${esc(t.host)}:${esc(t.port || 22)}</td>` +
           `<td>${t.allowed ? "許可" : "未許可"}</td><td>${retention}</td>` +
-          `<td><button data-ssh-edit="${esc(n)}"${savingSettings || discardingSettings ? " disabled" : ""} aria-label="SSH接続先「${esc(n)}」を編集">編集</button>` +
-          `<button data-ssh-del="${esc(n)}"${savingSettings || discardingSettings ? " disabled" : ""} aria-label="SSH接続先「${esc(n)}」を削除">削除</button></td></tr>`;
+          `<td><button data-ssh-edit="${esc(n)}"${savingSettings || discardingSettings || registeringAgent || busyAgents.size ? " disabled" : ""} aria-label="SSH接続先「${esc(n)}」を編集">編集</button>` +
+          `<button data-ssh-del="${esc(n)}"${savingSettings || discardingSettings || registeringAgent || busyAgents.size ? " disabled" : ""} aria-label="SSH接続先「${esc(n)}」を削除">削除</button></td></tr>`;
       }).join("") + "</table>"
     : "<p class=\"note\">SSH接続先はまだ登録されていません。下の「＋ SSH接続先を登録・編集」から登録し、「設定を保存」で確定してください。</p>";
   const ghNames = Object.keys(r.github_sources || {});
@@ -221,13 +221,13 @@ function renderSettings(syncFields = true) {
         return `<tr><td>${esc(n)}</td><td>${esc(g.branch)}</td>` +
           `<td>${esc(g.base_branch || "main")}</td>` +
           `<td>${g.allow_github_write ? "許可" : "未許可"}</td>` +
-          `<td><button data-gh-edit="${esc(n)}"${savingSettings || discardingSettings ? " disabled" : ""} aria-label="GitHubソース「${esc(n)}」を編集">編集</button>` +
-          `<button data-gh-del="${esc(n)}"${savingSettings || discardingSettings ? " disabled" : ""} aria-label="GitHubソース「${esc(n)}」を削除">削除</button></td></tr>`;
+          `<td><button data-gh-edit="${esc(n)}"${savingSettings || discardingSettings || registeringAgent || busyAgents.size ? " disabled" : ""} aria-label="GitHubソース「${esc(n)}」を編集">編集</button>` +
+          `<button data-gh-del="${esc(n)}"${savingSettings || discardingSettings || registeringAgent || busyAgents.size ? " disabled" : ""} aria-label="GitHubソース「${esc(n)}」を削除">削除</button></td></tr>`;
       }).join("") + "</table>"
     : "<p class=\"note\">GitHubソースはまだ登録されていません。下の「＋ GitHubソースを登録・編集」から登録し、「設定を保存」で確定してください。</p>";
   document.querySelectorAll("[data-ssh-del]").forEach((b) => {
     b.onclick = () => {
-      if (b.disabled || savingSettings || discardingSettings) return;
+      if (b.disabled || savingSettings || discardingSettings || registeringAgent || busyAgents.size) return;
       if (!confirm(`SSH接続先「${b.dataset.sshDel}」を削除対象にしますか？まだ保存されていません。「設定を保存」で反映され、保存前なら「変更を破棄」で戻せます。`)) return;
       delete currentRemote.ssh_targets[b.dataset.sshDel];
       setDirty(true);
@@ -236,7 +236,7 @@ function renderSettings(syncFields = true) {
   });
   document.querySelectorAll("[data-gh-del]").forEach((b) => {
     b.onclick = () => {
-      if (b.disabled || savingSettings || discardingSettings) return;
+      if (b.disabled || savingSettings || discardingSettings || registeringAgent || busyAgents.size) return;
       if (!confirm(`GitHubソース「${b.dataset.ghDel}」を削除対象にしますか？まだ保存されていません。「設定を保存」で反映され、保存前なら「変更を破棄」で戻せます。`)) return;
       delete currentRemote.github_sources[b.dataset.ghDel];
       setDirty(true);
@@ -247,7 +247,7 @@ function renderSettings(syncFields = true) {
   // 名前を変えた場合は別名として追加されるため、旧名は削除で消す。
   document.querySelectorAll("[data-ssh-edit]").forEach((b) => {
     b.onclick = () => {
-      if (b.disabled || savingSettings || discardingSettings) return;
+      if (b.disabled || savingSettings || discardingSettings || registeringAgent || busyAgents.size) return;
       if (pendingEditors.has("ssh-editor") && !confirm("編集中の入力を取り消して別の接続先を編集しますか？")) return;
       resetEditor("ssh");
       $("ssh-editor").open = true;
@@ -273,7 +273,7 @@ function renderSettings(syncFields = true) {
   });
   document.querySelectorAll("[data-gh-edit]").forEach((b) => {
     b.onclick = () => {
-      if (b.disabled || savingSettings || discardingSettings) return;
+      if (b.disabled || savingSettings || discardingSettings || registeringAgent || busyAgents.size) return;
       if (pendingEditors.has("gh-editor") && !confirm("編集中の入力を取り消して別のリポジトリを編集しますか？")) return;
       resetEditor("gh");
       $("gh-editor").open = true;
@@ -605,10 +605,14 @@ function freezeSettingsControls() {
 
 // 保存・破棄中に再描画された行は実行中として無効化されているため、
 // 完了時に現在の行を対象に戻す。実行中の名前変更・失効は除く（タスクAJ）。
+// 登録・名前変更・失効中の再描画でもSSH／GitHubの編集・削除を
+// 再有効化しない（タスクAL）。
 function restoreSettingsRowButtons() {
   document.querySelectorAll(
     "[data-ssh-edit],[data-ssh-del],[data-gh-edit],[data-gh-del]"
-  ).forEach((b) => { b.disabled = false; });
+  ).forEach((b) => {
+    if (!registeringAgent && !busyAgents.size) b.disabled = false;
+  });
   document.querySelectorAll("[data-agent-edit],[data-revoke]").forEach((b) => {
     if (!busyAgents.has(b.dataset.agentEdit || b.dataset.revoke) &&
         !registeringAgent)

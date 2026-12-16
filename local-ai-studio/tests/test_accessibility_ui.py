@@ -158,7 +158,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # （タスクV）。
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
         for marker in ("let promoting=false",
-                       "if(!selected||!detail||promoting)return",
+                       "if(!selected||!detail||promoting||cancelling)return",
                        "差分を取得できなかったため、正式反映は実行していません。",
                        "正式反映は完了しましたが、一覧を更新できませんでした: ",
                        "再反映は不要です。",
@@ -237,7 +237,7 @@ class AccessibilityUiTest(unittest.TestCase):
         for marker in ("let cancelling=false;",
                        "cancelling=true;$('cancelJob').disabled=true;",
                        "$('cancelJob').disabled=cancelling||promoting||!activeStates.includes(r.status);",
-                       "$('promoteJob').disabled=promoting||r.status!=='needs_review'||promoted;",
+                       "$('promoteJob').disabled=cancelling||promoting||r.status!=='needs_review'||promoted;",
                        "finally{cancelling=false;if(selected===id&&detail?.id===id&&!promoting){",
                        "if(!cancelled&&activeStates.includes(detail.status))$('cancelJob').disabled=false",
                        "if(!promoted&&detail.status==='needs_review'&&detail.promotion?.status!=='promoted')$('promoteJob').disabled=false"):
@@ -418,6 +418,18 @@ class AccessibilityUiTest(unittest.TestCase):
                        "$('cancelJob').disabled=true;$('retryJob').disabled=true;"
                        "$('extendJob').disabled=true;",
                        "$('extendJob').disabled=detail.status!=='needs_review'"):
+            self.assertIn(marker, dev)
+
+    def test_dev_cancel_promote_completion_restores_current_detail(self):
+        # 中止・正式反映の実行中に別ジョブへ切り替えると、その詳細の
+        # ボタンは実行中フラグで無効化される。完了処理は旧対象だけを
+        # 戻すため、現在の詳細で描画し直さないと自動更新を切った画面で
+        # 無効のまま残る。中止中は正式反映も開始できない（タスクAL）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("$('promoteJob').disabled=cancelling||promoting||",
+                       "if(!selected||!detail||promoting||cancelling)return;",
+                       "else if(detail&&!promoting)renderDetail(detail)",
+                       "else if(detail&&!cancelling)renderDetail(detail)"):
             self.assertIn(marker, dev)
 
 

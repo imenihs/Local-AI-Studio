@@ -540,9 +540,11 @@ class RemoteUXTest(unittest.TestCase):
                        '!advancedRunning'):
             self.assertIn(marker, js)
         settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
-        for marker in ('savingSettings || discardingSettings ? " disabled"',
+        for marker in ('savingSettings || discardingSettings || '
+                       'registeringAgent || busyAgents.size ? " disabled"',
                        'if (b.disabled || savingSettings || '
-                       'discardingSettings) return;',
+                       'discardingSettings || registeringAgent || '
+                       'busyAgents.size) return;',
                        'function restoreSettingsRowButtons() {',
                        'restoreSettingsRowButtons();'):
             self.assertIn(marker, settings)
@@ -562,3 +564,21 @@ class RemoteUXTest(unittest.TestCase):
                        'busyAgents.add(b.dataset.agentEdit);\n      refreshDirty();',
                        'busyAgents.add(b.dataset.revoke);\n      refreshDirty();'):
             self.assertIn(marker, settings)
+
+    def test_agent_operations_block_ssh_github_edit_delete_rerender(self):
+        # 登録・名前変更・失効中に「状態を更新」等で設定一覧が再描画
+        # されても、SSH／GitHubの編集・削除が再有効化されて実行中の
+        # 操作と重ならない。完了時の行復旧でも実行中は戻さない
+        # （タスクAL）。
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        self.assertEqual(
+            settings.count('registeringAgent || busyAgents.size ? " disabled"'),
+            4)
+        self.assertEqual(
+            settings.count(
+                'discardingSettings || registeringAgent || busyAgents.size) '
+                'return;'),
+            4)
+        self.assertIn(
+            'if (!registeringAgent && !busyAgents.size) b.disabled = false;',
+            settings)

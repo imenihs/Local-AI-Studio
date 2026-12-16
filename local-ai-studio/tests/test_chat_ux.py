@@ -217,11 +217,11 @@ class ChatUxTest(unittest.TestCase):
         handlers = self.js["index-handlers.js"]
         self.assertIn("を取得できませんでした: '+e.message+"
                       "'。資料はそのまま残っています。", handlers)
-        self.assertIn("if(dl.disabled)return;dl.disabled=true", handlers)
+        self.assertIn("if(fileActionRunning)return;setFileAction(true)", handlers)
         self.assertIn("を削除できませんでした: '+e.message+"
                       "'。資料は削除されていません。", handlers)
-        self.assertIn("if(b.disabled||!confirm('資料「'", handlers)
-        self.assertIn("finally{b.disabled=false}", handlers)
+        self.assertIn("if(fileActionRunning||!confirm('資料「'", handlers)
+        self.assertIn("finally{setFileAction(false)}", handlers)
 
 
     def test_modal_open_failures_are_reported(self):
@@ -235,7 +235,7 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("チャット要約を取得できませんでした: ", handlers)
         self.assertIn("未要約分を更新できませんでした: ", handlers)
         self.assertIn("表示中の要約はそのままです。", handlers)
-        self.assertIn("if(pg.disabled)return", handlers)
+        self.assertIn("if(fileActionRunning)return;let page=", handlers)
         self.assertIn("ページを画像化できませんでした: ", handlers)
 
     def test_project_user_logout_double_guard_and_named_failure(self):
@@ -536,6 +536,27 @@ class ChatUxTest(unittest.TestCase):
         for marker in ("attach.disabled=busy||uploading||importingChat||loadingHistory;",
                        "document.querySelectorAll('#chips button')"):
             self.assertIn(marker, history)
+
+    def test_file_actions_mutual_exclusion(self):
+        # 資料管理の取得・ページ画像化・削除を重ねず、実行中は選択・
+        # 保存・閉じるも止める。保存後に完了したページ画像化・削除が
+        # 添付対象やモーダル表示を上書きしないようにする（タスクAL）。
+        handlers = self.js["index-handlers.js"]
+        for marker in ("let fields=[],checks=[],fileButtons=[],"
+                       "fileActionRunning=false;",
+                       "const setFileAction=v=>{fileActionRunning=v;"
+                       "modalSaving=v;",
+                       "for(const x of fileButtons)x.disabled=v;",
+                       "for(const [c] of checks)c.disabled=v;",
+                       "$('cancelModal').disabled=v;",
+                       "dl.onclick=async()=>{if(fileActionRunning)return;"
+                       "setFileAction(true);",
+                       "pg.onclick=async()=>{if(fileActionRunning)return;",
+                       "b.onclick=async()=>{if(fileActionRunning||!confirm(",
+                       "finally{setFileAction(false)}};fileButtons.push(dl);",
+                       "finally{setFileAction(false)}};fileButtons.push(pg);",
+                       "finally{setFileAction(false)}};fileButtons.push(b);"):
+            self.assertIn(marker, handlers)
 
 
 if __name__ == "__main__":
