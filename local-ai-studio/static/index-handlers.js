@@ -166,4 +166,97 @@ function benchmarkSummaryText(x){
 }
 $('gpuInfo').onclick=async()=>{try{let x=await api('/api/v1/vram'),out=document.createElement('pre');out.style.cssText='white-space:pre-wrap;max-height:50vh;overflow:auto';out.textContent=vramSummaryText(x);let raw=document.createElement('details'),rawTitle=document.createElement('summary'),rawBody=document.createElement('pre');rawTitle.textContent='生データ（JSON）';rawBody.style.cssText='white-space:pre-wrap;max-height:40vh;overflow:auto';rawBody.textContent=JSON.stringify(x,null,2);raw.append(rawTitle,rawBody);let [a,m]=field('モデル','select',''),[b,c]=field('計測コンテキスト','select','');for(let k of ['qwen','gemma','mellum'])opt(m,k,k);for(let k of [4096,8192,16384,24576,32768])opt(c,k,k);let run=document.createElement('button');run.type='button';run.textContent='短時間の実測プローブ';run.onclick=async()=>{run.disabled=true;try{out.textContent='測定中…';let result=await api('/api/v1/vram/benchmark',{method:'POST',body:JSON.stringify({model:m.value,num_ctx:Number(c.value)})});out.textContent=benchmarkSummaryText(result);rawBody.textContent=JSON.stringify(result,null,2)}catch(e){out.textContent=e.message}finally{run.disabled=false}};show('GPU測定（全コンテキスト保証ではない）',[out,a,b,run,raw],async()=>{})}catch(e){alert(e.message)}};
 
+// ショートカット・フォーカス移動（担当AX）。既存は入力欄のEnter送信だけ
+// で、検索・一覧・モーダルへはTabを何度も押す必要があった。全体
+// ショートカットはCtrl/Cmd併用のみとし、通常入力やIME変換中
+// （isComposing）・モーダル表示中には発火させない。
+let modalReturnFocus=null;
+function syncSidebarToggle(){$('toggle').setAttribute('aria-expanded',String($('sidebar').classList.contains('open')))}
+new MutationObserver(syncSidebarToggle).observe($('sidebar'),{attributes:true,attributeFilter:['class']});
+syncSidebarToggle();
+// モーダルを開いた要素を覚え、閉じたらそこへ戻す（消えた・隠れた要素
+// なら入力欄へ）。表示時は最初の入力欄、無ければ「閉じる」へ移す。
+document.addEventListener('click',e=>{
+    if($('modal').open)return;
+    const target=e.target.closest?.('button,summary,a,input,select,textarea');
+    if(target)modalReturnFocus=target;
+},true);
+new MutationObserver(()=>{
+    if(!$('modal').open)return;
+    const target=$('modalBody').querySelector('input:not([type=hidden]):not([disabled]),select:not([disabled]),textarea:not([disabled])')||$('cancelModal');
+    target.focus();
+}).observe($('modal'),{attributes:true,attributeFilter:['open']});
+$('modal').addEventListener('close',()=>{
+    const back=modalReturnFocus;
+    const usable=back&&back.isConnected&&!back.disabled&&!back.closest('[hidden]');
+    (usable?back:$('input')).focus({preventScroll:true});
+});
+function showShortcuts(){
+    if($('modal').open)return;
+    const list=document.createElement('ul');
+    for(const text of [
+        'Enter: 送信（Shift+Enter: 改行）',
+        'Ctrl+Enter / Cmd+Enter: 送信（タッチ画面でも）',
+        'Ctrl+K / Cmd+K: チャット検索へ移動',
+        'Ctrl+/ / Cmd+/: この一覧を表示',
+        '検索欄で↓: チャット一覧の先頭へ移動',
+        'チャット一覧で↑↓・Home・End: チャット間を移動',
+        'Esc: 検索を消す／サイドバーを閉じる／モーダルを閉じる',
+    ]){const item=document.createElement('li');item.textContent=text;list.append(item)}
+    const note=document.createElement('p');
+    note.className='hint';
+    note.textContent='IME変換中とモーダル表示中は、全体ショートカットは働きません。';
+    show('キーボードショートカット',[list,note],async()=>{});
+    $('modalForm').querySelector('button[type=submit]').hidden=true;
+}
+document.addEventListener('keydown',e=>{
+    const mod=e.ctrlKey||e.metaKey;
+    if(mod&&!e.altKey&&!e.isComposing){
+        const key=e.key.toLowerCase();
+        if(key==='k'&&!e.shiftKey&&!$('modal').open){
+            e.preventDefault();
+            $('sidebar').classList.add('open');
+            $('chatSearch').focus();
+            $('chatSearch').select();
+            return;
+        }
+        if(key==='/'&&!e.shiftKey){e.preventDefault();showShortcuts();return}
+        if(e.key==='Enter'&&document.activeElement===$('input')){
+            e.preventDefault();
+            $('form').requestSubmit();
+            return;
+        }
+    }
+    if(e.key==='Escape'&&!e.isComposing&&!$('modal').open){
+        if(document.activeElement===$('chatSearch')&&$('chatSearch').value){
+            e.preventDefault();
+            $('chatSearch').value='';
+            scheduleChatSearch();
+        }else if($('sidebar').classList.contains('open')){
+            e.preventDefault();
+            $('sidebar').classList.remove('open');
+            $('toggle').focus();
+        }
+    }
+});
+// チャット一覧はタイトルボタン間だけを矢印で移動する（名前変更・削除は
+// 従来どおりTabで届く）。検索欄の↓は先頭チャットへ入る入口にする。
+function chatTitleButtons(){return [...$('list').querySelectorAll('.chatitem>button:first-child')]}
+$('chatSearch').addEventListener('keydown',e=>{
+    if(e.key!=='ArrowDown'||e.isComposing)return;
+    const first=chatTitleButtons()[0];
+    if(first){e.preventDefault();first.focus()}
+});
+$('list').addEventListener('keydown',e=>{
+    if(!['ArrowDown','ArrowUp','Home','End'].includes(e.key))return;
+    const titles=chatTitleButtons();
+    const index=titles.indexOf(document.activeElement);
+    if(index<0)return;
+    e.preventDefault();
+    const next=e.key==='Home'?0
+        :e.key==='End'?titles.length-1
+        :Math.min(titles.length-1,Math.max(0,index+(e.key==='ArrowDown'?1:-1)));
+    titles[next]?.focus();
+});
+
 init();setInterval(()=>{if(signedIn)check()},15000);
