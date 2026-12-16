@@ -605,3 +605,21 @@ class RemoteUXTest(unittest.TestCase):
                        '"change", syncGhButtons);',
                        'syncProbeButtons();\n  syncGhButtons();'):
             self.assertIn(marker, js)
+
+    def test_models_load_double_guard_and_update_block(self):
+        # ハッシュ遷移・再読み込み・更新確認が重なってもモデル一覧
+        # 取得は1つだけにし、後発で先発を捨てて「確認中…」表示が
+        # 残らないようにする。取得中の旧一覧から更新も始められない
+        # （タスクAN）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('if (modelsUpdating || modelsLoading) return null;',
+                       'if (modelsUpdating || modelsLoading) return;',
+                       '$("models-reload").onclick = () => {\n'
+                       '  if (modelsLoading || modelsUpdating) return;',
+                       'document.querySelectorAll("[data-model-update]")'
+                       '.forEach((b) => {\n      b.disabled = true;',
+                       'if (!modelsUpdating)\n'
+                       '      document.querySelectorAll('
+                       '"[data-model-update]:not([title])")'):
+            self.assertIn(marker, js)
+

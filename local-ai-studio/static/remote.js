@@ -1207,8 +1207,21 @@ function setModelsLoading(loading) {
   modelsLoading = loading;
   $("models-check").disabled = loading || modelsUpdating;
   $("models-reload").disabled = loading || modelsUpdating;
-  if (loading) $("models-list").setAttribute("aria-busy", "true");
-  else $("models-list").removeAttribute("aria-busy");
+  // 取得中の旧一覧から更新を始めると、取得完了の再描画や確認結果が
+  // 更新表示を上書きするため、既存の更新ボタンも止める。完了後は
+  // 理由（title）の無いボタンだけ戻し、最新・エラー等で止めた
+  // ボタンを再有効化しない。
+  if (loading) {
+    document.querySelectorAll("[data-model-update]").forEach((b) => {
+      b.disabled = true;
+    });
+    $("models-list").setAttribute("aria-busy", "true");
+  } else {
+    if (!modelsUpdating)
+      document.querySelectorAll("[data-model-update]:not([title])")
+        .forEach((b) => { b.disabled = false; });
+    $("models-list").removeAttribute("aria-busy");
+  }
 }
 function modelsSummary(models) {
   const list = models || [];
@@ -1233,7 +1246,9 @@ function modelSize(bytes) {
   return (bytes / 1024 / 1024 / 1024).toFixed(2) + " GB";
 }
 async function loadModels(check) {
-  if (modelsUpdating) return null;
+  // ハッシュ遷移・再読み込み・更新確認が重なっても取得は1つだけ。
+  // 後発で先発を捨てると「確認中…」表示が残ったままになる。
+  if (modelsUpdating || modelsLoading) return null;
   const ticket = ++modelsLoadTicket;
   setModelsLoading(true);
   try {
@@ -1293,7 +1308,7 @@ async function loadModels(check) {
   }
 }
 async function updateModel(alias, model) {
-  if (modelsUpdating) return;
+  if (modelsUpdating || modelsLoading) return;
   if (!confirm("モデル " + model + "（別名 " + alias + "）を更新しますか？\n" +
       "・数GBのダウンロードになる場合があります\n" +
       "・更新中は新しい生成・ジョブのモデル呼び出しが待たされます\n" +
@@ -1407,8 +1422,10 @@ async function updateModel(alias, model) {
       .forEach((b) => { b.disabled = false; });
   }
 }
-$("models-reload").onclick = () =>
+$("models-reload").onclick = () => {
+  if (modelsLoading || modelsUpdating) return;
   loadModels(false).catch((e) => showError("models-result", e));
+};
 $("models-check").onclick = () => {
   if (modelsLoading || modelsUpdating) return;
   show("models-result", "レジストリへ更新を確認中…");

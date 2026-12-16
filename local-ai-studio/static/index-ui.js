@@ -371,7 +371,12 @@ async function openAccountUsers(){
         if(!modalOpenCurrent(ticket))return;
         const roles=(data.roles||[]).filter(r=>['admin','operator','chat'].includes(r));
         const list=document.createElement('div');list.className='accountUserList';
+        // 削除中は全行の編集・削除と登録を止める。openEdit は先に
+        // modal を閉じるため、閉鎖で modalSaving が解けて編集画面を
+        // 開けてしまい、削除完了時の close が編集入力を消していた。
+        const userActionButtons=[];
         const openEdit=user=>{
+            if(modalSaving)return;
             $('modal').close();
             const [a,name]=field('ユーザー名','input',user?.username||''),[b,role]=field('ロール','select',''),[c,password]=field(user?'新しいパスワード（変更しない場合は空欄）':'パスワード（8〜256文字）','input','');
             name.required=true;name.readOnly=!!user;name.maxLength=64;name.pattern='[A-Za-z0-9][A-Za-z0-9._-]{0,63}';
@@ -397,12 +402,15 @@ async function openAccountUsers(){
             const edit=accountButton('編集',()=>openEdit(u),'ユーザー「'+u.username+'」を編集');
             const del=accountButton('削除',async()=>{
                 if(del.disabled||modalSaving||!confirm('ユーザー '+u.username+' を削除しますか？ 既存データは自動移管しません。この操作は取り消せません。'))return;
-                del.disabled=true;edit.disabled=true;setModalActionBusy(true);
+                for(const x of userActionButtons)x.disabled=true;
+                setModalActionBusy(true);
                 try{await api('/api/auth/users/'+encodeURIComponent(u.username),{method:'DELETE'});if(u.username===me.username){location.reload();return}setModalActionBusy(false);$('modal').close();await openAccountUsers()}
-                catch(e){del.disabled=false;edit.disabled=false;setModalActionBusy(false);$('modalBody').querySelector('[role=alert]').textContent='ユーザー「'+u.username+'」を削除できませんでした: '+e.message+'。ユーザーは削除されていません。';$('modalBody').querySelector('[role=alert]').hidden=false}
-            },'ユーザー「'+u.username+'」を削除');row.append(info,edit,del);list.append(row)
+                catch(e){for(const x of userActionButtons)x.disabled=false;setModalActionBusy(false);$('modalBody').querySelector('[role=alert]').textContent='ユーザー「'+u.username+'」を削除できませんでした: '+e.message+'。ユーザーは削除されていません。';$('modalBody').querySelector('[role=alert]').hidden=false}
+            },'ユーザー「'+u.username+'」を削除');userActionButtons.push(edit,del);row.append(info,edit,del);list.append(row)
         }
-        accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,accountButton('＋ ユーザー登録',()=>openEdit(null))]);
+        const registerUser=accountButton('＋ ユーザー登録',()=>openEdit(null));
+        userActionButtons.push(registerUser);
+        accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,registerUser]);
     }catch(e){if(modalOpenCurrent(ticket))$('accountNotice').textContent='ユーザー管理を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{$('accountUsers').disabled=false}
 }
 $('accountUsers').onclick=openAccountUsers;
@@ -447,7 +455,7 @@ $('login').onclick=()=>{
         if(!remoteWeb){
             const forget=document.createElement('button');
             forget.type='button';forget.textContent='このPCに記憶したキーを消す';
-            forget.onclick=()=>{localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot);key='';location.reload()};
+            forget.onclick=()=>{if(modalSaving)return;localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot);key='';location.reload()};
             fields.push(forget);
         }
     }
@@ -455,16 +463,22 @@ $('login').onclick=()=>{
         const logout=document.createElement('button');
         logout.type='button';logout.textContent='ログアウト';
         logout.onclick=async()=>{
-            if(logout.disabled)return;
-            logout.disabled=true;
+            // ログアウト中はログイン送信・ログインコード表示と重ねない。
+            // 成功時は再読込までロックを解かず、失敗時だけ戻す。
+            if(logout.disabled||modalSaving)return;
+            logout.disabled=true;setModalActionBusy(true);
+            const submit=$('modalForm').querySelector('button[type=submit]');
+            if(submit)submit.disabled=true;
             try{
                 const response=await fetch(appPath('/session'),{method:'DELETE'});
                 if(!response.ok)throw await responseError(response);
                 location.reload();
             }catch(err){
+                logout.disabled=false;setModalActionBusy(false);
+                if(submit)submit.disabled=false;
                 const feedback=$('modalBody').querySelector('[role=alert]');
                 feedback.textContent='ログアウトできませんでした: '+err.message+'。ログイン状態はそのままです。';feedback.hidden=false;
-            }finally{logout.disabled=false}
+            }
         };
         fields.push(logout);
     }
@@ -472,13 +486,15 @@ $('login').onclick=()=>{
         const logout=document.createElement('button');
         logout.type='button';logout.textContent='ユーザーログアウト';
         logout.onclick=async()=>{
-            if(logout.disabled)return;
-            logout.disabled=true;
+            if(logout.disabled||modalSaving)return;
+            logout.disabled=true;setModalActionBusy(true);
+            const submit=$('modalForm').querySelector('button[type=submit]');
+            if(submit)submit.disabled=true;
             try{
                 const response=await fetch('/api/auth/logout',{method:'POST'});
                 if(!response.ok)throw await responseError(response);
                 location.reload();
-            }catch(err){alert('ログアウトできませんでした: '+err.message+'。ログイン状態はそのままです。')}finally{logout.disabled=false}
+            }catch(err){logout.disabled=false;setModalActionBusy(false);if(submit)submit.disabled=false;alert('ログアウトできませんでした: '+err.message+'。ログイン状態はそのままです。')}
         };
         fields.push(logout);
     }

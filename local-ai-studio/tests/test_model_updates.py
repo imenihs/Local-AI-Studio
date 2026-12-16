@@ -331,7 +331,7 @@ class ApiContractTests(unittest.TestCase):
         # 一覧取得・更新確認の二重実行と古い応答の上書きを防ぎ、
         # 更新中は一覧を差し替えない。
         self.assertIn('let modelsLoadTicket = 0;', js)
-        self.assertIn('if (modelsUpdating) return null;', js)
+        self.assertIn('if (modelsUpdating || modelsLoading) return null;', js)
         self.assertIn('if (ticket !== modelsLoadTicket) return null;', js)
         self.assertIn('aria-busy', js)
         # 要約（更新あり/最新/確認失敗/未確認）と表の見出し・caption。

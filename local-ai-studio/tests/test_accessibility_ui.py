@@ -456,5 +456,16 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(marker, dev)
 
 
+    def test_dev_event_detail_button_accessible_name(self):
+        # 同じ kind のイベントボタンが並ぶため、読み上げ名と title に
+        # 時刻を含めて対象を判別できるようにする（タスクAN）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("b.type='button';const eventTime=",
+                       "b.ariaLabel='イベント '+e.kind+'（'+eventTime+"
+                       "'）の詳細を表示';b.title=b.ariaLabel;",
+                       "tr.append(node('td',eventTime),node('td'))"):
+            self.assertIn(marker, dev)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -304,7 +304,7 @@ class ChatUxTest(unittest.TestCase):
                        "ユーザー管理を開けませんでした: ",
                        "if(phone.disabled||modalSaving)return",
                        "ログインコードを表示できませんでした: ",
-                       "if(logout.disabled)return",
+                       "if(logout.disabled||modalSaving)return",
                        "ログアウトできませんでした: "):
             self.assertIn(marker, ui)
 
@@ -570,8 +570,8 @@ class ChatUxTest(unittest.TestCase):
         for marker in ("function setModalActionBusy(v){modalSaving=v;",
                        "$('cancelModal').disabled=v;",
                        "if(del.disabled||modalSaving||!confirm(",
-                       "del.disabled=true;edit.disabled=true;"
-                       "setModalActionBusy(true);",
+                       "for(const x of userActionButtons)"
+                       "x.disabled=true;",
                        "setModalActionBusy(false);$('modal').close();"
                        "await openAccountUsers()",
                        "phone.disabled=true;setModalActionBusy(true);",
@@ -633,6 +633,29 @@ class ChatUxTest(unittest.TestCase):
                       "deletingProject)return;", run)
         self.assertIn("if(deletingProject){alert('プロジェクトを削除中は"
                       "添付できません。", handlers)
+
+
+    def test_user_delete_and_login_modal_mutual_exclusion(self):
+        # ユーザー削除中は他行の編集・削除と登録も止める。openEdit は
+        # 先に modal を閉じて modalSaving を解くため、ガードが無いと
+        # 編集画面を開けて削除完了時の close が入力を消していた。
+        # ログイン画面のログアウトも送信・コード表示と重ねず、成功
+        # 時は再読込までロックを解かない（タスクAN）。
+        ui = self.js["index-ui.js"]
+        for marker in ("const userActionButtons=[];",
+                       "const openEdit=user=>{\n"
+                       "            if(modalSaving)return;",
+                       "for(const x of userActionButtons)x.disabled=true;",
+                       "userActionButtons.push(edit,del);",
+                       "userActionButtons.push(registerUser);",
+                       "for(const x of userActionButtons)x.disabled=false;",
+                       "forget.onclick=()=>{if(modalSaving)return;",
+                       "if(logout.disabled||modalSaving)return;"):
+            self.assertIn(marker, ui)
+        self.assertEqual(
+            ui.count("if(logout.disabled||modalSaving)return;"), 2)
+        self.assertEqual(
+            ui.count("logout.disabled=true;setModalActionBusy(true);"), 2)
 
 
 if __name__ == "__main__":
