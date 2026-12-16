@@ -205,7 +205,7 @@ function renderSettings(syncFields = true) {
           `<td><button data-ssh-edit="${esc(n)}" aria-label="SSH接続先「${esc(n)}」を編集">編集</button>` +
           `<button data-ssh-del="${esc(n)}" aria-label="SSH接続先「${esc(n)}」を削除">削除</button></td></tr>`;
       }).join("") + "</table>"
-    : "<p>SSHターゲット未登録</p>";
+    : "<p class=\"note\">SSH接続先はまだ登録されていません。下の「＋ SSH接続先を登録・編集」から登録し、「設定を保存」で確定してください。</p>";
   const ghNames = Object.keys(r.github_sources || {});
   $("github-source-list").innerHTML = ghNames.length
     ? "<table><tr><th>名前</th><th>固定作業ブランチ</th><th>基底</th><th>書き込み</th><th></th></tr>" +
@@ -217,10 +217,10 @@ function renderSettings(syncFields = true) {
           `<td><button data-gh-edit="${esc(n)}" aria-label="GitHubソース「${esc(n)}」を編集">編集</button>` +
           `<button data-gh-del="${esc(n)}" aria-label="GitHubソース「${esc(n)}」を削除">削除</button></td></tr>`;
       }).join("") + "</table>"
-    : "<p>GitHubソース未登録</p>";
+    : "<p class=\"note\">GitHubソースはまだ登録されていません。下の「＋ GitHubソースを登録・編集」から登録し、「設定を保存」で確定してください。</p>";
   document.querySelectorAll("[data-ssh-del]").forEach((b) => {
     b.onclick = () => {
-      if (!confirm(`SSHターゲット「${b.dataset.sshDel}」を削除しますか？（保存で反映）`)) return;
+      if (!confirm(`SSH接続先「${b.dataset.sshDel}」を削除対象にしますか？まだ保存されていません。「設定を保存」で反映され、保存前なら「変更を破棄」で戻せます。`)) return;
       delete currentRemote.ssh_targets[b.dataset.sshDel];
       setDirty(true);
       renderSettings(false);
@@ -228,7 +228,7 @@ function renderSettings(syncFields = true) {
   });
   document.querySelectorAll("[data-gh-del]").forEach((b) => {
     b.onclick = () => {
-      if (!confirm(`GitHubソース「${b.dataset.ghDel}」を削除しますか？（保存で反映）`)) return;
+      if (!confirm(`GitHubソース「${b.dataset.ghDel}」を削除対象にしますか？まだ保存されていません。「設定を保存」で反映され、保存前なら「変更を破棄」で戻せます。`)) return;
       delete currentRemote.github_sources[b.dataset.ghDel];
       setDirty(true);
       renderSettings(false);
@@ -299,9 +299,9 @@ function renderSettingsAgents(agents) {
       agents.map((a) => `<tr><td>${esc(a.name)}<br><small class="note">${esc(a.agent_id)}</small></td>` +
         `<td>${esc(agentLabel(a))}</td><td>${esc(agentLastSeen(a))}</td>` +
         `<td><button data-agent-edit="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}" aria-label="エージェント「${esc(a.name)}」の名前を変更">名前を変更</button>` +
-        `${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}" aria-label="エージェント「${esc(a.name)}」を失効">失効</button>`}</td></tr>`
+        `${a.revoked_at ? "" : `<button data-revoke="${esc(a.agent_id)}" data-agent-name="${esc(a.name)}" aria-label="エージェント「${esc(a.name)}」を失効">失効</button>`}</td></tr>`
       ).join("") + "</table>"
-    : "<p>登録エージェントなし</p>";
+    : "<p class=\"note\">登録エージェントはまだありません。下の「＋ 端末を登録・配置バンドルを発行」から登録してください。</p>";
   // 名前は表示用の呼び名。変更しても対象PC側の設定・トークンはそのまま使える。
   document.querySelectorAll("[data-agent-edit]").forEach((b) => {
     b.onclick = async () => {
@@ -318,7 +318,7 @@ function renderSettingsAgents(agents) {
   });
   document.querySelectorAll("[data-revoke]").forEach((b) => {
     b.onclick = async () => {
-      if (!confirm(`エージェント ${b.dataset.revoke} を失効しますか？`)) return;
+      if (!confirm(`エージェント「${b.dataset.agentName || ""}」（${b.dataset.revoke}）を失効しますか？その端末は接続できなくなり、再び使うには再登録が必要です。`)) return;
       try {
         show("settings-result", await post(
           "/api/v1/remote/agents/" + b.dataset.revoke + "/revoke", { confirm: true }));

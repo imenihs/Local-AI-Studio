@@ -291,7 +291,7 @@ async function loadStatus() {
     ? "<table><tr><th>名前</th><th>接続状態</th><th>最終通信</th></tr>" +
       agents.map(a => "<tr><td>" + htmlText(a.name || a.agent_id) + "</td><td>" + htmlText(agentLabel(a))
       + "</td><td>" + htmlText(agentLastSeen(a)) + "</td></tr>").join("") + "</table>"
-    : "<p class='note'>登録端末はありません。</p>";
+    : "<p class='note'>登録端末はありません。下の「＋ 端末を登録・配置バンドルを発行」から登録してください。</p>";
   if (typeof configEditable !== "undefined" && !configEditable) {
     $("ssh-target-list").textContent = s.ssh_targets.join("、") || "登録なし";
     $("github-source-list").textContent = s.github_sources.join("、") || "登録なし";
@@ -304,7 +304,7 @@ async function loadStatus() {
 }
 async function loadAgentJobs() {
   const selected = $("agent-probe-target").value;
-  if (!selected) { $("agent-jobs").textContent = "登録端末がありません。"; return; }
+  if (!selected) { $("agent-jobs").textContent = "登録端末がありません。手順1で端末を登録してから選択してください。"; return; }
   const response = await api("/api/v1/remote/agent/jobs?limit=50");
   if ($("agent-probe-target").value !== selected) return;
   const jobs = (response.jobs || []).filter(j => j.agent_id === selected);
@@ -313,15 +313,17 @@ async function loadAgentJobs() {
   updateStepBadges();
   const cls = (j) => j.status === "done" ? "pass"
     : (j.status === "failed" || j.status === "cancelled") ? "fail" : "notrun";
+  const jobStatusLabels = { pending: "待機中", leased: "貸出中",
+    running: "実行中", done: "完了", failed: "失敗", cancelled: "中止" };
   $("agent-jobs").innerHTML = jobs.length
     ? "<table><tr><th>ジョブ</th><th>操作</th><th>状態</th><th></th></tr>" +
       jobs.map((j) => `<tr><td>${htmlText(j.job_id)}</td><td>${htmlText(j.operation)}</td>` +
-        `<td class="${cls(j)}">${htmlText(j.status)}</td>` +
-        `<td>${["pending","leased","running"].includes(j.status) ? '<button data-cancel="' + htmlText(j.job_id) + '">キャンセル</button>' : "—"}</td></tr>`).join("") + "</table>"
-    : "<p>ジョブなし</p>";
+        `<td class="${cls(j)}">${htmlText(jobStatusLabels[j.status] ? jobStatusLabels[j.status] + "（" + j.status + "）" : j.status)}</td>` +
+        `<td>${["pending","leased","running"].includes(j.status) ? '<button data-cancel="' + htmlText(j.job_id) + '" data-operation="' + htmlText(j.operation) + '">キャンセル</button>' : "—"}</td></tr>`).join("") + "</table>"
+    : "<p class='note'>この端末のジョブはまだありません。「接続を確認」で接続確認ジョブを実行できます。</p>";
   document.querySelectorAll("[data-cancel]").forEach((b) => {
     b.onclick = async () => {
-      if (!confirm("このジョブのキャンセルを要求しますか？")) return;
+      if (!confirm("ジョブ「" + (b.dataset.operation || "") + " / " + b.dataset.cancel + "」のキャンセルを要求しますか？実行中の処理は対象PC側で中止されます。")) return;
       try {
         show("agent-result", await api("/api/v1/remote/agent/jobs/" + encodeURIComponent(b.dataset.cancel), { method: "DELETE" }));
         await loadAgentJobs();
@@ -833,58 +835,93 @@ if (location.hash === "#backup") loadBackup().catch((e) => showError("backup-res
 
 // 監査ログ検索（担当AN）。admin向けAPIの結果を新しい順に表示する。
 // 記録本文は必ず htmlText でエスケープしてから innerHTML へ入れる。
+// イベント・状態は生値だけでなく日本語ラベルも併記し、検索中は
+// ボタンを止めて二重検索とページ位置のずれ（失敗時に進んだまま）を防ぐ。
 let auditOffset = 0;
+let auditLoading = false;
 const AUDIT_LIMIT = 50;
-async function loadAudit() {
-  const params = new URLSearchParams({ limit: String(AUDIT_LIMIT),
-    offset: String(auditOffset) });
-  for (const [id, name] of [["audit-q", "q"], ["audit-event", "event"],
-      ["audit-status", "status"], ["audit-operation", "operation"]]) {
-    const value = $(id).value.trim();
-    if (value) params.set(name, value);
-  }
-  const r = await api("/api/v1/admin/audit/search?" + params.toString());
-  const rows = (r.entries || []).map((e) =>
-    "<tr><td>" + htmlText(e.ts) + "</td><td>" + htmlText(e.event) +
-    "</td><td>" + htmlText(e.operation) + "</td><td>" +
-    htmlText(e.target) + "</td><td>" + htmlText(e.job_id) +
-    "</td><td>" + htmlText(e.status) + "</td><td>" +
-    (e.duration_ms == null ? "—" : htmlText(e.duration_ms) + " ms") +
-    "</td><td>" + htmlText(e.detail) + "</td></tr>").join("");
-  $("audit-entries").innerHTML = rows
-    ? "<table><tr><th>時刻</th><th>イベント</th><th>操作</th><th>対象</th>" +
-      "<th>ジョブID</th><th>状態</th><th>所要</th><th>詳細</th></tr>" +
-      rows + "</table>"
-    : "<p class='note'>条件に合う記録はありません。</p>";
-  const from = r.total ? r.offset + 1 : 0;
-  const to = r.offset + (r.entries || []).length;
-  $("audit-result").textContent = "全" + r.total + "件中 " + from + "〜" +
-    to + "件を表示（新しい順）" +
-    (r.skipped_corrupt ? "。壊れた行" + r.skipped_corrupt + "件は読み飛ばしました" : "") +
-    (r.truncated ? "。走査上限に達したため古い記録は検索対象外です" : "") + "。";
-  $("audit-prev").disabled = r.offset <= 0;
-  $("audit-next").disabled = to >= r.total;
+const AUDIT_EVENT_LABELS = { started: "開始", finished: "終了",
+  refused: "拒否" };
+const AUDIT_STATUS_LABELS = { succeeded: "成功", failed: "失敗",
+  refused: "拒否", cancelled: "中止", timeout: "時間上限超過" };
+function auditLabel(labels, value) {
+  if (value == null || value === "") return "—";
+  return labels[value] ? labels[value] + "（" + value + "）" : value;
 }
-$("audit-search").onclick = () => {
-  auditOffset = 0;
-  loadAudit().catch((e) => showError("audit-result", e));
-};
-$("audit-q").addEventListener("keydown", (e) => {
-  if (e.key === "Enter") $("audit-search").click();
-});
-$("audit-prev").onclick = () => {
-  auditOffset = Math.max(0, auditOffset - AUDIT_LIMIT);
-  loadAudit().catch((e) => showError("audit-result", e));
-};
-$("audit-next").onclick = () => {
-  auditOffset += AUDIT_LIMIT;
-  loadAudit().catch((e) => showError("audit-result", e));
-};
+async function loadAudit() {
+  if (auditLoading) return;
+  auditLoading = true;
+  const prevDisabled = $("audit-prev").disabled;
+  const nextDisabled = $("audit-next").disabled;
+  $("audit-search").disabled = true;
+  $("audit-prev").disabled = true;
+  $("audit-next").disabled = true;
+  $("audit-result").textContent = "検索中…";
+  try {
+    const params = new URLSearchParams({ limit: String(AUDIT_LIMIT),
+      offset: String(auditOffset) });
+    for (const [id, name] of [["audit-q", "q"], ["audit-event", "event"],
+        ["audit-status", "status"], ["audit-operation", "operation"]]) {
+      const value = $(id).value.trim();
+      if (value) params.set(name, value);
+    }
+    const r = await api("/api/v1/admin/audit/search?" + params.toString());
+    const rows = (r.entries || []).map((e) =>
+      "<tr><td>" + htmlText(String(e.ts || "").replace("T", " ")) +
+      "</td><td>" + htmlText(auditLabel(AUDIT_EVENT_LABELS, e.event)) +
+      "</td><td>" + htmlText(e.operation) + "</td><td>" +
+      htmlText(e.target) + "</td><td>" + htmlText(e.job_id) +
+      "</td><td>" + htmlText(auditLabel(AUDIT_STATUS_LABELS, e.status)) +
+      "</td><td>" +
+      (e.duration_ms == null ? "—" : htmlText(e.duration_ms) + " ms") +
+      "</td><td>" + htmlText(e.detail) + "</td></tr>").join("");
+    $("audit-entries").innerHTML = rows
+      ? "<table><tr><th>時刻</th><th>イベント</th><th>操作</th><th>対象</th>" +
+        "<th>ジョブID</th><th>状態</th><th>所要</th><th>詳細</th></tr>" +
+        rows + "</table>"
+      : "<p class='note'>条件に合う記録はありません。キーワードや状態・操作の" +
+        "条件を減らすか、保持期間内にSSH固定操作が実行されたか確認してください。</p>";
+    const from = r.total ? r.offset + 1 : 0;
+    const to = r.offset + (r.entries || []).length;
+    $("audit-result").textContent = "全" + r.total + "件中 " + from + "〜" +
+      to + "件を表示（新しい順）" +
+      (r.skipped_corrupt ? "。壊れた行" + r.skipped_corrupt + "件は読み飛ばしました" : "") +
+      (r.truncated ? "。走査上限に達したため古い記録は検索対象外です" : "") + "。";
+    $("audit-prev").disabled = r.offset <= 0;
+    $("audit-next").disabled = to >= r.total;
+  } catch (e) {
+    // 失敗時はページ送りボタンの有効状態を検索前に戻す（位置の復旧は
+    // runAudit 側）。古い一覧は残るため、失敗したことが分かる文言にする。
+    $("audit-prev").disabled = prevDisabled;
+    $("audit-next").disabled = nextDisabled;
+    throw e;
+  } finally {
+    auditLoading = false;
+    $("audit-search").disabled = false;
+  }
+}
+function runAudit(nextOffset) {
+  if (auditLoading) return;
+  const previousOffset = auditOffset;
+  auditOffset = nextOffset;
+  loadAudit().catch((e) => {
+    auditOffset = previousOffset;
+    showError("audit-result", e);
+  });
+}
+$("audit-search").onclick = () => runAudit(0);
+for (const id of ["audit-q", "audit-status", "audit-operation"]) {
+  $(id).addEventListener("keydown", (e) => {
+    if (e.key === "Enter") $("audit-search").click();
+  });
+}
+$("audit-prev").onclick = () =>
+  runAudit(Math.max(0, auditOffset - AUDIT_LIMIT));
+$("audit-next").onclick = () => runAudit(auditOffset + AUDIT_LIMIT);
 window.addEventListener("hashchange", () => {
-  if (location.hash === "#audit")
-    loadAudit().catch((e) => showError("audit-result", e));
+  if (location.hash === "#audit") runAudit(auditOffset);
 });
-if (location.hash === "#audit") loadAudit().catch((e) => showError("audit-result", e));
+if (location.hash === "#audit") runAudit(auditOffset);
 // モデル更新（担当F）。config定義済みモデルの一覧・digest・更新有無を
 // 表示し、更新はNDJSONストリームで進捗と動作確認結果を受け取る。
 // 対象は別名だけを送り、モデル名はサーバー側でconfigから解決する。

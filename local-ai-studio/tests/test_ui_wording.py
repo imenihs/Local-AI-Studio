@@ -51,6 +51,24 @@ class UiWordingTest(unittest.TestCase):
             "共有資格・中継キーでは操作できません。",
             remote)
 
+    def test_dev_empty_states_and_workflow_labels(self):
+        # ジョブ・開発計画の空状態は条件有無と次アクションを示し、計画の
+        # 状態・次アクション・中止確認を生値や英語のまま出さない（タスクL）。
+        dev = read("dev.html")
+        for marker in ("条件に合うジョブはありません",
+                       "ジョブはまだありません。「＋ ジョブ」から投入できます",
+                       "開発計画はまだありません",
+                       "workflowStatusLabels", "workflowNextLabels",
+                       "要対応（停止中）",
+                       "次にやること: 失敗した子ジョブを確認し",
+                       "実行中の子ジョブも中止され",
+                       "実行中の処理は止まり、稼働版には反映されません"):
+            self.assertIn(marker, dev)
+        for stale in ("該当ジョブなし", "開発計画を中止する？",
+                      "選択した候補ジョブを中止する？",
+                      "r.title+' / '+r.status"):
+            self.assertNotIn(stale, dev)
+
     def test_step_role_status_labels(self):
         dev = read("dev.html")
         self.assertIn("stepRoleLabels", dev)

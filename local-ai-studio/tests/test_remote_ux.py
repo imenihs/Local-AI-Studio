@@ -122,6 +122,41 @@ class RemoteUXTest(unittest.TestCase):
         self.assertLess(js.index('サーバーに接続できませんでした|HTTP 50'),
                         js.index('対象PCが起動してSSHが待ち受けているか'))
 
+    def test_audit_labels_empty_state_and_paging_recovery(self):
+        # 監査ログのイベント・状態を生値だけで出さず、0件時の次アクションと
+        # 検索失敗時のページ位置復旧・二重検索防止があること（タスクL）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('AUDIT_EVENT_LABELS', 'AUDIT_STATUS_LABELS',
+                       '開始', '成功', '条件に合う記録はありません',
+                       '保持期間内にSSH固定操作が実行されたか',
+                       '検索中…', 'auditLoading',
+                       'auditOffset = previousOffset',
+                       '"audit-q", "audit-status", "audit-operation"'):
+            self.assertIn(marker, js)
+        self.assertNotIn('"<p class=\'note\'>条件に合う記録はありません。</p>"', js)
+
+    def test_empty_states_and_confirm_wording(self):
+        # 空状態は次アクション付き、削除・失効・キャンセル確認は対象名と
+        # 保存前／即時反映の区別・結果が分かること（タスクL）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('登録端末はありません。下の「＋ 端末を登録',
+                       'この端末のジョブはまだありません',
+                       'jobStatusLabels', 'data-operation'):
+            self.assertIn(marker, js)
+        self.assertNotIn('"<p>ジョブなし</p>"', js)
+        for marker in ('SSH接続先はまだ登録されていません',
+                       'GitHubソースはまだ登録されていません',
+                       '登録エージェントはまだありません',
+                       'まだ保存されていません。「設定を保存」で反映され',
+                       '保存前なら「変更を破棄」で戻せます',
+                       'その端末は接続できなくなり、再び使うには再登録が必要です',
+                       'data-agent-name="${esc(a.name)}"'):
+            self.assertIn(marker, settings)
+        for stale in ('SSHターゲット未登録', 'GitHubソース未登録',
+                      '登録エージェントなし', '（保存で反映）'):
+            self.assertNotIn(stale, settings)
+
     def test_no_json_textarea_for_test_profiles_and_key_normalization(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
         js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
