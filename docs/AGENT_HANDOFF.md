@@ -333,3 +333,11 @@
 - 最終管理者保守復旧契約（ローカルCLIのみ）と監査保持90日は確定・実効化済み。skip16はLinux実行済み（Windowsではskipのまま）。
 - 相手エージェントへの連絡は停止中、Muse単独進行。未実施は認証後本番画面通し確認（家族ユーザーでの実行入口含む）のみを完了扱いしないこと。
 - 本追記と同時に DESIGN_RECORD / MULTIUSER_DESIGN / docs README の古い記述（v0.7.3稼働・A/C/B実装中・B保留・作業ツリー候補・設計案の現在形）を現状へ整合した。文書のみ、回帰 not_applicable。
+
+## 現行状態要約の更新（2026-12-16 23:39、進捗自己確認で追記）
+
+- 稼働版は v0.11.0（担当X、5df618f）。23:36:53再起動、active_jobs 0、audit_retention_days=90、git feat/external-workspace は origin と同期・clean（HEAD c6742d9）。
+- 22時以降の統合: 担当P性能・Qセキュリティ・O候補/ジョブUX・SチャットUX・T CHANGELOG/VERIFICATION整合・R本文サイズ上限と秘密保護・Uアクセシビリティ・V/Wバックアップ実装とskip49分類・YバックアップWeb UI/定期実行（full回帰753件pass候補と同一差分）・Z delegate部分結果保持・AA高度操作パネル意味欄分割・AB関係回帰timeout是正（関係277件pass）・ACワークフロー異常系・AD IDE連携/診断（関係199件pass）。
+- 途中 verification failed（担当Y 984ce278、担当Z ed1d7b05等）は修正版候補の統合で解消済み。元の失敗候補は統合対象ではない。
+- 未実施（完了扱いしない）: 認証後本番画面通し確認（家族ユーザーでの実行入口含む）。隔離実ブラウザ確認や候補の関係回帰合格で代替しない。
+- 相手エージェントへの連絡は停止中、Muse単独進行。本追記は文書のみ、回帰 not_applicable（合格ではない）。
