@@ -356,5 +356,6 @@
 ## 担当AP宣言（2026-12-17、第11波・0.13.0版上げとfull回帰）
 
 - 担当AP: 担当AN（adminのみ解禁・監査検索API露出、aafa3e2・f1a62af）と担当AO（dev/remote共通アカウント表示、816ee6a）の統合・push確認後、0.12.0→0.13.0版上げとCHANGELOG整理（0.12.0版上げ後の担当AI・AJ・AK・AL・AM・AN・AOを0.13.0節へ整理、AJ記録の欠落補完）、関係回帰、統合、push、再起動、health確認、full回帰完走とdocs/VERIFICATION.mdへの記録を行う。対象ファイルは local-ai-studio/studio/version.py・local-ai-studio/CHANGELOG.md・local-ai-studio/tests/test_v074_version.py・docs/VERIFICATION.md・本欄のみ。同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
+- 担当AP完了: 0.13.0版上げを統合（a344c8b、候補378af812、関係224件pass・skipped=18）、push・再起動後health version 0.13.0確認。full回帰は文書のみ候補3ee36985で828件・321.551秒・OK（skipped=49、失敗0）で完走し、結果をdocs/VERIFICATION.mdへ記録した。skip49件は未実施であり合格扱いしない。認証後本番画面通し確認とmain統合は未実施。
 
 
