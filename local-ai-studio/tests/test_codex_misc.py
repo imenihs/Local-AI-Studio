@@ -53,7 +53,7 @@ class ProfileTimeoutTest(unittest.TestCase):
     def test_run_test_profile_uses_profile_budget(self):
         remaining = {}
 
-        async def fake_argv(argv, candidate, env, timeout):
+        async def fake_argv(argv, candidate, env, timeout, config=None):
             remaining['timeout'] = timeout
             return 'pass', 0, ''
 

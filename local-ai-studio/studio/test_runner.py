@@ -4,8 +4,40 @@
 # サブプロセスはセキュリティサンドボックスではない。そのため実行は
 # ローカル設定と環境変数の二重オプトインが揃った場合だけ許可し、
 # 未許可時は skipped として明示する（成功と混同させない）。
-import ast, asyncio, json, os, shutil, sys, tempfile
+import ast, asyncio, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
+
+from agent.process_tree import normalize_limits, spawn_with_tree_guard
+
+
+def execution_limits(config):
+    """事故防止の資源上限。既定はメモリ4GB・64プロセス・CPU900秒。
+
+    development.execution_limits で上書きできるが、範囲外は
+    normalize_limits が明示エラーにする（黙って無制限にしない）。
+    """
+    raw = (config.get('development') or {}).get('execution_limits')
+    if raw is None:
+        raw = {'job_memory_mb': 4096, 'active_processes': 64,
+               'cpu_seconds': 900}
+    return normalize_limits(raw)
+
+
+def _run_guarded(argv, candidate, env, timeout, output, limits):
+    """資源上限付きで固定argvを実行し (state, returncode) を返す。"""
+    proc, guard = spawn_with_tree_guard(
+        argv, {'cwd': str(candidate), 'env': env, 'stdout': output,
+               'stderr': subprocess.STDOUT}, limits=limits)
+    try:
+        proc.wait(timeout=max(10, min(1800, int(timeout))))
+        return ('pass' if proc.returncode == 0 else 'fail'), proc.returncode
+    except subprocess.TimeoutExpired:
+        guard.stop(proc)
+        return 'timeout', proc.returncode
+    finally:
+        if proc.returncode is None:
+            guard.stop(proc)
+        guard.close()
 
 # 二重ゲート: 設定フラグだけでも環境変数だけでも実行できない。
 # サーバ起動時に意図して有効化した事実を、設定変更だけでは作れない形にする。
@@ -88,27 +120,10 @@ async def run_regressions(candidate,config,timeout=180,changed_files=None,full_r
     # The candidate is a source snapshot, but this process still has host user privileges.
     with tempfile.TemporaryFile() as output:
         argv=[sys.executable,'-m','unittest']+(['discover'] if selection['test_scope']=='full' else ['tests.'+t for t in selection['selected_tests']])+['-v']
-        proc=await asyncio.create_subprocess_exec(*argv,cwd=str(candidate),env=env,stdout=output,stderr=asyncio.subprocess.STDOUT)
-        state='error'
-        try:
-            await asyncio.wait_for(proc.wait(),max(10,min(600,int(timeout))))
-            state='pass' if proc.returncode==0 else 'fail'
-        # タイムアウト時はプロセスツリーごと終了を試みる。ただしこれは
-        # 後始末であって封じ込めではない（冒頭の注意書きの通り）。
-        # 終了できなくても状態は timeout として正直に報告する。
-        except asyncio.TimeoutError:state='timeout'
-        finally:
-            if proc.returncode is None:
-                if os.name=='nt':
-                    # Best effort process-tree termination. This is not containment.
-                    try:
-                        killer=await asyncio.create_subprocess_exec('taskkill','/PID',str(proc.pid),'/T','/F',stdout=asyncio.subprocess.DEVNULL,stderr=asyncio.subprocess.DEVNULL)
-                        await asyncio.wait_for(killer.wait(),5)
-                    except Exception:pass
-                if proc.returncode is None:
-                    try:proc.kill()
-                    except ProcessLookupError:pass
-                await proc.wait()
+        # 資源上限（Job Object / rlimit）付きで候補内だけ実行する。
+        state,returncode=await asyncio.to_thread(
+            _run_guarded,argv,candidate,env,timeout,output,
+            execution_limits(config))
         size=output.tell();output.seek(max(0,size-12000));log=output.read().decode('utf-8',errors='replace')
     # unittest returns 0 if it found no tests: don't report that as successful verification.
     import re
@@ -117,7 +132,7 @@ async def run_regressions(candidate,config,timeout=180,changed_files=None,full_r
     m=re.findall(r'Ran (\d+) tests? in',log)
     count=int(m[-1]) if m else None
     if state=='pass' and (count is None or count<(30 if selection['test_scope']=='full' else 1)):state='fail'
-    return {'status':state,'returncode':proc.returncode,'test_count':count,'log_tail':log,'output_truncated':size>12000,'scope':'candidate Python unittest suite; host execution explicitly enabled','verification_level':level or ('related' if selection['test_scope']!='full' else 'full'),**selection}
+    return {'status':state,'returncode':returncode,'execution_limits':execution_limits(config),'test_count':count,'log_tail':log,'output_truncated':size>12000,'scope':'candidate Python unittest suite; host execution explicitly enabled','verification_level':level or ('related' if selection['test_scope']!='full' else 'full'),**selection}
 
 
 # 自プロジェクトのスナップショットは既知のソースだけを写す許可リスト方式。
@@ -247,7 +262,7 @@ def test_profile_names(config):
 # 固定argvを1件実行する。候補相対パスの実行ファイルは候補配下に
 # 実在する場合のみ許可し、候補外のバイナリ実行を防ぐ。
 # 起動失敗・タイムアウト・非0終了は区別して報告し、合格に丸めない。
-async def _run_argv(argv, candidate, env, timeout):
+async def _run_argv(argv, candidate, env, timeout, config=None):
     """Run one fixed argv in the candidate; return (state, returncode, log)."""
     exe = argv[0].replace('\\', '/')
     if '/' in exe:
@@ -257,38 +272,15 @@ async def _run_argv(argv, candidate, env, timeout):
         argv = [str(resolved), *argv[1:]]
     with tempfile.TemporaryFile() as output:
         try:
-            proc = await asyncio.create_subprocess_exec(
-                *argv, cwd=str(candidate), env=env, stdout=output,
-                stderr=asyncio.subprocess.STDOUT)
+            state, returncode = await asyncio.to_thread(
+                _run_guarded, argv, candidate, env, timeout, output,
+                execution_limits(config or {}))
         except OSError as e:
             return 'error', None, f'Could not start {argv[0]}: {e}'
-        state = 'error'
-        try:
-            await asyncio.wait_for(proc.wait(), timeout)
-            state = 'pass' if proc.returncode == 0 else 'fail'
-        except asyncio.TimeoutError:
-            state = 'timeout'
-        finally:
-            if proc.returncode is None:
-                if os.name == 'nt':
-                    try:
-                        killer = await asyncio.create_subprocess_exec(
-                            'taskkill', '/PID', str(proc.pid), '/T', '/F',
-                            stdout=asyncio.subprocess.DEVNULL,
-                            stderr=asyncio.subprocess.DEVNULL)
-                        await asyncio.wait_for(killer.wait(), 5)
-                    except Exception:
-                        pass
-                if proc.returncode is None:
-                    try:
-                        proc.kill()
-                    except ProcessLookupError:
-                        pass
-                await proc.wait()
         size = output.tell()
         output.seek(max(0, size - 12000))
         log = output.read().decode('utf-8', errors='replace')
-    return state, proc.returncode, log
+    return state, returncode, log
 
 
 # プロファイルのコマンド列を順に実行し、最初に失敗した時点で止める。
@@ -312,7 +304,7 @@ async def run_test_profile(candidate, config, profile, timeout=None):
             results.append({'argv': argv, 'status': 'timeout', 'returncode': None, 'log_tail': ''})
             overall = 'timeout'
             break
-        state, returncode, log = await _run_argv(argv, candidate, env, remaining)
+        state, returncode, log = await _run_argv(argv, candidate, env, remaining, config=config)
         results.append({'argv': argv, 'status': state, 'returncode': returncode,
                         'log_tail': log[-4000:]})
         if state != 'pass':

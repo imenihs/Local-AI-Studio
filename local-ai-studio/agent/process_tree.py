@@ -22,6 +22,36 @@ CREATE_NEW_PROCESS_GROUP = 0x00000200
 CREATE_SUSPENDED = 0x00000004
 # JOBOBJECT_EXTENDED_LIMIT_INFORMATION の LimitFlags。
 JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000
+JOB_OBJECT_LIMIT_JOB_TIME = 0x00000004
+JOB_OBJECT_LIMIT_ACTIVE_PROCESS = 0x00000008
+JOB_OBJECT_LIMIT_JOB_MEMORY = 0x00000200
+
+
+def normalize_limits(limits):
+    """資源上限を検証して正規化する（事故防止、家族限定解禁）。
+
+    limits: job_memory_mb / active_processes / cpu_seconds。
+    未指定は None（上限なし）。範囲外は明示エラーで代替しない。
+    """
+    if limits is None:
+        return None
+    if not isinstance(limits, dict):
+        raise JobObjectError('execution limits must be an object')
+    out = {}
+    ranges = {'job_memory_mb': (128, 65536),
+              'active_processes': (1, 512),
+              'cpu_seconds': (1, 86400)}
+    for key, (lo, hi) in ranges.items():
+        value = limits.get(key)
+        if value is None:
+            continue
+        if type(value) is not int or not lo <= value <= hi:
+            raise JobObjectError(
+                'execution limit %s must be %d-%d' % (key, lo, hi))
+        out[key] = value
+    if set(limits) - set(ranges):
+        raise JobObjectError('unknown execution limit field')
+    return out or None
 _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS = 9
 
 
@@ -50,8 +80,9 @@ class Win32JobApi:
             raise JobObjectError(
                 '%s failed (Win32 error %s)' % (what, self._ctypes.get_last_error()))
 
-    def create_job(self):
-        """KILL_ON_JOB_CLOSE 付き Job Object を作りハンドルを返す。"""
+    def create_job(self, limits=None):
+        """KILL_ON_JOB_CLOSE と資源上限付き Job Object を作る。"""
+        limits = normalize_limits(limits)
         ctypes = self._ctypes
         handle = self._k.CreateJobObjectW(None, None)
         self._check(handle, 'CreateJobObjectW')
@@ -87,7 +118,19 @@ class Win32JobApi:
         info = ExtendedLimit()
         # ハンドルを閉じたら配下を全て止める。breakaway は許可しない
         # （子が Job から抜けて生き残る経路を作らない）。
-        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if limits:
+            if 'active_processes' in limits:
+                flags |= JOB_OBJECT_LIMIT_ACTIVE_PROCESS
+                info.BasicLimitInformation.ActiveProcessLimit = limits['active_processes']
+            if 'cpu_seconds' in limits:
+                flags |= JOB_OBJECT_LIMIT_JOB_TIME
+                # PerJobUserTimeLimit は 100ns 単位。
+                info.BasicLimitInformation.PerJobUserTimeLimit = limits['cpu_seconds'] * 10_000_000
+            if 'job_memory_mb' in limits:
+                flags |= JOB_OBJECT_LIMIT_JOB_MEMORY
+                info.JobMemoryLimit = limits['job_memory_mb'] * 1024 * 1024
+        info.BasicLimitInformation.LimitFlags = flags
         ok = self._k.SetInformationJobObject(
             handle, _JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
             ctypes.byref(info), ctypes.sizeof(info))
@@ -198,9 +241,10 @@ class ProcessTreeGuard:
     """
 
     def __init__(self, mode, job_api=None, job_handle=None, warning=None,
-                 platform_name=None):
+                 platform_name=None, limits=None):
         self.mode = mode
         self.warning = warning
+        self.limits = normalize_limits(limits)
         self._job_api = job_api
         self._job_handle = job_handle
         self._platform = platform_name or os.name
@@ -210,7 +254,8 @@ class ProcessTreeGuard:
         self._closed_active = None
 
     def info(self):
-        return {'mode': self.mode, 'warning': self.warning}
+        return {'mode': self.mode, 'warning': self.warning,
+                'limits': self.limits}
 
     def _group_alive(self):
         if not self._pgid or not hasattr(os, 'killpg'):
@@ -354,7 +399,8 @@ def _process_handle(proc):
 
 
 def spawn_with_tree_guard(argv, popen_kwargs, platform_name=None,
-                          job_api=None, popen_factory=None):
+                          job_api=None, popen_factory=None, limits=None):
+    limits = normalize_limits(limits)
     """固定 argv を起動し (proc, ProcessTreeGuard) を返す。
 
     Windows では Job Object を先に作り、CREATE_SUSPENDED で起動して
@@ -367,8 +413,23 @@ def spawn_with_tree_guard(argv, popen_kwargs, platform_name=None,
     kwargs = dict(popen_kwargs)
     if platform_name == 'posix':
         kwargs['start_new_session'] = True
+        if limits:
+            # POSIX は rlimit でメモリ・CPU・プロセス数を制限する。
+            def _apply_limits():
+                import resource
+                if 'job_memory_mb' in limits:
+                    n = limits['job_memory_mb'] * 1024 * 1024
+                    resource.setrlimit(resource.RLIMIT_AS, (n, n))
+                if 'cpu_seconds' in limits:
+                    n = limits['cpu_seconds']
+                    resource.setrlimit(resource.RLIMIT_CPU, (n, n + 5))
+                if 'active_processes' in limits and hasattr(resource, 'RLIMIT_NPROC'):
+                    n = limits['active_processes']
+                    resource.setrlimit(resource.RLIMIT_NPROC, (n, n))
+            kwargs['preexec_fn'] = _apply_limits
         proc = popen_factory(argv, **kwargs)
-        guard = ProcessTreeGuard('process_group', platform_name=platform_name)
+        guard = ProcessTreeGuard('process_group', platform_name=platform_name,
+                                 limits=limits)
         guard._pgid = proc.pid
         return proc, guard
     if platform_name != 'nt':
@@ -388,7 +449,12 @@ def spawn_with_tree_guard(argv, popen_kwargs, platform_name=None,
             warning = 'Job Object API unavailable (%s)' % exc
     if api is not None:
         try:
-            job_handle = api.create_job()
+            try:
+                job_handle = api.create_job(limits)
+            except TypeError:
+                if limits:
+                    raise
+                job_handle = api.create_job()
         except Exception as exc:
             warning = 'Job Object creation failed (%s)' % exc
             job_handle = None
@@ -450,7 +516,7 @@ def spawn_with_tree_guard(argv, popen_kwargs, platform_name=None,
             '(%s); process was terminated' % exc)
     return proc, ProcessTreeGuard(
         'job_object', job_api=api, job_handle=job_handle,
-        platform_name=platform_name)
+        platform_name=platform_name, limits=limits)
 
 
 def _kill_quietly(proc):
