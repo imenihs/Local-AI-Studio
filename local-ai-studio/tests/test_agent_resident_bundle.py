@@ -672,7 +672,7 @@ class RegisterBundleApiTest(unittest.TestCase):
                    'bundle': {'server_url': 'https://example.com',
                               'workspaces': {'proj': r'C:\repos\proj'}}}
         # 許可ネットワーク外からはバンドル生成もできない。
-        client, _ = self._client('192.168.1.10')
+        client, _ = self._client('192.168.2.10')
         self.assertEqual(
             client.post('/api/v1/remote/agents', json=payload).status_code,
             403)

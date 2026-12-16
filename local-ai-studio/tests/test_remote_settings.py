@@ -38,12 +38,12 @@ class LoopbackTest(unittest.TestCase):
     def test_loopback_hosts(self):
         for host in ('127.0.0.1', '127.0.0.2', '::1', 'localhost'):
             self.assertTrue(is_loopback_host(host), host)
-        for host in ('192.168.1.10', '8.8.8.8', 'example.com', '', None):
+        for host in ('192.168.2.10', '8.8.8.8', 'example.com', '', None):
             self.assertFalse(is_loopback_host(host), host)
 
     def test_non_localhost_refused(self):
         with self.assertRaises(SettingsError):
-            require_loopback('192.168.1.10', {})
+            require_loopback('192.168.2.10', {})
         with self.assertRaises(SettingsError):
             require_loopback(None, {})
 
@@ -58,7 +58,7 @@ class LoopbackTest(unittest.TestCase):
         for host in ('127.0.0.1', '::1', '192.168.1.20', '10.8.0.2'):
             self.assertTrue(is_allowed_client(host), host)
             require_allowed_client(host, {})
-        for host in ('192.168.1.10', '10.0.0.5', '10.9.0.2', '8.8.8.8',
+        for host in ('192.168.2.10', '10.0.0.5', '10.9.0.2', '8.8.8.8',
                      '203.0.113.1', None):
             self.assertFalse(is_allowed_client(host), host)
             with self.assertRaises(SettingsError):
@@ -311,7 +311,7 @@ class SettingsApiTest(unittest.TestCase):
                           raise_server_exceptions=False), base, config
 
     def test_non_localhost_cannot_change_settings(self):
-        client, base, _ = self._client('192.168.1.10')
+        client, base, _ = self._client('192.168.2.10')
         res = client.put('/api/v1/remote/settings',
                          json={'remote': {'allow_ssh': True}, 'confirm': True})
         self.assertEqual(res.status_code, 403)
@@ -333,7 +333,7 @@ class SettingsApiTest(unittest.TestCase):
             res = client.get('/api/v1/remote/settings')
             self.assertEqual(res.status_code, 200, host)
         # 許可範囲外のLAN・公開IPは拒否する。
-        for host in ('192.168.1.10', '10.0.0.5', '203.0.113.1'):
+        for host in ('192.168.2.10', '10.0.0.5', '203.0.113.1'):
             client, _, _ = self._client(host)
             res = client.get('/api/v1/remote/settings')
             self.assertEqual(res.status_code, 403, host)
