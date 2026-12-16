@@ -701,4 +701,59 @@ window.addEventListener("hashchange", () => {
 });
 
 if (location.hash === "#backup") loadBackup().catch((e) => showError("backup-result", e));
+
+// 監査ログ検索（担当AN）。admin向けAPIの結果を新しい順に表示する。
+// 記録本文は必ず htmlText でエスケープしてから innerHTML へ入れる。
+let auditOffset = 0;
+const AUDIT_LIMIT = 50;
+async function loadAudit() {
+  const params = new URLSearchParams({ limit: String(AUDIT_LIMIT),
+    offset: String(auditOffset) });
+  for (const [id, name] of [["audit-q", "q"], ["audit-event", "event"],
+      ["audit-status", "status"], ["audit-operation", "operation"]]) {
+    const value = $(id).value.trim();
+    if (value) params.set(name, value);
+  }
+  const r = await api("/api/v1/admin/audit/search?" + params.toString());
+  const rows = (r.entries || []).map((e) =>
+    "<tr><td>" + htmlText(e.ts) + "</td><td>" + htmlText(e.event) +
+    "</td><td>" + htmlText(e.operation) + "</td><td>" +
+    htmlText(e.target) + "</td><td>" + htmlText(e.job_id) +
+    "</td><td>" + htmlText(e.status) + "</td><td>" +
+    (e.duration_ms == null ? "—" : htmlText(e.duration_ms) + " ms") +
+    "</td><td>" + htmlText(e.detail) + "</td></tr>").join("");
+  $("audit-entries").innerHTML = rows
+    ? "<table><tr><th>時刻</th><th>イベント</th><th>操作</th><th>対象</th>" +
+      "<th>ジョブID</th><th>状態</th><th>所要</th><th>詳細</th></tr>" +
+      rows + "</table>"
+    : "<p class='note'>条件に合う記録はありません。</p>";
+  const from = r.total ? r.offset + 1 : 0;
+  const to = r.offset + (r.entries || []).length;
+  $("audit-result").textContent = "全" + r.total + "件中 " + from + "〜" +
+    to + "件を表示（新しい順）" +
+    (r.skipped_corrupt ? "。壊れた行" + r.skipped_corrupt + "件は読み飛ばしました" : "") +
+    (r.truncated ? "。走査上限に達したため古い記録は検索対象外です" : "") + "。";
+  $("audit-prev").disabled = r.offset <= 0;
+  $("audit-next").disabled = to >= r.total;
+}
+$("audit-search").onclick = () => {
+  auditOffset = 0;
+  loadAudit().catch((e) => showError("audit-result", e));
+};
+$("audit-q").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") $("audit-search").click();
+});
+$("audit-prev").onclick = () => {
+  auditOffset = Math.max(0, auditOffset - AUDIT_LIMIT);
+  loadAudit().catch((e) => showError("audit-result", e));
+};
+$("audit-next").onclick = () => {
+  auditOffset += AUDIT_LIMIT;
+  loadAudit().catch((e) => showError("audit-result", e));
+};
+window.addEventListener("hashchange", () => {
+  if (location.hash === "#audit")
+    loadAudit().catch((e) => showError("audit-result", e));
+});
+if (location.hash === "#audit") loadAudit().catch((e) => showError("audit-result", e));
 loadStatus().then(() => { if (location.hash === "#flow-agent") return loadAgentJobs(); }).catch((e) => { $("status-cards").textContent = "状態取得に失敗しました。"; showError("settings-result", e); });

@@ -42,6 +42,7 @@ from studio.integration import install as install_v071
 from studio.runtime import (CONTINUE_TOKEN_RATIO, MODES, SYSTEM, URL,
                               Incomplete, StudioContext)
 from studio.backup_api import install_backup
+from studio.audit_api import install_audit
 from studio.body_limit import BodyLimitMiddleware
 from studio.schemas import Chat, Policy
 from studio.storage import (initialize_chat_db, normalize_chat_title,
@@ -260,6 +261,9 @@ S.dev_jobs = dev_jobs
 # 設定は実行のたびに読み直すため、保存先変更に再起動は不要。
 S.backup_service = install_backup(
     app, BASE, lambda: local_config.load(BASE), config=CONFIG)
+
+# 監査ログ検索の管理API（担当AN）。AuditLog.search を admin 向けに露出する。
+S.audit_search = install_audit(app, BASE, CONFIG)
 
 # 従来の app モジュール属性として公開する（テスト・外部からの参照互換）。
 # 差し替え（m.infer = fake など）は下の転送機構が S へも反映する。

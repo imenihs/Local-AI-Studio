@@ -21,6 +21,7 @@
       <a href="#settings" data-panel="settings">共通設定</a>
       <a href="#resource-grants" data-panel="resource-grants">資源割当</a>
       <a href="#backup" data-panel="backup">バックアップ</a>
+      <a href="#audit" data-panel="audit">監査ログ</a>
     </nav>
     <p class="sidebar-note">固定操作のみ。任意シェルは実行できません。</p>
   </aside>
@@ -297,6 +298,24 @@
 }</pre>
       <p class="note">destination はアプリフォルダ外の絶対パス。retention_days（保持日数、既定14）を過ぎたものは作成時に削除しますが、最新 keep_min 件（既定3）は期限切れでも残します。schedule_interval_hours（既定24、0で定期実行なし）ごとに自動作成します。バックアップには config.local.json が含まれるため、保存先自体を秘密情報として扱ってください。復旧手順は docs/BACKUP_RESTORE.md を参照してください。</p>
     </details>
+  </div>
+</section>
+      <section id="audit" class="remote-panel" aria-labelledby="audit-heading">
+        <a class="panel-back" href="#status">← 概要へ戻る</a>
+  <h2 id="audit-heading">監査ログ</h2>
+  <p class="sub">SSH固定操作の開始・終了・拒否の記録を新しい順に検索します。表示はadminロールでログインした場合、または許可ネットワークからの直接アクセスのみです。本文・資格情報は記録されておらず、詳細はマスク済みです。</p>
+  <div class="step">
+    <div class="fields">
+      <label>キーワード（空白区切りで複数語AND） <input id="audit-q" placeholder="例: my-project refused"></label>
+      <label>イベント <select id="audit-event"><option value="">すべて</option><option value="started">started（開始）</option><option value="finished">finished（終了）</option><option value="refused">refused（拒否）</option></select></label>
+      <label>状態 <input id="audit-status" placeholder="例: succeeded / refused"></label>
+      <label>操作 <input id="audit-operation" placeholder="例: probe"></label>
+    </div>
+    <button type="button" id="audit-search" class="primary">検索</button>
+    <button type="button" id="audit-prev" disabled>← 新しい50件</button>
+    <button type="button" id="audit-next" disabled>古い50件 →</button>
+    <p id="audit-result" class="note" role="status" aria-live="polite">「検索」で直近の記録を表示します。</p>
+    <div id="audit-entries" class="table-scroll" aria-live="polite"></div>
   </div>
 </section>
     </div>

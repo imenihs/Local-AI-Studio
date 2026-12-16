@@ -50,8 +50,9 @@ PUBLIC_PAGES = {'/', '/dev', '/remote', '/assets/tex-svg.js',
 # git操作の最終判定は Studio 側の共通ゲート（adminセッション必須）が行う。
 WEB_RESOURCES = {'auth', 'chat', 'chats', 'continue-config', 'projects', 'render', 'settings', 'status'}
 WEB_V1_RESOURCES = {'dev', 'remote', 'vram', 'delegate', 'verify'}
-# admin配下は画面が使う2資源だけ狭く通す（将来のadmin経路を自動で開けない）。
-WEB_V1_ADMIN_RESOURCES = {'backup', 'resource-grants'}
+# admin配下は画面が使う資源だけ狭く通す（将来のadmin経路を自動で開けない）。
+# 最終認可はStudio側ゲート（adminセッション／許可ネットワーク直接）。
+WEB_V1_ADMIN_RESOURCES = {'backup', 'resource-grants', 'audit'}
 REQUEST_HEADERS = ('accept', 'content-type', 'mcp-protocol-version', 'origin')
 RESPONSE_HEADERS = (
     'allow', 'cache-control', 'content-disposition', 'content-encoding', 'content-length',

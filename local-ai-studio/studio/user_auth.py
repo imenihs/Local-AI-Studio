@@ -169,6 +169,12 @@ def required_category(path):
     if path == '/api/v1/admin/backup' or path.startswith(
             '/api/v1/admin/backup/'):
         return 'settings'
+    # 監査ログ検索（担当AN）。対象・ジョブID・拒否理由を含むため設定系とし、
+    # admin 以外へは開かない。実ゲートは audit_api 側（adminセッション／
+    # 許可ネットワーク直接）。
+    if path == '/api/v1/admin/audit' or path.startswith(
+            '/api/v1/admin/audit/'):
+        return 'settings'
     if (path == '/api/v1/remote/settings'
             or path == '/api/v1/remote/agents'
             or path.startswith('/api/v1/remote/agents/')
