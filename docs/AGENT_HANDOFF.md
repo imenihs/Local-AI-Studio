@@ -396,3 +396,7 @@
 ## 担当AY宣言（2026-12-17、第14波・印刷・表示テーマ改善）
 
 - 担当AY: ダーク/ライト・印刷表示を点検し改善する（OS設定に追随するライト配色、印刷時の操作UI非表示と白地黒文字・本文全展開、強制カラーモード対応）。対象ファイルは local-ai-studio/static/index.css・static/remote.css・tests/test_print_theme_ui.py（新規）・本欄のみ。担当AW対象（version.py・CHANGELOG.md・VERIFICATION.md）とは重ならない。同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
+
+## 担当AX宣言（2026-12-17、第14波・ショートカット・キーボード操作改善）
+
+- 担当AX: キーボード操作・フォーカス移動を点検し改善する（Ctrl/Cmd+K検索フォーカス・Ctrl/Cmd+/ショートカット一覧・Ctrl/Cmd+Enter送信・Escで検索クリア/サイドバー閉鎖、チャット一覧の矢印/Home/End移動、モーダル初期フォーカスと閉鎖時の復帰・サイドバートグルaria-expanded同期）。対象ファイルは local-ai-studio/static/index.html・static/index-handlers.js・tests/test_keyboard_shortcuts_ui.py（新規）・本欄のみ。担当AW対象（CHANGELOG.md等）・担当AY対象（index.css等）とは重ならない。同時編集回避を依頼する。相手連絡はしない（単独進行）。skipは未実施であり合格扱いしない。
