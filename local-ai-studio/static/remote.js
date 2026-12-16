@@ -325,6 +325,7 @@ async function loadStatus() {
   fillSelect("agent-probe-target", active.map(a => [a.agent_id, a.name || a.agent_id]));
   syncProbeButtons();
   syncGhButtons();
+  syncAdvancedButtons();
   $("agents").innerHTML = listError ? "<p class='fail'>端末一覧を取得できません。状態を更新してください。</p>" : agents.length
     ? "<table><caption>登録端末の一覧</caption><tr><th scope='col'>名前</th><th scope='col'>接続状態</th><th scope='col'>最終通信</th></tr>" +
       agents.map(a => "<tr><td>" + htmlText(a.name || a.agent_id) + "</td><td>" + htmlText(agentLabel(a))
@@ -415,7 +416,8 @@ $("refresh").onclick = async () => {
     "「状態を更新」をもう一度押して再試行してください。")); }
   finally { $("refresh").disabled = false; }
 };
-$("ssh-target").onchange = () => { updateStepBadges(); syncProbeButtons(); };
+$("ssh-target").onchange = () => { updateStepBadges(); syncProbeButtons(); syncAdvancedButtons(); };
+$("agent-id").addEventListener("input", syncAdvancedButtons);
 $("agent-probe-target").onchange = () => { agentProbeTarget = null; updateStepBadges(); syncProbeButtons(); loadAgentJobs().catch(e => showError("agent-result", e)); };
 // 接続確認は対象が未登録・未選択の間は押せないようにする（押してから
 // 「未登録です」とだけ出る経路を塞ぐ）。確認中・高度操作中は、状態の
@@ -778,6 +780,23 @@ updateOpFields("agent", AGENT_OP_FIELDS, AGENT_OP_NOTES);
 // 一覧再読込失敗は投入失敗と混同せず、成功表示へ追記する。
 let advancedRunning = false;
 const ADVANCED_BUTTONS = ["ssh-plan", "ssh-run", "agent-submit"];
+// 対象が未登録・未選択・未入力の初期状態では高度操作を押しても
+// エラーになるだけなので、接続確認・GitHub操作と同じく無効化して
+// 理由を title で示す。状態取得・選択変更・入力・操作完了で再判定
+// し、実行中は戻さない（タスクAP）。
+function syncAdvancedButtons() {
+  const noSsh = !$("ssh-target").value;
+  const noAgent = !$("agent-id").value.trim();
+  for (const id of ["ssh-plan", "ssh-run"]) {
+    $(id).disabled = advancedRunning || noSsh;
+    $(id).title = noSsh
+      ? "SSH接続先を登録して選択すると実行できます" : "";
+  }
+  $("agent-submit").disabled = advancedRunning || noAgent;
+  $("agent-submit").title = noAgent
+    ? "エージェントIDを入力すると投入できます" : "";
+}
+syncAdvancedButtons();
 // 高度操作は開始時点の入力で実行されるため、実行中に入力を変えると
 // 結果と画面上の入力が食い違う。対象・操作・各欄・適用ファイル行と、
 // 同じ対象欄を使う接続確認もまとめて固定する（タスクAH）。元々無効
@@ -809,7 +828,7 @@ async function runAdvanced(resultId, run) {
   catch (e) { showError(resultId, e); }
   finally {
     advancedRunning = false;
-    ADVANCED_BUTTONS.forEach((id) => { $(id).disabled = false; });
+    syncAdvancedButtons();
     frozen.forEach((el) => { el.disabled = false; });
     // 実行中に一覧が再描画された場合、作り直したキャンセルボタンは
     // 高度操作中として無効化されているため現在の行を戻す（タスクAJ）。

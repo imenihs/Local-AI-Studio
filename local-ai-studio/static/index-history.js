@@ -13,6 +13,23 @@ function updateSendButton(){
     // 切替先チャットと食い違うため（タスクAK）。
     const attach=$('attach');if(attach)attach.disabled=busy||uploading||importingChat||loadingHistory;
     document.querySelectorAll('#chips button').forEach(b=>{b.disabled=busy||uploading||importingChat||loadingHistory});
+    // チャット未選択・生成中などでは対象が無いヘッダー操作を押しても
+    // 無反応にならないよう、送信可否と同じ中央判定で止めて理由を
+    // title で示す。各操作の実行条件は従来のハンドラ側ガードとそろえ、
+    // VS Code連携はチャット未選択でも使えるため対象外（タスクAP）。
+    const chatActions=[['editChat',busy,'チャットを整理'],
+        ['exportChat',busy||uploading||importingChat||loadingHistory||deletingProject,'チャットを書き出し'],
+        ['links',busy||!projectId,'関連チャットを参照'],
+        ['summary',busy||uploading,'チャット要約を表示'],
+        ['files',busy||uploading,'資料を表示']];
+    for(const [id,blocked,label] of chatActions){
+        const b=$(id);if(!b)continue;
+        b.disabled=!current||blocked;
+        b.title=!current?'チャットを開くと使えます'
+            :busy?'生成中は使えません。停止するか完了を待ってください'
+            :id==='links'&&!projectId?'先にプロジェクトへ移動してください'
+            :label;
+    }
 }
 function historyControls(){
     $('older').hidden=older===null;
@@ -84,7 +101,7 @@ async function load(id,keepDraft=false){
     $('sidebar').classList.remove('open');
     try{await showHistory();await refresh();await resumeRun(id)}catch(err){if(current===id)alert('チャットを開けませんでした: '+err.message+'。一覧から選び直してください。')}
 }
-async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id,true)}$('new').onclick=async()=>{if(uploading||importingChat||deletingProject||$('new').disabled)return;$('new').disabled=true;try{await create()}catch(e){alert('新規チャットを作成できませんでした: '+e.message+'。入力中の下書きは残っています。')}finally{$('new').disabled=false}};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=()=>scheduleChatSearch();$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
+async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id,true)}$('new').onclick=async()=>{if(uploading||importingChat||deletingProject||$('new').disabled)return;$('new').disabled=true;try{await create()}catch(e){alert('新規チャットを作成できませんでした: '+e.message+'。入力中の下書きは残っています。')}finally{$('new').disabled=false}};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=e=>{if(!e.isComposing)scheduleChatSearch()};$('chatSearch').addEventListener('compositionend',()=>scheduleChatSearch());$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
 // 接続確認とバージョン表示。取得失敗時も表示を壊さない。
 let statusCheckFailed=false,statusChecking=false;
 async function check(){

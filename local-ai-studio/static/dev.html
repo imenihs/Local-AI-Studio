@@ -199,7 +199,8 @@ $('connect').onclick=async()=>{
     }catch(e){if(!remoteWeb)key=previousKey;error(new Error('接続できませんでした: '+e.message+'。キーが正しいか確認して、もう一度「接続」を押してください。'+(!remoteWeb&&previousKey?'以前の接続キーに戻しました。':'')));text('healthText',!remoteWeb&&previousKey?'接続失敗（以前のキーに戻しました）':'認証が必要')}
     finally{connecting=false;for(const id of ['connect','key','refresh'])$(id).disabled=false;$('healthText').removeAttribute('aria-busy')}
 };$('key').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('connect').click()}};$('refresh').onclick=()=>{if(connecting)return;loadAccountBadge();refresh()};
-let searchTimer;$('search').oninput=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{offset=0;loadJobs().catch(error)},300)};$('filter').onchange=()=>{offset=0;loadJobs().catch(error)};
+// IME変換中の未確定文字列では検索せず、確定後に検索する（タスクAP）。
+let searchTimer;const scheduleJobSearch=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{offset=0;loadJobs().catch(error)},300)};$('search').oninput=e=>{if(!e.isComposing)scheduleJobSearch()};$('search').addEventListener('compositionend',scheduleJobSearch);$('filter').onchange=()=>{offset=0;loadJobs().catch(error)};
 // ページ移動は成功するまで確定させない。失敗したら表示中のページへ
 // offset を戻し、次に「次へ」を押して1ページ飛ばさないようにする。
 // 移動中は前へ／次へを止めて連打でページを飛ばさない（タスクAF）。

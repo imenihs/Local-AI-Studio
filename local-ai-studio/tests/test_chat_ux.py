@@ -50,7 +50,8 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("},300)}", core)
         self.assertIn("ticket!==chatSearchTicket", core)
         self.assertIn("'?q='+encodeURIComponent(query)", core)
-        self.assertIn("$('chatSearch').oninput=()=>scheduleChatSearch()",
+        self.assertIn("$('chatSearch').oninput=e=>{if(!e.isComposing)"
+                      "scheduleChatSearch()};",
                       self.js["index-history.js"])
 
     def test_draft_is_kept_per_chat_and_not_carried_over(self):
@@ -675,6 +676,29 @@ class ChatUxTest(unittest.TestCase):
         self.assertNotIn("resetChat();projectId=p?p.id:x.id", ui)
         self.assertNotIn("await api('/api/chats/'+current,"
                          "{method:'PATCH'", ui)
+
+    def test_chat_header_actions_disabled_without_chat(self):
+        # チャット未選択・生成中では整理・書出・参照・要約・資料を
+        # 押しても無反応にならないよう、送信可否と同じ中央判定で
+        # 無効化して理由を title で示す。検索はIME変換中の未確定
+        # 文字列では発火せず確定後に検索する（タスクAP）。
+        for bid in ("editChat", "exportChat", "links", "summary", "files"):
+            self.assertIn(
+                f'id="{bid}" disabled title="チャットを開くと使えます"',
+                self.html)
+        history = self.js["index-history.js"]
+        for marker in ("const chatActions=[['editChat',busy,",
+                       "['links',busy||!projectId,",
+                       "b.disabled=!current||blocked;",
+                       "'チャットを開くと使えます'",
+                       "'先にプロジェクトへ移動してください'",
+                       "$('chatSearch').oninput=e=>{if(!e.isComposing)"
+                       "scheduleChatSearch()};",
+                       "$('chatSearch').addEventListener("
+                       "'compositionend',()=>scheduleChatSearch());"):
+            self.assertIn(marker, history)
+        self.assertIn("syncProjectButtons();\n    updateSendButton();",
+                      self.js["index-ui.js"])
 
 
 if __name__ == "__main__":

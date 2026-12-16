@@ -127,6 +127,7 @@ async function loadProjects(){
         +(p.owner_is_self?'':'［所有者: '+(p.owner_username||'なし')+'］'));
     $('project').value=projectId;
     syncProjectButtons();
+    updateSendButton();
     await refresh();
 }
 // 未送信の下書きはチャットごとに保持し、切替で別チャットへ持ち越さない（誤送信防止）。保存はメモリ内のみ。

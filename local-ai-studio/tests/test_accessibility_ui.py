@@ -477,6 +477,17 @@ class AccessibilityUiTest(unittest.TestCase):
                        "e.key==='Enter'&&!e.isComposing"):
             self.assertIn(marker, dev)
 
+    def test_dev_search_waits_for_ime_composition(self):
+        # ジョブ検索はIME変換中の未確定文字列では発火せず、確定後に
+        # debounce 検索する（タスクAP）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("const scheduleJobSearch=()=>{",
+                       "$('search').oninput=e=>{if(!e.isComposing)"
+                       "scheduleJobSearch()};",
+                       "$('search').addEventListener("
+                       "'compositionend',scheduleJobSearch);"):
+            self.assertIn(marker, dev)
+
 
 if __name__ == "__main__":
     unittest.main()

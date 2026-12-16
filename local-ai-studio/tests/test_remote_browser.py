@@ -228,7 +228,9 @@ CHECK = r"""
   const sshApply=sshCalls().slice(-1)[0].payload;
   assert(JSON.stringify(sshApply.params)==='{}'&&sshApply.files[0].path==='src/new.py'&&sshApply.files[0].expect_absent===true,'ssh apply files top-level');
   await nav('flow-agent');
-  el('agent-id').value='a1';
+  assert(el('agent-submit').disabled,'agent submit disabled without id');
+  el('agent-id').value='a1';el('agent-id').dispatchEvent(new Event('input'));
+  assert(!el('agent-submit').disabled,'agent submit enabled with id');
   setOp('agent-operation','probe');
   assert(el('agent-workspace').closest('label').hidden,'agent probe hides workspace');
   setOp('agent-operation','create_worktree');

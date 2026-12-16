@@ -639,3 +639,31 @@ class RemoteUXTest(unittest.TestCase):
                        'e.key === "Enter" && !e.isComposing'):
             self.assertIn(marker, js)
 
+    def test_advanced_buttons_disabled_until_target_ready(self):
+        # SSH対象未選択・エージェントID未入力では高度操作を押しても
+        # エラーになるだけなので無効化して理由を title で示す。状態
+        # 取得・選択変更・入力・操作完了で再判定し、完了処理が対象
+        # 無しでも無条件に再有効化しない（タスクAP）。
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        for bid in ('ssh-plan', 'ssh-run'):
+            self.assertRegex(
+                html, rf'id="{bid}" disabled title="SSH接続先を'
+                      '登録して選択すると実行できます"')
+        self.assertRegex(
+            html, r'id="agent-submit" disabled title="エージェントIDを'
+                  '入力すると投入できます"')
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('function syncAdvancedButtons() {',
+                       'const noSsh = !$("ssh-target").value;',
+                       'const noAgent = !$("agent-id").value.trim();',
+                       '$(id).disabled = advancedRunning || noSsh;',
+                       '$("agent-submit").disabled = '
+                       'advancedRunning || noAgent;',
+                       '$("agent-id").addEventListener('
+                       '"input", syncAdvancedButtons);',
+                       'syncGhButtons();\n  syncAdvancedButtons();'):
+            self.assertIn(marker, js)
+        self.assertNotIn(
+            'ADVANCED_BUTTONS.forEach((id) => { $(id).disabled = false; });',
+            js)
+
