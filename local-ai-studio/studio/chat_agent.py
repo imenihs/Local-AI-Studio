@@ -924,22 +924,51 @@ class ChatAgentTools:
             raise ValueError('候補の差分ハッシュが記録されていません')
         return row, result
 
+    @staticmethod
+    def _diff_stats(result):
+        # 承認判断の材料として、差分プレビューからファイル数と
+        # 追加/削除行数を集計する。プレビューが差分全体より短い
+        # 場合は部分集計であることを明示し、全体の行数と誤認させない。
+        preview = result.get('diff_preview') or ''
+        added = sum(1 for line in preview.splitlines()
+                    if line.startswith('+')
+                    and not line.startswith('+++'))
+        deleted = sum(1 for line in preview.splitlines()
+                      if line.startswith('-')
+                      and not line.startswith('---'))
+        total = result.get('diff_chars')
+        partial = isinstance(total, int) and total > len(preview)
+        file_count = len(result.get('files') or [])
+        text = '%dファイル、追加%d行 / 削除%d行' % (
+            file_count, added, deleted)
+        if partial:
+            text += ('（差分全体%d文字のうち先頭%d文字からの集計で、'
+                     '全体の行数ではありません）' % (total, len(preview)))
+        return {'file_count': file_count, 'added_lines': added,
+                'deleted_lines': deleted, 'partial': partial,
+                'text': text}
+
     def _decision_summary(self, row, result):
         verification = self._verification_summary(
             result.get('verification')) or {}
         regressions = verification.get('regressions') or {}
+        preview = result.get('diff_preview') or ''
+        stats = self._diff_stats(result)
         return {
             'id': row.get('id'),
             'goal': (row.get('request') or {}).get('goal'),
             'workspace': (row.get('request') or {}).get('workspace', 'self'),
             'changed_files': result.get('files') or [],
             'diff_chars': result.get('diff_chars'),
+            'diff_stats': stats,
+            'diff_summary_text': stats['text'],
+            'diff_preview_truncated': len(preview) > 4000,
             'diff_hash': result.get('diff_hash'),
             'verification_status': verification.get('status'),
             'regressions_status': regressions.get('status'),
             'regressions_test_count': regressions.get('test_count'),
             'promotion': row.get('promotion'),
-            'diff_preview': (result.get('diff_preview') or '')[:4000],
+            'diff_preview': preview[:4000],
         }
 
     @staticmethod
@@ -998,7 +1027,8 @@ class ChatAgentTools:
         if args.get('confirm') is not True:
             return self._confirmation_required(
                 scope, turn, ('approve', args['id']), summary,
-                '差分・検証要約（未実行の検証があればその旨も）を'
+                '差分要約（summary.diff_summary_text をそのまま含める）・'
+                '検証要約（未実行の検証があればその旨も）を'
                 'ユーザーへ提示し、明示的な承認を得た後の応答でのみ '
                 'confirm=true と diff_hash で再実行すること。')
         if not isinstance(turn, dict) or not turn.get('turn_id'):
@@ -1026,7 +1056,8 @@ class ChatAgentTools:
         if args.get('confirm') is not True:
             return self._confirmation_required(
                 scope, turn, ('reject', args['id']), summary,
-                '差分・検証要約をユーザーへ提示し、明示的な却下・'
+                '差分要約（summary.diff_summary_text をそのまま含める）・'
+                '検証要約をユーザーへ提示し、明示的な却下・'
                 '差し戻し指示を得た後の応答でのみ confirm=true で'
                 '再実行すること。')
         if not isinstance(turn, dict) or not turn.get('turn_id'):

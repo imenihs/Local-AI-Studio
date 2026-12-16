@@ -210,6 +210,19 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("d.ariaLabel=codeDesc+'をダウンロード'", render)
         self.assertIn("b.ariaLabel=codeDesc+'をコピー済み'", render)
 
+    def test_attachment_download_delete_failures_and_double_guard(self):
+        # 資料の取得・削除は失敗を対象名と残る状態付きで知らせ、
+        # 実行中の二重押しを防ぐ。削除失敗は従来未処理で無反応だった
+        # （タスクQ）。
+        handlers = self.js["index-handlers.js"]
+        self.assertIn("を取得できませんでした: '+e.message+"
+                      "'。資料はそのまま残っています。", handlers)
+        self.assertIn("if(dl.disabled)return;dl.disabled=true", handlers)
+        self.assertIn("を削除できませんでした: '+e.message+"
+                      "'。資料は削除されていません。", handlers)
+        self.assertIn("if(b.disabled||!confirm('資料「'", handlers)
+        self.assertIn("finally{b.disabled=false}", handlers)
+
 
 if __name__ == "__main__":
     unittest.main()

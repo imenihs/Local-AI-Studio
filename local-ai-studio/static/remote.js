@@ -323,11 +323,14 @@ async function loadAgentJobs() {
     : "<p class='note'>この端末のジョブはまだありません。「接続を確認」で接続確認ジョブを実行できます。</p>";
   document.querySelectorAll("[data-cancel]").forEach((b) => {
     b.onclick = async () => {
+      if (b.disabled) return;
       if (!confirm("ジョブ「" + (b.dataset.operation || "") + " / " + b.dataset.cancel + "」のキャンセルを要求しますか？実行中の処理は対象PC側で中止されます。")) return;
+      b.disabled = true;
       try {
         show("agent-result", await api("/api/v1/remote/agent/jobs/" + encodeURIComponent(b.dataset.cancel), { method: "DELETE" }));
         await loadAgentJobs();
       } catch(e) { showError("agent-result",e); }
+      finally { b.disabled = false; }
     };
   });
 }
@@ -706,13 +709,26 @@ const ghCommon = () => ({
   job_id: $("github-job").value,
   profile: $("github-profile").value || "default",
 });
+let ghExitRunning = false;
+const GH_EXIT_BUTTONS = ["github-exit-status", "github-branch-create",
+  "github-pr-create", "github-pr-merge", "github-branch-delete"];
 async function ghExit(path, data, confirmText, guard = {}) {
+  // 出口操作はブランチ作成・PR作成/マージ/削除を含むため、実行中は
+  // 全ボタンを止めて二重送信（PRの二重作成試行など）を防ぐ。
+  if (ghExitRunning) return;
   const problem = ghGuard(guard);
   if (problem) { showError("github-result", new Error(problem)); return; }
   if (confirmText && !confirm(confirmText)) return;
+  ghExitRunning = true;
+  GH_EXIT_BUTTONS.forEach((id) => { $(id).disabled = true; });
+  show("github-result", "実行中…完了するまで他の出口操作はできません。");
   try {
     show("github-result", await post(path, data));
   } catch (e) { showError("github-result", e); }
+  finally {
+    ghExitRunning = false;
+    GH_EXIT_BUTTONS.forEach((id) => { $(id).disabled = false; });
+  }
 }
 $("github-exit-status").onclick = () => ghExit(
   "/api/v1/remote/github/exit-status",

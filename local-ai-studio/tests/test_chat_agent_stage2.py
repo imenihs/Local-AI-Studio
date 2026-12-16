@@ -284,6 +284,41 @@ class Stage2Test(unittest.TestCase):
         self.assertEqual(tools.promoted, [('own-job', 'abc123hash')])
         self.assertTrue(result['restart_required'])
 
+    def test_decision_summary_diff_stats_and_partial_notice(self):
+        # 承認確認ではファイル数・追加/削除行数を要約し、プレビューが
+        # 差分全体より短いときは部分集計だと明示する（タスクQ）。
+        tools, _ = make_tools()
+        row = {'id': 'own-job',
+               'request': {'goal': 'g', 'workspace': 'self'},
+               'promotion': None}
+        preview = ('--- a/a.py\n+++ b/a.py\n@@ -1,2 +1,3 @@\n'
+                   '-old\n+new\n+more\n context\n')
+        summary = tools._decision_summary(row, {
+            'files': ['a.py'], 'diff_hash': 'h',
+            'diff_chars': len(preview), 'diff_preview': preview,
+            'verification': {}})
+        self.assertEqual(summary['diff_stats']['file_count'], 1)
+        self.assertEqual(summary['diff_stats']['added_lines'], 2)
+        self.assertEqual(summary['diff_stats']['deleted_lines'], 1)
+        self.assertFalse(summary['diff_stats']['partial'])
+        self.assertEqual(summary['diff_summary_text'],
+                         '1ファイル、追加2行 / 削除1行')
+        self.assertFalse(summary['diff_preview_truncated'])
+        partial = tools._decision_summary(row, {
+            'files': ['a.py', 'b.py'], 'diff_hash': 'h',
+            'diff_chars': len(preview) + 5000,
+            'diff_preview': preview, 'verification': {}})
+        self.assertTrue(partial['diff_stats']['partial'])
+        self.assertIn('全体の行数ではありません',
+                      partial['diff_summary_text'])
+        long_preview = preview + ('+x\n' * 2000)
+        truncated = tools._decision_summary(row, {
+            'files': ['a.py'], 'diff_hash': 'h',
+            'diff_chars': len(long_preview),
+            'diff_preview': long_preview, 'verification': {}})
+        self.assertTrue(truncated['diff_preview_truncated'])
+        self.assertEqual(len(truncated['diff_preview']), 4000)
+
     def test_approve_rejects_stale_hash_failed_verification_and_no_turn(self):
         tools, jobs = make_tools()
         bad = tools.execute(ADMIN, 'approve_candidate_job',

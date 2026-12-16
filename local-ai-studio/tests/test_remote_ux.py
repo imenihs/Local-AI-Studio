@@ -193,6 +193,19 @@ class RemoteUXTest(unittest.TestCase):
         # ジョブのキャンセルも対象ジョブ名で判別できること。
         self.assertIn('aria-label="ジョブ「', js)
 
+    def test_github_exit_and_agent_cancel_double_submit_guard(self):
+        # GitHub出口操作（ブランチ/PR/マージ/削除）とジョブキャンセルは
+        # 実行中に二重送信できないこと（タスクQ）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('let ghExitRunning = false',
+                       'if (ghExitRunning) return;',
+                       'GH_EXIT_BUTTONS.forEach',
+                       '実行中…完了するまで他の出口操作はできません',
+                       'ghExitRunning = false;'):
+            self.assertIn(marker, js)
+        self.assertIn('if (b.disabled) return;', js)
+        self.assertIn('finally { b.disabled = false; }', js)
+
     def test_no_json_textarea_for_test_profiles_and_key_normalization(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
         js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
