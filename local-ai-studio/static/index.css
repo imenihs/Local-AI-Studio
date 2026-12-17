@@ -384,4 +384,29 @@ input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-
 input[type=range]:not(:disabled){cursor:pointer}
 ::target-text{background:rgba(245,197,66,.35);color:inherit}
 }
+/* 選択中のタブ等・不正な入力・入力が妥当になった欄は
+   aria-selected・aria-invalidや検証状態で読み上げへは伝わっても、
+   dev画面のタブの地色や一部の入力欄以外では見た目が通常のままで、
+   どれが選ばれているか・直す欄はどれか分からなかったため、
+   太さと下辺の線・輪郭・枠の色でも示す。
+   既定の送信ボタンと初期選択の選択肢、押している最中のリンク、
+   まだ未入力の欄は、Enterで送られるボタンや押下・未入力の状態が
+   見た目で区別できなかったため、太さと枠の色・下線の太さ・
+   破線の枠で示す。
+   全画面表示・開いているポップオーバー・動画の字幕は
+   ブラウザ既定の背景や高さのままで、画面の配色と合わず背の低い
+   画面では操作部品へ届かなかったり字幕が読みにくかったりしたため、
+   背景色・最大高さとスクロール・字幕の地色へそろえる（タスクCZ）。 */
+@media screen{
+[aria-selected=true]{font-weight:600;box-shadow:inset 0 -3px var(--accent)}
+[aria-invalid=true]{outline:2px solid #e5484d;outline-offset:1px}
+input:user-valid,select:user-valid,textarea:user-valid{border-color:var(--accent)}
+button:default{font-weight:600;border-color:var(--accent)}
+option:default{font-weight:600}
+a:active{color:var(--accent);text-decoration-thickness:.14em}
+input:placeholder-shown,textarea:placeholder-shown{border-style:dashed}
+:fullscreen{background:var(--bg);color:inherit}
+[popover]:popover-open{max-height:calc(100dvh - 32px);overflow:auto}
+::cue{background:rgba(0,0,0,.75);color:#ffffff}
+}
 

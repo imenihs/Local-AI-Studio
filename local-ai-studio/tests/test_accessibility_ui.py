@@ -2131,5 +2131,64 @@ class AccessibilityUiTest(unittest.TestCase):
                           "color:inherit}", css)
 
 
+    def test_selected_invalid_and_user_valid_are_visible(self):
+        # 選択中のタブ等・不正な入力・入力が妥当になった欄は
+        # aria-selected・aria-invalidや検証状態で読み上げへ
+        # 伝わっても、dev画面のタブの地色や一部の入力欄以外では
+        # 見た目が通常のままで分からなかったため、太さと下辺の
+        # 線・輪郭・枠の色でも示す（タスクCZ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("[aria-selected=true]"
+                          "{font-weight:600;"
+                          "box-shadow:inset 0 -3px var(--accent)}", css)
+            self.assertIn("[aria-invalid=true]"
+                          "{outline:2px solid #e5484d;"
+                          "outline-offset:1px}", css)
+            self.assertIn("input:user-valid,select:user-valid,"
+                          "textarea:user-valid"
+                          "{border-color:var(--accent)}", css)
+
+    def test_default_active_and_empty_input_are_visible(self):
+        # 既定の送信ボタンと初期選択の選択肢、押している最中の
+        # リンク、まだ未入力の欄は、Enterで送られるボタンや
+        # 押下・未入力の状態が見た目で区別できなかったため、
+        # 太さと枠の色・下線の太さ・破線の枠で示す（タスクCZ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("button:default"
+                          "{font-weight:600;"
+                          "border-color:var(--accent)}", css)
+            self.assertIn("option:default{font-weight:600}", css)
+            self.assertIn("a:active{color:var(--accent);"
+                          "text-decoration-thickness:.14em}", css)
+            self.assertIn("input:placeholder-shown,"
+                          "textarea:placeholder-shown"
+                          "{border-style:dashed}", css)
+
+    def test_fullscreen_popover_and_cue_match_theme(self):
+        # 全画面表示・開いているポップオーバー・動画の字幕は
+        # ブラウザ既定の背景や高さのままで、画面の配色と合わず
+        # 背の低い画面では操作部品へ届かなかったり字幕が
+        # 読みにくかったりしたため、背景色・最大高さと
+        # スクロール・字幕の地色へそろえる（タスクCZ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(":fullscreen{background:var(--bg);"
+                          "color:inherit}", css)
+            self.assertIn("[popover]:popover-open"
+                          "{max-height:calc(100dvh - 32px);"
+                          "overflow:auto}", css)
+            self.assertIn("::cue{background:rgba(0,0,0,.75);"
+                          "color:#ffffff}", css)
+
+
+
 if __name__ == "__main__":
     unittest.main()
