@@ -573,7 +573,7 @@ class ChatUxTest(unittest.TestCase):
                        "$('cancelModal').disabled=v;",
                        "if(del.disabled||modalSaving||!confirm(",
                        "for(const x of userActionButtons)"
-                       "x.disabled=true;",
+                       "{x.disabled=true;",
                        "setModalActionBusy(false);$('modal').close();"
                        "await openAccountUsers()",
                        "phone.disabled=true;setModalActionBusy(true);",
@@ -647,10 +647,10 @@ class ChatUxTest(unittest.TestCase):
         for marker in ("const userActionButtons=[];",
                        "const openEdit=user=>{\n"
                        "            if(modalSaving)return;",
-                       "for(const x of userActionButtons)x.disabled=true;",
+                       "for(const x of userActionButtons){x.disabled=true;",
                        "userActionButtons.push(edit,del);",
                        "userActionButtons.push(registerUser);",
-                       "for(const x of userActionButtons)x.disabled=false;",
+                       "for(const x of userActionButtons){x.disabled=false;",
                        "forget.onclick=()=>{if(modalSaving)return;",
                        "if(logout.disabled||modalSaving)return;"):
             self.assertIn(marker, ui)
@@ -865,6 +865,21 @@ class ChatUxTest(unittest.TestCase):
                        "$('cancelModal').title='閉じる';"):
             self.assertIn(marker, ui)
         self.assertIn('id="cancelModal" title="閉じる"', self.html)
+
+    def test_user_delete_busy_reasons_and_empty_list(self):
+        # ユーザー削除中は全行の編集・削除と登録へ理由を title で示し、
+        # 失敗時は元の対象名 title へ戻す。空一覧は次アクションを出す
+        # （タスクAW）。
+        ui = self.js["index-ui.js"]
+        for marker in ("x.dataset.userBusyTitle=x.title;",
+                       "を削除中です。完了を待ってください",
+                       "list.setAttribute('aria-busy','true');",
+                       "x.title=x.dataset.userBusyTitle||'';",
+                       "delete x.dataset.userBusyTitle",
+                       "list.removeAttribute('aria-busy');",
+                       "登録済みユーザーはまだいません。",
+                       "'新しいユーザーを登録'"):
+            self.assertIn(marker, ui)
 
 
 if __name__ == "__main__":

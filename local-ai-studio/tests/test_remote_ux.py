@@ -805,3 +805,16 @@ class RemoteUXTest(unittest.TestCase):
                        'clearModelUpdateButtonsBusy();'):
             self.assertIn(marker, js)
         self.assertEqual(js.count('clearModelUpdateButtonsBusy();'), 2)
+
+    def test_backup_failure_names_destination_and_next_step(self):
+        # バックアップ失敗時は保存先と確認手順を示し、保存先が
+        # 読めない状態は「未指定」と取り違えない（タスクAW）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('let backupDestination = "";',
+                       'backupDestination = s.destination || "";',
+                       '保存先は指定済みです。接続と読み取り権限を',
+                       'const lastFailureNote = s.last_run && !s.last_run.ok',
+                       '直近のバックアップは失敗しています。保存先「',
+                       'の空き容量・書き込み権限・接続を',
+                       '"\\n\\n保存先: " + backupDestination +'):
+            self.assertIn(marker, js)

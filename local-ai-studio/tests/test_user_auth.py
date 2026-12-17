@@ -317,11 +317,21 @@ class UserStoreTest(unittest.TestCase):
     def test_last_admin_guard(self):
         store = memory_store()
         store.create_user('root', 'root-password', 'admin')
-        for change in (lambda: store.delete_user('root'),
-                       lambda: store.update_user('root', disabled=True),
-                       lambda: store.update_user('root', role='chat')):
-            with self.assertRaises(UserAuthError):
+        # 止めた操作・対象・次アクションが文言で分かる（タスクAW）。
+        for change, action in (
+                (lambda: store.delete_user('root'), '削除'),
+                (lambda: store.update_user('root', disabled=True), '無効化'),
+                (lambda: store.update_user('root', role='chat'), '降格'),
+                (lambda: store.update_user('root', role='chat',
+                                           disabled=True), '降格・無効化')):
+            with self.assertRaises(UserAuthError) as ctx:
                 change()
+            message = str(ctx.exception)
+            self.assertIn(f'最後の有効な admin「root」は{action}できません',
+                          message)
+            self.assertIn('別の有効な admin を追加するか', message)
+            self.assertIn('無効化中の admin を有効化', message)
+            self.assertIn('変更は行われていません', message)
         store.create_user('root2', 'root2-password', 'admin')
         store.delete_user('root')  # 2人いれば消せる
         self.assertIsNone(store.get_user('root'))

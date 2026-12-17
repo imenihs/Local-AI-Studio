@@ -433,13 +433,19 @@ async function openAccountUsers(){
             const edit=accountButton('編集',()=>openEdit(u),'ユーザー「'+u.username+'」を編集');
             const del=accountButton('削除',async()=>{
                 if(del.disabled||modalSaving||!confirm('ユーザー '+u.username+' を削除しますか？ 既存データは自動移管しません。この操作は取り消せません。'))return;
-                for(const x of userActionButtons)x.disabled=true;
+                // 削除中は全行の編集・削除と登録が押せない理由も示す。
+                // 従来は無効化だけで title が対象名のまま残り、なぜ
+                // 押せないか分からなかった（タスクAW）。元の title は
+                // dataset へ退避し、失敗時にそのまま戻す。
+                for(const x of userActionButtons){x.disabled=true;x.dataset.userBusyTitle=x.title;x.title='ユーザー「'+u.username+'」を削除中です。完了を待ってください'}
+                list.setAttribute('aria-busy','true');
                 setModalActionBusy(true);
                 try{await api('/api/auth/users/'+encodeURIComponent(u.username),{method:'DELETE'});if(u.username===me.username){location.reload();return}setModalActionBusy(false);$('modal').close();await openAccountUsers()}
-                catch(e){for(const x of userActionButtons)x.disabled=false;setModalActionBusy(false);$('modalBody').querySelector('[role=alert]').textContent='ユーザー「'+u.username+'」を削除できませんでした: '+e.message+'。ユーザーは削除されていません。';$('modalBody').querySelector('[role=alert]').hidden=false}
+                catch(e){for(const x of userActionButtons){x.disabled=false;x.title=x.dataset.userBusyTitle||'';delete x.dataset.userBusyTitle}list.removeAttribute('aria-busy');setModalActionBusy(false);$('modalBody').querySelector('[role=alert]').textContent='ユーザー「'+u.username+'」を削除できませんでした: '+e.message+'。ユーザーは削除されていません。';$('modalBody').querySelector('[role=alert]').hidden=false}
             },'ユーザー「'+u.username+'」を削除');userActionButtons.push(edit,del);row.append(info,edit,del);list.append(row)
         }
-        const registerUser=accountButton('＋ ユーザー登録',()=>openEdit(null));
+        if(!(data.users||[]).length)list.append(accountText('登録済みユーザーはまだいません。「＋ ユーザー登録」から追加してください。'));
+        const registerUser=accountButton('＋ ユーザー登録',()=>openEdit(null),'新しいユーザーを登録');
         userActionButtons.push(registerUser);
         accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,registerUser]);
     }catch(e){if(modalOpenCurrent(ticket))$('accountNotice').textContent='ユーザー管理を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{delete $('accountUsers').dataset.accountBusy;if(typeof updateSendButton==='function')updateSendButton();else $('accountUsers').disabled=false}

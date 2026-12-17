@@ -1078,6 +1078,9 @@ $("github-branch-delete").onclick = () => ghExit(
 let backupConfigured = false;
 let backupRunning = false;
 let backupCreating = false;
+// 直近の状態取得で分かった保存先。作成失敗時に「どこへ作ろうとして
+// 失敗したか」を結果欄へ出すために保持する（タスクAW）。
+let backupDestination = "";
 // 作成ボタンが押せない理由（未指定・作成中）を title で示す（タスクAR）。
 function syncBackupCreate() {
   const button = $("backup-create");
@@ -1105,6 +1108,7 @@ async function loadBackup() {
   if (ticket !== backupLoadTicket) return;
   backupConfigured = !!s.configured;
   backupRunning = !!s.running;
+  backupDestination = s.destination || "";
   // 作成中に状態を再読み込みしても、サーバー側 running がまだ
   // 立っていない瞬間の応答で作成ボタンを再有効化しない（タスクAB）。
   syncBackupCreate();
@@ -1112,7 +1116,9 @@ async function loadBackup() {
     // 未指定・設定不正は理由と直し方をそのまま出す。作成はできない。
     $("backup-status").innerHTML =
       "<p class='fail'>" + htmlText(s.error || "保存先が未指定です") + "</p>" +
-      "<p class='note'>下の「保存先・定期実行の設定方法」で config.local.json に保存先を指定してから、状態を再読み込みしてください。</p>";
+      (s.destination
+        ? "<p class='note'>保存先は指定済みです。接続と読み取り権限を直してから、状態を再読み込みしてください。</p>"
+        : "<p class='note'>下の「保存先・定期実行の設定方法」で config.local.json に保存先を指定してから、状態を再読み込みしてください。</p>");
     return;
   }
   const last = s.last_run
@@ -1120,6 +1126,14 @@ async function loadBackup() {
       (s.last_run.trigger === "schedule" ? "定期" : "手動") + "・" +
       (s.last_run.ok ? "成功" : "失敗: " + (s.last_run.error || "")) + "）"
     : "この起動中はまだ実行していません";
+  // 直近が失敗なら、保存先と確認手順を添える。エラー文だけでは
+  // どこを見ればよいか分からなかった（タスクAW）。
+  const lastFailureNote = s.last_run && !s.last_run.ok
+    ? "<p class='note'>直近のバックアップは失敗しています。保存先「" +
+      htmlText(s.destination) + "」の空き容量・書き込み権限・接続を" +
+      "確認し、直してから「今すぐバックアップを作成」で再試行して" +
+      "ください。</p>"
+    : "";
   const rows = (s.backups || []).map((b) =>
     "<tr><td>" + htmlText(b.name) + "</td><td>" + backupWhen(b.created_at) +
     "</td><td>" + backupWhen(b.expires_at) +
@@ -1136,7 +1150,7 @@ async function loadBackup() {
       : "無効（schedule_interval_hours=0）") + "</dd>" +
     "<dt>直近の実行</dt><dd>" + htmlText(last) + "</dd>" +
     (s.running ? "<dt>状態</dt><dd>作成中…</dd>" : "") +
-    "</dl>" +
+    "</dl>" + lastFailureNote +
     (rows
       ? "<div class='table-scroll'><table><caption>バックアップ一覧</caption><tr><th scope='col'>バックアップ</th><th scope='col'>作成</th>" +
         "<th scope='col'>保持期限</th><th scope='col'>サイズ</th><th scope='col'>備考</th></tr>" + rows + "</table></div>"
@@ -1189,6 +1203,12 @@ $("backup-create").onclick = async () => {
     let reloaded = true;
     try { await loadBackup(); } catch (_) { reloaded = false; }
     showError("backup-result", e);
+    // 作成先と確認手順を名指しする（タスクAW）。状態を読み直せた
+    // 場合は一覧確認の案内が続くため、ここでは確認先だけを示す。
+    if (backupDestination)
+      $("backup-result").textContent +=
+        "\n\n保存先: " + backupDestination +
+        "\n保存先の空き容量・書き込み権限・接続を確認してください。";
     $("backup-result").textContent += reloaded
       ? "\n\n現在の状態を再読み込みしました。一覧に今の時刻の" +
         "バックアップがあれば作成済みです。無ければ、もう一度" +

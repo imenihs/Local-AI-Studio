@@ -115,6 +115,24 @@ class BackupServiceTests(unittest.TestCase):
             service.run_once('manual')
         self.assertFalse(self.dest.exists())
 
+    def test_status_unreadable_destination_names_place_and_next_step(self):
+        # 保存先が読めない場合は汎用エラーで落とさず、保存先・理由・
+        # 次アクションを返し、未指定と取り違えない（タスクAW）。
+        original = backup_core.list_backups
+        backup_core.list_backups = lambda dest: (_ for _ in ()).throw(
+            PermissionError('denied'))
+        try:
+            status = self.service.status()
+        finally:
+            backup_core.list_backups = original
+        self.assertFalse(status['configured'])
+        self.assertEqual(status['code'], 'BACKUP_DESTINATION_UNREADABLE')
+        self.assertEqual(status['destination'], str(self.dest))
+        self.assertIn(str(self.dest), status['error'])
+        self.assertIn('読み取り権限を確認', status['error'])
+        self.assertIn('状態を再読み込み', status['error'])
+        self.assertEqual(status['backups'], [])
+
     def test_manual_create_and_status_with_retention(self):
         result = self.service.run_once('manual')
         self.assertTrue(Path(result['backup']).is_dir())

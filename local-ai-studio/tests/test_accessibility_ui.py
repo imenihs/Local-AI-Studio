@@ -344,7 +344,8 @@ class AccessibilityUiTest(unittest.TestCase):
                        "let jobsPaging=false;",
                        "async function loadJobsPage(nextOffset){if(jobsPaging)return;",
                        "if(offset===nextOffset)offset=prevOffset;",
-                       "$('next').disabled=jobsPaging||!jobsNextAvailable;",
+                       "$('next').disabled=jobsPaging||jobsListBlocking"
+                       "||!jobsNextAvailable;",
                        "$('prev').onclick=()=>loadJobsPage(",
                        "$('next').onclick=()=>loadJobsPage(offset+pageSize)"):
             self.assertIn(marker, dev)
@@ -616,6 +617,23 @@ class AccessibilityUiTest(unittest.TestCase):
                        "'イベントはまだありません')"):
             self.assertIn(marker, dev)
         self.assertNotIn("text('diffText','未取得')", dev)
+
+    def test_dev_job_search_blocks_paging_until_latest_load(self):
+        # 検索・状態フィルタの取得中は前へ／次へを理由付きで止め、
+        # offset だけ進んで先頭ページを飛ばさない。自動更新では
+        # 止めず、古い取得の完了でロックを解かない（タスクAW）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("let jobsListBlocking=false,jobsBlockingTicket=0;",
+                       "async function loadJobs(blockPaging=false){",
+                       "jobsBlockingTicket=ticket;",
+                       "$('jobs').setAttribute('aria-busy','true');",
+                       "ticket===jobsBlockingTicket",
+                       "$('jobs').removeAttribute('aria-busy');",
+                       "loadJobs(true).catch(error)",
+                       "jobsListBlocking?'ジョブ一覧を更新中です'"):
+            self.assertIn(marker, dev)
+        self.assertEqual(dev.count("loadJobs(true).catch(error)"), 2)
+        self.assertIn("stage='ジョブ一覧';await loadJobs();", dev)
 
 
 if __name__ == "__main__":

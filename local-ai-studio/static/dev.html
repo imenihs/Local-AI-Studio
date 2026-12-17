@@ -149,8 +149,15 @@ function detectJobTransitions(rows){
 $('jobNotifyClose').onclick=()=>{notifyMessages=[];unreadJobs.clear();renderJobNotify();$('refresh').focus();loadJobs().catch(error)};
 // 開発履歴の一覧。状態フィルタ・検索・ページング付きで、選択中ジョブを強調する。
 let jobsTicket=0,jobsNextAvailable=false;
+// 検索・状態フィルタの取得中はページ送りを止める。取得完了前に
+// 「次へ」を押すと offset だけ進んで検索結果の先頭ページを
+// 飛ばしてしまうため（タスクAW）。自動更新・選択時の取得では
+// 止めない（2秒ごとの無効化で前へ／次へに置いたフォーカスが
+// 落ちるため）。古い取得の完了で新しい取得のロックを解かない
+// よう、解除は世代番号が一致したときだけ行う。
+let jobsListBlocking=false,jobsBlockingTicket=0;
 // 古い取得の失敗で新しい一覧表示へエラーを上書きしない（タスクAF）。
-async function loadJobs(){const ticket=++jobsTicket,pageOffset=offset,filterValue=$('filter').value,searchValue=$('search').value.trim();let q=new URLSearchParams({limit:String(pageSize),offset:String(pageOffset)});if(filterValue)q.set('status',filterValue);if(searchValue)q.set('q',searchValue);let rows;try{rows=await api(apiBase+'/jobs?'+q)}catch(e){if(ticket!==jobsTicket)return;throw e}if(ticket!==jobsTicket)return;detectJobTransitions(rows);let items=rows.map(r=>{let b=node('button',null,'job'+(selected===r.id?' selected':''));b.type='button';if(selected===r.id)b.setAttribute('aria-current','true');b.append(node('span',(r.goal||r.id).slice(0,110)),badge(r.category||r.status,r.category_label||r.status),...(unreadJobs.has(r.id)?[badge('unread','新着')]:[]),node('span',jobStageLabel(r.stage)+' / '+r.id.slice(0,8)+(r.disposable?' / 対応不要・破棄可':''),'muted subtle'),node('small',fmtDate(r.updated)));b.onclick=()=>selectJob(r.id).catch(error);return b});$('jobs').replaceChildren(...(items.length?items:[node('p',(filterValue||searchValue)?'条件に合うジョブはありません。検索語を消すか、状態を「すべて」に戻してください。':'ジョブはまだありません。「＋ ジョブ」から投入できます。','muted')]));const awaiting=rows.filter(r=>r.category==='awaiting_review').length,integrated=rows.filter(r=>r.category==='integrated').length;text('page',(rows.length?String(pageOffset+1)+'–'+String(pageOffset+rows.length):'0 件')+'（表示中: 承認待ち '+awaiting+' / 統合済み '+integrated+'）');jobsNextAvailable=rows.length>=pageSize;syncPageButtons(pageOffset)}
+async function loadJobs(blockPaging=false){const ticket=++jobsTicket,pageOffset=offset,filterValue=$('filter').value,searchValue=$('search').value.trim();if(blockPaging){jobsListBlocking=true;jobsBlockingTicket=ticket;$('jobs').setAttribute('aria-busy','true');syncPageButtons()}let q=new URLSearchParams({limit:String(pageSize),offset:String(pageOffset)});if(filterValue)q.set('status',filterValue);if(searchValue)q.set('q',searchValue);let rows;try{rows=await api(apiBase+'/jobs?'+q)}catch(e){if(ticket!==jobsTicket)return;throw e}finally{if(blockPaging&&ticket===jobsBlockingTicket){jobsListBlocking=false;$('jobs').removeAttribute('aria-busy');syncPageButtons()}}if(ticket!==jobsTicket)return;detectJobTransitions(rows);let items=rows.map(r=>{let b=node('button',null,'job'+(selected===r.id?' selected':''));b.type='button';if(selected===r.id)b.setAttribute('aria-current','true');b.append(node('span',(r.goal||r.id).slice(0,110)),badge(r.category||r.status,r.category_label||r.status),...(unreadJobs.has(r.id)?[badge('unread','新着')]:[]),node('span',jobStageLabel(r.stage)+' / '+r.id.slice(0,8)+(r.disposable?' / 対応不要・破棄可':''),'muted subtle'),node('small',fmtDate(r.updated)));b.onclick=()=>selectJob(r.id).catch(error);return b});$('jobs').replaceChildren(...(items.length?items:[node('p',(filterValue||searchValue)?'条件に合うジョブはありません。検索語を消すか、状態を「すべて」に戻してください。':'ジョブはまだありません。「＋ ジョブ」から投入できます。','muted')]));const awaiting=rows.filter(r=>r.category==='awaiting_review').length,integrated=rows.filter(r=>r.category==='integrated').length;text('page',(rows.length?String(pageOffset+1)+'–'+String(pageOffset+rows.length):'0 件')+'（表示中: 承認待ち '+awaiting+' / 統合済み '+integrated+'）');jobsNextAvailable=rows.length>=pageSize;syncPageButtons(pageOffset)}
 // ジョブ詳細の描画。失敗原因・モデル状態は日本語ラベル化し、現在の呼び出しの期限をバーで示す。
 // 中止／再試行／継承ボタンの有効化はジョブ状態で決まる。中止・正式反映の
 // 実行中は自動更新の再描画でも再有効化せず、対象候補への継承投入や
@@ -269,17 +276,17 @@ $('connect').onclick=async()=>{
     finally{connecting=false;for(const id of ['connect','key','refresh'])$(id).disabled=false;syncHeaderButtons();$('healthText').removeAttribute('aria-busy')}
 };$('key').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('connect').click()}};$('refresh').onclick=()=>{if(connecting)return;loadAccountBadge();refresh()};
 // IME変換中の未確定文字列では検索せず、確定後に検索する（タスクAP）。
-let searchTimer;const scheduleJobSearch=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{offset=0;loadJobs().catch(error)},300)};$('search').oninput=e=>{if(!e.isComposing)scheduleJobSearch()};$('search').addEventListener('compositionend',scheduleJobSearch);$('filter').onchange=()=>{offset=0;loadJobs().catch(error)};
+let searchTimer;const scheduleJobSearch=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{offset=0;loadJobs(true).catch(error)},300)};$('search').oninput=e=>{if(!e.isComposing)scheduleJobSearch()};$('search').addEventListener('compositionend',scheduleJobSearch);$('filter').onchange=()=>{offset=0;loadJobs(true).catch(error)};
 // ページ移動は成功するまで確定させない。失敗したら表示中のページへ
 // offset を戻し、次に「次へ」を押して1ページ飛ばさないようにする。
 // 移動中は前へ／次へを止めて連打でページを飛ばさない（タスクAF）。
 let jobsPaging=false;
 // 前へ／次へが押せない理由（最初／最後のページ・移動中）を title で示す（タスクAR）。
 function syncPageButtons(pageOffset=offset){
-    $('prev').disabled=jobsPaging||pageOffset===0;
-    $('prev').title=jobsPaging?'ページを移動中です':pageOffset===0?'最初のページです':'前のページへ';
-    $('next').disabled=jobsPaging||!jobsNextAvailable;
-    $('next').title=jobsPaging?'ページを移動中です':!jobsNextAvailable?'次のページはありません':'次のページへ';
+    $('prev').disabled=jobsPaging||jobsListBlocking||pageOffset===0;
+    $('prev').title=jobsPaging?'ページを移動中です':jobsListBlocking?'ジョブ一覧を更新中です':pageOffset===0?'最初のページです':'前のページへ';
+    $('next').disabled=jobsPaging||jobsListBlocking||!jobsNextAvailable;
+    $('next').title=jobsPaging?'ページを移動中です':jobsListBlocking?'ジョブ一覧を更新中です':!jobsNextAvailable?'次のページはありません':'次のページへ';
 }
 async function loadJobsPage(nextOffset){if(jobsPaging)return;jobsPaging=true;syncPageButtons();const prevOffset=offset;offset=nextOffset;try{await loadJobs()}catch(e){if(offset===nextOffset)offset=prevOffset;throw e}finally{jobsPaging=false;syncPageButtons()}}
 $('prev').onclick=()=>loadJobsPage(Math.max(0,offset-pageSize)).catch(error);$('next').onclick=()=>loadJobsPage(offset+pageSize).catch(error);

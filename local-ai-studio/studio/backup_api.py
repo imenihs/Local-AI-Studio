@@ -179,7 +179,23 @@ class BackupService:
                     'code': 'BACKUP_CONFIG_INVALID', 'backups': [],
                     'last_run': last_run, 'next_run_at': None,
                     'schedule_enabled': False, 'running': False}
-        paths = backup_core.list_backups(settings['destination'])
+        try:
+            paths = backup_core.list_backups(settings['destination'])
+        except OSError as exc:
+            # 保存先が読めない（接続切れ・権限）場合に 500 の汎用
+            # エラーで落とさず、保存先と次アクションを示す（タスクAW）。
+            # 設定自体は有効なので destination も返し、画面側で
+            # 「未指定」と取り違えないようにする。
+            return {'configured': False,
+                    'error': f"保存先「{settings['destination']}」の"
+                             f'バックアップ一覧を読めません: {exc}。'
+                             '保存先の接続と読み取り権限を確認してから、'
+                             '状態を再読み込みしてください',
+                    'code': 'BACKUP_DESTINATION_UNREADABLE',
+                    'destination': str(settings['destination']),
+                    'backups': [], 'last_run': last_run,
+                    'next_run_at': None, 'schedule_enabled': False,
+                    'running': self._run_lock.locked()}
         interval = settings['schedule_interval_hours']
         return {
             'configured': True,

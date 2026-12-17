@@ -553,8 +553,15 @@ class UserStore:
             return None
         return self._public(row)
 
-    def _guard_last_admin(self, c, username, *, removing_admin):
-        """最後の有効 admin を消す・無効化・降格する操作を止める（締め出し防止）。"""
+    def _guard_last_admin(self, c, username, *, removing_admin,
+                          action='削除・無効化・降格'):
+        """最後の有効 admin を消す・無効化・降格する操作を止める（締め出し防止）。
+
+        どの操作を止めたか・対象は誰か・次に何をすれば通るかを文言へ
+        入れる（タスクAW）。従来は3操作共通の文言で、降格を試したのか
+        無効化を試したのか、無効化中の admin がいる場合に有効化でも
+        通ることが分からなかった。
+        """
         if not removing_admin:
             return
         row = c.execute('SELECT role,disabled FROM auth_users WHERE username=?',
@@ -565,8 +572,10 @@ class UserStore:
             ).fetchone()[0]
             if count <= 1:
                 raise UserAuthError(
-                    '最後の有効な admin は削除・無効化・降格できません'
-                    '（先に別の admin を作ってください）')
+                    f'最後の有効な admin「{username}」は{action}できません。'
+                    '先に別の有効な admin を追加するか、無効化中の admin を'
+                    f'有効化してから、もう一度{action}してください。'
+                    '変更は行われていません')
 
     def update_user(self, username, *, role=None, disabled=None, password=None):
         """ロール・無効化・パスワード変更。変更時は既存セッションを全失効する。"""
@@ -603,7 +612,12 @@ class UserStore:
         if row is None:
             raise UserAuthError(f'ユーザ {username} は存在しません')
         removing_admin = (role is not None and role != 'admin') or disabled is True
-        self._guard_last_admin(c, username, removing_admin=removing_admin)
+        # 降格と無効化を同時に行う場合は両方を名指しする（タスクAW）。
+        actions = [label for label, on in
+                   (('降格', role is not None and role != 'admin'),
+                    ('無効化', disabled is True)) if on]
+        self._guard_last_admin(c, username, removing_admin=removing_admin,
+                               action='・'.join(actions) or '変更')
         c.execute(
             'UPDATE auth_users SET role=?, disabled=?, password_hash=?,'
             ' updated=? WHERE username=?',
@@ -634,7 +648,7 @@ class UserStore:
         if not c.execute('SELECT 1 FROM auth_users WHERE username=?',
                          (username,)).fetchone():
             raise UserAuthError(f'ユーザ {username} は存在しません')
-        self._guard_last_admin(c, username, removing_admin=True)
+        self._guard_last_admin(c, username, removing_admin=True, action='削除')
         c.execute('DELETE FROM auth_sessions WHERE username=?', (username,))
         c.execute('DELETE FROM auth_users WHERE username=?', (username,))
         return {'username': username, 'deleted': True}
