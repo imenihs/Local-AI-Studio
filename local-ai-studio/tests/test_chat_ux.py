@@ -930,5 +930,31 @@ class ChatUxTest(unittest.TestCase):
                       handlers)
         self.assertIn("資料は添付されていません。", handlers)
 
+    def test_connection_target_missing_is_not_announced_as_applied(self):
+        # 開発接続は方式だけ選んで対象未選択の間、送信できない
+        # ことを aria-invalid・通知・title で示し、取得中は
+        # aria-busy を付ける（タスクBA）。
+        ui = self.js["index-ui.js"]
+        for marker in ("const targetMissing=method.value!=='none'&&!target.value;",
+                       "target.setAttribute('aria-invalid','true');",
+                       "else target.removeAttribute('aria-invalid');",
+                       "対象プロジェクトを選択してください。未選択の間は送信できません",
+                       "area.setAttribute('aria-busy','true')",
+                       "else area.removeAttribute('aria-busy')",
+                       "対象プロジェクトを選択してください。選択するまで送信できません。",
+                       "if($('connectionMethod').value!=='none')$('connectionTarget').focus()",
+                       "$('connectionTarget').setAttribute('aria-invalid','true');",
+                       "$('connectionTarget').focus();"):
+            self.assertIn(marker, ui)
+        self.assertIn('#developmentConnection select[aria-invalid="true"]',
+                      self.css)
+        # 同名の名前変更・空白のコード保存名も無言で戻らない。
+        self.assertIn("同じ名前のため変更していません。", self.js["index-core.js"])
+        render = self.js["index-render.js"]
+        self.assertIn("if(name===null)return;", render)
+        self.assertIn("ファイル名を入力してください（空白のみは使えません）。"
+                      "コードは保存されていません。", render)
+
+
 if __name__ == "__main__":
     unittest.main()

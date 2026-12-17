@@ -76,8 +76,8 @@ function setConfigEditable(value) {
   $("agents").hidden = value;
   $("common-readonly").hidden = value;
   if (!value) {
-    $("ssh-target-list").textContent = lastStatus ? (lastStatus.ssh_targets.join("、") || "登録なし") : "取得中…";
-    $("github-source-list").textContent = lastStatus ? (lastStatus.github_sources.join("、") || "登録なし") : "取得中…";
+    $("ssh-target-list").textContent = lastStatus ? (lastStatus.ssh_targets.join("、") || "登録なし。現在の権限では登録できません。設定変更は許可ネットワーク（localhost/LAN/VPN）直接アクセスか、adminロールでのログインが必要です。") : "取得中…";
+    $("github-source-list").textContent = lastStatus ? (lastStatus.github_sources.join("、") || "登録なし。現在の権限では登録できません。設定変更は許可ネットワーク（localhost/LAN/VPN）直接アクセスか、adminロールでのログインが必要です。") : "取得中…";
   } else if (currentRemote) renderSettings(false);
   refreshDirty();
 }
@@ -431,7 +431,13 @@ function renderSettingsAgents(agents) {
     b.onclick = async () => {
       if (b.disabled || busyAgents.has(b.dataset.agentEdit) || savingSettings || discardingSettings || registeringAgent) return;
       const name = prompt("新しい登録名", b.dataset.agentName || "");
-      if (name === null || !name.trim() || name.trim() === b.dataset.agentName) return;
+      if (name === null) return;
+      // 空白・同名は取消と区別して理由を示す（無言で戻ると
+      // 変更できたか分からない。タスクBA）。
+      if (!name.trim()) { showError("settings-result", new Error(
+        "エージェント名を入力してください（空白のみは使えません）。名前は変更されていません。")); return; }
+      if (name.trim() === b.dataset.agentName) { show("settings-result",
+        "同じ名前のため変更していません。"); return; }
       busyAgents.add(b.dataset.agentEdit);
       refreshDirty();
       b.disabled = true;

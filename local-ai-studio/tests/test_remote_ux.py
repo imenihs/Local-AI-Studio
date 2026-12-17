@@ -878,3 +878,23 @@ class RemoteUXTest(unittest.TestCase):
                       'Number($("set-audit-retention").value',
                       'Number($("set-worktree-retention").value'):
             self.assertNotIn(stale, js)
+
+    def test_agent_rename_prompt_and_empty_states_give_next_action(self):
+        # エージェント名前変更の prompt は空白・同名を取消と区別し、
+        # 読み取り専用一覧とモデル一覧の空状態は次アクションを示す
+        # （タスクBA）。
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        remote = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        self.assertIn('if (name === null) return;', settings)
+        self.assertIn('エージェント名を入力してください（空白のみは使えません）。'
+                      '名前は変更されていません。', settings)
+        self.assertIn('同じ名前のため変更していません。', settings)
+        self.assertNotIn('!name.trim() || name.trim() === b.dataset.agentName',
+                         settings)
+        for js in (settings, remote):
+            self.assertIn('登録なし。現在の権限では登録できません。'
+                          '設定変更は許可ネットワーク', js)
+            self.assertNotIn('|| "登録なし")', js)
+        self.assertIn('config.json の models（別名→モデル名）に定義してから'
+                      '「一覧を再読み込み」を押してください。', remote)
+

@@ -332,8 +332,10 @@ async function loadStatus() {
       + "</td><td>" + htmlText(agentLastSeen(a)) + "</td></tr>").join("") + "</table>"
     : "<p class='note'>登録端末はありません。下の「＋ 端末を登録・配置バンドルを発行」から登録してください。</p>";
   if (typeof configEditable !== "undefined" && !configEditable) {
-    $("ssh-target-list").textContent = s.ssh_targets.join("、") || "登録なし";
-    $("github-source-list").textContent = s.github_sources.join("、") || "登録なし";
+    $("ssh-target-list").textContent = s.ssh_targets.join("、") ||
+      "登録なし。現在の権限では登録できません。設定変更は許可ネットワーク（localhost/LAN/VPN）直接アクセスか、adminロールでのログインが必要です。";
+    $("github-source-list").textContent = s.github_sources.join("、") ||
+      "登録なし。現在の権限では登録できません。設定変更は許可ネットワーク（localhost/LAN/VPN）直接アクセスか、adminロールでのログインが必要です。";
   }
   if (typeof configEditable !== "undefined" && configEditable) {
     if (listError) $("settings-agents").textContent = "端末一覧の取得に失敗しました。";
@@ -1490,7 +1492,7 @@ async function loadModels(check) {
         "<th scope='col'>レジストリdigest</th><th scope='col'>更新</th>" +
         "<th scope='col'>サイズ</th><th scope='col'>操作</th></tr>" +
         rows + "</table>"
-      : "<p class='note'>configにモデルが定義されていません。</p>");
+      : "<p class='note'>configにモデルが定義されていません。config.json の models（別名→モデル名）に定義してから「一覧を再読み込み」を押してください。</p>");
   document.querySelectorAll("[data-model-update]").forEach((b) => {
     b.onclick = () => updateModel(b.dataset.modelUpdate, b.dataset.modelName)
       .catch((e) => showError("models-result", e));

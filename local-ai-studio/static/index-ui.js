@@ -340,13 +340,31 @@ function syncDevelopmentConnection(blockedReason=null){
     method.disabled=!!reason;
     target.disabled=!!reason||method.value==='none';
     method.title=reason||'開発接続方式を選択';
-    target.title=reason||'接続先プロジェクトを選択';
+    // 方式だけ選んで対象が未選択の間は送信できない。aria-invalid と
+    // title で対象欄を明示し、「次の送信から適用」と誤認させない
+    // （タスクBA）。
+    const targetMissing=method.value!=='none'&&!target.value;
+    if(targetMissing)target.setAttribute('aria-invalid','true');
+    else target.removeAttribute('aria-invalid');
+    target.title=reason||(targetMissing
+        ?'対象プロジェクトを選択してください。未選択の間は送信できません'
+        :'接続先プロジェクトを選択');
+    const area=$('developmentConnection');
+    if(area){if(connectionLoading)area.setAttribute('aria-busy','true');
+        else area.removeAttribute('aria-busy')}
 }
 function rememberDevelopmentConnection(){
-    connectionByChat.set(developmentChatKey(),{method:$('connectionMethod').value,target:$('connectionTarget').value});
-    $('connectionNotice').textContent='選択した対象だけ操作します。次の送信から適用。';
+    const method=$('connectionMethod').value,target=$('connectionTarget').value;
+    connectionByChat.set(developmentChatKey(),{method,target});
+    // 対象未選択ではまだ送信できないため、適用済みと案内しない。
+    $('connectionNotice').textContent=method!=='none'&&!target
+        ?'対象プロジェクトを選択してください。選択するまで送信できません。'
+        :'選択した対象だけ操作します。次の送信から適用。';
 }
-$('connectionMethod').onchange=()=>{showDevelopmentTargets();rememberDevelopmentConnection();syncDevelopmentConnection()};
+$('connectionMethod').onchange=()=>{showDevelopmentTargets();rememberDevelopmentConnection();syncDevelopmentConnection();
+    // 方式を選んだら次の入力である対象欄へ移し、未選択のまま
+    // 送信して初めて気付く経路を減らす（タスクBA）。
+    if($('connectionMethod').value!=='none')$('connectionTarget').focus()};
 $('connectionTarget').onchange=rememberDevelopmentConnection;
 function selectedDevelopmentConnection(){
     if(connectionLoading)throw Error('接続先を取得中です');
@@ -357,7 +375,11 @@ function selectedDevelopmentConnection(){
         if(saved&&saved.method!=='none')throw Error('以前の接続先を利用できません。接続方式を選び直してください');
         return {method:'none',target:null};
     }
-    if(!target||!(connectionOptions[method]||[]).includes(target))throw Error('対象プロジェクトを選択してください。');
+    if(!target||!(connectionOptions[method]||[]).includes(target)){
+        $('connectionTarget').setAttribute('aria-invalid','true');
+        $('connectionTarget').focus();
+        throw Error('対象プロジェクトを選択してください。');
+    }
     return {method,target};
 }
 function setConnectionChoices(data){

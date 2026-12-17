@@ -32,7 +32,7 @@ function applyHtml(el,html){
         // 次のコピー表示を早々に消さないようにする（タスクAH）。
         b.onclick=async()=>{if(b.disabled)return;b.disabled=true;clearTimeout(copyTimer);try{await navigator.clipboard.writeText(code);b.textContent='コピー済み';b.ariaLabel=codeDesc+'をコピー済み';b.title=b.ariaLabel;copyTimer=setTimeout(()=>{b.textContent='コードをコピー';b.ariaLabel=codeDesc+'をコピー';b.title=b.ariaLabel},2000)}catch{alert('コピーできませんでした。コードを選択して手動でコピーしてください。')}finally{b.disabled=false}};
         d.type='button';d.textContent='ダウンロード';d.ariaLabel=codeDesc+'をダウンロード';d.title=d.ariaLabel;
-        d.onclick=()=>{const name=prompt('ファイル名',codeFileName(pre));if(name&&name.trim())saveBlob(new Blob([code],{type:'text/plain;charset=utf-8'}),name.trim())};
+        d.onclick=()=>{const name=prompt('ファイル名',codeFileName(pre));if(name===null)return;if(!name.trim()){alert('ファイル名を入力してください（空白のみは使えません）。コードは保存されていません。');return}saveBlob(new Blob([code],{type:'text/plain;charset=utf-8'}),name.trim())};
         tools.append(label,b,d);pre.before(tools);
     }
 }
