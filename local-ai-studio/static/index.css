@@ -1294,5 +1294,26 @@ a::after,[aria-sort]::after,[aria-haspopup]::after{font-variant-emoji:text}
 summary,hgroup{break-after:avoid}
 figcaption{break-before:avoid}
 }
+/* 画像は撮影時の向き（EXIF）をブラウザ既定任せに
+   しており、既定で向きを直さない環境ではスマホで
+   撮った写真が横倒し・逆さまに出得たため、撮影時
+   の向きで出すよう明示する。
+   行ごとに言語が混ざるコード表示・複数行欄で方向
+   を内容から決める場合（dir=auto）は、先頭行の
+   方向で全体が決まり、逆方向の行の記号・数字の
+   並びが崩れ得たため、行ごとに内容の先頭の強い
+   文字で方向を決める分離へそろえる。
+   印刷では相対表示の日時（timeのdatetime）が紙に
+   残らず、いつの記録か正確に分からなかったため、
+   追記・削除の日時と同じく併記する（タスクEG）。 */
+@media screen{
+img{image-orientation:from-image}
+pre[dir=auto],textarea[dir=auto]{unicode-bidi:plaintext}
+}
+@media print{
+img{image-orientation:from-image}
+pre[dir=auto],textarea[dir=auto]{unicode-bidi:plaintext}
+time[datetime]::after{content:" (" attr(datetime) ")";font-size:.85em;color:#333333}
+}
 
 

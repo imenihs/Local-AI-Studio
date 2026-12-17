@@ -717,6 +717,43 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
             text = (ROOT / name).read_text(encoding="utf-8")
             self.assertIn("'/static/dev.css'", text, name)
 
+    def test_images_follow_exif_orientation(self):
+        # 画像は撮影時の向き（EXIF）をブラウザ既定
+        # 任せにしており、既定で向きを直さない環境
+        # ではスマホで撮った写真が横倒し・逆さまに
+        # 出得たため、撮影時の向きで出すよう画面・
+        # 印刷とも明示する（タスクEG）。
+        for css in self.screens:
+            self.assertIn(
+                "@media screen{\n"
+                "img{image-orientation:from-image}", css)
+            self.assertIn(
+                "@media print{\n"
+                "img{image-orientation:from-image}", css)
+
+    def test_dir_auto_code_and_textarea_use_plaintext_bidi(self):
+        # 行ごとに言語が混ざるコード表示・複数行欄で
+        # 方向を内容から決める場合（dir=auto）は、
+        # 先頭行の方向で全体が決まり、逆方向の行の
+        # 記号・数字の並びが崩れ得たため、行ごとに
+        # 内容の先頭の強い文字で方向を決める分離へ
+        # そろえる（タスクEG）。
+        for css in self.screens:
+            self.assertIn(
+                "pre[dir=auto],textarea[dir=auto]"
+                "{unicode-bidi:plaintext}", css)
+
+    def test_print_shows_exact_time_datetime(self):
+        # 印刷では相対表示の日時（timeのdatetime）が
+        # 紙に残らず、いつの記録か正確に分からな
+        # かったため、追記・削除の日時と同じく
+        # 併記する（タスクEG）。
+        for css in self.screens:
+            self.assertIn(
+                "time[datetime]::after"
+                '{content:" (" attr(datetime) ")";'
+                "font-size:.85em;color:#333333}", css)
+
 
 
 
