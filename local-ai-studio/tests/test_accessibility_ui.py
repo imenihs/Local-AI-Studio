@@ -1962,6 +1962,52 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn("time,output"
                           "{font-variant-numeric:tabular-nums}", css)
 
+    def test_busy_and_aria_disabled_states_are_visible(self):
+        # 処理中・操作不可の状態はaria-busy・aria-disabledで
+        # 読み上げへ伝わっても見た目が通常のままで、待つべきか
+        # 押せないのか分からなかったため、カーソルと薄さでも
+        # 示す（タスクCW）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("[aria-busy=true]{cursor:progress}", css)
+            self.assertIn("[aria-disabled=true]"
+                          "{cursor:not-allowed;opacity:.55}", css)
+
+    def test_in_page_targets_are_visible(self):
+        # ページ内リンクの移動先は画面上端へ張り付いて見出しが
+        # 欠けたり、どこへ移動したか分からなかったため、移動先の
+        # 上余白と枠線で示す（タスクCW）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("[id]{scroll-margin-top:16px}", css)
+            self.assertIn("section:target,article:target,"
+                          "h1:target,h2:target,h3:target,"
+                          "h4:target,h5:target,h6:target"
+                          "{outline:2px solid var(--accent);"
+                          "outline-offset:4px}", css)
+
+    def test_menu_hgroup_search_picture_and_rp_match_theme(self):
+        # メニュー・見出し群・検索領域・画像のまとまり・ルビの
+        # 代替括弧はブラウザ既定の字下げ・余白・表示のままで、
+        # リストや本文とそろっていなかったため、字下げ・余白・
+        # 補助文字色へそろえる（タスクCW）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("menu{padding-inline-start:1.5em}", css)
+            self.assertIn("li>menu{margin:.25em 0}", css)
+            self.assertIn("hgroup{margin:.6em 0}", css)
+            self.assertIn("hgroup>p{color:var(--muted);"
+                          "margin:.25em 0}", css)
+            self.assertIn("search{display:block}", css)
+            self.assertIn("picture{display:block;max-width:100%}", css)
+            self.assertIn("rp{color:var(--muted)}", css)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -343,4 +343,26 @@ samp{font-family:Consolas,monospace}
 var{font-style:normal;font-family:Consolas,monospace}
 time,output{font-variant-numeric:tabular-nums}
 }
+/* 処理中・操作不可の状態はaria-busy・aria-disabledで読み上げへは
+   伝わっても見た目が通常のままで、待つべきか押せないのかが
+   カーソルや濃さで分からなかったため、カーソルと薄さでも示す。
+   ページ内リンクの移動先は画面上端へ張り付いて見出しが欠けたり、
+   どこへ移動したか分からなかったため、移動先の上余白と枠線で
+   示す。メニュー・見出し群・検索領域・画像のまとまり・ルビの
+   代替括弧はブラウザ既定の字下げ・余白・表示のままで、リストや
+   本文とそろっていなかったため、字下げ・余白・補助文字色へ
+   そろえる（タスクCW）。 */
+@media screen{
+[aria-busy=true]{cursor:progress}
+[aria-disabled=true]{cursor:not-allowed;opacity:.55}
+[id]{scroll-margin-top:16px}
+section:target,article:target,h1:target,h2:target,h3:target,h4:target,h5:target,h6:target{outline:2px solid var(--accent);outline-offset:4px}
+menu{padding-inline-start:1.5em}
+li>menu{margin:.25em 0}
+hgroup{margin:.6em 0}
+hgroup>p{color:var(--muted);margin:.25em 0}
+search{display:block}
+picture{display:block;max-width:100%}
+rp{color:var(--muted)}
+}
 
