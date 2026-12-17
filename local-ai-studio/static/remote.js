@@ -1498,6 +1498,16 @@ async function loadModels(check) {
       .catch((e) => showError("models-result", e));
   });
   return r;
+  } catch (e) {
+    // 初回取得の失敗で「読み込み中…」が残り続けると、待てば出ると
+    // 誤認する。表がまだ無い場合だけ一覧欄自体を失敗表示へ替える
+    // （既存一覧がある再読込失敗は呼び出し側が古い一覧と明示する）。
+    if (ticket === modelsLoadTicket &&
+        !$("models-list").querySelector("table"))
+      $("models-list").innerHTML =
+        "<p class='note'>モデル一覧を取得できませんでした。" +
+        "「一覧を再読み込み」を押して再試行してください。</p>";
+    throw e;
   } finally {
     if (ticket === modelsLoadTicket) setModelsLoading(false);
   }
@@ -1589,7 +1599,10 @@ async function updateModel(alias, model) {
       $("models-progress-text").textContent = "失敗";
       show("models-result", "更新に失敗しました: " +
         (finalEvent.error || "不明なエラー") + "\n" +
-        (finalEvent.message || ""));
+        (finalEvent.message || "") +
+        "\n次にやること: 下の一覧で現在のdigestを確認し、" +
+        "変わっていなければ原因（接続・空き容量）を直してから" +
+        "もう一度「更新する」を押してください。");
     }
     // 先に更新中を解いてから再取得しないと、描画された更新ボタンが
     // 無効のまま残り、再読み込みするまで次の更新を始められない。
@@ -1607,6 +1620,11 @@ async function updateModel(alias, model) {
           ? "更新自体は完了しているため、再更新は不要です。"
           : "再更新する前に、一覧で現在のdigestを確認してください。");
     }
+  } catch (e) {
+    // 接続失敗・応答不正などの例外でも進捗表示を「更新中」のまま
+    // 残さず、失敗として閉じる。結果欄は呼び出し側が表示する。
+    $("models-progress-text").textContent = "失敗";
+    throw e;
   } finally {
     modelsUpdating = false;
     syncModelsButtons();
@@ -1618,9 +1636,18 @@ async function updateModel(alias, model) {
       .forEach((b) => { b.disabled = false; });
   }
 }
+// 一覧取得の失敗表示。既存の表が残っている場合は前回取得分で
+// あることを明示し、最新の状態と誤認させない（タスクBC）。
+function showModelsLoadError(e) {
+  showError("models-result", e);
+  if ($("models-list").querySelector("table"))
+    $("models-result").textContent +=
+      "\n\n表示中の一覧は前回取得したままです。" +
+      "「一覧を再読み込み」で再試行してください。";
+}
 $("models-reload").onclick = () => {
   if (modelsLoading || modelsUpdating) return;
-  loadModels(false).catch((e) => showError("models-result", e));
+  loadModels(false).catch(showModelsLoadError);
 };
 $("models-check").onclick = () => {
   if (modelsLoading || modelsUpdating) return;
@@ -1630,14 +1657,14 @@ $("models-check").onclick = () => {
       if (r) show("models-result",
         "更新確認が終わりました。" + modelsSummary(r.models) + "。");
     })
-    .catch((e) => showError("models-result", e));
+    .catch(showModelsLoadError);
 };
 window.addEventListener("hashchange", () => {
   if (location.hash === "#models")
-    loadModels(false).catch((e) => showError("models-result", e));
+    loadModels(false).catch(showModelsLoadError);
 });
 if (location.hash === "#models")
-  loadModels(false).catch((e) => showError("models-result", e));
+  loadModels(false).catch(showModelsLoadError);
 
 loadAccountBadge();
 loadStatus().then(() => { if (location.hash === "#flow-agent") return loadAgentJobs(); }).catch((e) => { $("status-cards").textContent = "状態取得に失敗しました。"; showError("settings-result", e); });

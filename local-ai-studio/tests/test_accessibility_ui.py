@@ -695,5 +695,17 @@ class AccessibilityUiTest(unittest.TestCase):
                        "node('span','未実行','muted'))"):
             self.assertIn(marker, dev)
 
+    def test_dev_diff_events_save_feedback(self):
+        # dev画面の差分・イベント保存は成功・失敗・保存対象なしを
+        # 状態欄へ出し、例外のまま・無言にしない（タスクBC）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("表示ログを保存しました: ",
+                       "表示ログを保存できませんでした: ",
+                       "保存するイベントがまだありません。",
+                       "全差分を保存しました: ",
+                       "全差分を保存できませんでした: ",
+                       "保存する差分がありません。"):
+            self.assertIn(marker, dev)
+
 if __name__ == "__main__":
     unittest.main()

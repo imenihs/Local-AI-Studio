@@ -30,9 +30,12 @@ function applyHtml(el,html){
         let copyTimer=null;
         // 連打でコピーを重ねず、前回の「コピー済み」復帰タイマーが
         // 次のコピー表示を早々に消さないようにする（タスクAH）。
-        b.onclick=async()=>{if(b.disabled)return;b.disabled=true;clearTimeout(copyTimer);try{await navigator.clipboard.writeText(code);b.textContent='コピー済み';b.ariaLabel=codeDesc+'をコピー済み';b.title=b.ariaLabel;copyTimer=setTimeout(()=>{b.textContent='コードをコピー';b.ariaLabel=codeDesc+'をコピー';b.title=b.ariaLabel},2000)}catch{alert('コピーできませんでした。コードを選択して手動でコピーしてください。')}finally{b.disabled=false}};
+        b.onclick=async()=>{if(b.disabled)return;b.disabled=true;clearTimeout(copyTimer);try{await navigator.clipboard.writeText(code);b.textContent='コピー済み';b.ariaLabel=codeDesc+'をコピー済み';b.title=b.ariaLabel;copyTimer=setTimeout(()=>{b.textContent='コードをコピー';b.ariaLabel=codeDesc+'をコピー';b.title=b.ariaLabel},2000)}catch(e){alert('コピーできませんでした: '+((e&&e.message)||e)+'。コードを選択して手動でコピーしてください。')}finally{b.disabled=false}};
         d.type='button';d.textContent='ダウンロード';d.ariaLabel=codeDesc+'をダウンロード';d.title=d.ariaLabel;
-        d.onclick=()=>{const name=prompt('ファイル名',codeFileName(pre));if(name===null)return;if(!name.trim()){alert('ファイル名を入力してください（空白のみは使えません）。コードは保存されていません。');return}saveBlob(new Blob([code],{type:'text/plain;charset=utf-8'}),name.trim())};
+        let saveTimer=null;
+        // 保存名の不正文字と保存自体の失敗を無言・例外のままにせず、
+        // 成功も「保存済み」で示す（コピー側とそろえる、タスクBC）。
+        d.onclick=()=>{const name=prompt('ファイル名',codeFileName(pre));if(name===null)return;const fileName=name.trim();if(!fileName){alert('ファイル名を入力してください（空白のみは使えません）。コードは保存されていません。');return}if(/[\\/:*?"<>|]/.test(fileName)){alert('ファイル名に使えない文字（\\ / : * ? " < > |）が含まれています: '+fileName+'。コードは保存されていません。');return}clearTimeout(saveTimer);try{saveBlob(new Blob([code],{type:'text/plain;charset=utf-8'}),fileName);d.textContent='保存済み';d.ariaLabel=codeDesc+'を保存済み（'+fileName+'）';d.title=d.ariaLabel;saveTimer=setTimeout(()=>{d.textContent='ダウンロード';d.ariaLabel=codeDesc+'をダウンロード';d.title=d.ariaLabel},2000)}catch(e){alert('コードを保存できませんでした: '+((e&&e.message)||e)+'。ファイル名を変えてもう一度押してください。コードは保存されていません。')}};
         tools.append(label,b,d);pre.before(tools);
     }
 }

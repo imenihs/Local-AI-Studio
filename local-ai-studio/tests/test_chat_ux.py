@@ -975,5 +975,19 @@ class ChatUxTest(unittest.TestCase):
                       "$('gpuInfo').disabled)return;",
                       self.js["index-handlers.js"])
 
+    def test_code_copy_download_failure_feedback(self):
+        # コードのコピー失敗は理由を出し、保存は不正なファイル名と
+        # 保存自体の失敗を無言・例外のままにせず、成功も示す
+        # （タスクBC）。
+        render = self.js["index-render.js"]
+        for marker in ("catch(e){alert('コピーできませんでした: '",
+                       "コードを選択して手動でコピーしてください。",
+                       "if(/[\\\\/:*?\"<>|]/.test(fileName))",
+                       "ファイル名に使えない文字",
+                       "d.textContent='保存済み';",
+                       "コードを保存できませんでした: ",
+                       "ファイル名を変えてもう一度押してください。"):
+            self.assertIn(marker, render)
+
 if __name__ == "__main__":
     unittest.main()

@@ -917,3 +917,16 @@ class RemoteUXTest(unittest.TestCase):
         self.assertIn('if (ticket === settingsLoadTicket)\n'
                       '      $("settings-body").removeAttribute("aria-busy");', js)
 
+    def test_model_load_and_update_failure_display(self):
+        # モデル一覧の初回取得失敗で「読み込み中…」を残さず、再読込
+        # 失敗では表示中が前回取得分と明示する。更新の例外でも進捗を
+        # 「失敗」で閉じ、失敗結果には次アクションを添える（タスクBC）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('モデル一覧を取得できませんでした。',
+                       'function showModelsLoadError(e) {',
+                       '表示中の一覧は前回取得したままです。',
+                       'loadModels(false).catch(showModelsLoadError);',
+                       '.catch(showModelsLoadError);',
+                       '$("models-progress-text").textContent = "失敗";',
+                       '次にやること: 下の一覧で現在のdigestを確認し、'):
+            self.assertIn(marker, js)
