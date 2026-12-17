@@ -853,6 +853,56 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 "input[type=password]"
                 "{visibility:hidden}", css)
 
+    def test_interactive_roles_show_pointer_without_selection(self):
+        # ボタン・リンク・タブ等の役割（role）を
+        # 付けた要素は、読み上げへ押せることが
+        # 伝わってもカーソルが通常のままで、連打や
+        # ドラッグで文字が選択されて操作の邪魔に
+        # なっていたため、操作不可・処理中を除き
+        # 指カーソルにして文字選択を止める
+        # （タスクEJ）。
+        for css in self.screens:
+            self.assertIn(
+                "[role=button]:not([aria-disabled=true]):not([aria-busy=true]),"
+                "[role=link]:not([aria-disabled=true]):not([aria-busy=true]),"
+                "[role=tab]:not([aria-disabled=true]):not([aria-busy=true]),"
+                "[role=menuitem]:not([aria-disabled=true]):not([aria-busy=true]),"
+                "[role=menuitemcheckbox]:not([aria-disabled=true]):not([aria-busy=true]),"
+                "[role=menuitemradio]:not([aria-disabled=true]):not([aria-busy=true]),"
+                "[role=option]:not([aria-disabled=true]):not([aria-busy=true]),"
+                "[role=checkbox]:not([aria-disabled=true]):not([aria-busy=true]),"
+                "[role=radio]:not([aria-disabled=true]):not([aria-busy=true]),"
+                "[role=switch]:not([aria-disabled=true]):not([aria-busy=true]),"
+                "[role=treeitem]:not([aria-disabled=true]):not([aria-busy=true]){cursor:pointer;-webkit-user-select:none;user-select:none}", css)
+
+    def test_anchor_targets_are_outlined(self):
+        # ページ内リンクの移動先は節・見出しだけ
+        # 枠線で示しており、段落・項目・定義・図・
+        # 引用・表の行へ移った場合はどこへ移動
+        # したか分からなかったため、同じ枠線で
+        # 示す（タスクEJ）。
+        for css in self.screens:
+            self.assertIn(
+                "p:target,li:target,dt:target,dd:target,"
+                "figure:target,blockquote:target,"
+                "tr:target{outline:2px solid var(--accent);"
+                "outline-offset:2px}", css)
+
+    def test_print_keeps_value_and_media_colors(self):
+        # 印刷では色そのものが値や内容である
+        # 色見本・範囲と、画像・動画・図版の色が
+        # 省かれて読み取れなくなり得たため、
+        # 強調・進捗・選択部品と同じく色を保つ
+        # （タスクEJ）。
+        for css in self.screens:
+            self.assertIn(
+                "@media print{\n"
+                "img,video,canvas,svg,input[type=range],"
+                "input[type=color],"
+                "input[type=color]::-webkit-color-swatch,"
+                "input[type=color]::-moz-color-swatch{"
+                "-webkit-print-color-adjust:exact;"
+                "print-color-adjust:exact}", css)
 
 
 if __name__ == "__main__":
