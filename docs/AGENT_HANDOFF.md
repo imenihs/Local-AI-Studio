@@ -178,5 +178,6 @@
 - 追加ユーザー指示: Muse停止中はChatGPTが監督・設計・統合判断を担当しLocal AIへ小範囲実装を委譲。ユーザーを作業分担に入れない。既存の正式反映・安全条件は維持。Museの担当待ちにしない。Gitの最新作業との競合は確認する。
 - OfficeKeepの実機読み取り確認: officekeepへのprobe/repo_state/list_filesはすべてsucceeded。登録先は /web/officekeep-laravel、main、dirty=false、ソース一覧取得成功。worktree_root_exists=false（作成可否は未確認）。ローカルワークスペース登録やgit fetchはSSH読取に不要。書込操作は行っていない。チャットAIがローカルworkspaceとSSH targetを混同しているため、SYSTEM_GUIDANCEの小範囲修正をLocal AI直接モード候補6ad581d35ccc4fa7af4dcc87efd1b73fへ委譲した。現時点 running / review。
 - 接続選択候補c5871d37ab1f4cd9bf1ff8ffbd863b1bの451件試験はfailure1、skip18。旧試験の生エラーalert禁止に抵触する箇所を確認、後継772886f5f94340949dc685bac53bd61bで入力保持・接続欄に理由を表示する修正を投入。現時点 queued / queued。正式反映なし。両候補を差分レビュー・統合し、版数は実装内容と検証完了後に更新する。Agent/GitHubは未対応のまま。
+- 続行指示を受け、Local AI直接候補6ad581d3の実差分を確認。SSH targetとローカルworkspaceの区別をSYSTEM_GUIDANCEに追加しただけで他処理は不変。280件中262合格・18skip、failure/error 0。第3候補772886f5は443件合格判定（18skip）だが並行AWによりindex-ui.jsが継承除外、第4候補b942acd8で現行UIへ接続選択・Local AIの指示・隔離ブラウザ試験を再適用。462件中444合格・18skip、failure/error 0。さらに並行AX（b3ec40d、稼働0.30.0）によりindex-history.jsが除外されていたため、第5候補1dcae43db05a4c7a905e2d9da438a224に現行履歴UIフック・配線試験・0.31.0の版数/CHANGELOG/版数試験を追加。状態 running / verification、回帰 未確定。古い候補を正式反映しない。自動反映は無効。実機OfficeKeepの読取成功と模擬APIブラウザ試験は別であり、認証後本番チャットおよび外部書込は未確認。最新コミットとの競合・全対象ファイル・回帰・正式反映条件の照合を続行する。
 
 
