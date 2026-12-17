@@ -2768,5 +2768,81 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(
                 "h1,h2,h3,h4,h5,h6{letter-spacing:.01em}", css)
 
+    def test_pointer_none_smooth_scroll_and_forced_color_meaning(self):
+        # ポインタの無い環境ではフォーカスの輪郭が見分け
+        # にくく、動きを減らす設定が無い環境でもページ内
+        # リンクの移動が瞬時に跳び、強制カラー表示では
+        # 図版・色見本・蛍光ペンの色まで置き換えられて
+        # 意味が消えていたため、輪郭を太くし、移動を
+        # なめらかにし、意味を持つ色は保持する（タスクDJ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("@media(pointer:none){", css)
+            self.assertIn(
+                ":focus-visible{outline-width:3px;"
+                "outline-offset:3px}", css)
+            self.assertIn(
+                "@media screen and "
+                "(prefers-reduced-motion:no-preference){", css)
+            self.assertIn("html{scroll-behavior:smooth}", css)
+            self.assertIn(
+                "canvas,input[type=color]"
+                "{forced-color-adjust:none}", css)
+            self.assertIn(
+                "mark{forced-color-adjust:none;"
+                "background:#ffff00;color:#000000}", css)
+
+    def test_print_form_values_popover_and_embedded_media(self):
+        # 印刷では入力欄・選択欄・複数行欄が画面の暗い
+        # 地色のままで値が読みにくく、選択欄の矢印が紙に
+        # 残り、複数行欄の隠れた行は切れ、開いた
+        # ポップオーバーと音声プレーヤーが紙に残り、
+        # 図版・埋め込みも紙幅を超え得たため、白地に
+        # 黒文字へそろえ、矢印を消して欄を広げ、不要な
+        # 部品を隠して媒体を紙幅へ収める（タスクDJ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "input:not([type=checkbox]):not([type=radio])"
+                ":not([type=range]):not([type=color])"
+                ":not([type=file]),select,textarea"
+                "{background:#ffffff!important;"
+                "color:#000000!important;"
+                "border:1px solid #999999}", css)
+            self.assertIn(
+                "select{-webkit-appearance:none;"
+                "appearance:none}", css)
+            self.assertIn(
+                "textarea{height:auto!important;"
+                "max-height:none;overflow:visible}", css)
+            self.assertIn("[popover],audio{display:none!important}", css)
+            self.assertIn(
+                "canvas,iframe,embed,object"
+                "{max-width:100%;break-inside:avoid}", css)
+
+    def test_japanese_phrase_break_underline_and_hyphen_limits(self):
+        # 日本語の本文・箇条書きは文節の切れ目を考えずに
+        # 折り返され、長い単語・URLは欄を超え、リンクの
+        # 下線は文字に重なり、欧文のハイフネーションも
+        # 短い断片を残し得たため、文節単位の折り返しと
+        # 長い単語の分割、下線の位置と文字回避、断片の
+        # 下限へそろえる（タスクDJ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "p,li{word-break:auto-phrase;"
+                "overflow-wrap:break-word}", css)
+            self.assertIn(
+                "a{text-underline-position:under;"
+                "text-decoration-skip-ink:auto}", css)
+            self.assertIn(
+                '[lang^="en"]{hyphenate-limit-chars:6 3 2}', css)
+
 if __name__ == "__main__":
     unittest.main()

@@ -727,4 +727,47 @@ em,i{font-style:normal;text-emphasis:filled dot var(--accent);text-emphasis-posi
 body{font-size-adjust:from-font}
 h1,h2,h3,h4,h5,h6{letter-spacing:.01em}
 }
+/* ポインタの無い環境（キーボード・テレビ等）では
+   フォーカスの輪郭が通常の太さのままで遠くから
+   見分けにくく、動きを減らす設定が無い環境でも
+   ページ内リンクの移動が瞬時に跳んで現在位置を
+   見失い、強制カラー表示では図版（canvas）・
+   色見本・蛍光ペン（mark）の色まで置き換えられて
+   意味が消えていたため、輪郭を太くし、移動を
+   なめらかにし、意味を持つ色は保持する。
+   印刷では入力欄・選択欄・複数行欄が画面の暗い
+   地色のままで値が読みにくく、選択欄の矢印が紙に
+   残り、複数行欄の隠れた行は切れ、開いた
+   ポップオーバーと音声プレーヤーが紙に残り、
+   図版・埋め込みも紙幅を超え得たため、白地に
+   黒文字へそろえ、矢印を消して欄を広げ、不要な
+   部品を隠して媒体を紙幅へ収める。
+   日本語の本文・箇条書きは文節の切れ目を考えずに
+   折り返され、長い単語・URLは欄を超え、リンクの
+   下線は文字に重なり、欧文のハイフネーションも
+   短い断片を残し得たため、文節単位の折り返しと
+   長い単語の分割、下線の位置と文字回避、断片の
+   下限へそろえる（タスクDJ）。 */
+@media(pointer:none){
+:focus-visible{outline-width:3px;outline-offset:3px}
+}
+@media screen and (prefers-reduced-motion:no-preference){
+html{scroll-behavior:smooth}
+}
+@media(forced-colors:active){
+canvas,input[type=color]{forced-color-adjust:none}
+mark{forced-color-adjust:none;background:#ffff00;color:#000000}
+}
+@media print{
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]),select,textarea{background:#ffffff!important;color:#000000!important;border:1px solid #999999}
+select{-webkit-appearance:none;appearance:none}
+textarea{height:auto!important;max-height:none;overflow:visible}
+[popover],audio{display:none!important}
+canvas,iframe,embed,object{max-width:100%;break-inside:avoid}
+}
+@media screen{
+p,li{word-break:auto-phrase;overflow-wrap:break-word}
+a{text-underline-position:under;text-decoration-skip-ink:auto}
+[lang^="en"]{hyphenate-limit-chars:6 3 2}
+}
 
