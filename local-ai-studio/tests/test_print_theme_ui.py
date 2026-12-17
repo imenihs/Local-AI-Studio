@@ -88,6 +88,29 @@ class PrintThemeUiTest(unittest.TestCase):
             self.assertIn("outline-color:Highlight", forced)
 
 
+    def test_dev_light_theme_matches_other_screens(self):
+        # dev画面だけライト配色が無く、OSがライト設定でもダーク固定
+        # だった（タスクCG）。既定ダークは残し、ライト時の文字色は
+        # 背景・パネル両方で WCAG AA を満たすこと。
+        self.assertIn(":root{color-scheme:dark;", self.dev)
+        self.assertLess(self.dev.index("color-scheme:dark"),
+                        self.dev.index("@media(prefers-color-scheme:light)"))
+        light = _media_block(self.dev, "@media(prefers-color-scheme:light)")
+        self.assertIn("color-scheme:light", light)
+        variables = dict(re.findall(
+            r"--(bg|panel|muted|accent|text|bad|ok):(#[0-9a-fA-F]{6})",
+            light))
+        for fg in ("text", "muted", "accent", "bad", "ok"):
+            for bg in ("bg", "panel"):
+                self.assertGreaterEqual(
+                    _contrast(variables[fg], variables[bg]), 4.5,
+                    f"devライト配色 --{fg} on --{bg} が WCAG AA 未満")
+        # 変数でない固定色（入力欄・差分・選択中ジョブ）も上書きする。
+        self.assertIn("button,input,select,textarea{background:#ffffff",
+                      light)
+        self.assertIn("#diffText .diff-add{color:#166534}", light)
+        self.assertIn(".job.selected{background:#d7e3fb}", light)
+
     def test_print_expands_dev_without_operation_ui(self):
         # dev画面だけ印刷用スタイルが無く、ダーク配色のまま操作UI
         # ごと印刷され、差分・検証結果が切れていた（タスクCF）。

@@ -1220,5 +1220,39 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertIn("summary:focus-visible,[tabindex]:focus-visible",
                       dev)
 
+    def test_dev_remote_mobile_targets_and_input_hints(self):
+        # dev・remote画面だけモバイルのタップ領域・入力欄16px
+        # （iOS自動ズーム回避）が無かった（タスクCG）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote = (ROOT / "static" / "remote.html").read_text(
+            encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        self.assertIn("@media screen and (max-width:700px){", dev)
+        self.assertIn("button,select{min-height:44px}", dev)
+        self.assertIn("input,select,textarea{font-size:16px}", dev)
+        self.assertIn("@media screen and (max-width:760px){", remote_css)
+        self.assertIn("button,select,td button{min-height:44px}",
+                      remote_css)
+        self.assertIn("input:not([type=checkbox]),select,textarea"
+                      "{font-size:16px}", remote_css)
+        # 数値欄はモバイルで数字キーボード、検索欄は検索キー表示。
+        for page, ids in ((remote, ("set-ssh-port", "set-ssh-retention",
+                                    "set-agent-lease", "github-pr-number",
+                                    "set-audit-retention",
+                                    "set-worktree-retention")),
+                          (dev, ("remoteTimeout",))):
+            for fid in ids:
+                self.assertIn(f'id="{fid}" type="number" '
+                              'inputmode="numeric"', page)
+        self.assertIn('id="chatSearch" type="search"', self.html)
+        self.assertIn('enterkeyhint="search"', self.html)
+        self.assertIn('<input id="search" type="search" '
+                      'enterkeyhint="search"', dev)
+        for fid in ("audit-q", "audit-status", "audit-operation"):
+            line = [ln for ln in remote.splitlines() if f'id="{fid}"' in ln]
+            self.assertEqual(len(line), 1)
+            self.assertIn('enterkeyhint="search"', line[0])
+
 if __name__ == "__main__":
     unittest.main()

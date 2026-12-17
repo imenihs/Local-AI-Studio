@@ -115,3 +115,13 @@ button,select,input,textarea,.card,.step,.badge{border:1px solid CanvasText}
 /* スキップリンク: 通常は画面外に置き、キーボードフォーカス時だけ表示する。 */
 .skipLink{position:absolute;left:8px;top:-48px;z-index:20;background:var(--surface,#222);color:var(--text,#eee);padding:8px 12px;border:1px solid var(--accent);border-radius:6px}
 .skipLink:focus-visible{top:8px}
+/* モバイル: チャット画面とそろえ、タップ領域44pxと入力欄16px
+   （iOSの自動ズーム回避）を確保する。表内の小さいボタンや
+   ナビ・戻るリンクも対象にする。 */
+@media screen and (max-width:760px){
+button,select,td button{min-height:44px}
+input:not([type=checkbox]),select,textarea{font-size:16px}
+.remote-sidebar nav a,.back,.panel-back{display:inline-flex;align-items:center;min-height:44px}
+summary{min-height:44px}
+input[type=checkbox]{width:20px;height:20px}
+}
