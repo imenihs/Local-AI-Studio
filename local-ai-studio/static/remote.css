@@ -1433,5 +1433,38 @@ summary,area[href]{cursor:pointer}
 @media print{
 label{break-after:avoid}
 }
+/* 折りたたみ見出しと入力欄へ結ばれたラベル、
+   ボタン・リンク・タブ等の役割要素は、指
+   カーソルでもホバーで色・地色・枠が変わらず、
+   押せる範囲が分かりにくかったため、ホバー
+   できる環境では反応を示す（操作不可・処理中・
+   選択済みは除く。強制カラーではHighlight色）。
+   チェックボックスとラジオは既定の大きさが
+   本文文字より小さく、行の中では位置も文字と
+   そろわず押しにくかったため、少し大きくして
+   文字の中心へ合わせる（粗いポインタの24px
+   下限はそのまま効く）。
+   印刷では一覧表示の選択欄は画面の高さで
+   切れて下の選択肢が紙に残らず、選択済みの
+   選択肢は白文字に黒地の指定のうち地色だけ
+   省かれて白地に白文字になり得たため、高さを
+   内容に合わせ、選択済みの色を保つ
+   （タスクEL）。 */
+@media screen and (hover:hover){
+summary:hover,label[for]:hover{color:var(--accent)}
+[role=tab]:hover:not([aria-disabled=true]):not([aria-busy=true]):not([aria-selected=true]),[role=menuitem]:hover:not([aria-disabled=true]):not([aria-busy=true]),[role=option]:hover:not([aria-disabled=true]):not([aria-busy=true]):not([aria-selected=true]),[role=treeitem]:hover:not([aria-disabled=true]):not([aria-busy=true]):not([aria-selected=true]){background:rgba(127,127,127,.16)}
+[role=button]:hover:not([aria-disabled=true]):not([aria-busy=true]),[role=checkbox]:hover:not([aria-disabled=true]):not([aria-busy=true]),[role=radio]:hover:not([aria-disabled=true]):not([aria-busy=true]),[role=switch]:hover:not([aria-disabled=true]):not([aria-busy=true]){outline:1px solid var(--accent);outline-offset:2px}
+[role=link]:hover:not([aria-disabled=true]):not([aria-busy=true]){text-decoration:underline;text-underline-offset:.18em}
+}
+@media(forced-colors:active){
+summary:hover,label[for]:hover{color:Highlight}
+}
+@media screen{
+input[type=checkbox],input[type=radio]{width:1.15em;height:1.15em;vertical-align:-.18em}
+}
+@media print{
+select[multiple],select[size]{height:auto!important;max-height:none;overflow:visible}
+select[multiple] option:checked,select[size] option:checked{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
 
 

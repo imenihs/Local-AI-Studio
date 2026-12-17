@@ -933,6 +933,95 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 "@media print{\n"
                 "label{break-after:avoid}", css)
 
+    def test_hover_feedback_for_non_button_controls(self):
+        # 折りたたみ見出しと入力欄へ結ばれた
+        # ラベル、ボタン・リンク・タブ等の役割
+        # 要素は指カーソルでもホバーで色・地色・
+        # 枠が変わらず、押せる範囲が分かりにく
+        # かったため、ホバーできる環境では反応を
+        # 示す（タスクEL）。
+        for css in self.screens:
+            self.assertIn(
+                "@media screen and (hover:hover){\n"
+                "summary:hover,label[for]:hover"
+                "{color:var(--accent)}", css)
+            self.assertIn(
+                "[role=tab]:hover"
+                ":not([aria-disabled=true])"
+                ":not([aria-busy=true])"
+                ":not([aria-selected=true]),"
+                "[role=menuitem]:hover"
+                ":not([aria-disabled=true])"
+                ":not([aria-busy=true]),"
+                "[role=option]:hover"
+                ":not([aria-disabled=true])"
+                ":not([aria-busy=true])"
+                ":not([aria-selected=true]),"
+                "[role=treeitem]:hover"
+                ":not([aria-disabled=true])"
+                ":not([aria-busy=true])"
+                ":not([aria-selected=true])"
+                "{background:rgba(127,127,127,.16)}", css)
+            self.assertIn(
+                "[role=button]:hover"
+                ":not([aria-disabled=true])"
+                ":not([aria-busy=true]),"
+                "[role=checkbox]:hover"
+                ":not([aria-disabled=true])"
+                ":not([aria-busy=true]),"
+                "[role=radio]:hover"
+                ":not([aria-disabled=true])"
+                ":not([aria-busy=true]),"
+                "[role=switch]:hover"
+                ":not([aria-disabled=true])"
+                ":not([aria-busy=true])"
+                "{outline:1px solid var(--accent);"
+                "outline-offset:2px}", css)
+            self.assertIn(
+                "[role=link]:hover"
+                ":not([aria-disabled=true])"
+                ":not([aria-busy=true])"
+                "{text-decoration:underline;"
+                "text-underline-offset:.18em}", css)
+            self.assertIn(
+                "@media(forced-colors:active){\n"
+                "summary:hover,label[for]:hover"
+                "{color:Highlight}", css)
+
+    def test_checkbox_and_radio_size_and_alignment(self):
+        # チェックボックスとラジオは既定の
+        # 大きさが本文文字より小さく、行の中で
+        # は位置も文字とそろわず押しにくかった
+        # ため、少し大きくして文字の中心へ
+        # 合わせる（タスクEL）。
+        for css in self.screens:
+            self.assertIn(
+                "input[type=checkbox],"
+                "input[type=radio]{width:1.15em;"
+                "height:1.15em;"
+                "vertical-align:-.18em}", css)
+
+    def test_print_listbox_shows_options_and_selection(self):
+        # 印刷では一覧表示の選択欄は画面の
+        # 高さで切れて下の選択肢が紙に残らず、
+        # 選択済みの選択肢は白文字に黒地の
+        # 指定のうち地色だけ省かれて白地に
+        # 白文字になり得たため、高さを内容に
+        # 合わせ、選択済みの色を保つ
+        # （タスクEL）。
+        for css in self.screens:
+            self.assertIn(
+                "@media print{\n"
+                "select[multiple],select[size]"
+                "{height:auto!important;"
+                "max-height:none;overflow:visible}",
+                css)
+            self.assertIn(
+                "select[multiple] option:checked,"
+                "select[size] option:checked"
+                "{-webkit-print-color-adjust:exact;"
+                "print-color-adjust:exact}", css)
+
 
 if __name__ == "__main__":
     unittest.main()
