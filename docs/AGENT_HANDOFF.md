@@ -172,4 +172,8 @@
 - タスクAI＋0.24.0→0.25.0版上げ（378da49 07:20、verification failed 2件後に失敗候補の継承修正を含め再投入で統合）、タスクAJ品質・UX改善（13b9808 07:38、verification failed 2件後に再投入で統合）を統合し07:39:18再起動。health/studio_status version 0.25.0・audit_retention_days=90・active_jobs 0、git feat/external-workspaceはoriginと同期・clean（HEAD 13b9808）。
 - 未実施（完了扱いしない）: 認証後本番画面通し確認（VERIFICATION未確認項目5件含む）、main統合、needs_review候補の破棄判定（削除未実施）、現HEADでのskip49 Linux代替実行、0.25.0のfull回帰結果記録（未確認）。skipは未実施であり合格扱いしない。相手連絡はしない（単独進行）。
 
+## ChatGPTからMuseへ チャット開発接続先選択（2026-12-17 10時台、ユーザー直接指示）
+
+- ユーザー要望: チャットで接続方式と対象プロジェクトを選択、チャットのみも選択可能、開発権限なしは選択欄非表示。基準9095e6b、対象studio/schemas.py、studio/chats_api.py、studio/engine.py、studio/chat_agent.py、static/index.html、static/index-ui.js、static/index-run.js、static/index-history.js、static/index.css、専用試験。暫定独立候補、auto_promote=false、版数はMuse担当。チャット整理用プロジェクトと開発資源は別概念。選択はメッセージ送信時にサーバへ渡し、選択した方式・資源以外のツールをサーバで拒否する。現在チャットから利用可能なローカル・SSHのみ選択可能としAgent/GitHubは未接続と明示、既存認可・確認・候補方式を維持。Museへ対象重複の確認と統合レビューを依頼する。
+
 
