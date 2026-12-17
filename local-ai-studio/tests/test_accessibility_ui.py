@@ -3280,5 +3280,52 @@ class AccessibilityUiTest(unittest.TestCase):
                 "{cursor:progress}", css)
 
 
+    def test_hidden_until_found_stays_revealable(self):
+        # hidden=until-found はページ内検索で見つかれば
+        # 開ける隠し方だが、全体規則がそれも消して
+        # 検索で開けなくなっていたため、表示方式を
+        # ブラウザ既定へ戻して中身だけ隠し、印刷では
+        # 折りたたみと同様に中身を出す（タスクDS）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "[hidden=until-found]{display:revert!important;"
+                "content-visibility:hidden}", css)
+            self.assertIn(
+                "[hidden=until-found]{display:revert!important;"
+                "content-visibility:visible}", css)
+
+    def test_non_link_anchor_and_in_range_input(self):
+        # hrefの無いa要素はリンクではないのにリンク色・
+        # 下線・ポインタのままで押せるように見え、範囲
+        # 指定のある入力欄も範囲外だけ破線で示され
+        # 範囲内かどうかが分からなかったため、本文色・
+        # 下線なし・通常カーソルと枠色でも示す
+        # （タスクDS）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "a:not([href]){color:inherit;"
+                "text-decoration:none;cursor:default}", css)
+            self.assertIn(
+                "input:in-range:not([type=range])"
+                "{border-color:var(--accent)}", css)
+
+    def test_print_blank_page_has_no_page_number(self):
+        # 印刷では両面印刷の空白ページにもページ番号
+        # だけが残り紙の順序が分かりにくかったため、
+        # 空白ページでは番号を出さない（タスクDS）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "@page:blank{@bottom-center{content:none}}", css)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -931,6 +931,27 @@ video:paused{outline:2px dashed var(--muted);outline-offset:2px}
 audio:muted,video:muted{opacity:.75}
 video:seeking,video:buffering{cursor:progress}
 }
+/* hidden=until-found はページ内検索で見つかれば開ける
+   隠し方だが、全体規則 [hidden]{display:none!important}
+   がそれも消して検索で開けなくなっていたため、
+   表示方式をブラウザ既定へ戻して中身だけ隠し、
+   印刷では折りたたみと同様に中身を出す。
+   hrefの無いa要素はリンクではないのにリンク色・
+   下線・ポインタのままで押せるように見え、範囲指定の
+   ある入力欄も範囲外だけ破線で示され範囲内かどうかが
+   分からなかったため、本文色・下線なし・通常カーソルと
+   枠色でも示す。印刷では両面印刷の空白ページにも
+   ページ番号だけが残り紙の順序が分かりにくかったため、
+   空白ページでは番号を出さない（タスクDS）。 */
+@media screen{
+[hidden=until-found]{display:revert!important;content-visibility:hidden}
+a:not([href]){color:inherit;text-decoration:none;cursor:default}
+input:in-range:not([type=range]){border-color:var(--accent)}
+}
+@media print{
+[hidden=until-found]{display:revert!important;content-visibility:visible}
+@page:blank{@bottom-center{content:none}}
+}
 </style></head><body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
 <noscript><p class="noScript" role="alert">JavaScriptが無効なため、この画面は操作できません。ブラウザの設定でJavaScriptを有効にしてから再読み込みしてください。</p></noscript>
