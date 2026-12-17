@@ -1914,6 +1914,54 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn("meter{accent-color:var(--accent);"
                           "max-width:100%;vertical-align:middle}", css)
 
+    def test_legend_and_option_groups_match_theme(self):
+        # 入力欄のまとまりの見出し（legend）はremote画面以外では
+        # 本文と同じ濃さ・余白なしで、選択肢のまとまりと選べない
+        # 選択肢も既定のままだったため、太さ・余白・斜体なし・
+        # 補助文字色でそろえる（タスクCV）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("legend{padding:0 .4em;font-weight:600}", css)
+            self.assertIn("optgroup{font-style:normal}", css)
+            self.assertIn("option:disabled{color:var(--muted)}", css)
+
+    def test_date_and_time_fields_are_readable(self):
+        # 日付・時刻の入力欄は数字の幅がそろわず、カレンダーを
+        # 開くボタンも押せることがカーソルで分からなかったため、
+        # 等幅数字とカーソルでそろえる（タスクCV）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("input[type=date],input[type=time],"
+                          "input[type=datetime-local],"
+                          "input[type=month],input[type=week]"
+                          "{font-variant-numeric:tabular-nums}", css)
+            self.assertIn("input[type=date]"
+                          "::-webkit-calendar-picker-indicator,",
+                          css)
+            self.assertIn("input[type=week]"
+                          "::-webkit-calendar-picker-indicator"
+                          "{cursor:pointer}", css)
+
+    def test_ruby_sample_var_and_time_match_theme(self):
+        # ルビ・出力例・変数・日時・計算結果はブラウザ既定の
+        # 大きさ・斜体・数字幅のままで日本語や桁が読みにくかった
+        # ため、大きさ・色・等幅書体・等幅数字へそろえる
+        # （タスクCV）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("rt{font-size:.55em;color:var(--muted)}", css)
+            self.assertIn("samp{font-family:Consolas,monospace}", css)
+            self.assertIn("var{font-style:normal;"
+                          "font-family:Consolas,monospace}", css)
+            self.assertIn("time,output"
+                          "{font-variant-numeric:tabular-nums}", css)
+
 
 if __name__ == "__main__":
     unittest.main()

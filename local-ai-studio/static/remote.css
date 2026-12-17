@@ -323,4 +323,24 @@ input[type=file]::file-selector-button{font:inherit;color:inherit;background:rgb
 input[type=color]{cursor:pointer;padding:2px}
 meter{accent-color:var(--accent);max-width:100%;vertical-align:middle}
 }
+/* 入力欄のまとまりの見出し（legend）はremote画面以外では本文と
+   同じ濃さ・余白なしで、選択肢のまとまり（optgroup）と選べない
+   選択肢もブラウザ既定のままだったため、太さ・余白・斜体なし・
+   補助文字色でそろえる。日付・時刻の入力欄は数字の幅がそろわず、
+   カレンダーを開くボタンも押せることがカーソルで分からなかった
+   ため、等幅数字とカーソルでそろえる。ルビ・出力例・変数・日時・
+   計算結果はブラウザ既定の大きさ・斜体・数字幅のままで日本語や
+   桁が読みにくかったため、大きさ・色・等幅書体・等幅数字へ
+   そろえる（タスクCV）。 */
+@media screen{
+legend{padding:0 .4em;font-weight:600}
+optgroup{font-style:normal}
+option:disabled{color:var(--muted)}
+input[type=date],input[type=time],input[type=datetime-local],input[type=month],input[type=week]{font-variant-numeric:tabular-nums}
+input[type=date]::-webkit-calendar-picker-indicator,input[type=time]::-webkit-calendar-picker-indicator,input[type=datetime-local]::-webkit-calendar-picker-indicator,input[type=month]::-webkit-calendar-picker-indicator,input[type=week]::-webkit-calendar-picker-indicator{cursor:pointer}
+rt{font-size:.55em;color:var(--muted)}
+samp{font-family:Consolas,monospace}
+var{font-style:normal;font-family:Consolas,monospace}
+time,output{font-variant-numeric:tabular-nums}
+}
 
