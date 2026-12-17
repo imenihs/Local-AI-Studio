@@ -3210,5 +3210,75 @@ class AccessibilityUiTest(unittest.TestCase):
                 "overflow-wrap:anywhere}", css)
 
 
+    def test_forced_colors_use_system_colors(self):
+        # 強制カラー表示では地色・影がシステム色へ
+        # 置き換えられ、選択範囲・リンク・訪問済み・
+        # 無効な部品・案内文や、影で示していた選択中・
+        # 現在位置の区別が消え得たため、システム色と
+        # 輪郭でも示す（タスクDR）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "::selection{background:Highlight;"
+                "color:HighlightText}", css)
+            self.assertIn("a{color:LinkText}", css)
+            self.assertIn("a:visited{color:VisitedText}", css)
+            self.assertIn(
+                "button:disabled,input:disabled,"
+                "select:disabled,textarea:disabled"
+                "{color:GrayText;border-color:GrayText}", css)
+            self.assertIn("::placeholder{color:GrayText}", css)
+            self.assertIn(
+                "[aria-selected=true],"
+                "[aria-current]:not([aria-current=false])"
+                "{outline:2px solid Highlight;"
+                "outline-offset:-2px}", css)
+
+    def test_print_page_size_and_relative_sources(self):
+        # 印刷では用紙の大きさが既定任せで余白・
+        # ページ番号の位置が用紙ごとにずれ、相対
+        # リンク先と行内引用の引用元も紙に残らなかった
+        # ため、A4へそろえて併記する（タスクDR）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("@page{size:A4}", css)
+            self.assertIn(
+                'a[href]:not([href^="http"])'
+                ':not([href^="mailto:"])'
+                ':not([href^="tel:"])'
+                ':not([href^="#"])'
+                ':not([href^="javascript:"])::after'
+                '{content:" (" attr(href) ")";'
+                "overflow-wrap:anywhere}", css)
+            self.assertIn(
+                'q[cite]::after{content:" (" attr(cite) ")";'
+                "overflow-wrap:anywhere}", css)
+
+    def test_media_playback_state_is_visible(self):
+        # 動画・音声は再生中・一時停止・消音・
+        # 読み込み中が見た目で区別できず、鳴っている
+        # のか止まっているのか分からなかったため、
+        # 輪郭・濃さ・カーソルでも示す（タスクDR）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "video:playing{outline:2px solid var(--accent);"
+                "outline-offset:2px}", css)
+            self.assertIn(
+                "video:paused{outline:2px dashed var(--muted);"
+                "outline-offset:2px}", css)
+            self.assertIn(
+                "audio:muted,video:muted{opacity:.75}", css)
+            self.assertIn(
+                "video:seeking,video:buffering"
+                "{cursor:progress}", css)
+
+
 if __name__ == "__main__":
     unittest.main()
