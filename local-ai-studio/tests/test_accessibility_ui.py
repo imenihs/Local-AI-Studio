@@ -1865,6 +1865,55 @@ class AccessibilityUiTest(unittest.TestCase):
                           "::-webkit-search-cancel-button"
                           "{cursor:pointer}", css)
 
+    def test_table_caption_and_head_foot_rows_are_distinct(self):
+        # 表の題名は既定で中央寄せになり、見出し行・合計行も
+        # 通常行と区別が付かなかったため、左寄せと補助文字色、
+        # 太い区切り線でそろえる（タスクCU）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("caption{text-align:left;color:var(--muted);"
+                          "font-size:.92em;padding:.4em 0}", css)
+            self.assertIn("thead th{border-bottom:2px solid "
+                          "var(--border)}", css)
+            self.assertIn("tfoot td,tfoot th{border-top:2px solid "
+                          "var(--border);font-weight:600}", css)
+
+    def test_blockquote_rule_and_small_match_theme(self):
+        # 引用ブロック・区切り線・補足文字はチャット回答内以外
+        # ではブラウザ既定の余白・色のままだったため、画面の
+        # 配色と余白へそろえる（タスクCU）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("blockquote{margin:.6em 0;padding-left:12px;"
+                          "border-left:3px solid var(--border);"
+                          "color:var(--muted)}", css)
+            self.assertIn("hr{border:0;border-top:1px solid "
+                          "var(--border);margin:1em 0}", css)
+            self.assertIn("small{font-size:.92em}", css)
+
+    def test_file_color_and_meter_controls_match_theme(self):
+        # ファイル選択のボタン・色選択・メーターは既定の見た目で
+        # 画面のボタンやアクセント色と合わなかったため、枠・
+        # 地色・カーソルをそろえる（タスクCU）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("input[type=file]::file-selector-button"
+                          "{font:inherit;color:inherit;"
+                          "background:rgba(127,127,127,.18);"
+                          "border:1px solid var(--border);"
+                          "border-radius:6px;padding:.35em .8em;"
+                          "margin-right:.6em;cursor:pointer}", css)
+            self.assertIn("input[type=color]{cursor:pointer;padding:2px}",
+                          css)
+            self.assertIn("meter{accent-color:var(--accent);"
+                          "max-width:100%;vertical-align:middle}", css)
+
 
 if __name__ == "__main__":
     unittest.main()
