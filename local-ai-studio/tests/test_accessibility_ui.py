@@ -2844,5 +2844,65 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(
                 '[lang^="en"]{hyphenate-limit-chars:6 3 2}', css)
 
+    def test_standard_autofill_and_textarea_field_sizing(self):
+        # ブラウザの自動入力はWebKit系の疑似クラスでしか
+        # 地色・文字色をそろえておらず、標準の疑似クラスに
+        # 対応するブラウザ（Firefox等）では明るい地色のまま
+        # 浮いて見えたため、標準側でもそろえる。複数行欄は
+        # 入力行数に合わせて伸びず、隠れた行をスクロールで
+        # 追う必要があったため、内容に合わせて伸ばす
+        # （既存の最小・最大高さとダイアログ内の上限は保つ）
+        # （タスクDK）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "input:autofill{-webkit-text-fill-color:", css)
+            self.assertIn(
+                "@media screen and (prefers-color-scheme:light){\n"
+                "input:autofill{", css)
+            self.assertIn("textarea{field-sizing:content}", css)
+            self.assertIn("dialog textarea{max-height:60dvh}", css)
+
+    def test_print_decoration_clone_code_break_and_wrap(self):
+        # 印刷では蛍光ペン・コード・キー表示が改行・改ページで
+        # 分割されると地色・枠が途中で切れ、長いコードは
+        # 丸ごと次ページへ送られて大きな空白ができ、本文中の
+        # 長いURLは紙幅を超え得たため、装飾を分割先でも
+        # 複製し、コードは途中で改ページできるようにして、
+        # 本文・箇条書きの折り返しを印刷でも効かせる
+        # （タスクDK）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "mark,code,kbd{-webkit-box-decoration-break:clone;"
+                "box-decoration-break:clone}", css)
+            self.assertIn(".rendered pre,pre{break-inside:auto}", css)
+            self.assertIn(
+                "@media print{\nmark,code,kbd{", css)
+            self.assertIn("p,li{overflow-wrap:break-word}", css)
+
+    def test_hidpi_hairlines_and_heading_text_box_trim(self):
+        # 高解像度表示では1pxの罫線が相対的に太くぼやけて
+        # 見え、見出しは行送りの余白で上下の間隔がそろわず、
+        # 欧文の合字・字間も既定任せだったため、罫線を細くし、
+        # 見出しの余白を文字の実寸へ切り詰めて字間を整える
+        # （タスクDK）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "@media screen and (min-resolution:2dppx){\n"
+                "hr{border-top-width:.5px}\n"
+                "th,td{border-bottom-width:.5px}", css)
+            self.assertIn(
+                "h1,h2,h3,h4,h5,h6{text-rendering:optimizeLegibility;"
+                "text-box-trim:trim-both;"
+                "text-box-edge:cap alphabetic}", css)
+
 if __name__ == "__main__":
     unittest.main()
