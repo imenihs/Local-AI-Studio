@@ -175,6 +175,26 @@ function requireIntField(id, label, min, max, fallback) {
   return value;
 }
 
+// 設定応答が壊れていると currentRemote を壊れた値で置き換え、
+// renderSettings の生の英語エラーや「登録なし」誤表示になった。
+// 代入・描画前に形を検証する（タスクBV）。
+function isPlainObject(v) {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
+function validRemoteConfig(r) {
+  const groupOk = (g) => isPlainObject(g) &&
+    Object.values(g).every((v) => isPlainObject(v));
+  return isPlainObject(r) && groupOk(r.ssh_targets) &&
+    groupOk(r.github_sources) &&
+    (r.agent == null || isPlainObject(r.agent));
+}
+function validSettingsResponse(data) {
+  return isPlainObject(data) && validRemoteConfig(data.remote) &&
+    Array.isArray(data.agents) && data.agents.every((a) =>
+      isPlainObject(a) && typeof a.name === "string" &&
+      typeof a.agent_id === "string");
+}
+
 function esc(value) {
   return String(value ?? "").replace(/[&<>"']/g, (c) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
@@ -566,13 +586,15 @@ async function loadSettings() {
   try {
     const data = await api("/api/v1/remote/settings");
     if (ticket !== settingsLoadTicket) return;
+    if (!validSettingsResponse(data))
+      throw new Error("設定の応答を読み取れませんでした");
     // 即時操作（端末名変更・失効・登録）後の再取得で、他方式の未保存入力を消さない。
     if (!settingsDirty && !pendingEditors.size) {
       currentRemote = data.remote;
       renderSettings();
       setDirty(false);
     }
-    renderSettingsAgents(data.agents || []);
+    renderSettingsAgents(data.agents);
     setConfigEditable(true);
   } catch (e) {
     if (ticket !== settingsLoadTicket) return;
@@ -924,12 +946,17 @@ async function saveSettings() {
   // 結果が残ったまま無効化だけされ、保存中か分からなかった（タスクBB）。
   $("settings-result").setAttribute("aria-busy", "true");
   show("settings-result", "設定を保存中です…");
+  let savedMaybe = false;
   try {
     const r = await api("/api/v1/remote/settings", {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ remote: currentRemote, confirm: true }),
     });
+    savedMaybe = true;
+    if (!isPlainObject(r) || !validRemoteConfig(r.remote) ||
+        typeof r.saved_to !== "string")
+      throw new Error("設定保存の応答を読み取れませんでした");
     const savedText =
       `保存しました（${r.saved_to}、バックアップ: ${r.backup || "なし"}）。` +
       "次にやること: 各方式の手順3で接続確認を実行してください。";
@@ -947,7 +974,10 @@ async function saveSettings() {
   } catch (e) {
     // 生エラーだけでは未保存変更が残るか、保存済みか不明な場合に
     // 押し直してよいか分からない（タスクBL）。
-    showError("settings-result", new Error(
+    showError("settings-result", new Error(savedMaybe ?
+      "設定の保存だけ完了している可能性があります: " + e.message +
+      "。押し直す前に「状態を更新」で現在の設定を確認してください。" +
+      "未保存の変更は画面に残っています。" :
       "設定を保存できませんでした: " + e.message +
       "。未保存の変更は画面に残っています。接続と保存権限を" +
       "確認して、「設定を保存」をもう一度押してください。" +
@@ -979,9 +1009,11 @@ $("settings-discard").onclick = async () => {
   // 再取得が成功するまでは編集中の状態を捨てない。
   try {
     const data = await api("/api/v1/remote/settings");
+    if (!validSettingsResponse(data))
+      throw new Error("設定の応答を読み取れませんでした");
     currentRemote = data.remote;
     resetEditor("ssh"); resetEditor("gh");
-    renderSettings(); renderSettingsAgents(data.agents || []);
+    renderSettings(); renderSettingsAgents(data.agents);
     setDirty(false); setConfigEditable(true);
     show("settings-result", "未保存の変更を破棄し、保存済み設定を読み込みました。");
     // 破棄成功後の状態再読込失敗を破棄失敗と混同させない。

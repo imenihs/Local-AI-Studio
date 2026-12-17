@@ -1323,5 +1323,41 @@ class ChatUxTest(unittest.TestCase):
         self.assertNotIn("current=(await api('/api/chats'", run)
 
 
+    def test_import_users_login_code_reject_broken(self):
+        # チャット読み込みの応答が壊れていると undefined の
+        # チャットを開こうとして警告も失い、再読み込みで重複した。
+        # ユーザー一覧の応答が壊れていると「まだいません」と
+        # 誤表示し、ログインコードは生の英語エラーになった。
+        # 表示・状態を書き換える前に検証する（タスクBV）。
+        handlers = self.js["index-handlers.js"]
+        for marker in ("importedMaybe=true;",
+                       "x.id==null||x.id===''",
+                       "Array.isArray(x.warnings)",
+                       "チャット読み込みの応答を読み取れませんでした",
+                       "読み込みだけ完了している可能性があります",
+                       "再読み込みする前に一覧で"):
+            self.assertIn(marker, handlers)
+        self.assertLess(handlers.index("チャット読み込みの応答を"
+                                       "読み取れませんでした"),
+                        handlers.index("await load(x.id)"))
+        ui = self.js["index-ui.js"]
+        for marker in ("!Array.isArray(data.users)",
+                       "typeof u.username!=='string'",
+                       "!Array.isArray(data.roles)",
+                       "ユーザー一覧の応答を読み取れませんでした",
+                       "typeof r.code!=='string'",
+                       "!Number.isFinite(r.expires)",
+                       "ログインコードの応答を読み取れませんでした"):
+            self.assertIn(marker, ui)
+        self.assertNotIn("(data.users||[])", ui)
+        self.assertNotIn("(data.roles||[])", ui)
+        self.assertLess(ui.index("ユーザー一覧の応答を"
+                                 "読み取れませんでした"),
+                        ui.index("for(const u of data.users){"))
+        self.assertLess(ui.index("ログインコードの応答を"
+                                 "読み取れませんでした"),
+                        ui.index("r.code.slice(0,4)"))
+
+
 if __name__ == "__main__":
     unittest.main()

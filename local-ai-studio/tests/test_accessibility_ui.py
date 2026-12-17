@@ -528,7 +528,7 @@ class AccessibilityUiTest(unittest.TestCase):
                        "$('workflowHeading').focus();",
                        "$('workflowPanel').hidden=true;"
                        "$('workflowList').focus()};",
-                       "await selectJob(r.id);$('jobTitle').focus();"):
+                       "await selectJob(submitted);$('jobTitle').focus();"):
             self.assertIn(marker, dev)
 
     def test_dev_event_diff_button_reasons_stay_in_sync(self):
@@ -1001,6 +1001,32 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertLess(
             dev.index("Git差分の応答を読み取れませんでした"),
             dev.index("gitDiffLoadedLabel=label;"))
+
+
+    def test_dev_submit_reject_broken_id(self):
+        # ジョブ・開発計画の投入応答のIDが壊れていると catch 側で
+        # 落ち、投入済みか分からないまま再投入・再登録を招いた。
+        # IDを検証し、投入だけ完了している可能性を示す（タスクBV）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("submittedMaybe=true;",
+                       "if(!r||r.id==null||r.id==='')",
+                       "ジョブ投入の応答を読み取れませんでした",
+                       "ジョブだけ投入されている可能性があります",
+                       "再投入する前に「更新」で一覧を確認してください",
+                       "if(!w||w.id==null||w.id==='')",
+                       "開発計画登録の応答を読み取れませんでした",
+                       "開発計画だけ登録されている可能性があります",
+                       "再登録する前に「一覧更新」で確認してください"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("submitted.id.slice", dev)
+        self.assertNotIn("submitted=r;", dev)
+        self.assertNotIn("submitted=w;", dev)
+        self.assertLess(dev.index("ジョブ投入の応答を"
+                                  "読み取れませんでした"),
+                        dev.index("await selectJob(submitted)"))
+        self.assertLess(dev.index("開発計画登録の応答を"
+                                  "読み取れませんでした"),
+                        dev.index("selectedWorkflow=submitted;"))
 
 
 if __name__ == "__main__":

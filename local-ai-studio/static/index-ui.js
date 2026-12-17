@@ -552,7 +552,12 @@ async function openAccountUsers(deletedName='',savedName=''){
         if(me.kind!=='user'){accountReadonly('ユーザー管理',[accountText('ユーザー管理は許可ネットワークからの直接接続専用です。設置PC側のLocal AI Studioを開いてください。')]);return true}
         const data=await api('/api/auth/users');
         if(!modalOpenCurrent(ticket))return;
-        const roles=(data.roles||[]).filter(r=>['admin','operator','chat'].includes(r));
+        // 応答が壊れていると「登録済みユーザーはまだいません」と
+        // 誤表示し、ロール無しのまま登録へ進めた。描画前に検証する
+        // （タスクBV）。
+        if(!data||typeof data!=='object'||!Array.isArray(data.users)||data.users.some(u=>!u||typeof u.username!=='string'||typeof u.role!=='string')||!Array.isArray(data.roles))throw Error('ユーザー一覧の応答を読み取れませんでした');
+        const roles=data.roles.filter(r=>['admin','operator','chat'].includes(r));
+        if(!roles.length)throw Error('ユーザー一覧の応答を読み取れませんでした');
         const list=document.createElement('div');list.className='accountUserList';
         // 削除中は全行の編集・削除と登録を止める。openEdit は先に
         // modal を閉じるため、閉鎖で modalSaving が解けて編集画面を
@@ -584,7 +589,7 @@ async function openAccountUsers(deletedName='',savedName=''){
                 return async()=>{if(await openAccountUsers('',savedName))$('accountNotice').textContent='ユーザー「'+savedName+'」を保存しました。'};
             },{trackUnsaved:true});
         };
-        for(const u of data.users||[]){
+        for(const u of data.users){
             const row=document.createElement('div');row.className='accountUserRow';
             const info=accountText(u.username+' / '+accountRoleLabel(u.role)+(u.disabled?' / 無効':' / 有効'));
             const edit=accountButton('編集',()=>openEdit(u),'ユーザー「'+u.username+'」を編集');
@@ -601,7 +606,7 @@ async function openAccountUsers(deletedName='',savedName=''){
                 catch(e){for(const x of userActionButtons){x.disabled=false;x.title=x.dataset.userBusyTitle||'';delete x.dataset.userBusyTitle}list.removeAttribute('aria-busy');setModalActionBusy(false);$('modalBody').querySelector('[role=alert]').textContent='ユーザー「'+u.username+'」を削除できませんでした: '+e.message+'。ユーザーは削除されていません。';$('modalBody').querySelector('[role=alert]').hidden=false}
             },'ユーザー「'+u.username+'」を削除');userActionButtons.push(edit,del);row.append(info,edit,del);list.append(row)
         }
-        if(!(data.users||[]).length)list.append(accountText('登録済みユーザーはまだいません。「＋ ユーザー登録」から追加してください。'));
+        if(!data.users.length)list.append(accountText('登録済みユーザーはまだいません。「＋ ユーザー登録」から追加してください。'));
         const registerUser=accountButton('＋ ユーザー登録',()=>openEdit(null),'新しいユーザーを登録');
         userActionButtons.push(registerUser);
         accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,registerUser]);
@@ -644,6 +649,9 @@ $('login').onclick=()=>{
                     if(!response.ok)throw await responseError(response);
                     r=await response.json();
                 }else r=await api('/api/remote-login-code');
+                // 応答が壊れていると r.code.slice で生の英語エラーに
+                // なった。コードだけ発行済みの可能性も示す（タスクBV）。
+                if(!r||typeof r.code!=='string'||r.code.length<8||!Number.isFinite(r.expires)||typeof r.url!=='string')throw Error('ログインコードの応答を読み取れませんでした。コードだけ発行されている可能性があるため、もう一度押して新しいコードを表示してください');
                 const until=new Date(r.expires*1000).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
                 out.textContent='ログインコード: '+r.code.slice(0,4)+' '+r.code.slice(4)+'（'+until+' まで有効・1回限り。押すたびに新しいコードになる）。ログインしたい端末で '+r.url+' を開き、「APIキー設定」に入力してください。';
             }catch(err){out.textContent='ログインコードを表示できませんでした: '+err.message+'。もう一度押して再試行してください。'}finally{phone.disabled=false;setModalActionBusy(false)}

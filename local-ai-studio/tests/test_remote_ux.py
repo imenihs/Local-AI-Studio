@@ -1274,3 +1274,26 @@ class RemoteUXTest(unittest.TestCase):
             js.index('端末ジョブ一覧の応答を読み取れませんでした'),
             js.index('agentJobsLoadedFor = selected;'))
         self.assertNotIn('(response.jobs || [])', js)
+
+    def test_settings_reject_broken_response(self):
+        # 設定の読込・保存・破棄の応答が壊れていると
+        # currentRemote を壊れた値で置き換え、生の英語エラーや
+        # 「登録なし」誤表示になり、保存済みかも分からなかった。
+        # 代入・描画前に検証する（タスクBV）。
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('function validRemoteConfig(r)',
+                       'function validSettingsResponse(data)',
+                       'groupOk(r.ssh_targets)',
+                       'groupOk(r.github_sources)',
+                       'typeof a.agent_id === "string"',
+                       '設定の応答を読み取れませんでした',
+                       'typeof r.saved_to !== "string"',
+                       '設定保存の応答を読み取れませんでした',
+                       '設定の保存だけ完了している可能性があります'):
+            self.assertIn(marker, js)
+        self.assertNotIn('data.agents || []', js)
+        self.assertLess(js.index('設定の応答を読み取れませんでした'),
+                        js.index('currentRemote = data.remote;'))
+        self.assertLess(js.index('設定保存の応答を読み取れませんでした'),
+                        js.index('currentRemote = r.remote;'))
+

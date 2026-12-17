@@ -234,15 +234,19 @@ $('importFile').onchange=async()=>{
     // （完了時に読み込んだチャットへ移るため、途中で送ると表示が競合する）。
     importingChat=true;$('importChat').disabled=true;updateSendButton();
     try{
-    let x;
+    let x,importedMaybe=false;
     try{
         if(file.size>4*1024*1024)throw Error('上限4MBを超えています（'+(file.size/1048576).toFixed(1)+'MB）。分割して書き出したJSONを選んでください。');
         let payload;
         try{payload=JSON.parse(await file.text())}
         catch{throw Error('JSONとして読めませんでした。チャット書き出し（JSON）のファイルを選んでください。')}
         if(payload&&typeof payload==='object'&&!Array.isArray(payload))payload.project_id=projectId||null;
-        x=await api('/api/chats/import',{method:'POST',body:JSON.stringify(payload)});
-    }catch(e){alert('ファイル「'+file.name+'」を読み込めませんでした: '+e.message+'。既存のチャットはそのままです。ファイルを確認して再試行してください。');return}
+        x=await api('/api/chats/import',{method:'POST',body:JSON.stringify(payload)});importedMaybe=true;
+        // 応答が壊れていると undefined のチャットを開こうとし、警告も
+        // 失う。読み込みだけ完了している可能性があるため、再読み込みで
+        // 重複させないよう一覧確認へ誘導する（タスクBV）。
+        if(!x||typeof x!=='object'||x.id==null||x.id===''||(x.warnings!=null&&(!Array.isArray(x.warnings)||x.warnings.some(w=>typeof w!=='string'))))throw Error('チャット読み込みの応答を読み取れませんでした');
+    }catch(e){alert(importedMaybe?'ファイル「'+file.name+'」の読み込みだけ完了している可能性があります: '+e.message+'。再読み込みする前に一覧で同じチャットが増えていないか確認してください。':'ファイル「'+file.name+'」を読み込めませんでした: '+e.message+'。既存のチャットはそのままです。ファイルを確認して再試行してください。');return}
     // 読み込み成功後の表示失敗を読み込み失敗と混同しない（タスクS）。
     try{await load(x.id)}catch(e){alert('ファイル「'+file.name+'」の読み込みは完了しましたが、チャットを開けませんでした: '+e.message+'。一覧から開いてください。');return}
     if(x.warnings?.length)alert('読み込みました。\n'+x.warnings.join('\n'));
