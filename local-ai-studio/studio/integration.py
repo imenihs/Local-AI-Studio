@@ -462,6 +462,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except KeyError:raise HTTPException(404,'Unknown workflow')
     @app.get('/dev')
     def dashboard():return FileResponse(base/'static/dev.html')
+    @app.get('/static/dev.css')
+    def dev_css():return FileResponse(base/'static/dev.css',media_type='text/css')
     @app.get('/api/v1/dev/jobs/{id}/diff')
     def job_diff(id:str,request:Request,offset:int=0,limit:int=12000):
         _require_own_job(request,id)

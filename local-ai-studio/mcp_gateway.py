@@ -41,7 +41,8 @@ PUBLIC_PAGES = {'/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/assets/index-core.js', '/assets/index-history.js',
                 '/assets/index-run.js', '/assets/index-ui.js',
                 '/assets/index-render.js', '/assets/index-handlers.js',
-                '/static/remote.css', '/static/remote.js',
+                '/static/dev.css', '/static/remote.css',
+                '/static/remote.js',
                 '/static/remote-settings.js'}
 # auth はユーザログインの me/password 用。ユーザ管理(/api/auth/users)は中継を
 # 通っても Studio 側のローカル管理ゲート（許可NW直接+Origin）で落ちる。

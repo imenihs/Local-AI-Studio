@@ -34,7 +34,8 @@ class PrintThemeUiTest(unittest.TestCase):
     def setUp(self):
         self.index = (ROOT / "static" / "index.css").read_text(encoding="utf-8")
         self.remote = (ROOT / "static" / "remote.css").read_text(encoding="utf-8")
-        self.dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        self.dev_css = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
+        self.dev_html = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
         self.index_html = (ROOT / "static" / "index.html").read_text(
             encoding="utf-8")
         self.remote_html = (ROOT / "static" / "remote.html").read_text(
@@ -96,10 +97,10 @@ class PrintThemeUiTest(unittest.TestCase):
         # dev画面だけライト配色が無く、OSがライト設定でもダーク固定
         # だった（タスクCG）。既定ダークは残し、ライト時の文字色は
         # 背景・パネル両方で WCAG AA を満たすこと。
-        self.assertIn(":root{color-scheme:dark;", self.dev)
-        self.assertLess(self.dev.index("color-scheme:dark"),
-                        self.dev.index("@media(prefers-color-scheme:light)"))
-        light = _media_block(self.dev, "@media(prefers-color-scheme:light)")
+        self.assertIn(":root{color-scheme:dark;", self.dev_css)
+        self.assertLess(self.dev_css.index("color-scheme:dark"),
+                        self.dev_css.index("@media(prefers-color-scheme:light)"))
+        light = _media_block(self.dev_css, "@media(prefers-color-scheme:light)")
         self.assertIn("color-scheme:light", light)
         variables = dict(re.findall(
             r"--(bg|panel|muted|accent|text|bad|ok):(#[0-9a-fA-F]{6})",
@@ -118,7 +119,7 @@ class PrintThemeUiTest(unittest.TestCase):
     def test_print_expands_dev_without_operation_ui(self):
         # dev画面だけ印刷用スタイルが無く、ダーク配色のまま操作UI
         # ごと印刷され、差分・検証結果が切れていた（タスクCF）。
-        printed = _media_block(self.dev, "@media print")
+        printed = _media_block(self.dev_css, "@media print")
         self.assertIn("header,.sidebar,button,.skipLink,#globalError,"
                       "#jobNotify{display:none!important}", printed)
         self.assertIn(".layout{display:block;max-width:none;padding:0}",
@@ -137,7 +138,7 @@ class PrintThemeUiTest(unittest.TestCase):
         for page, dark, light in (
                 (self.index_html, "#212224", "#ffffff"),
                 (self.remote_html, "#212224", "#ffffff"),
-                (self.dev, "#181818", "#eef0f3")):
+                (self.dev_html, "#181818", "#eef0f3")):
             self.assertIn(
                 f'<meta name="theme-color" '
                 f'media="(prefers-color-scheme: dark)" content="{dark}">',
@@ -153,7 +154,7 @@ class PrintThemeUiTest(unittest.TestCase):
         # コントラストを強めるOS設定（強制カラーモードとは別）では、
         # 補助文字・境界を濃くし、リンクは下線でも示し、無効ボタン
         # の薄さを緩める。ライト配色では明るい地向けへ上書きする。
-        for css in (self.index, self.remote, self.dev):
+        for css in (self.index, self.remote, self.dev_css):
             block = _media_block(css, "@media(prefers-contrast:more)")
             self.assertIn("--muted:#d6d8dc;--border:#9aa0a8", block)
             self.assertIn("a{text-decoration:underline}", block)

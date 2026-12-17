@@ -106,6 +106,7 @@ PUBLIC_PAGES = ('/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/assets/index-ui.js',
                 '/assets/index-render.js',
                 '/assets/index-handlers.js',
+                '/static/dev.css',
                 '/static/remote.css',
                 '/static/remote.js',
                 '/static/remote-settings.js')

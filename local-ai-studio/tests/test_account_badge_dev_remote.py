@@ -43,6 +43,7 @@ SHARED_MARKERS = (
 class AccountBadgeDevRemoteTest(unittest.TestCase):
     def setUp(self):
         self.dev = (ROOT / 'dev.html').read_text(encoding='utf-8')
+        self.dev_css = (ROOT / 'dev.css').read_text(encoding='utf-8')
         self.remote_html = (ROOT / 'remote.html').read_text(encoding='utf-8')
         self.remote_js = (ROOT / 'remote.js').read_text(encoding='utf-8')
         self.remote_css = (ROOT / 'remote.css').read_text(encoding='utf-8')
@@ -55,7 +56,7 @@ class AccountBadgeDevRemoteTest(unittest.TestCase):
             self.assertIn('aria-live="off"', html)
             ids = re.findall(r'\bid="([^"]+)"', html)
             self.assertEqual(ids.count('accountBadge'), 1)
-        self.assertIn('.accountBadge', self.dev)
+        self.assertIn('.accountBadge', self.dev_css)
         self.assertIn('.account-badge', self.remote_css)
         self.assertIn('.account-badge.warn', self.remote_css)
 

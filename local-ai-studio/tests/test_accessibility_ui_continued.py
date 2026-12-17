@@ -14,11 +14,11 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
     def setUp(self):
         self.css = (ROOT / "static" / "index.css").read_text(
             encoding="utf-8")
-        self.dev = (ROOT / "static" / "dev.html").read_text(
+        self.dev_css = (ROOT / "static" / "dev.css").read_text(
             encoding="utf-8")
         self.remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
-        self.screens = (self.css, self.dev, self.remote_css)
+        self.screens = (self.css, self.dev_css, self.remote_css)
 
     def test_quote_marks_follow_language(self):
         # 引用符は言語によらず日本語の「」『』へ
