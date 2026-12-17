@@ -124,7 +124,9 @@ function drawChatList(){
 }
 // 検索入力は300ms待ってからサーバへ問い合わせる（1文字ごとに叩かない）。
 // 世代番号で、遅れて返った古い検索結果が新しい表示を上書きしないようにする。
-let chatSearchTimer=null,chatSearchTicket=0;
+// 一度でも一覧を表示できたか。検索失敗時に「直前の結果」と
+// 「まだ表示できていない」を区別するため（タスクBI）。
+let chatSearchTimer=null,chatSearchTicket=0,chatListLoaded=false;
 function chatListUrl(){const query=($('chatSearch')?.value||'').trim();return '/api/chats'+(query?'?q='+encodeURIComponent(query):'')}
 function scheduleChatSearch(){
     clearTimeout(chatSearchTimer);
@@ -136,11 +138,12 @@ function scheduleChatSearch(){
         try{
             const rows=await api(chatListUrl());
             if(ticket!==chatSearchTicket)return;
-            allChats=rows;drawChatList();
+            allChats=rows;chatListLoaded=true;drawChatList();
         }catch(e){
             // 失敗しても直前の一覧は残し、alertで入力を遮らず状態欄で知らせる。
+            // 初回失敗では直前の結果が無いため区別し、次アクションも示す（タスクBI）。
             if(ticket===chatSearchTicket)
-                setChatSearchStatus('検索に失敗しました: '+e.message+'（表示中の一覧は直前の結果です）');
+                setChatSearchStatus('検索に失敗しました: '+e.message+'。'+(chatListLoaded?'表示中の一覧は直前の結果で、検索語とは一致しない場合があります。':'一覧はまだ表示できていません。')+'接続とログイン状態を確認して、検索語を編集するかページを再読み込みしてください。');
         }finally{
             if(ticket===chatSearchTicket)$('list').removeAttribute('aria-busy');
         }
@@ -151,7 +154,7 @@ async function refresh(){
     try{
         const rows=await api(chatListUrl());
         if(ticket!==chatSearchTicket)return;
-        allChats=rows;drawChatList();
+        allChats=rows;chatListLoaded=true;drawChatList();
     }finally{
         if(ticket===chatSearchTicket)$('list').removeAttribute('aria-busy');
     }

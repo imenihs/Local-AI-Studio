@@ -223,7 +223,8 @@ class AccessibilityUiTest(unittest.TestCase):
         for marker in ("detail=null;syncDetailButtons();",
                        "text('jobTitle','ジョブ詳細を読み込み中…')",
                        "text('jobTitle','ジョブ詳細を取得できませんでした')",
-                       "表示中の旧詳細では操作できません。",
+                       "詳細が表示されるまで中止・再試行・継承・"
+                       "正式反映は操作できません。",
                        "ジョブ詳細は表示しましたが、イベント履歴または一覧を更新できませんでした: ",
                        "ジョブの再投入は不要です。"):
             self.assertIn(marker, dev)
@@ -810,6 +811,33 @@ class AccessibilityUiTest(unittest.TestCase):
             dev.count("loadWorkflows().catch(showWorkflowsLoadError)"), 3)
         # 一覧取得経路に生エラーだけの表示を残さない。
         self.assertNotIn("loadWorkflows().catch(error)", dev)
+
+    def test_dev_select_job_clears_stale_detail_panels(self):
+        # 別ジョブ選択時に旧ジョブのバッジ・指標・工程・検証・
+        # イベントが残らず、取得失敗は理由と次アクションを示す
+        # （タスクBI）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("text('jobBadge','');$('jobBadge').className='badge';",
+                       "$('jobMetrics').replaceChildren();"
+                       "$('steps').replaceChildren();",
+                       "$('deadlineProgress').setAttribute"
+                       "('aria-valuenow','0');",
+                       "$('modelMetrics').replaceChildren();",
+                       "for(const panelId of ['modelInput','thinking',"
+                       "'answer','verification','remoteVerification',"
+                       "'instructionConflicts','review','git',"
+                       "'requestText'])text(panelId,'未取得');",
+                       "$('eventRows').replaceChildren();"
+                       "text('eventCount','');syncEventButtons();",
+                       "throw new Error('ジョブ詳細を取得できません"
+                       "でした: '+e.message+",
+                       "接続と権限を確認して、一覧から選び直して"
+                       "ください。"):
+            self.assertIn(marker, dev)
+        # 詳細取得より前に旧表示を消す。
+        self.assertLess(dev.index("$('steps').replaceChildren();"),
+                        dev.index("r=await api(apiBase+'/jobs/'+id)"))
+        self.assertNotIn("表示中の旧詳細では操作できません", dev)
 
 if __name__ == "__main__":
     unittest.main()

@@ -291,8 +291,11 @@ async function selectJob(id){if(unreadJobs.delete(id))renderJobNotify();selected
 // ハッシュが旧ジョブのままになる取り違え防止）。取得失敗時も
 // 無効のままにして、選び直しで再試行できることを示す。
 detail=null;syncDetailButtons();$('detail').hidden=false;text('jobTitle','ジョブ詳細を読み込み中…');text('jobMeta',id.slice(0,8));text('jobNotice','');
+// 旧ジョブのバッジ・指標・工程・検証・イベント等が新しい選択の
+// 詳細に見えないよう、取得前に表示を空へ戻す（タスクBI）。
+text('jobBadge','');$('jobBadge').className='badge';$('jobMetrics').replaceChildren();$('steps').replaceChildren();$('deadlineBar').style.width='0%';$('deadlineProgress').setAttribute('aria-valuenow','0');text('deadlineText','');$('modelMetrics').replaceChildren();for(const panelId of ['modelInput','thinking','answer','verification','remoteVerification','instructionConflicts','review','git','requestText'])text(panelId,'未取得');$('eventRows').replaceChildren();text('eventCount','');syncEventButtons();
 let gen=generation;let r;
-try{r=await api(apiBase+'/jobs/'+id)}catch(e){if(gen!==generation)return;text('jobTitle','ジョブ詳細を取得できませんでした');text('jobNotice','一覧からこのジョブを選び直して再試行してください。表示中の旧詳細では操作できません。');throw e}
+try{r=await api(apiBase+'/jobs/'+id)}catch(e){if(gen!==generation)return;text('jobTitle','ジョブ詳細を取得できませんでした');text('jobNotice','ジョブ詳細を取得できませんでした: '+e.message+'。接続と権限を確認して、一覧からこのジョブを選び直して再試行してください。詳細が表示されるまで中止・再試行・継承・正式反映は操作できません。');throw new Error('ジョブ詳細を取得できませんでした: '+e.message+'。接続と権限を確認して、一覧から選び直してください。')}
 if(gen!==generation)return;renderDetail(r);
 try{await loadEvents();await loadJobs()}catch(e){if(gen!==generation)return;throw new Error('ジョブ詳細は表示しましたが、イベント履歴または一覧を更新できませんでした: '+e.message+'。「更新」を押して確認してください。ジョブの再投入は不要です。')}}
 // 定期更新の本体。多重実行を防ぎ、401 のときは未認証状態に戻して接続を促す。

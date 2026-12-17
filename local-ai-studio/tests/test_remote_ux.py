@@ -1033,3 +1033,28 @@ class RemoteUXTest(unittest.TestCase):
         self.assertNotIn('loadAgentJobs().catch(e => '
                          'showError("agent-result", e))', js)
         self.assertNotIn('else showError("agent-result",e);', js)
+
+    def test_grant_failures_explain_permission_and_state(self):
+        # 資源割当の初回・再読込・保存失敗は、表示状態・未保存選択・
+        # 対象ユーザーとadmin権限確認・次アクションを示す。初回失敗で
+        # 「読み込み中…」を残さない（タスクBI）。
+        settings = (ROOT / 'remote-settings.js').read_text(
+            encoding='utf-8')
+        for marker in ('表示中の割当は前回読み込んだままで、'
+                       '最新とは限りません。',
+                       '割当はまだ表示できていません。',
+                       '未保存の選択は残っています。',
+                       '個別管理者（admin）のログインと接続を確認して、',
+                       'の資源割当 [',
+                       '保存完了を確認',
+                       '帰属確認だけ完了している場合でも、割当の'
+                       '保存完了とは',
+                       'if (!grantState) $("grant-resources")'
+                       '.textContent =',
+                       '資源割当を表示できていません。'):
+            self.assertIn(marker, settings)
+        self.assertNotIn(
+            '"資源割当を保存できませんでした: " + e.message));',
+            settings)
+
+

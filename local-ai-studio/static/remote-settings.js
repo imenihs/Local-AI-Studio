@@ -1051,8 +1051,13 @@ $("grant-reload").onclick = async () => {
   if (grantDirty && !confirm("未保存の割当変更があります。再読み込みすると変更は破棄されます。続けますか？")) return;
   const e = await loadGrants();
   if (e) showError("grant-result", new Error(
-    "資源割当を再読み込みできませんでした: " + e.message +
-    "。表示中の割当と選択はそのままです。"));
+    "資源割当を再読み込みできませんでした: " + e.message + "。" +
+    (grantState
+      ? "表示中の割当は前回読み込んだままで、最新とは限りません。"
+      : "割当はまだ表示できていません。") +
+    (grantDirty ? "未保存の選択は残っています。" : "") +
+    "個別管理者（admin）のログインと接続を確認して、" +
+    "「再読み込み」をもう一度押してください。"));
 };
 $("grant-save").onclick = async () => {
   if (savingGrants || loadingGrants) return;
@@ -1109,7 +1114,12 @@ $("grant-save").onclick = async () => {
     }
   } catch (e) {
     showError("grant-result", new Error(
-      "資源割当を保存できませんでした: " + e.message));
+      "ユーザー「" + user.username + "」の資源割当 [" +
+      (wanted.join(", ") || "なし") + "] の保存完了を確認" +
+      "できませんでした: " + e.message +
+      "。帰属確認だけ完了している場合でも、割当の保存完了とは" +
+      "限りません。個別管理者（admin）のログインと接続を確認" +
+      "してください。"));
     const reloadError = await loadGrants();
     if (reloadError) $("grant-result").textContent +=
       "\n\n割当表示の再読み込みもできませんでした: " +
@@ -1124,8 +1134,16 @@ $("grant-save").onclick = async () => {
   finally { savingGrants = false; refreshGrantDirty(); }
 };
 loadGrants().then((e) => {
-  if (e) showError("grant-result", new Error(
+  if (!e) return;
+  // 初回失敗で「読み込み中…」を残さず、権限不足の可能性と
+  // 次アクションを一覧欄自体にも示す（タスクBI）。
+  if (!grantState) $("grant-resources").textContent =
+    "資源割当を表示できていません。個別管理者（admin）の" +
+    "ログインと接続を確認して、「再読み込み」を押してください。";
+  showError("grant-result", new Error(
     "資源割当を読み込めませんでした: " + e.message +
-    "。「再読み込み」を押して再試行してください。"));
+    "。割当はまだ表示できていません。個別管理者（admin）の" +
+    "ログインと接続を確認して、「再読み込み」を押して" +
+    "再試行してください。"));
 });
 loadSettings();

@@ -139,7 +139,7 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("setChatSearchStatus(($('chatSearch')?.value||'').trim()?'検索中…':'')",
                       core)
         self.assertIn("検索に失敗しました: '+e.message", core)
-        self.assertIn("表示中の一覧は直前の結果です", core)
+        self.assertIn("表示中の一覧は直前の結果で", core)
         self.assertIn("$('list').setAttribute('aria-busy','true')", core)
         # 検索失敗でalertを出して入力を遮らない。
         schedule = core.split("function scheduleChatSearch()")[1].split(
@@ -1084,6 +1084,22 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, ui)
         self.assertNotIn("feedback.textContent=err.message||"
                          "'保存できませんでした。'", ui)
+
+    def test_chat_search_failure_explains_stale_and_retry(self):
+        # 検索失敗は直前結果の有無を区別し、検索語と一致しない
+        # 可能性と次アクションを示す（タスクBI）。
+        core = self.js["index-core.js"]
+        for marker in ("let chatSearchTimer=null,chatSearchTicket=0,"
+                       "chatListLoaded=false;",
+                       "allChats=rows;chatListLoaded=true;drawChatList();",
+                       "表示中の一覧は直前の結果で、検索語とは"
+                       "一致しない場合があります。",
+                       "一覧はまだ表示できていません。",
+                       "接続とログイン状態を確認して、検索語を編集するか"
+                       "ページを再読み込みしてください。"):
+            self.assertIn(marker, core)
+        self.assertEqual(core.count("chatListLoaded=true"), 2)
+        self.assertNotIn("（表示中の一覧は直前の結果です）", core)
 
 if __name__ == "__main__":
     unittest.main()
