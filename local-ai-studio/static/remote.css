@@ -495,4 +495,36 @@ dialog:open{border-color:var(--accent)}
 ::-webkit-scrollbar-thumb:hover{background:var(--accent)}
 ::-webkit-scrollbar-corner{background:transparent}
 }
+/* 量の目盛り（meter）の注意・危険の域と、値が決まっていない
+   進捗バーは、最適な域・値のある進捗だけ色をそろえても
+   ブラウザ内部の部品には届かず既定色のままで、注意すべき
+   状態かどうか見分けが付かなかったため、警告色・危険色と
+   補助文字色へそろえる。
+   操作できない領域（inert）・無効な入力欄のまとまりと
+   選択肢のまとまり、まだ定義されていない要素、別窓で開く
+   リンクは、読み上げや属性では伝わっても見た目に手がかりが
+   無く、押せないこと・未完成であること・別窓で開くことが
+   分からなかったため、薄さ・補助文字色・非表示・矢印印でも
+   示す。
+   複数行入力欄の大きさ変更つまみ、入力欄の消去・パスワード
+   表示ボタン、ファイル選択ボタンの重ねた・押した状態は
+   ブラウザ既定の見た目・カーソルのままで、つかめること・
+   押せることが分からなかったため、地色とカーソル・枠の色へ
+   そろえる（タスクDC）。 */
+@media screen{
+meter::-webkit-meter-suboptimum-value{background:var(--warn,#e5c17a)}
+meter::-webkit-meter-even-less-good-value{background:var(--bad,#ff9b9b)}
+progress:indeterminate::-moz-progress-bar{background:var(--muted)}
+progress:not([value])::-webkit-progress-value{background:var(--muted)}
+[inert]{opacity:.6}
+fieldset:disabled{opacity:.6}
+optgroup:disabled{color:var(--muted)}
+:not(:defined){visibility:hidden}
+a[target=_blank]::after{content:" ↗";font-size:.85em}
+textarea::-webkit-resizer{background:transparent}
+input::-ms-clear{cursor:pointer}
+input[type=password]::-ms-reveal{cursor:pointer}
+input[type=file]::file-selector-button:hover{border-color:var(--accent)}
+input[type=file]::file-selector-button:active{border-color:var(--accent);font-weight:600}
+}
 

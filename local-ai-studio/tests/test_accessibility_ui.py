@@ -2330,6 +2330,65 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn("::-webkit-scrollbar-corner"
                           "{background:transparent}", css)
 
+    def test_meter_warning_and_indeterminate_progress_match_theme(self):
+        # 量の目盛り（meter）の注意・危険の域と、値が決まって
+        # いない進捗バーは、最適な域・値のある進捗だけ色を
+        # そろえてもブラウザ内部の部品には届かず既定色のままで、
+        # 注意すべき状態かどうか見分けが付かなかったため、
+        # 警告色・危険色と補助文字色へそろえる（タスクDC）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("meter::-webkit-meter-suboptimum-value"
+                          "{background:var(--warn,#e5c17a)}", css)
+            self.assertIn("meter::-webkit-meter-even-less-good-value"
+                          "{background:var(--bad,#ff9b9b)}", css)
+            self.assertIn("progress:indeterminate::-moz-progress-bar"
+                          "{background:var(--muted)}", css)
+            self.assertIn("progress:not([value])"
+                          "::-webkit-progress-value"
+                          "{background:var(--muted)}", css)
+
+    def test_inert_undefined_and_external_link_are_visible(self):
+        # 操作できない領域（inert）・無効な入力欄のまとまりと
+        # 選択肢のまとまり、まだ定義されていない要素、別窓で
+        # 開くリンクは、読み上げや属性では伝わっても見た目に
+        # 手がかりが無く、押せないこと・未完成であること・
+        # 別窓で開くことが分からなかったため、薄さ・補助文字色・
+        # 非表示・矢印印でも示す（タスクDC）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("[inert]{opacity:.6}", css)
+            self.assertIn("fieldset:disabled{opacity:.6}", css)
+            self.assertIn("optgroup:disabled{color:var(--muted)}", css)
+            self.assertIn(":not(:defined){visibility:hidden}", css)
+            self.assertIn('a[target=_blank]::after{content:" ↗";'
+                          'font-size:.85em}', css)
+
+    def test_resizer_clear_reveal_and_file_button_states(self):
+        # 複数行入力欄の大きさ変更つまみ、入力欄の消去・
+        # パスワード表示ボタン、ファイル選択ボタンの重ねた・
+        # 押した状態はブラウザ既定の見た目・カーソルのままで、
+        # つかめること・押せることが分からなかったため、地色と
+        # カーソル・枠の色へそろえる（タスクDC）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("textarea::-webkit-resizer"
+                          "{background:transparent}", css)
+            self.assertIn("input::-ms-clear{cursor:pointer}", css)
+            self.assertIn("input[type=password]::-ms-reveal"
+                          "{cursor:pointer}", css)
+            self.assertIn("input[type=file]::file-selector-button:hover"
+                          "{border-color:var(--accent)}", css)
+            self.assertIn("input[type=file]::file-selector-button:active"
+                          "{border-color:var(--accent);font-weight:600}",
+                          css)
+
 
 
 if __name__ == "__main__":
