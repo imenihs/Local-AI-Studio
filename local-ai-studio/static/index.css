@@ -899,5 +899,27 @@ button{display:none!important}
 tfoot td,tfoot th{position:sticky;bottom:0;z-index:1;background:var(--bg);box-shadow:inset 0 2px 0 var(--border)}
 button::-moz-focus-inner{border:0;padding:0}
 }
+/* Firefoxはキーボードフォーカス時に既定の点線枠を別に
+   出し、:focus-visible の輪郭と二重に見え得たため、同じ
+   輪郭へそろえる（強制カラーではシステム色へ戻す）。
+   不正な入力欄もFirefoxだけ赤い影を足し、枠の色で示す
+   他ブラウザと見え方が違ったため、影を外してそろえる。
+   タップ時の既定ハイライトとダブルタップ拡大の待ちは
+   ボタン等だけ止めており、リンク・入力欄・ラベルでは
+   残っていたため、そちらも止め（範囲スライダーは
+   つまみのドラッグを妨げないよう除く）、ボタン等の
+   長押しでiOSの既定メニューが出て操作を邪魔しない
+   ようにする。ダイアログ・ポップオーバー・複数行欄・
+   コード表示は端までスクロールすると勢いが背後の
+   画面へ伝わり、背景が動いて現在位置を見失い得た
+   ため、内側で止める（タスクDP）。 */
+@media screen{
+:-moz-focusring{outline:2px solid var(--accent);outline-offset:2px}
+@media(forced-colors:active){:-moz-focusring{outline-color:Highlight}}
+input:-moz-ui-invalid,select:-moz-ui-invalid,textarea:-moz-ui-invalid{box-shadow:none}
+a,input:not([type=range]),textarea,label,[role=button]{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button,summary,label,[role=button]{-webkit-touch-callout:none}
+dialog,[popover]:popover-open,textarea,pre{overscroll-behavior:contain}
+}
 
 

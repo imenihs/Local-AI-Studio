@@ -3103,5 +3103,58 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(
                 "button::-moz-focus-inner{border:0;padding:0}", css)
 
+    def test_firefox_focus_ring_and_invalid_shadow_match(self):
+        # Firefoxはキーボードフォーカス時に既定の点線枠を
+        # 別に出し、:focus-visible の輪郭と二重に見え得た
+        # ため、同じ輪郭へそろえる（強制カラーではシステム
+        # 色へ戻す）。不正な入力欄もFirefoxだけ赤い影を足し、
+        # 枠の色で示す他ブラウザと見え方が違ったため、影を
+        # 外してそろえる（タスクDP）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                ":-moz-focusring{outline:2px solid var(--accent);"
+                "outline-offset:2px}", css)
+            self.assertIn(
+                "@media(forced-colors:active)"
+                "{:-moz-focusring{outline-color:Highlight}}", css)
+            self.assertIn(
+                "input:-moz-ui-invalid,select:-moz-ui-invalid,"
+                "textarea:-moz-ui-invalid{box-shadow:none}", css)
+
+    def test_touch_defaults_cover_links_fields_and_labels(self):
+        # タップ時の既定ハイライトとダブルタップ拡大の待ちは
+        # ボタン等だけ止めており、リンク・入力欄・ラベルでは
+        # 残っていたため、そちらも止める（範囲スライダーは
+        # つまみのドラッグを妨げないよう除く）。ボタン等の
+        # 長押しでiOSの既定メニューが出て操作を邪魔しない
+        # ようにする（タスクDP）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "a,input:not([type=range]),textarea,label,"
+                "[role=button]{touch-action:manipulation;"
+                "-webkit-tap-highlight-color:transparent}", css)
+            self.assertIn(
+                "button,summary,label,[role=button]"
+                "{-webkit-touch-callout:none}", css)
+
+    def test_dialog_and_code_scroll_does_not_chain(self):
+        # ダイアログ・ポップオーバー・複数行欄・コード表示は
+        # 端までスクロールすると勢いが背後の画面へ伝わり、
+        # 背景が動いて現在位置を見失い得たため、内側で
+        # 止める（タスクDP）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "dialog,[popover]:popover-open,textarea,pre"
+                "{overscroll-behavior:contain}", css)
+
 if __name__ == "__main__":
     unittest.main()
