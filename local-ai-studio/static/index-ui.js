@@ -517,10 +517,10 @@ $('accountLogout').onclick=async()=>{
     if(busy||uploading||$('accountLogout').disabled||!confirm('ログアウトしますか？未送信の下書きは消えます。'))return;
     $('accountLogout').dataset.accountBusy='1';$('accountLogout').disabled=true;if(typeof updateSendButton==='function')updateSendButton();
     try{
-        if(remoteWeb){const r=await fetch(appPath('/session'),{method:'DELETE'});if(!r.ok)throw await responseError(r)}
+        if(remoteWeb){const r=await directFetch(appPath('/session'),{method:'DELETE'});if(!r.ok)throw await responseError(r)}
         else{
             // キーとCookieの両方を消す。旧主体のキャッシュは再読込で破棄する。
-            const r=await fetch(appPath('/api/auth/logout'),{method:'POST',headers:bearer()});if(!r.ok)throw await responseError(r);
+            const r=await directFetch(appPath('/api/auth/logout'),{method:'POST',headers:bearer()});if(!r.ok)throw await responseError(r);
             localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot);key='';
         }
         location.reload();
@@ -621,7 +621,7 @@ $('login').onclick=()=>{
             try{
                 let r;
                 if(remoteWeb){
-                    const response=await fetch(appPath('/session/code'));
+                    const response=await directFetch(appPath('/session/code'));
                     if(!response.ok)throw await responseError(response);
                     r=await response.json();
                 }else r=await api('/api/remote-login-code');
@@ -649,7 +649,7 @@ $('login').onclick=()=>{
             const submit=$('modalForm').querySelector('button[type=submit]');
             if(submit)submit.disabled=true;
             try{
-                const response=await fetch(appPath('/session'),{method:'DELETE'});
+                const response=await directFetch(appPath('/session'),{method:'DELETE'});
                 if(!response.ok)throw await responseError(response);
                 location.reload();
             }catch(err){
@@ -670,7 +670,7 @@ $('login').onclick=()=>{
             const submit=$('modalForm').querySelector('button[type=submit]');
             if(submit)submit.disabled=true;
             try{
-                const response=await fetch('/api/auth/logout',{method:'POST'});
+                const response=await directFetch('/api/auth/logout',{method:'POST'});
                 if(!response.ok)throw await responseError(response);
                 location.reload();
             }catch(err){logout.disabled=false;setModalActionBusy(false);if(submit)submit.disabled=false;alert('ログアウトできませんでした: '+err.message+'。ログイン状態はそのままです。')}
@@ -683,7 +683,7 @@ $('login').onclick=()=>{
             // ユーザーログイン。直接接続は Studio の /api/auth/login、中継経由は
             // 中継の /session へ JSON で送る。どちらも Cookie セッションになる。
             const url=remoteWeb?appPath('/session'):'/api/auth/login';
-            const response=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password:passInput.value})});
+            const response=await directFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password:passInput.value})});
             if(!response.ok)throw await responseError(response);
             if(!remoteWeb){key='';localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot)}
             passInput.value='';$('input').value='';drafts.clear();resetChat();location.reload();
@@ -695,7 +695,7 @@ $('login').onclick=()=>{
         const folded=raw.normalize('NFKC');
         const entered=remoteWeb&&/^[0-9\s-]+$/.test(folded)?folded.replace(/[\s-]/g,''):raw;
         if(remoteWeb){
-            const response=await fetch(appPath('/session'),{method:'POST',headers:{Authorization:'Bearer '+entered}});
+            const response=await directFetch(appPath('/session'),{method:'POST',headers:{Authorization:'Bearer '+entered}});
             if(!response.ok)throw await responseError(response);
         }else{
             const previous=key;key=entered;

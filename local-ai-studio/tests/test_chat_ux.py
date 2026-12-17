@@ -1177,5 +1177,24 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, ui)
 
 
+    def test_error_fallback_and_direct_fetch_are_japanese(self):
+        # detailが無い403/404/409を「通信エラー」だけにせず確認先を
+        # 示し、api()を通らない直接fetchの通信断も生の英語で出さない
+        # （タスクBP）。
+        core = self.js["index-core.js"]
+        for marker in ("response.status===403?'この操作を行う権限が"
+                       "ありません。",
+                       "response.status===404?'対象が見つかりませんでした。",
+                       "response.status===409?'ほかの操作と競合しました。",
+                       "async function directFetch(url,opts){try{return "
+                       "await fetch(url,opts)}catch(e){throw "
+                       "networkError(e)}}"):
+            self.assertIn(marker, core)
+        for name in ("index-handlers.js", "index-render.js",
+                     "index-ui.js"):
+            self.assertIn("await directFetch(", self.js[name], name)
+            self.assertNotIn("await fetch(", self.js[name], name)
+
+
 if __name__ == "__main__":
     unittest.main()

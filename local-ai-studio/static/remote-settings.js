@@ -337,6 +337,9 @@ function renderSettings(syncFields = true) {
           `<button data-gh-del="${esc(n)}"${savingSettings || discardingSettings || registeringAgent || busyAgents.size ? " disabled" : ""} aria-label="GitHubソース「${esc(n)}」を削除">削除</button></td></tr>`;
       }).join("") + "</table>"
     : "<p class=\"note\">GitHubソースはまだ登録されていません。下の「＋ GitHubソースを登録・編集」から登録し、「設定を保存」で確定してください。</p>";
+  // 削除対象化は再描画で押したボタン自体が消えるため、結果を
+  // 読み上げ可能な結果欄へ出し、フォーカスも一覧近くの見出しへ
+  // 移す（bodyへ落ちて現在位置を見失わない。タスクBP）。
   document.querySelectorAll("[data-ssh-del]").forEach((b) => {
     b.onclick = () => {
       if (b.disabled || savingSettings || discardingSettings || registeringAgent || busyAgents.size) return;
@@ -344,6 +347,11 @@ function renderSettings(syncFields = true) {
       delete currentRemote.ssh_targets[b.dataset.sshDel];
       setDirty(true);
       renderSettings(false);
+      show("settings-result",
+        `SSH接続先「${b.dataset.sshDel}」を削除対象にしました。` +
+        "まだ保存されていません。「設定を保存」で反映され、" +
+        "保存前なら「変更を破棄」で戻せます。");
+      $("ssh-editor-summary").focus();
     };
   });
   document.querySelectorAll("[data-gh-del]").forEach((b) => {
@@ -353,6 +361,11 @@ function renderSettings(syncFields = true) {
       delete currentRemote.github_sources[b.dataset.ghDel];
       setDirty(true);
       renderSettings(false);
+      show("settings-result",
+        `GitHubソース「${b.dataset.ghDel}」を削除対象にしました。` +
+        "まだ保存されていません。「設定を保存」で反映され、" +
+        "保存前なら「変更を破棄」で戻せます。");
+      $("gh-editor-summary").focus();
     };
   });
   // 編集: 登録済みの値をフォームへ戻し、書き換えて「一覧へ追加」で上書きする。

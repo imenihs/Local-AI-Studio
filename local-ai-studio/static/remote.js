@@ -97,6 +97,18 @@ function detailText(detail) {
   return "";
 }
 
+// detailが無い応答でも権限不足・対象なし・競合を「HTTP 403 Forbidden」
+// 等の生表示にせず確認先を示す。HTTP番号は残し、次アクション判定
+// （nextAction の 403 等）も効くようにする（タスクBP）。
+function httpErrorText(status) {
+  if (status === 401) return "認証が必要です。ログインとAPIキーを確認してください。（HTTP 401）";
+  if (status === 403) return "この操作を行う権限がありません。ログイン中のアカウントと権限を確認してください。（HTTP 403）";
+  if (status === 404) return "対象が見つかりませんでした。削除済みか、表示が古い可能性があります。「状態を更新」で確認してください。（HTTP 404）";
+  if (status === 409) return "ほかの操作と競合しました。「状態を更新」で現在の状態を確認してからもう一度お試しください。（HTTP 409）";
+  if (status === 429) return "混み合っています。時間をおいてもう一度お試しください。（HTTP 429）";
+  if (status >= 500) return "サーバー側でエラーが発生しました。時間をおいてもう一度お試しください。（HTTP " + status + "）";
+  return "通信エラー（HTTP " + status + "）";
+}
 async function api(path, options = {}, retried = false) {
   const headers = { ...(options.headers || {}),
     ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}) };
@@ -124,7 +136,7 @@ async function api(path, options = {}, retried = false) {
     const err = new Error(detailText(body.detail) || body.error || (gateway
       ? "サーバーに接続できませんでした（HTTP " + res.status + "）。" +
         "アプリが再起動中または停止している可能性があります"
-      : "HTTP " + res.status + " " + res.statusText));
+      : httpErrorText(res.status)));
     err.status = res.status;
     err.code = body.code || (gateway ? "SERVER_UNREACHABLE" : null);
     err.connection = gateway;
@@ -1678,7 +1690,7 @@ async function updateModel(alias, model) {
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));
       throw new Error(detailText(body.detail) || body.error ||
-        ("HTTP " + res.status + " " + res.statusText));
+        httpErrorText(res.status));
     }
     // NDJSONストリームを1行ずつ読み、進捗をその場で画面へ反映する。
     const reader = res.body.getReader();

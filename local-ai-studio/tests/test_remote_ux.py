@@ -1161,5 +1161,32 @@ class RemoteUXTest(unittest.TestCase):
                        '失効していなければ、"'):
             self.assertIn(marker, settings)
 
+    def test_error_fallback_and_delete_notice(self):
+        # detailが無い403/404/409を生のHTTP表示にせず確認先を示し
+        # （タスクBP）、SSH/GitHubの削除対象化は結果通知と
+        # フォーカス移動で現在位置を見失わせない。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('function httpErrorText(status) {',
+                       'status === 403) return "この操作を行う権限が'
+                       'ありません。',
+                       'status === 404) return "対象が見つかりません'
+                       'でした。',
+                       'status === 409) return "ほかの操作と競合'
+                       'しました。',
+                       ': httpErrorText(res.status)));'):
+            self.assertIn(marker, js)
+        self.assertNotIn('"HTTP " + res.status + " " + res.statusText',
+                         js)
+        settings = (ROOT / 'remote-settings.js').read_text(
+            encoding='utf-8')
+        for marker in ('`SSH接続先「${b.dataset.sshDel}」を削除対象に'
+                       'しました。`',
+                       '$("ssh-editor-summary").focus();',
+                       '`GitHubソース「${b.dataset.ghDel}」を削除対象に'
+                       'しました。`',
+                       '$("gh-editor-summary").focus();'):
+            self.assertIn(marker, settings)
+
+
 
 

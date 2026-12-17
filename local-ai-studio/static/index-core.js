@@ -28,7 +28,9 @@ function detailText(detail){
 async function responseError(response){
     let detail;
     try{detail=(await response.json()).detail}catch{}
-    const fallback=response.status===401?'APIキーを確認してください。':response.status===429?'混み合っています。時間をおいてもう一度お試しください。（HTTP 429）':response.status>=500?'サーバー側でエラーが発生しました。時間をおいてもう一度お試しください。（HTTP '+response.status+'）':'通信エラー（HTTP '+response.status+'）';
+    // detailが無い応答（中継・プロキシ等）でも権限不足・対象なし・競合を
+    // 「通信エラー」と誤認させず、確認先を示す（タスクBP）。
+    const fallback=response.status===401?'APIキーを確認してください。':response.status===403?'この操作を行う権限がありません。ログイン中のアカウントと権限を確認してください。（HTTP 403）':response.status===404?'対象が見つかりませんでした。削除済みか、表示が古い可能性があります。ページを再読み込みして確認してください。（HTTP 404）':response.status===409?'ほかの操作と競合しました。表示を再読み込みして、現在の状態を確認してからもう一度お試しください。（HTTP 409）':response.status===429?'混み合っています。時間をおいてもう一度お試しください。（HTTP 429）':response.status>=500?'サーバー側でエラーが発生しました。時間をおいてもう一度お試しください。（HTTP '+response.status+'）':'通信エラー（HTTP '+response.status+'）';
     const message=detailText(detail);
     let err=Error(message?message:fallback);
     err.status=response.status;
@@ -42,6 +44,9 @@ function networkError(err){
     const e=Error(navigator.onLine===false?'オフラインです。接続が戻ったらもう一度お試しください。':'サーバーに接続できませんでした。接続を確認してもう一度お試しください。');
     e.network=true;e.cause=err;return e;
 }
+// api()を通らない直接fetch（添付・ダウンロード・ログイン等）でも、
+// 通信断を生の英語（Failed to fetch等）で出さない（タスクBP）。
+async function directFetch(url,opts){try{return await fetch(url,opts)}catch(e){throw networkError(e)}}
 async function api(path,opts={}){
     // GETだけ通信断時に1回だけ自動再試行する。POST等は二重送信になるため再送しない。
     const retryable=!opts.method||opts.method==='GET';

@@ -903,5 +903,22 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(marker, dev)
 
 
+    def test_dev_api_error_fallback_explains_permission(self):
+        # dev画面でdetailが無い403/404/409や通信断を生表示にせず、
+        # 権限・状態の確認先を示す（タスクBP）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("function httpErrorText(status){",
+                       "status===403?'この操作を行う権限がありません。",
+                       "status===404?'対象が見つかりませんでした。",
+                       "status===409?'ほかの操作と競合しました。",
+                       "throw Error(httpErrorText(r.status))",
+                       "detailText(data.detail)||data.error||"
+                       "httpErrorText(r.status)",
+                       "'サーバーに接続できませんでした。接続を確認して"
+                       "もう一度お試しください。'"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("throw Error('HTTP '+r.status)", dev)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -36,7 +36,10 @@ function error(e){text('globalError',e?String(e.message||e):'')}
 // 中継経由（remoteWeb）では Bearer キーを送らずセッションに任せる。
 // detailは文字列とは限らない（入力検証エラーは[{loc,msg}]）。項目名付きで読める形へ整える。
 function detailText(detail){if(typeof detail==='string')return detail;if(Array.isArray(detail))return detail.map(item=>{if(typeof item==='string')return item;const field=Array.isArray(item?.loc)?item.loc.filter(x=>x!=='body').join('.'):'';const message=item?.msg||item?.message||'';return message?(field?field+': '+message:message):''}).filter(Boolean).join('／');if(detail&&typeof detail==='object')return detail.msg||detail.message||'';return ''}
-async function api(path,options={}){let r=await fetch(appPath(path),{...options,cache:'no-store',headers:{...(remoteWeb||!key?{}:{Authorization:'Bearer '+key}),'Content-Type':'application/json',...(options.headers||{})}});if(r.status===204)return null;let data;try{data=await r.json()}catch{throw Error('HTTP '+r.status)}if(!r.ok){const err=Error(detailText(data.detail)||data.error||'HTTP '+r.status);err.status=r.status;throw err}return data}
+// detailが無い応答でも権限不足・対象なし・競合を「HTTP 403」等の
+// 生表示にせず確認先を示す。通信断も生の英語で出さない（タスクBP）。
+function httpErrorText(status){return status===401?'認証が必要です。接続キーとログインを確認してください。（HTTP 401）':status===403?'この操作を行う権限がありません。ログイン中のアカウントと権限を確認してください。（HTTP 403）':status===404?'対象が見つかりませんでした。削除済みか、表示が古い可能性があります。「更新」で確認してください。（HTTP 404）':status===409?'ほかの操作と競合しました。「更新」で現在の状態を確認してからもう一度お試しください。（HTTP 409）':status===429?'混み合っています。時間をおいてもう一度お試しください。（HTTP 429）':status>=500?'サーバー側でエラーが発生しました。時間をおいてもう一度お試しください。（HTTP '+status+'）':'通信エラー（HTTP '+status+'）'}
+async function api(path,options={}){let r;try{r=await fetch(appPath(path),{...options,cache:'no-store',headers:{...(remoteWeb||!key?{}:{Authorization:'Bearer '+key}),'Content-Type':'application/json',...(options.headers||{})}})}catch(e){throw Error(navigator.onLine===false?'オフラインです。接続が戻ったらもう一度お試しください。':'サーバーに接続できませんでした。接続を確認してもう一度お試しください。')}if(r.status===204)return null;let data;try{data=await r.json()}catch{throw Error(httpErrorText(r.status))}if(!r.ok){const err=Error(detailText(data.detail)||data.error||httpErrorText(r.status));err.status=r.status;throw err}return data}
 const post=(path,obj)=>api(path,{method:'POST',body:JSON.stringify(obj)});
 // アカウント共通表示（担当AO）。メイン画面（担当AL/AK）と同じ主体・
 // role・期限の文言契約で /api/auth/me を表示する。新規共有JSは公開
