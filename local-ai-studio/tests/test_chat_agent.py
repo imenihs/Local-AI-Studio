@@ -6,6 +6,7 @@
 """
 import json
 import unittest
+from unittest.mock import Mock
 
 from studio.chat_agent import (ChatAgentTools, access_level,
                                allowed_tool_names, parse_tool_call)
@@ -232,6 +233,43 @@ class ChatLoopTest(AppCopyCase):
         r.raise_for_status()
         events = [json.loads(x) for x in r.text.splitlines() if x.strip()]
         return cid, events
+
+    def test_ssh_root_instruction_is_read_before_inference(self):
+        agent = self.m.dev_jobs.chat_agent
+        agent.remote.remote.update(allow_ssh=True, ssh_targets={'fixture-ssh': {'allowed': True}})
+        body = 'rule\n' * 1900 + 'END_OF_RULES'
+        agent.remote.ssh_operation = Mock(return_value={
+            'status': 'succeeded',
+            'data': {'files': [{'path': 'CLAUDE.md', 'content': body, 'truncated': False}]},
+        })
+
+        def script(n, messages):
+            self.assertEqual(n, 1)
+            data = json.loads(next(m['content'] for m in messages if m['role'] == 'tool'))
+            self.assertEqual(data['file']['content'], body)
+            return self.text_frames('指示書を確認しました。')
+
+        self.install_infer(script)
+        cid = self.c.post('/api/chats', json={}).json()['id']
+        request = {'chat_id': cid, 'text': 'CLAUDE.mdをまずよみ込んで', 'mode': 'auto',
+                   'reasoning_effort': 'high',
+                   'development_connection': {'method': 'ssh', 'target': 'fixture-ssh'}}
+        response = self.c.post('/api/chat', json=request).raise_for_status()
+        events = [json.loads(line) for line in response.text.splitlines()]
+        self.assertEqual([x['phase'] for x in events if x['type'] == 'tool'], ['start', 'ok'])
+        self.assertEqual(events[-1]['type'], 'done')
+        self.assertNotIn('END_OF_RULES', events[[x['type'] for x in events].index('tool')]['detail'])
+        self.assertFalse(self.calls[0][1]['think'])
+        self.assertNotIn('tools', self.calls[0][1])
+        agent.remote.ssh_operation.assert_called_once_with(
+            'fixture-ssh', 'read_instructions', params=None, job_id=None, base_sha=None, files=None)
+
+        agent.remote.ssh_operation.return_value = {'status': 'succeeded', 'data': {'files': []}}
+        response = self.c.post('/api/chat', json=request).raise_for_status()
+        events = [json.loads(line) for line in response.text.splitlines()]
+        self.assertEqual([x['phase'] for x in events if x['type'] == 'tool'], ['start', 'error'])
+        self.assertEqual(events[-1]['type'], 'done')
+        self.assertEqual(len(self.calls), 1)
 
     def test_tool_result_returns_to_model_and_is_recorded(self):
         def script(n, messages):

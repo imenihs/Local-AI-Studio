@@ -105,6 +105,8 @@ SYSTEM_GUIDANCE = (
     'get_development_job / get_development_diff で参照できる。'
     'SSH は ssh_operation（既存の固定操作のみ。任意コマンドは無い）で、'
     'SSH target は登録済みリモートプロジェクトを指し、ローカルworkspaceとは別である。'
+    'ルートのCLAUDE.md等を読む場合は ssh_operation の read_instructions を追加引数なしで実行する。'
+    'read_files の paths は登録済みプロジェクトのルートからの相対パスを使う。絶対パスを推測しない。'
     'probe成功は接続確認にすぎない。repo_state/read_instructions/list_files/read_filesで直接調査し、'
     'ローカル未登録を理由にgit fetch/clone/登録を要求しない。書込は隔離worktreeと明示承認に限定する。'
     '取得結果のstatusと実際の内容を確認し、未実行・未確認を成功と報告しない。'
