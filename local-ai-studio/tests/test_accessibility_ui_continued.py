@@ -757,5 +757,70 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
 
 
 
+    def test_images_fit_without_distortion(self):
+        # 画像・画像型入力は動画・SVGと違い
+        # 収め方が既定任せで、幅・高さの両方が
+        # 決まると縦横比が崩れて歪み得たため、
+        # 全体が見える収め方と中央寄せへ
+        # そろえる（タスクEH）。
+        for css in self.screens:
+            self.assertIn(
+                "@media screen{\n"
+                "img,input[type=image]"
+                "{object-fit:contain;"
+                "object-position:center}", css)
+            self.assertIn(
+                "@media print{\n"
+                "img{object-fit:contain;"
+                "object-position:center}", css)
+
+    def test_inline_svg_uses_text_color_and_parent_clicks(self):
+        # インラインSVGは塗りが既定の黒のままで、
+        # ダーク配色ではアイコン・図版が地へ
+        # 沈んで見えず、ボタン・リンク内のSVGは
+        # クリックの対象がSVG側になって操作の
+        # 判定がずれ得たため、文字色で塗り、
+        # 操作は親へ通す（タスクEH）。
+        for css in self.screens:
+            self.assertIn(
+                "object-position:center}\n"
+                "svg{fill:currentColor}\n"
+                "button svg,a svg"
+                "{pointer-events:none}", css)
+            self.assertIn(
+                "object-position:center}\n"
+                "svg{fill:currentColor}\n"
+                "input[type=search]", css)
+
+    def test_print_hides_inner_input_and_video_controls(self):
+        # 印刷では検索・数値・ファイル選択・
+        # 自動入力等の入力欄内部のボタンと動画の
+        # 操作部が紙に残り、押せない部品が値の
+        # 読み取りを邪魔していたため、日時・候補
+        # ボタンと同じく隠す（タスクEH）。
+        for css in self.screens:
+            self.assertIn(
+                "input[type=search]"
+                "::-webkit-search-cancel-button,"
+                "input[type=search]"
+                "::-webkit-search-results-button,"
+                "input[type=number]"
+                "::-webkit-inner-spin-button,"
+                "input[type=number]"
+                "::-webkit-outer-spin-button,"
+                "input[type=file]"
+                "::file-selector-button,"
+                "input::-webkit-clear-button,"
+                "input::-ms-clear,"
+                "input[type=password]::-ms-reveal,"
+                "input"
+                "::-webkit-contacts-auto-fill-button,"
+                "input"
+                "::-webkit-credentials-auto-fill-button,"
+                "input::-webkit-caps-lock-indicator,"
+                "video::-webkit-media-controls"
+                "{display:none}", css)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1315,5 +1315,29 @@ img{image-orientation:from-image}
 pre[dir=auto],textarea[dir=auto]{unicode-bidi:plaintext}
 time[datetime]::after{content:" (" attr(datetime) ")";font-size:.85em;color:#333333}
 }
+/* 画像・画像型入力は動画・SVGと違い収め方が
+   既定任せで、幅・高さの両方が決まると縦横比が
+   崩れて歪み得たため、全体が見える収め方と
+   中央寄せへそろえる。
+   インラインSVGは塗りが既定の黒のままで、
+   ダーク配色ではアイコン・図版の線や文字が
+   地へ沈んで見えず、ボタン・リンク内のSVGは
+   クリックの対象がSVG側になって操作の判定が
+   ずれ得たため、文字色で塗り、操作は親へ
+   通す（色を明示した図形はその色を保つ）。
+   印刷では検索・数値・ファイル選択・自動入力等の
+   入力欄内部のボタンと動画の操作部が紙に残り、
+   押せない部品が値の読み取りを邪魔していたため、
+   日時・候補ボタンと同じく隠す（タスクEH）。 */
+@media screen{
+img,input[type=image]{object-fit:contain;object-position:center}
+svg{fill:currentColor}
+button svg,a svg{pointer-events:none}
+}
+@media print{
+img{object-fit:contain;object-position:center}
+svg{fill:currentColor}
+input[type=search]::-webkit-search-cancel-button,input[type=search]::-webkit-search-results-button,input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button,input[type=file]::file-selector-button,input::-webkit-clear-button,input::-ms-clear,input[type=password]::-ms-reveal,input::-webkit-contacts-auto-fill-button,input::-webkit-credentials-auto-fill-button,input::-webkit-caps-lock-indicator,video::-webkit-media-controls{display:none}
+}
 
 
