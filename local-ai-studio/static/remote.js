@@ -1361,6 +1361,20 @@ function auditLabel(labels, value) {
   if (value == null || value === "") return "—";
   return labels[value] ? labels[value] + "（" + value + "）" : value;
 }
+// 空欄のままでは「記録なし」か「表示漏れ」か区別できないため — に
+// そろえる。長い詳細は表を押し広げないよう折りたたみ、先頭だけを
+// 見出しに出す。本文は必ずエスケープする（タスクBM）。
+function auditCell(value) {
+  return value == null || value === "" ? "—" : htmlText(value);
+}
+function auditDetailCell(e) {
+  const detail = e.detail == null ? "" : String(e.detail);
+  if (!detail) return "—";
+  if (detail.length <= 120) return htmlText(e.detail);
+  return "<details><summary>" + htmlText(detail.slice(0, 60)) +
+    "…（全" + detail.length + "文字）</summary>" +
+    htmlText(e.detail) + "</details>";
+}
 // ページ送りが押せない理由（検索中・端）を title で示す（タスクAR）。
 function syncAuditPaging() {
   $("audit-prev").title = auditLoading ? "検索中です"
@@ -1396,14 +1410,14 @@ async function loadAudit() {
     }
     const r = await api("/api/v1/admin/audit/search?" + params.toString());
     const rows = (r.entries || []).map((e) =>
-      "<tr><td>" + htmlText(String(e.ts || "").replace("T", " ")) +
+      "<tr><td>" + auditCell(String(e.ts || "").replace("T", " ")) +
       "</td><td>" + htmlText(auditLabel(AUDIT_EVENT_LABELS, e.event)) +
-      "</td><td>" + htmlText(e.operation) + "</td><td>" +
-      htmlText(e.target) + "</td><td>" + htmlText(e.job_id) +
+      "</td><td>" + auditCell(e.operation) + "</td><td>" +
+      auditCell(e.target) + "</td><td>" + auditCell(e.job_id) +
       "</td><td>" + htmlText(auditLabel(AUDIT_STATUS_LABELS, e.status)) +
       "</td><td>" +
       (e.duration_ms == null ? "—" : htmlText(e.duration_ms) + " ms") +
-      "</td><td>" + htmlText(e.detail) + "</td></tr>").join("");
+      "</td><td>" + auditDetailCell(e) + "</td></tr>").join("");
     $("audit-entries").innerHTML = rows
       ? "<table><caption>監査ログの検索結果</caption><tr><th scope='col'>時刻</th><th scope='col'>イベント</th><th scope='col'>操作</th><th scope='col'>対象</th>" +
         "<th scope='col'>ジョブID</th><th scope='col'>状態</th><th scope='col'>所要</th><th scope='col'>詳細</th></tr>" +
@@ -1673,7 +1687,14 @@ async function updateModel(alias, model) {
     let finalEvent = null;
     const handleLine = (line) => {
       if (!line.trim()) return;
-      const event = JSON.parse(line);
+      let event;
+      try { event = JSON.parse(line); } catch (_) {
+        // 壊れた進捗行を生の構文エラーで出すと、更新が進んだのか
+        // 分からない。成否不明として digest 確認へ誘導する（タスクBM）。
+        throw new Error("更新応答を読み取れませんでした。" +
+          "更新が完了したかは「一覧を再読み込み」でdigestを" +
+          "確認してください。変わっていなければ再試行できます。");
+      }
       if (event.type === "progress" || event.type === "started" ||
           event.type === "verifying") {
         if (event.percent != null)
@@ -1704,10 +1725,15 @@ async function updateModel(alias, model) {
     if (finalEvent.type === "done" && finalEvent.ok) {
       $("models-progress-bar").value = 100;
       $("models-progress-text").textContent = "完了";
-      show("models-result", finalEvent.message + "\n" +
+      // 動作確認の応答が欠けても更新自体は完了している。参照例外で
+      // 成功を失敗表示にしない（タスクBM）。
+      show("models-result",
+        (finalEvent.message || "モデルを更新しました") + "\n" +
         "digest: " + modelDigestShort(finalEvent.old_digest) + " → " +
         modelDigestShort(finalEvent.new_digest) + "\n" +
-        "動作確認の応答: " + (finalEvent.verify.response || ""));
+        "動作確認の応答: " +
+        (finalEvent.verify?.response ||
+          "（応答なし。digestが変わっていれば更新は完了しています）"));
     } else {
       $("models-progress-text").textContent = "失敗";
       show("models-result", "更新に失敗しました: " +

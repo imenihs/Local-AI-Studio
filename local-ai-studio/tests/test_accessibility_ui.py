@@ -401,9 +401,9 @@ class AccessibilityUiTest(unittest.TestCase):
         # 再取得で作り直しても再有効化せず、完了後は無効のまま残さない。
         # 読み上げ名に対象ジョブと状態を含める（タスクAJ）。
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
-        for marker in ("b.type='button';b.disabled=workflowBusy;",
-                       "b.ariaLabel='子ジョブ '+a.id.slice(0,8)",
-                       "b.onclick=()=>{if(workflowBusy)return;selectJob(a.id)",
+        for marker in ("b.type='button';b.disabled=workflowBusy||!aid;",
+                       "b.ariaLabel='子ジョブ '+aid.slice(0,8)",
+                       "b.onclick=()=>{if(workflowBusy||!aid)return;selectJob(aid)",
                        "$('workflowStages').querySelectorAll('button')"
                        ".forEach(b=>{b.disabled=v;"):
             self.assertIn(marker, dev)
@@ -693,7 +693,7 @@ class AccessibilityUiTest(unittest.TestCase):
                        "イベントはまだありません。ジョブが進行すると、"
                        "ここに履歴が表示されます。",
                        "td.colSpan=3",
-                       "if(!state.attempts.length)td.append("
+                       "if(!attempts.length)td.append("
                        "node('span','未実行','muted'))"):
             self.assertIn(marker, dev)
 

@@ -346,6 +346,11 @@ class ApiContractTests(unittest.TestCase):
         self.assertIn('modelsUpdating = false;\n    try {\n      await loadModels(true);', js)
         self.assertIn('モデル一覧を再読み込みできませんでした: ', js)
         self.assertIn('[data-model-update]:not([title])', js)
+        # 壊れた進捗行は成否不明として digest 確認へ誘導し、動作確認
+        # 応答が欠けても成功を失敗表示にしない（タスクBM）。
+        self.assertIn('更新応答を読み取れませんでした。', js)
+        self.assertIn('finalEvent.verify?.response', js)
+        self.assertNotIn('finalEvent.verify.response', js)
         # 中継経由でも画面が使えるよう、ゲートウェイ許可リストへ
         # admin/models だけ狭く通す（admin配下全体は開けない）。
         gateway = (root / 'mcp_gateway.py').read_text(encoding='utf-8')

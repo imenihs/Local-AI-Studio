@@ -116,6 +116,11 @@ class JobListUxTest(unittest.TestCase):
         self.assertIn('value="integrated">統合済み（対応不要）', html)
         self.assertIn('対応不要・破棄可', html)
         self.assertIn('category_label', html)
+        # 工程の状態記録が欠けても工程表全体を落とさず、その工程
+        # だけ状態未確認・未実行と出す（タスクBM）。
+        self.assertIn("||s||'状態未確認'", html)
+        self.assertIn('(w.state?.stages||[])[i]||{}', html)
+        self.assertIn('子ジョブIDが記録されていないため開けません', html)
 
 
 if __name__ == '__main__':

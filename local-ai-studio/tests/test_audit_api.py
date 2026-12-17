@@ -181,6 +181,11 @@ class AuditApiTest(unittest.TestCase):
         self.assertIn('/api/v1/admin/audit/search', js)
         # 監査本文は必ずエスケープしてから innerHTML へ入れる。
         self.assertIn('htmlText(e.detail', js)
+        # 空欄は — にそろえ、長い詳細は折りたたんで表を押し広げ
+        # ない（タスクBM）。
+        self.assertIn('function auditCell(value)', js)
+        self.assertIn('function auditDetailCell(e)', js)
+        self.assertIn('auditDetailCell(e)', js)
         self.assertIn('skipped_corrupt', js)
         self.assertIn('truncated', js)
         # 中継経由でも画面が使えるよう、ゲートウェイ許可リストへ
