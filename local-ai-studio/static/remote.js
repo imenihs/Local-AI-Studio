@@ -29,8 +29,22 @@ function agentLabel(a) {
   if (a.online === true) return "オンライン";
   return a.last_seen_at ? "オフライン" : "未接続";
 }
+function agentAgeText(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return "";
+  if (seconds < 60) return "約" + Math.floor(seconds) + "秒前";
+  if (seconds < 3600) return "約" + Math.floor(seconds / 60) + "分前";
+  if (seconds < 86400) return "約" + Math.floor(seconds / 3600) + "時間前";
+  return "約" + Math.floor(seconds / 86400) + "日前";
+}
 function agentLastSeen(a) {
-  return a.last_seen_at ? new Date(a.last_seen_at * 1000).toLocaleString("ja-JP") : "—";
+  if (!a.last_seen_at) return "—";
+  const when = new Date(a.last_seen_at * 1000).toLocaleString("ja-JP");
+  // サーバー算出の stale_seconds で鮮度を添える。絶対時刻だけでは
+  // 「たった今」か「数日前」か一目で分からない（タスクBD）。
+  const stale = Number.isFinite(a.stale_seconds) ? a.stale_seconds
+    : (Date.now() / 1000 - a.last_seen_at);
+  const age = agentAgeText(stale);
+  return age ? when + "（" + age + "）" : when;
 }
 const show = (id, value) => {
   $(id).textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);

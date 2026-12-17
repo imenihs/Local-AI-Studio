@@ -442,7 +442,7 @@ class ChatUxTest(unittest.TestCase):
                          handlers)
         self.assertNotIn("$('scope').value==='project'", handlers)
         run = self.js["index-run.js"]
-        for marker in ("let chatJobPollTimer=null,chatJobPolling=false;",
+        for marker in ("let chatJobPollTimer=null,chatJobPolling=false,chatJobPollFailures=0,chatJobPollFailureNotified=false;",
                        "if(chatJobPolling)return;",
                        "chatJobPolling=true;",
                        "}finally{chatJobPolling=false}"):
@@ -988,6 +988,41 @@ class ChatUxTest(unittest.TestCase):
                        "コードを保存できませんでした: ",
                        "ファイル名を変えてもう一度押してください。"):
             self.assertIn(marker, render)
+
+    def test_completed_run_refresh_failure_is_not_unsaved(self):
+        # 回答保存後の一覧更新失敗を「未保存の可能性あり」と誤表示し、
+        # 入力文を戻して二重送信させない（タスクBD）。
+        run = self.js["index-run.js"]
+        for marker in ("let completed=false;",
+                       "completed=true;",
+                       "回答は保存済みです。チャット一覧を更新できませんでした: ",
+                       "再送信は不要です。ページを再読み込みするか、"
+                       "検索欄を操作して一覧を更新してください。",
+                       "回答は保存済みです。表示の後処理に失敗しました: ",
+                       "if(text&&!completed&&!stopRequested&&"
+                       "!$('input').value)$('input').value=text;"):
+            self.assertIn(marker, run)
+        # 一覧更新は成功経路の内側で個別に受ける（外側catchへ落とさない）。
+        self.assertIn("try{await refresh()}catch(err){", run)
+        self.assertNotIn("attached=[];drawChips();\n        await refresh();",
+                         run)
+
+    def test_chat_job_poll_failures_are_not_silent_forever(self):
+        # 完了通知ポーリングが無言で失敗し続けず、3回連続で一度だけ
+        # 知らせ、復旧も知らせる（タスクBD）。
+        run = self.js["index-run.js"]
+        for marker in ("chatJobPollFailures++;",
+                       "if(chatJobPollFailures>=3&&"
+                       "!chatJobPollFailureNotified){",
+                       "完了通知を取得できていません（",
+                       "ログイン期限切れの場合は再ログインしてください。",
+                       "完了通知の取得が復旧しました。",
+                       "chatJobPollFailures=0;"
+                       "chatJobPollFailureNotified=false;"):
+            self.assertIn(marker, run)
+        self.assertNotIn("}catch{return}  // 通信失敗は次回ポーリングで"
+                         "再試行し、通知を落とさない", run)
+
 
 if __name__ == "__main__":
     unittest.main()

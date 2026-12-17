@@ -930,3 +930,17 @@ class RemoteUXTest(unittest.TestCase):
                        '$("models-progress-text").textContent = "失敗";',
                        '次にやること: 下の一覧で現在のdigestを確認し、'):
             self.assertIn(marker, js)
+
+    def test_agent_last_seen_shows_relative_age(self):
+        # 最終通信は絶対時刻だけでなく、サーバー算出の stale_seconds
+        # による相対表示（約N分前等）で鮮度が一目で分かる（タスクBD）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('function agentAgeText(seconds) {',
+                       'return "約" + Math.floor(seconds / 60) + "分前";',
+                       'return "約" + Math.floor(seconds / 86400) + "日前";',
+                       'Number.isFinite(a.stale_seconds) ? a.stale_seconds',
+                       'return age ? when + "（" + age + "）" : when;'):
+            self.assertIn(marker, js)
+        # 設定側の一覧も同じ関数を使うため、両表で鮮度表示がそろう。
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        self.assertIn('esc(agentLastSeen(a))', settings)

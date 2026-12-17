@@ -127,16 +127,22 @@ async function runChat(v,open,text){
     updateSendButton();
     $('stop').disabled=false;$('stop').title='生成を停止';
     setProgress('AIが検討中…');
+    let completed=false;
     try{
         await watchRun(v,open,chat);
+        completed=true;
         setProgress('');
         await render(v.out,v.answer.data);
         attached=[];drawChips();
-        await refresh();
+        try{await refresh()}catch(err){
+            // 回答は保存済み。一覧更新の失敗を「未保存の可能性あり」と
+            // 誤表示して入力文を戻すと、再送信で二重投稿になる（タスクBD）。
+            if(!detached)v.meta.textContent='回答は保存済みです。チャット一覧を更新できませんでした: '+err.message+'。再送信は不要です。ページを再読み込みするか、検索欄を操作して一覧を更新してください。';
+        }
     }catch(err){
         if(!detached){
-            v.meta.textContent=stopRequested?(stopFailed?'停止要求を送れませんでした: '+stopFailed.message+'。表示の監視は止めましたが、サーバ側では生成が続いて回答が保存される可能性があります。チャットを開き直して確認してください。':'停止しました'):err.message+'（未保存の可能性あり）';
-            if(text&&!stopRequested&&!$('input').value)$('input').value=text;
+            v.meta.textContent=stopRequested?(stopFailed?'停止要求を送れませんでした: '+stopFailed.message+'。表示の監視は止めましたが、サーバ側では生成が続いて回答が保存される可能性があります。チャットを開き直して確認してください。':'停止しました'):completed?'回答は保存済みです。表示の後処理に失敗しました: '+err.message+'。再送信は不要です。チャットを開き直して確認してください。':err.message+'（未保存の可能性あり）';
+            if(text&&!completed&&!stopRequested&&!$('input').value)$('input').value=text;
             saveDraft();
         }
     }finally{
@@ -220,7 +226,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 // 実行中ジョブの完了に気付ける。初回取得で既に終端だったものは
 // 記録上の状態と違う場合だけ通知し、既存状態を新規遷移と誤認しない。
 const watchedChatJobs=new Map(),watchedChatTests=new Map(),watchedChatExecutions=new Map();
-let chatJobPollTimer=null,chatJobPolling=false;
+let chatJobPollTimer=null,chatJobPolling=false,chatJobPollFailures=0,chatJobPollFailureNotified=false;
 const chatJobLabels={needs_review:'承認待ちになりました',failed:'失敗しました',cancelled:'中止されました',interrupted:'中断しました',running:'実行中です'};
 // テスト・実行系・検証の状態も生の英語値だけで出さず日本語化する（未知値は生値を残す）。
 const chatRunLabels={completed:'完了しました',passed:'合格しました',pass:'合格',failed:'失敗しました',fail:'不合格',cancelled:'中止されました',timeout:'時間上限を超えました',error:'エラーになりました',skipped:'未実行です',not_run:'未実行です'};
@@ -261,7 +267,7 @@ async function pollChatJobs(){
     try{
     scanChatJobIds();
     if(!watchedChatJobs.size&&!watchedChatTests.size&&!watchedChatExecutions.size){
-        clearInterval(chatJobPollTimer);chatJobPollTimer=null;return;
+        clearInterval(chatJobPollTimer);chatJobPollTimer=null;chatJobPollFailures=0;chatJobPollFailureNotified=false;return;
     }
     if(document.visibilityState!=='visible')return;
     let data;
@@ -270,7 +276,19 @@ async function pollChatJobs(){
         const testIds=[...watchedChatTests.keys()].join(',');
         const execIds=[...watchedChatExecutions.keys()].join(',');
         data=await api('/api/v1/dev/chat-agent/jobs?ids='+encodeURIComponent(ids)+'&test_ids='+encodeURIComponent(testIds)+'&exec_ids='+encodeURIComponent(execIds));
-    }catch{return}  // 通信失敗は次回ポーリングで再試行し、通知を落とさない
+    }catch(e){
+        // 通信失敗は次回ポーリングで再試行するが、無言で失敗し続けると
+        // 完了通知が来ない理由が分からない。3回連続（約15秒）で一度だけ
+        // 知らせ、復旧したらそのことも知らせる（タスクBD）。
+        chatJobPollFailures++;
+        if(chatJobPollFailures>=3&&!chatJobPollFailureNotified){
+            chatJobPollFailureNotified=true;
+            notifyChat('【通知の監視】ジョブ・テスト・実行系の完了通知を取得できていません（'+((e&&e.message)||e)+'）。監視は自動で再試行します。ログイン期限切れの場合は再ログインしてください。');
+        }
+        return;
+    }
+    if(chatJobPollFailureNotified)notifyChat('【通知の監視】完了通知の取得が復旧しました。');
+    chatJobPollFailures=0;chatJobPollFailureNotified=false;
     for(const job of data.jobs||[]){
         const before=watchedChatJobs.get(job.id);
         if(before===undefined)continue;
