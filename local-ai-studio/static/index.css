@@ -153,4 +153,17 @@ button.active:hover:not(:disabled){background:#d7e3fb}
 button:active:not(:disabled){filter:brightness(.94)}
 }
 }
+/* スクロールバーはOS既定の明るい色のままだとダーク配色で浮くため、
+   補助文字色へそろえる（強制カラーモードではシステム色へ戻す）。
+   見出しは行の長さをそろえ、本文・リストは最後の行に短い断片だけ
+   残らないよう折り返す。入力欄はマウスで選んだときも枠色で
+   現在位置を示す（キーボード時は従来のフォーカス輪郭も出る）。
+   （タスクCM） */
+@media screen{
+*{scrollbar-color:var(--muted) transparent}
+@media(forced-colors:active){*{scrollbar-color:auto}}
+h1,h2,h3,h4,h5,h6{text-wrap:balance}
+p,li{text-wrap:pretty}
+dialog input:not([type=checkbox]):focus,dialog select:focus,dialog textarea:focus,#chatSearch:focus{border-color:var(--accent)}
+}
 

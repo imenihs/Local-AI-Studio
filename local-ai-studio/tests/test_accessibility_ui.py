@@ -1529,6 +1529,46 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn('<meta name="color-scheme" '
                           'content="dark light">', html)
 
+    def test_scrollbar_color_matches_theme(self):
+        # スクロールバーはOS既定の明るい色のままだとダーク配色で
+        # 浮くため、補助文字色へそろえる。強制カラーモードでは
+        # システム色へ戻す（タスクCM）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("*{scrollbar-color:var(--muted) transparent}",
+                          css)
+            self.assertIn("@media(forced-colors:active)"
+                          "{*{scrollbar-color:auto}}", css)
+
+    def test_heading_and_body_text_wrap(self):
+        # 見出しの行の長さが大きく偏ったり、本文の最後の行に
+        # 短い断片だけ残ったりしていたため、対応ブラウザでは
+        # 見出しを balance、本文・リストを pretty で折り返す
+        # （タスクCM）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("h1,h2,h3,h4,h5,h6{text-wrap:balance}", css)
+            self.assertIn("p,li{text-wrap:pretty}", css)
+
+    def test_input_focus_border_shows_current_field(self):
+        # キーボード時のフォーカス輪郭はあるが、マウスで選んだ
+        # 入力欄は枠色が変わらず現在位置が分かりにくかったため、
+        # フォーカス中の欄の枠をアクセント色にする（タスクCM）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        self.assertIn("dialog input:not([type=checkbox]):focus,"
+                      "dialog select:focus,dialog textarea:focus,"
+                      "#chatSearch:focus{border-color:var(--accent)}",
+                      self.css)
+        for css in (dev, remote_css):
+            self.assertIn("input:focus,select:focus,textarea:focus"
+                          "{border-color:var(--accent)}", css)
+
 
 if __name__ == "__main__":
     unittest.main()
