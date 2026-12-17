@@ -1401,3 +1401,21 @@ class RemoteUXTest(unittest.TestCase):
         self.assertLess(js.index('typeof event.type !== "string"'),
                         js.index('if (event.type === "progress"'))
 
+    def test_backup_reject_broken_fields(self):
+        # 直近実行・定期・各バックアップの日時やサイズが壊れて
+        # いると Invalid Date や [object Object] 表示になり成否も
+        # 誤るため、状態を書き換える前に検証する（タスクCA）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('typeof s.last_run.at !== "string"',
+                       'typeof s.last_run.ok !== "boolean"',
+                       'typeof s.schedule_enabled !== "boolean"',
+                       '!Number.isFinite(s.schedule_interval_hours)',
+                       'typeof b.created_at !== "string"',
+                       'typeof b.expires_at !== "string"',
+                       'typeof b.protected_by_keep_min !== "boolean"',
+                       'Number.isFinite(b.size_bytes)'):
+            self.assertIn(marker, js)
+        self.assertLess(js.index('typeof s.last_run.at !== "string"'),
+                        js.index('backupLoaded = true;'))
+
+

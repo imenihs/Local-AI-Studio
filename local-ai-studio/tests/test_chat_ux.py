@@ -1229,12 +1229,12 @@ class ChatUxTest(unittest.TestCase):
         handlers = self.js["index-handlers.js"]
         for marker in ("!Array.isArray(rows)||rows.some(f=>!f||"
                        "typeof f!=='object'||f.id==null||"
-                       "typeof f.name!=='string')",
+                       "typeof f.name!=='string'||",
                        "一覧の応答を読み取れませんでした",
                        "資料一覧の応答を読み取れませんでした",
-                       "if(!r||typeof r.content!=='string')",
+                       "if(!r||typeof r.content!=='string'||",
                        "チャット要約の応答を読み取れませんでした",
-                       "if(!x||typeof x.content!=='string')throw Error("
+                       "if(!x||typeof x.content!=='string'||",
                        "'要約更新の応答を読み取れませんでした')"):
             self.assertIn(marker, handlers)
 
@@ -1447,6 +1447,24 @@ class ChatUxTest(unittest.TestCase):
                                  "読み取れませんでした"),
                         ui.index("renderAccount(me);return me"))
 
+
+    def test_files_and_summary_reject_broken_fields(self):
+        # 資料行の範囲・種別・文字数や要約済みIDが壊れていると
+        # undefined / [object Object] 表示になり削除可否も誤る
+        # ため、描画前に検証する（タスクCA）。
+        handlers = self.js["index-handlers.js"]
+        for marker in ("typeof f.scope!=='string'",
+                       "typeof f.kind!=='string'",
+                       "f.chat_id==null",
+                       "!Number.isFinite(f.indexed_chars)",
+                       "typeof f.possibly_truncated!=='boolean'",
+                       "!Number.isFinite(r.through_id)",
+                       "!Number.isFinite(x.through_id)"):
+            self.assertIn(marker, handlers)
+        self.assertLess(handlers.index("typeof f.scope!=='string'"),
+                        handlers.index("for(let f of rows)"))
+        self.assertLess(handlers.index("!Number.isFinite(r.through_id)"),
+                        handlers.index("要約済み発言ID: '+r.through_id"))
 
 if __name__ == "__main__":
     unittest.main()

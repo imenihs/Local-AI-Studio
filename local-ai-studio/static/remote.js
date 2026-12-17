@@ -1291,14 +1291,35 @@ async function loadBackup() {
   // 応答が壊れていると「undefined日」等の表示や生の英語エラーに
   // なり、backupLoaded だけ立って前回分と誤案内する。状態を
   // 書き換える前に検証し、表示中の状態をそのまま残す（タスクBS）。
+  // 直近実行・定期・各バックアップの日時やサイズが壊れていると
+  // Invalid Date や [object Object] 表示になり、成否も誤るため、
+  // 状態を書き換える前にまとめて検証する（タスクCA）。
+  const optText = (v) => v == null || typeof v === "string";
   if (!s || typeof s !== "object" || typeof s.configured !== "boolean" ||
+      !optText(s.error) || !optText(s.destination) ||
+      (s.running != null && typeof s.running !== "boolean") ||
+      (s.last_run != null &&
+       (typeof s.last_run !== "object" || Array.isArray(s.last_run) ||
+        typeof s.last_run.at !== "string" ||
+        typeof s.last_run.trigger !== "string" ||
+        typeof s.last_run.ok !== "boolean" ||
+        !optText(s.last_run.error))) ||
       (s.configured &&
        (typeof s.destination !== "string" ||
         !Number.isFinite(s.retention_days) ||
         !Number.isFinite(s.keep_min) ||
+        typeof s.schedule_enabled !== "boolean" ||
+        !Number.isFinite(s.schedule_interval_hours) ||
+        !optText(s.next_run_at) ||
         !Array.isArray(s.backups) ||
         s.backups.some((b) => !b || typeof b !== "object" ||
-                              typeof b.name !== "string"))))
+                              typeof b.name !== "string" ||
+                              typeof b.created_at !== "string" ||
+                              typeof b.expires_at !== "string" ||
+                              typeof b.protected_by_keep_min !== "boolean" ||
+                              !(b.size_bytes == null ||
+                                Number.isFinite(b.size_bytes)) ||
+                              !optText(b.error)))))
     throw new Error("バックアップ状態の応答を読み取れませんでした");
   backupLoaded = true;
   backupConfigured = !!s.configured;

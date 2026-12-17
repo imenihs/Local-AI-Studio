@@ -940,10 +940,10 @@ class AccessibilityUiTest(unittest.TestCase):
         # 前回分と誤案内するため、描画前に検証する（タスクBS）。
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
         for marker in ("!Array.isArray(rows)||rows.some(r=>!r||"
-                       "typeof r!=='object'||typeof r.id!=='string')",
+                       "typeof r!=='object'||typeof r.id!=='string'||",
                        "ジョブ一覧の応答を読み取れませんでした",
-                       "!r.request||typeof r.request!=='object'||"
-                       "!Array.isArray(r.steps)",
+                       "function validJobDetail(r){",
+                       "if(!validJobDetail(r))throw Error(",
                        "ジョブ詳細の応答を読み取れませんでした"):
             self.assertIn(marker, dev)
         self.assertEqual(
@@ -1074,6 +1074,24 @@ class AccessibilityUiTest(unittest.TestCase):
                                   "読み取れませんでした"),
                         dev.index("setAccountBadge(me)}"))
 
+
+    def test_dev_job_rows_and_detail_reject_broken_fields(self):
+        # 一覧行や詳細の入れ子が壊れていると slice 例外や描画途中
+        # の生英語エラーになり、detail だけ壊れた値へ置き換わった
+        # ため、描画前に検証する（タスクCA）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("typeof r.goal!=='string'",
+                       "typeof r.category_label!=='string'",
+                       "typeof r.disposable!=='boolean'",
+                       "Number.isFinite(r.updated)",
+                       "const optText=v=>",
+                       "r.steps.every(s=>",
+                       "r.promotion.changed.every(x=>"
+                       "typeof x==='string')"):
+            self.assertIn(marker, dev)
+        self.assertEqual(dev.count("if(!validJobDetail(r))"), 2)
+        self.assertLess(dev.index("function validJobDetail(r){"),
+                        dev.index("function renderDetail(r){"))
 
 if __name__ == "__main__":
     unittest.main()
