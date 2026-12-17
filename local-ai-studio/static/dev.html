@@ -970,6 +970,32 @@ math{max-width:100%}
 math[display=block]{display:block;overflow-x:auto;overflow-y:hidden;padding:.4em 0;overscroll-behavior-x:contain}
 a[hreflang]:not([target=_blank]):not([download]):not([href^="mailto:"]):not([href^="tel:"]):not([aria-haspopup])::after{content:" [" attr(hreflang) "]";font-size:.85em;color:var(--muted)}
 }
+/* 表の行はマウスを重ねたときだけ色が変わり、
+   キーボードで中のボタン・入力欄へ移った行は
+   通常のままで、今どの行を操作しているか
+   分からなかったため、フォーカスを含む行も
+   同じ濃さで示す。無効な入力欄はiOS等で
+   文字色指定が効かず既定の薄さで二重に薄くなり、
+   ダーク配色では読みにくかったため、文字色を
+   補助文字色へそろえて薄さは付けない。横へ
+   送れる表は見出し行を上端へ固定しても先頭列が
+   横へ消えて、どの行の値か分からなくなったため、
+   広い画面では先頭列を左端へ固定し、行の色も
+   先頭列へ重ねる（タスクDU）。 */
+@media screen{
+tbody tr:focus-within{background:rgba(127,127,127,.16)}
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):disabled,select:disabled,textarea:disabled{color:var(--muted);-webkit-text-fill-color:var(--muted);opacity:1}
+}
+@media screen and (min-width:701px){
+thead th:first-child,tbody th:first-child,tbody td:first-child,tfoot th:first-child,tfoot td:first-child{position:sticky;left:0;z-index:1;background:var(--bg);box-shadow:inset -1px 0 0 var(--border);max-width:16em;overflow-wrap:anywhere}
+thead th:first-child{z-index:2}
+tbody tr:nth-child(even)>:first-child{background-image:linear-gradient(rgba(127,127,127,.08),rgba(127,127,127,.08))}
+tbody tr:hover>:first-child,tbody tr:focus-within>:first-child{background-image:linear-gradient(rgba(127,127,127,.16),rgba(127,127,127,.16))}
+}
+@media(forced-colors:active){
+tbody tr:focus-within{outline:2px solid Highlight;outline-offset:-2px}
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):disabled,select:disabled,textarea:disabled{color:GrayText;-webkit-text-fill-color:GrayText}
+}
 </style></head><body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
 <noscript><p class="noScript" role="alert">JavaScriptが無効なため、この画面は操作できません。ブラウザの設定でJavaScriptを有効にしてから再読み込みしてください。</p></noscript>

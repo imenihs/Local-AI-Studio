@@ -58,6 +58,65 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 '::after{content:" [" attr(hreflang) "]";'
                 'font-size:.85em;color:var(--muted)}', css)
 
+    def test_table_row_focus_within_highlight(self):
+        # 表の行はマウスを重ねたときだけ色が変わり、
+        # キーボードで中のボタン・入力欄へ移った行は
+        # 通常のままで、今どの行を操作しているか
+        # 分からなかったため、フォーカスを含む行も
+        # 同じ濃さで示し、強制カラーでは輪郭で示す
+        # （タスクDU）。
+        for css in self.screens:
+            self.assertIn(
+                "tbody tr:focus-within{"
+                "background:rgba(127,127,127,.16)}", css)
+            self.assertIn(
+                "tbody tr:focus-within{"
+                "outline:2px solid Highlight;"
+                "outline-offset:-2px}", css)
+
+    def test_disabled_field_text_color(self):
+        # 無効な入力欄はiOS等で文字色指定が効かず
+        # 既定の薄さで二重に薄くなり、ダーク配色では
+        # 読みにくかったため、文字色を補助文字色へ
+        # そろえて薄さは付けない。強制カラーでは
+        # システム色へ戻す（タスクDU）。
+        for css in self.screens:
+            self.assertIn(
+                "input:not([type=checkbox])"
+                ":not([type=radio]):not([type=range])"
+                ":not([type=color]):not([type=file])"
+                ":disabled,select:disabled,"
+                "textarea:disabled{color:var(--muted);"
+                "-webkit-text-fill-color:var(--muted);"
+                "opacity:1}", css)
+            self.assertIn(
+                "textarea:disabled{color:GrayText;"
+                "-webkit-text-fill-color:GrayText}", css)
+
+    def test_table_first_column_sticky(self):
+        # 横へ送れる表は見出し行を上端へ固定しても
+        # 先頭列が横へ消えて、どの行の値か分からなく
+        # なったため、広い画面では先頭列を左端へ
+        # 固定し、行の色も先頭列へ重ねる
+        # （タスクDU）。
+        for css in self.screens:
+            self.assertIn(
+                "@media screen and (min-width:701px){", css)
+            self.assertIn(
+                "thead th:first-child,tbody th:first-child,"
+                "tbody td:first-child,tfoot th:first-child,"
+                "tfoot td:first-child{position:sticky;left:0;"
+                "z-index:1;background:var(--bg);"
+                "box-shadow:inset -1px 0 0 var(--border);"
+                "max-width:16em;overflow-wrap:anywhere}", css)
+            self.assertIn("thead th:first-child{z-index:2}", css)
+            self.assertIn(
+                "tbody tr:hover>:first-child,"
+                "tbody tr:focus-within>:first-child{"
+                "background-image:linear-gradient("
+                "rgba(127,127,127,.16),"
+                "rgba(127,127,127,.16))}", css)
+
 
 if __name__ == "__main__":
     unittest.main()
