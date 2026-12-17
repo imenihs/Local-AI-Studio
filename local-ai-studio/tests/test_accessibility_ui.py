@@ -1606,6 +1606,53 @@ class AccessibilityUiTest(unittest.TestCase):
                       "calc(72px + env(safe-area-inset-top))}",
                       remote_css)
 
+    def test_controls_do_not_select_text_on_click(self):
+        # ボタン・summary・ナビは連打やドラッグで文字が選択されて
+        # 反転し操作の邪魔になるため選択を止める。内容を持つ
+        # チャット／ジョブ一覧のボタンはコピーできるよう戻す
+        # （タスクCO）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev):
+            self.assertIn("button,summary{-webkit-user-select:none;"
+                          "user-select:none}", css)
+        self.assertIn("button,summary,.remote-sidebar nav a{"
+                      "-webkit-user-select:none;user-select:none}",
+                      remote_css)
+        self.assertIn(".chatitem button{-webkit-user-select:text;"
+                      "user-select:text}", self.css)
+        self.assertIn(".job{-webkit-user-select:text;user-select:text}",
+                      dev)
+
+    def test_code_glyphs_stay_distinct(self):
+        # コード・ログは合字で記号が1文字に見えたり 0 と O を
+        # 見分けにくかったりするため、合字を止めて斜線付きゼロと
+        # 等幅数字にする。remote画面の結果欄も対象（タスクCO）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        glyphs = ("{font-variant-ligatures:none;"
+                  "font-variant-numeric:tabular-nums slashed-zero}")
+        for css in (self.css, dev):
+            self.assertIn("pre,code" + glyphs, css)
+        self.assertIn("pre,code,.result" + glyphs, remote_css)
+
+    def test_user_invalid_field_border(self):
+        # 入力欄は操作後に値が規則へ合わない場合でも送信するまで
+        # 見た目が変わらなかったため、枠をエラー色にする。
+        # 未操作の欄には出さない :user-invalid を使い、ライト
+        # 配色では明るい地に合う濃さへ替える（タスクCO）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        selector = ("input:user-invalid,select:user-invalid,"
+                    "textarea:user-invalid")
+        self.assertIn(selector + "{border-color:#ffb4a9}", self.css)
+        self.assertIn(selector + "{border-color:#b91c1c}", self.css)
+        for css in (dev, remote_css):
+            self.assertIn(selector + "{border-color:var(--bad)}", css)
+
 
 if __name__ == "__main__":
     unittest.main()

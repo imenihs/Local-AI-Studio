@@ -177,4 +177,21 @@ img,video{max-width:100%;height:auto}
 pre,textarea{tab-size:4}
 html,#scroll{scroll-padding-top:calc(16px + env(safe-area-inset-top))}
 }
+/* ボタン・summary・ナビは連打やドラッグで文字が選択されて
+   青く反転し、操作の邪魔になっていたため選択を止める（内容を
+   持つチャット／ジョブ一覧のボタンはコピーできるよう戻す）。
+   コード・ログは合字で記号が1文字に見えたり 0 と O を
+   見分けにくかったりしたため、合字を止めて斜線付きゼロと
+   等幅数字にする。入力欄は操作後に値が規則へ合わない場合でも
+   送信するまで見た目が変わらなかったため、枠をエラー色にする
+   （未操作の欄には出さない :user-invalid を使う）（タスクCO）。 */
+@media screen{
+button,summary{-webkit-user-select:none;user-select:none}
+.chatitem button{-webkit-user-select:text;user-select:text}
+pre,code{font-variant-ligatures:none;font-variant-numeric:tabular-nums slashed-zero}
+input:user-invalid,select:user-invalid,textarea:user-invalid{border-color:#ffb4a9}
+@media(prefers-color-scheme:light){
+input:user-invalid,select:user-invalid,textarea:user-invalid{border-color:#b91c1c}
+}
+}
 
