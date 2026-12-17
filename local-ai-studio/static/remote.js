@@ -551,6 +551,11 @@ $("ssh-probe").onclick = async () => {
     const r = await post("/api/v1/remote/ssh/operation", {
       target, operation: "probe", job_id: null, base_sha: null, params: {},
     });
+    // 応答が壊れていると r.status で生の英語エラーになり、接続
+    // できたかどうかも分からなかった。判定前に検証する（タスクBX）。
+    if (!r || typeof r !== "object" || typeof r.status !== "string")
+      throw new Error("SSH接続確認の応答を読み取れませんでした。" +
+        "接続できたかどうかは確認できていません");
     if (r.status === "succeeded") {
       sshProbeTarget = target;
       updateStepBadges();
@@ -603,6 +608,17 @@ $("agent-probe").onclick = async () => {
       agent_id: agentId, operation: "probe", args: {},
     });
     submitted = true;
+    // 応答が壊れていると投入済みか分からないまま「投入しました」と
+    // 表示し、再投入で probe を重複させかねなかった。投入だけ
+    // 完了している可能性と一覧確認の手順を示す（タスクBX）。
+    if (!r || typeof r !== "object" || Array.isArray(r)) {
+      show("agent-result",
+        "probeジョブだけ投入されている可能性がありますが、応答を" +
+        "読み取れませんでした。再投入する前に「ジョブ一覧を更新」で" +
+        "probeジョブが増えていないか確認してください。");
+      await loadAgentJobs();
+      return;
+    }
     show("agent-result", "probeジョブを投入しました。下のジョブ一覧で done になれば接続OKです。" +
       "数十秒待って「ジョブ一覧を更新」を押してください。\n\n" +
       JSON.stringify(r, null, 2));

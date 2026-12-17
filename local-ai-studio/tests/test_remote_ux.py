@@ -1324,3 +1324,22 @@ class RemoteUXTest(unittest.TestCase):
                                  '読み取れませんでした'),
                         js.index('保存しました。revision'))
 
+    def test_probe_reject_broken_response(self):
+        # SSH接続確認の応答が壊れていると生の英語エラーになり、
+        # エージェント接続確認では投入済みか分からないまま
+        # 「投入しました」と表示して再投入を招いた（タスクBX）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('typeof r.status !== "string"',
+                       'SSH接続確認の応答を読み取れませんでした',
+                       '接続できたかどうかは確認できていません',
+                       'Array.isArray(r)',
+                       'probeジョブだけ投入されている可能性があります',
+                       '再投入する前に「ジョブ一覧を更新」で'):
+            self.assertIn(marker, js)
+        self.assertLess(js.index('SSH接続確認の応答を'
+                                 '読み取れませんでした'),
+                        js.index('if (r.status === "succeeded")'))
+        self.assertLess(js.index('probeジョブだけ投入されている'
+                                 '可能性があります'),
+                        js.index('"probeジョブを投入しました。'))
+

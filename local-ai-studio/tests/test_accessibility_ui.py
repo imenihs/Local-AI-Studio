@@ -1047,6 +1047,17 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertLess(dev.index("typeof r.summary!=='string'"),
                         dev.index("r.summary.split"))
 
+    def test_dev_diagnostic_reject_broken(self):
+        # GPU/IDE診断の応答が壊れていると "null" 等を結果として
+        # 表示してしまった。表示前に検証する（タスクBX）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("if(!result||typeof result!=='object')",
+                       "label+'の応答を読み取れませんでした'"):
+            self.assertIn(marker, dev)
+        self.assertLess(dev.index("label+'の応答を読み取れませんでした'"),
+                        dev.index("text('diagnostic',pretty(result))"))
+
+
 
 if __name__ == "__main__":
     unittest.main()

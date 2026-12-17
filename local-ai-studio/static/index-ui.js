@@ -211,6 +211,12 @@ function projectDialog(p){
         if(!name)throw Error('プロジェクト名を入力してください（空白のみは使えません）。');
         let x=await api('/api/projects'+(p?'/'+p.id:''),
             {method:p?'PUT':'POST',body:JSON.stringify({name,rules:r.value})});
+        // 応答が壊れていると新規作成では undefined のプロジェクトへ
+        // 切り替えて表示中のチャットを閉じてしまう。切り替える前に
+        // 検証し、保存だけ完了している可能性と再保存で同名重複を
+        // 招くため再読み込みで確認する手順を示す（タスクBX）。
+        if(!x||typeof x!=='object'||(!p&&(x.id==null||x.id==='')))
+            throw Error('プロジェクト保存の応答を読み取れませんでした。保存だけ完了している可能性があるため、再保存する前にページを再読み込みしてプロジェクト一覧を確認してください。表示中のチャットはそのままです。');
         // 編集では表示中のチャット・添付・下書きを閉じない。新規作成
         // だけ空のプロジェクトへ切り替えるため表示を閉じる（タスクAO）。
         if(p){projectId=p.id;rememberProject()}

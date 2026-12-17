@@ -1387,6 +1387,21 @@ class ChatUxTest(unittest.TestCase):
                                        "読み取れませんでした"),
                         handlers.index("benchmarkSummaryText(result)"))
 
+    def test_project_save_reject_broken(self):
+        # プロジェクト保存の応答が壊れていると新規作成で undefined の
+        # プロジェクトへ切り替えて表示中のチャットを閉じてしまった。
+        # 切り替える前に検証する（タスクBX）。
+        ui = self.js["index-ui.js"]
+        for marker in ("!p&&(x.id==null||x.id==='')",
+                       "プロジェクト保存の応答を読み取れませんでした",
+                       "保存だけ完了している可能性があるため",
+                       "再保存する前にページを再読み込みして"):
+            self.assertIn(marker, ui)
+        self.assertLess(ui.index("プロジェクト保存の応答を"
+                                 "読み取れませんでした"),
+                        ui.index("else{resetChat();projectId=x.id;"))
+
+
 
 if __name__ == "__main__":
     unittest.main()
