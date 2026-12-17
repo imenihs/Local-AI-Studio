@@ -2252,6 +2252,84 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn("input[type=range]:active"
                           "::-moz-range-thumb{cursor:grabbing}", css)
 
+    def test_meter_color_and_range_track_match_theme(self):
+        # 量の目盛り（meter）・色の見本・範囲スライダーの溝は、
+        # アクセント色を指定してもブラウザ内部の部品（WebKit・
+        # Firefoxの疑似要素）には届かず既定色・既定の枠のままで、
+        # 画面の配色と合わなかったため、内部部品の地色・値の色と
+        # 見本の枠・溝の色へそろえる（タスクDB）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("meter::-webkit-meter-bar"
+                          "{background:rgba(127,127,127,.25)}", css)
+            self.assertIn("meter::-webkit-meter-optimum-value"
+                          "{background:var(--accent)}", css)
+            self.assertIn("meter::-moz-meter-bar"
+                          "{background:var(--accent)}", css)
+            self.assertIn("input[type=color]"
+                          "::-webkit-color-swatch-wrapper{padding:0}",
+                          css)
+            self.assertIn("input[type=color]"
+                          "::-webkit-color-swatch"
+                          "{border:1px solid var(--border);"
+                          "border-radius:4px}", css)
+            self.assertIn("input[type=color]"
+                          "::-moz-color-swatch"
+                          "{border:1px solid var(--border);"
+                          "border-radius:4px}", css)
+            self.assertIn("input[type=range]"
+                          "::-webkit-slider-runnable-track"
+                          "{background:rgba(127,127,127,.35);"
+                          "border-radius:999px}", css)
+            self.assertIn("input[type=range]"
+                          "::-moz-range-track"
+                          "{background:rgba(127,127,127,.35);"
+                          "border-radius:999px}", css)
+            self.assertIn("input[type=range]"
+                          "::-moz-range-progress"
+                          "{background:var(--accent);"
+                          "border-radius:999px}", css)
+
+    def test_open_controls_and_picture_in_picture_are_visible(self):
+        # 開いている選択欄・ダイアログと、別窓へ浮かせた動画は
+        # 閉じた状態や通常配置と見分けが付かず、今開いている
+        # ものがどれか分からなかったため、枠の色と輪郭でも
+        # 示す（タスクDB）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("select:open{border-color:var(--accent)}",
+                          css)
+            self.assertIn("dialog:open{border-color:var(--accent)}",
+                          css)
+            self.assertIn(":picture-in-picture"
+                          "{outline:2px solid var(--accent);"
+                          "outline-offset:2px}", css)
+
+    def test_webkit_scrollbar_matches_theme(self):
+        # スクロールバーはFirefox向けの色指定しか無く、WebKit系
+        # では既定の太さ・色のままで画面の配色と合わなかった
+        # ため、つまみの色と太さ・重ねたときの濃さへそろえる
+        # （タスクDB）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("::-webkit-scrollbar"
+                          "{width:10px;height:10px}", css)
+            self.assertIn("::-webkit-scrollbar-track"
+                          "{background:transparent}", css)
+            self.assertIn("::-webkit-scrollbar-thumb"
+                          "{background:var(--muted);"
+                          "border-radius:999px}", css)
+            self.assertIn("::-webkit-scrollbar-thumb:hover"
+                          "{background:var(--accent)}", css)
+            self.assertIn("::-webkit-scrollbar-corner"
+                          "{background:transparent}", css)
+
 
 
 if __name__ == "__main__":

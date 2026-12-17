@@ -465,4 +465,34 @@ input[type=range]::-moz-range-thumb{cursor:grab}
 input[type=range]:active::-webkit-slider-thumb{cursor:grabbing}
 input[type=range]:active::-moz-range-thumb{cursor:grabbing}
 }
+/* 量の目盛り（meter）・色の見本・範囲スライダーの溝は、
+   アクセント色を指定してもブラウザ内部の部品（WebKit・
+   Firefoxの疑似要素）には届かず既定色・既定の枠のままで、
+   画面の配色と合わなかったため、内部部品の地色・値の色と
+   見本の枠・溝の色へそろえる。
+   開いている選択欄・ダイアログと、別窓へ浮かせた動画は
+   閉じた状態や通常配置と見分けが付かず、今開いているものが
+   どれか分からなかったため、枠の色と輪郭でも示す。
+   スクロールバーはFirefox向けの色指定しか無く、WebKit系では
+   既定の太さ・色のままで画面の配色と合わなかったため、
+   つまみの色と太さ・重ねたときの濃さへそろえる（タスクDB）。 */
+@media screen{
+meter::-webkit-meter-bar{background:rgba(127,127,127,.25)}
+meter::-webkit-meter-optimum-value{background:var(--accent)}
+meter::-moz-meter-bar{background:var(--accent)}
+input[type=color]::-webkit-color-swatch-wrapper{padding:0}
+input[type=color]::-webkit-color-swatch{border:1px solid var(--border);border-radius:4px}
+input[type=color]::-moz-color-swatch{border:1px solid var(--border);border-radius:4px}
+input[type=range]::-webkit-slider-runnable-track{background:rgba(127,127,127,.35);border-radius:999px}
+input[type=range]::-moz-range-track{background:rgba(127,127,127,.35);border-radius:999px}
+input[type=range]::-moz-range-progress{background:var(--accent);border-radius:999px}
+select:open{border-color:var(--accent)}
+dialog:open{border-color:var(--accent)}
+:picture-in-picture{outline:2px solid var(--accent);outline-offset:2px}
+::-webkit-scrollbar{width:10px;height:10px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:var(--muted);border-radius:999px}
+::-webkit-scrollbar-thumb:hover{background:var(--accent)}
+::-webkit-scrollbar-corner{background:transparent}
+}
 
