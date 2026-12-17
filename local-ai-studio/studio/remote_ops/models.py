@@ -105,6 +105,17 @@ class OpRequest:
             validate_job_id(self.job_id)
         if self.base_sha is not None:
             validate_sha(self.base_sha)
+        if op is Operation.LIST_FILES:
+            if set(self.params) - {'directory', 'contains'}:
+                raise RemoteOpError('list_files accepts directory and contains only')
+            if 'contains' in self.params:
+                terms = self.params['contains']
+                if not isinstance(terms, list) or not 1 <= len(terms) <= 4 or any(
+                    not isinstance(t, str) or not 2 <= len(t.strip()) <= 64 or not t.isprintable()
+                    for t in terms):
+                    raise RemoteOpError('contains requires 1-4 literal strings of 2-64 characters')
+        if op is Operation.READ_FILES and set(self.params) - {'paths'}:
+            raise RemoteOpError('read_files accepts paths only')
         paths = self.params.get('paths')
         if paths is not None:
             if not isinstance(paths, list) or len(paths) > MAX_FILES_PER_OP:

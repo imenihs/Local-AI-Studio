@@ -87,7 +87,17 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
                       data={"files": found, "missing": not found})
 
     def op_list_files(self, req):
-        sub = (req.get("params") or {}).get("directory")
+        params = req.get("params") or {}
+        if set(params) - {"directory", "contains"}:
+            raise Refused("list_files accepts directory and contains only", "validation")
+        sub = params.get("directory")
+        if "contains" in params:
+            terms = params["contains"]
+            if not isinstance(terms, list) or not 1 <= len(terms) <= 4 or any(
+                    not isinstance(t, str) or not 2 <= len(t.strip()) <= 64 or not t.isprintable()
+                    for t in terms):
+                raise Refused("Invalid literal search", "validation")
+            return self.search_sources(sub, terms)
         base = resolve_within(self.root, sub) if sub else self.root
         if not base.is_dir():
             raise Refused("Directory does not exist", "validation")
@@ -107,7 +117,49 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
         return result("list_files", "succeeded", exit_code=0,
                       data={"files": files, "truncated": False})
 
+    def search_sources(self, sub, terms):
+        # Return only matching names. Read selected files separately through op_read_files.
+        base = resolve_within(self.root, sub) if sub else self.root
+        if not base.is_dir():
+            raise Refused("Directory does not exist", "validation")
+        hits, scanned, total, skipped = [], 0, 0, 0
+        ignored = DENY_PARTS | {"vendor", "dist", "build", "storage", "coverage", ".next"}
+        def done(limit):
+            return result("list_files", "succeeded", exit_code=0, data={
+                "files": hits, "truncated": limit, "scanned": scanned, "skipped": skipped,
+                "literal_search": True})
+        for dirname, dirs, names in os.walk(base, followlinks=False):
+            dirs[:] = sorted((d for d in dirs if d.lower() not in ignored
+                              and not d.startswith(".") and not (Path(dirname)/d).is_symlink()),
+                             key=lambda d: (d.lower() not in ("resources","views","src","templates","app"), d))
+            for name in sorted(names):
+                path = Path(dirname)/name
+                rel = path.relative_to(self.root).as_posix()
+                if (path.suffix.lower() not in {".php",".html",".vue",".ts",".js",".jsx",".tsx",
+                        ".svelte",".py",".rb",".erb",".go",".java",".cs",".razor",".md",".twig"}
+                        or is_secret_path(rel) or path.is_symlink() or name.endswith(".min.js")):
+                    continue
+                if scanned >= 4000 or total >= 24000000 or len(hits) >= 120:
+                    return done(True)
+                scanned += 1
+                try:
+                    source = resolve_within(self.root, rel)
+                    if not source.is_file() or source.stat().st_size > MAX_FILE_BYTES:
+                        skipped += 1
+                        continue
+                    with source.open("rb") as stream:
+                        raw = stream.read(MAX_FILE_BYTES + 1)
+                    total += len(raw)
+                    body = raw.decode("utf-8")
+                    if len(raw) <= MAX_FILE_BYTES and any(t in body for t in terms):
+                        hits.append(rel)
+                except (OSError, UnicodeError, Refused):
+                    skipped += 1
+        return done(False)
+
     def op_read_files(self, req):
+        if set(req.get("params") or {}) - {"paths"}:
+            raise Refused("read_files accepts paths only", "validation")
         paths = (req.get("params") or {}).get("paths") or []
         if not paths or len(paths) > MAX_FILES:
             raise Refused("read_files needs 1-%d paths" % MAX_FILES, "validation")

@@ -74,7 +74,7 @@ SSH_WRITE_OPERATIONS = ('create_worktree', 'apply_files', 'run_checks',
 SSH_OPERATIONS = SSH_READ_OPERATIONS + SSH_WRITE_OPERATIONS
 # ssh_operation の params で受け付けるキーだけ（command/argv/shell/env や
 # 保持日数指定は引数として存在させない。深い検証は remote_ops 側）。
-SSH_PARAM_KEYS = frozenset({'paths', 'directory', 'profile'})
+SSH_PARAM_KEYS = frozenset({'paths', 'directory', 'profile', 'contains'})
 ALL_TOOLS = OPERATOR_TOOLS + ADMIN_ONLY_TOOLS
 
 # モデルへ渡すシステム指示。ツールがある応答でのみ engine が付ける。
@@ -228,14 +228,14 @@ TOOL_DEFINITIONS = {
         '実行系（create_worktree/apply_files/run_checks/remove_worktree/'
         'cancel_checks/cleanup_expired_worktrees）はまず confirm なしで'
         '呼び、要約をユーザーへ提示して明示同意を得た後の応答でのみ '
-        'confirm=true で呼ぶ。params は paths/directory/profile のみ、'
+        'confirm=true で呼ぶ。list_files は directory と contains（文字列配列）、read_files は paths、run_checks は profile、'
         'files は apply_files のときだけ（path/content と '
         'expected_sha256 か expect_absent が必須）。実行系は背景で進み '
         'execution_id が返る。',
         _schema({'target': _S, 'operation': _S,
                  'params': {'type': 'object', 'properties': {
                      'paths': {'type': 'array', 'items': _S},
-                     'directory': _S, 'profile': _S},
+                     'directory': _S, 'profile': _S, 'contains': {'type':'array','items':_S}},
                      'additionalProperties': False},
                  'job_id': _S, 'base_sha': _S,
                  'files': {'type': 'array', 'items': {
@@ -1363,6 +1363,10 @@ class ChatAgentTools:
         params = args.get('params') or {}
         if not isinstance(params, dict):
             raise ValueError('params must be an object')
+        allowed = {'list_files': {'directory', 'contains'}, 'read_files': {'paths'},
+                   'read_instructions': {'paths'}, 'run_checks': {'profile'}}.get(operation, set())
+        if set(params) - allowed and not set(params) - SSH_PARAM_KEYS:
+            raise ValueError(operation + ' params: ' + (', '.join(sorted(allowed)) or 'なし'))
         unknown = set(params) - SSH_PARAM_KEYS
         if unknown:
             raise ValueError(

@@ -234,6 +234,62 @@ class ChatLoopTest(AppCopyCase):
         events = [json.loads(x) for x in r.text.splitlines() if x.strip()]
         return cid, events
 
+    def test_ssh_duplicate_read_stops_before_second_dispatch(self):
+        with self.assertRaisesRegex(ValueError,'directory'):
+            self.m.dev_jobs.chat_agent._ssh_operation(ADMIN,'admin',{'target':'fixture-ssh','operation':'list_files','params':{'paths':['docs']}})
+        remote = self.m.dev_jobs.chat_agent.remote
+        remote.remote.update(allow_ssh=True, ssh_targets={'fixture-ssh': {'allowed': True}})
+        remote.ssh_operation = Mock(side_effect=[
+            {'status':'succeeded','data':{'files':[{'path':'CLAUDE.md','content':'RULE'}]}},
+            {'status':'succeeded','data':{'files':['a.php']}}])
+        def script(n, messages):
+            if 'tools' in self.calls[-1][1]:
+                return [self.tool_frame('ssh_operation',{'operation':'list_files','target':'fixture-ssh'}),
+                        {'done':True,'done_reason':'stop'}]
+            return self.text_frames('追加調査は未実施')
+        self.install_infer(script)
+        cid = self.c.post('/api/chats',json={}).json()['id']
+        req = {'chat_id':cid,'mode':'qwen','text':'ソースの一覧を調べて',
+               'development_connection':{'method':'ssh','target':'fixture-ssh'}}
+        response = self.c.post('/api/chat',json=req).raise_for_status()
+        self.assertEqual(json.loads(response.text.splitlines()[-1])['type'],'done',response.text[-500:])
+        self.assertEqual(remote.ssh_operation.call_count,2)
+        self.assertEqual(len(self.calls),3)
+        self.assertNotIn('tools', self.calls[-1][1])
+
+    def test_bounded_ssh_research(self):
+        remote = self.m.dev_jobs.chat_agent.remote
+        remote.remote.update(allow_ssh=True, ssh_targets={'fixture-ssh': {'allowed': True}})
+        path = 'views/sample.php'
+        results = [{'files': [{'path':'CLAUDE.md', 'content':'ROOT_RULE'}]},
+                   {'files':[path], 'literal_search':True, 'scanned':510},
+                   {'files':[{'path':path, 'exists':True, 'content':'@if ($write)\n<a>申請を登録</a>'}]}]
+        remote.ssh_operation = Mock(side_effect=[{'status':'succeeded','data':v} for v in results])
+        def script(n, messages):
+            self.assertEqual(n, 1)
+            system = next(m['content'] for m in messages if m['role']=='system')
+            for key in ('ROOT_RULE',path,'1: @if ($write)','2: <a>申請を登録'):
+                self.assertIn(key,system)
+            return self.text_frames('権限を確認')
+        self.install_infer(script)
+        cid = self.c.post('/api/chats',json={}).json()['id']
+        req = {'chat_id':cid,'mode':'auto','text':'申請登録ボタンの表示条件を調べて',
+               'development_connection':{'method':'ssh','target':'fixture-ssh'}}
+        response = self.c.post('/api/chat',json=req).raise_for_status()
+        self.assertEqual(json.loads(response.text.splitlines()[-1])['type'],'done',response.text[-500:])
+        calls = remote.ssh_operation.call_args_list
+        self.assertEqual([c.args[1] for c in calls],['read_instructions','list_files','read_files'])
+        self.assertIn('申請を登録',calls[1].kwargs['params']['contains'])
+        self.assertEqual(calls[2].kwargs['params'],{'paths':[path]})
+        self.assertFalse(self.calls[0][1]['think'])
+        self.assertNotIn('tools', self.calls[0][1])
+        remote.ssh_operation.side_effect = [{'status':'succeeded','data':results[0]},
+                                            {'status':'succeeded','data':{'literal_search':True,'files':[]}}]
+        response = self.c.post('/api/chat',json=req).raise_for_status()
+        self.assertEqual(json.loads(response.text.splitlines()[-1])['type'],'error')
+        self.assertEqual(len(self.calls),1)
+        self.assertEqual(remote.ssh_operation.call_count,5)
+
     def test_ssh_root_instruction_is_read_before_inference(self):
         agent = self.m.dev_jobs.chat_agent
         agent.remote.remote.update(allow_ssh=True, ssh_targets={'fixture-ssh': {'allowed': True}})

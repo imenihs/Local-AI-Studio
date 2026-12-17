@@ -91,6 +91,22 @@ def repo_state_reply(argv, stdin, timeout):
 
 
 class RemoteOpsTest(unittest.TestCase):
+    def test_literal_source_filter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ns, agent = load_agent({'remote_root':tmp,'worktree_root':tmp})
+            for name in ('view.php','secret.php','other.php'):
+                (root/name).write_text('申請.*' if name!='other.php' else '申請のみ',encoding='utf-8')
+            data = agent.op_list_files({'params':{'contains':['申請.*']}})['data']
+            self.assertEqual(data['files'],['view.php'])
+            self.assertTrue(data['literal_search'])
+            for invalid in ({'paths':['docs']},{'contains':[]},{'contains':['x'*65]},
+                            {'contains':['xx'],'directory':'../outside'}):
+                with self.assertRaises(RemoteOpError):
+                    OpRequest(Operation.LIST_FILES,params=invalid).validate()
+                with self.assertRaises(ns['Refused']):
+                    agent.op_list_files({'params':invalid})
+
     def test_fixed_operations_only(self):
         self.assertEqual({op.value for op in Operation}, {
             'probe', 'repo_state', 'read_instructions', 'list_files',
