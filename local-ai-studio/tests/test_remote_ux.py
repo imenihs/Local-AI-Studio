@@ -1466,4 +1466,33 @@ class RemoteUXTest(unittest.TestCase):
             'function ghGuard({ sha = false, baseSha = false, '
             'job = false } = {})', js)
 
+    def test_reduced_motion_identifier_inputs_and_describedby(self):
+        # remote画面だけ動きを減らす設定への配慮が無く、編集欄への
+        # 移動も滑らかなスクロール固定だった。名前・ホスト・パス・
+        # SHA等の識別子欄では自動大文字化・自動修正・綴り検査が
+        # 入力を書き換えかねず、監査検索欄と結果欄も関連付いて
+        # いなかった（タスクCD）。
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        css = (ROOT / 'remote.css').read_text(encoding='utf-8')
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        self.assertIn('@media(prefers-reduced-motion:reduce)', css)
+        for marker in ('function editorScrollBehavior()',
+                       'window.matchMedia('
+                       '"(prefers-reduced-motion: reduce)")',
+                       'behavior: editorScrollBehavior()'):
+            self.assertIn(marker, js)
+        self.assertNotIn('behavior: "smooth"', js)
+        self.assertGreaterEqual(html.count('autocapitalize="off"'), 33)
+        self.assertEqual(html.count('autocapitalize="off"'),
+                         html.count('spellcheck="false"'))
+        for field in ('audit-q', 'audit-event', 'audit-status',
+                      'audit-operation'):
+            self.assertRegex(
+                html, rf'id="{field}"[^>]*aria-describedby="audit-result"')
+        self.assertRegex(
+            html, r'id="grant-user"[^>]*'
+                  r'aria-describedby="grant-diagnostics"')
+        # 動的に作るプロファイル行・作業フォルダー行も同じ扱い。
+        self.assertEqual(js.count('el.setAttribute("autocapitalize", "off")'), 2)
+
 

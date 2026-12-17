@@ -48,21 +48,21 @@
   <ol class="steps" aria-label="準備状況"><li data-step="ssh-1"><span class="badge">未確認</span> 登録</li><li data-step="ssh-2"><span class="badge">未確認</span> 有効化</li><li data-step="ssh-3"><span class="badge">未確認</span> 選択先の接続確認</li></ol>
   <div class="step" id="ssh-step1"><h3>登録済みの接続先</h3><div class="method-settings" data-config-only><label class="check"><input type="checkbox" id="set-allow-ssh"> SSH方式を有効化</label><span class="note">変更後は上部で保存</span></div><div id="ssh-target-list" class="table-scroll"><p class="note">読み込み中…</p></div><details id="ssh-editor" class="editor" data-config-only><summary id="ssh-editor-summary" tabindex="-1">＋ SSH接続先を登録・編集</summary><p class="note">対象PCの接続情報とプロジェクトを指定します。詳細な試験設定は必要な場合だけ変更してください。</p>    <div class="fields">
       <label>名前（呼び名）
-        <input id="set-ssh-name" placeholder="例: my-project">
+        <input id="set-ssh-name" placeholder="例: my-project" autocapitalize="off" autocorrect="off" spellcheck="false">
         <small class="hint">この画面とMCPで使う名前です。英数字と - _ が使えます。</small></label>
       <label>ホスト（IPアドレスかホスト名）
-        <input id="set-ssh-host" placeholder="例: 192.168.1.10">
+        <input id="set-ssh-host" placeholder="例: 192.168.1.10" autocapitalize="off" autocorrect="off" spellcheck="false">
         <small class="hint">LAN内のIPが確実です。名前解決でLAN外へ向く場合は接続を拒否します。</small></label>
       <label>ポート
         <input id="set-ssh-port" type="number" value="22" min="1" max="65535">
         <small class="hint">通常は22。~/.ssh/config の Port が443等ならその値に合わせてください。</small></label>
       <label>ユーザー
-        <input id="set-ssh-user" placeholder="例: user"></label>
+        <input id="set-ssh-user" placeholder="例: user" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <label>鍵ファイルパス（このPC上の秘密鍵）
-        <input id="set-ssh-key" placeholder="例: C:/Users/user/.ssh/id_rsa">
+        <input id="set-ssh-key" placeholder="例: C:/Users/user/.ssh/id_rsa" autocapitalize="off" autocorrect="off" spellcheck="false">
         <small class="hint">パスだけを保存し、鍵の中身は読みません。貼り付けも不要です。~/.ssh/config の IdentityFile と同じパスを指定してください。バックスラッシュ区切り（C:\Users\…\.ssh\id_rsa）で入力しても、保存時に / 区切りへ変換します。</small></label>
       <label>プロジェクトルート（対象PC上の絶対パス）
-        <input id="set-ssh-root" placeholder="例: /srv/project">
+        <input id="set-ssh-root" placeholder="例: /srv/project" autocapitalize="off" autocorrect="off" spellcheck="false">
         <small class="hint">開発対象リポジトリのルートです。worktreeはこの配下の隔離領域に作られます。</small></label>
       <label>worktree保持日数（任意）
         <input id="set-ssh-retention" type="number" min="1" max="3650" placeholder="空欄なら全体設定（既定7日）"></label>
@@ -92,18 +92,18 @@
         <option>cleanup_expired_worktrees</option>
       </select>
     </label>
-    <label>ジョブID <input id="ssh-job" placeholder="例: job-001"></label>
-    <label>基準SHA <input id="ssh-sha" placeholder="40桁SHA"></label>
+    <label>ジョブID <input id="ssh-job" placeholder="例: job-001" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+    <label>基準SHA <input id="ssh-sha" placeholder="40桁SHA" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
     <div id="ssh-op-fields" class="op-fields">
       <p id="ssh-op-note" class="note" role="status"></p>
       <label data-ssh-field="paths">対象ファイルパス（1行に1つ、最大8件）
-        <textarea id="ssh-paths" rows="4" placeholder="例: src/app.py"></textarea>
+        <textarea id="ssh-paths" rows="4" placeholder="例: src/app.py" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
         <small class="hint">プロジェクトルートからの相対パス（/区切り）。read_instructionsでは空欄可、read_filesでは必須です。</small></label>
       <label data-ssh-field="directory">対象ディレクトリ（任意、空欄ならルート）
-        <input id="ssh-directory" placeholder="例: src">
+        <input id="ssh-directory" placeholder="例: src" autocapitalize="off" autocorrect="off" spellcheck="false">
         <small class="hint">プロジェクトルートからの相対パス（/区切り）。</small></label>
       <label data-ssh-field="profile">テストプロファイル名
-        <input id="ssh-profile" placeholder="例: default">
+        <input id="ssh-profile" placeholder="例: default" autocapitalize="off" autocorrect="off" spellcheck="false">
         <small class="hint">接続先に登録済みの固定プロファイル名。任意コマンドは指定できません。</small></label>
       <div data-ssh-field="files">
         <h4>適用ファイル（最大8件）</h4>
@@ -124,11 +124,11 @@
     <details data-config-only><summary>詳細設定</summary><label>ジョブ貸出期限（秒） <input id="set-agent-lease" type="number" value="120" min="10" max="3600"><small class="hint">通常は120秒。変更は設定保存で確定します。</small></label></details>
     <details id="agent-editor" data-config-only><summary>＋ 端末を登録・配置バンドルを発行</summary><p class="note">登録は即時実行です。バンドルには一度だけ発行される資格情報が含まれるため、安全に取り扱ってください。</p>    <div class="fields">
       <label>登録名
-        <input id="set-agent-name" placeholder="例: my-pc"></label>
+        <input id="set-agent-name" placeholder="例: my-pc" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <label class="check"><input type="checkbox" id="set-agent-bundle" checked>
         配置バンドル（zip）をダウンロードする（推奨）</label>
       <label>サーバーURL（対象PCから届く https）
-        <input id="set-agent-server-url" placeholder="例: https://example.com/local-ai-studio">
+        <input id="set-agent-server-url" placeholder="例: https://example.com/local-ai-studio" autocapitalize="off" autocorrect="off" spellcheck="false">
         <small class="hint">対象PCのブラウザで開けるこの画面のURLを指定してください。</small></label>
       <div class="wide" id="agent-workspace-fields">
         <h4>対象PCの作業フォルダー</h4>
@@ -155,7 +155,7 @@
   </div>
     <details>
     <summary>高度な操作（固定操作ジョブの手動投入）</summary>
-    <label>エージェントID <input id="agent-id"></label>
+    <label>エージェントID <input id="agent-id" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
     <label>操作
       <select id="agent-operation">
         <option>probe</option><option>repo_state</option><option>read_instructions</option>
@@ -167,21 +167,21 @@
     <div id="agent-op-fields" class="op-fields">
       <p id="agent-op-note" class="note" role="status"></p>
       <label data-agent-field="workspace">ワークスペース名（任意、空欄なら登録が1件のときだけ自動）
-        <input id="agent-workspace" placeholder="例: my-project">
+        <input id="agent-workspace" placeholder="例: my-project" autocapitalize="off" autocorrect="off" spellcheck="false">
         <small class="hint">対象PCのエージェント設定に登録済みの名前です。パスではありません。</small></label>
       <label data-agent-field="worktree_id">worktree ID
-        <input id="agent-worktree" placeholder="例: job-001">
+        <input id="agent-worktree" placeholder="例: job-001" autocapitalize="off" autocorrect="off" spellcheck="false">
         <small class="hint">create_worktreeで付けたID。作成時は新規IDを指定します。</small></label>
       <label data-agent-field="base_sha">基準SHA
-        <input id="agent-sha" placeholder="40桁SHA"></label>
+        <input id="agent-sha" placeholder="40桁SHA" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <label data-agent-field="paths">対象ファイルパス（1行に1つ、最大8件）
-        <textarea id="agent-paths" rows="4" placeholder="例: src/app.py"></textarea>
+        <textarea id="agent-paths" rows="4" placeholder="例: src/app.py" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
         <small class="hint">ワークスペースルートからの相対パス（/区切り）。read_instructionsでは空欄可、read_filesでは必須です。</small></label>
       <label data-agent-field="directory">対象ディレクトリ（任意、空欄ならルート）
-        <input id="agent-directory" placeholder="例: src">
+        <input id="agent-directory" placeholder="例: src" autocapitalize="off" autocorrect="off" spellcheck="false">
         <small class="hint">ワークスペースルートからの相対パス（/区切り）。</small></label>
       <label data-agent-field="profile">テストプロファイル名
-        <input id="agent-profile" placeholder="例: default">
+        <input id="agent-profile" placeholder="例: default" autocapitalize="off" autocorrect="off" spellcheck="false">
         <small class="hint">対象PCに登録済みの固定プロファイル名。任意コマンドは指定できません。</small></label>
       <label class="check" data-agent-field="force"><input type="checkbox" id="agent-force"> 変更が残っていても強制削除する</label>
       <div data-agent-field="files">
@@ -200,18 +200,18 @@
   <ol class="steps" aria-label="準備状況"><li data-step="gh-1"><span class="badge">未確認</span> 登録</li><li data-step="gh-2"><span class="badge">未確認</span> 有効化</li><li data-step="gh-3"><span class="badge">未確認</span> 検証（SHA単位）</li></ol>
   <div class="step" id="gh-step1"><h3>登録済みのリポジトリ</h3><div class="method-settings" data-config-only><label class="check"><input type="checkbox" id="set-allow-github"> GitHub方式を有効化</label><span class="note">変更後は上部で保存</span></div><div id="github-source-list" class="table-scroll"><p class="note">読み込み中…</p></div><details id="gh-editor" class="editor" data-config-only><summary id="gh-editor-summary" tabindex="-1">＋ GitHubソースを登録・編集</summary><p class="note">このPCのクローンと固定作業ブランチを登録します。既定ではGitHubへの書き込みを許可しません。</p>    <div class="fields">
       <label>名前（呼び名）
-        <input id="set-gh-name" placeholder="例: my-project"></label>
+        <input id="set-gh-name" placeholder="例: my-project" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <label>リポジトリルート（このPC上のクローン）
-        <input id="set-gh-repo" placeholder="例: D:/repos/my-project"></label>
+        <input id="set-gh-repo" placeholder="例: D:/repos/my-project" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <label>worktreeルート
-        <input id="set-gh-worktree" placeholder="例: D:/repos/worktrees">
+        <input id="set-gh-worktree" placeholder="例: D:/repos/worktrees" autocapitalize="off" autocorrect="off" spellcheck="false">
         <small class="hint">検証用の独立worktreeを作る場所です。リポジトリの外を指定してください。</small></label>
       <label>固定作業ブランチ（プロジェクトに1本）
-        <input id="set-gh-branch" placeholder="例: feat/work"></label>
-      <label>基底ブランチ <input id="set-gh-base-branch" value="main"></label>
-      <label>remote <input id="set-gh-remote" value="origin"></label>
+        <input id="set-gh-branch" placeholder="例: feat/work" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+      <label>基底ブランチ <input id="set-gh-base-branch" value="main" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+      <label>remote <input id="set-gh-remote" value="origin" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <label>GitHubリポジトリ（owner/repo。空ならremoteから導出）
-        <input id="set-gh-repo-slug" placeholder="例: owner/repository"></label>
+        <input id="set-gh-repo-slug" placeholder="例: owner/repository" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <label class="check"><input type="checkbox" id="set-gh-enabled" checked> このリポジトリを有効化</label>
       <label class="check"><input type="checkbox" id="set-gh-check"> 固定テストの実行を許可（ホスト側の実行許可も必要）</label>
       <label class="check"><input type="checkbox" id="set-gh-write">
@@ -223,14 +223,14 @@
     <p class="note">検証対象のSHAとジョブIDを指定します。PR操作は下の「ブランチ・PR管理」から行います。</p>
     <div class="fields">
       <label>ソース <select id="github-source"></select></label>
-      <label>コミットSHA <input id="github-sha" placeholder="40桁SHA（検証・PR・マージ・削除の先端）"></label>
-      <label>ジョブID <input id="github-job" placeholder="例: job-001"></label>
-      <label>テストプロファイル <input id="github-profile" value="default"></label>
+      <label>コミットSHA <input id="github-sha" placeholder="40桁SHA（検証・PR・マージ・削除の先端）" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+      <label>ジョブID <input id="github-job" placeholder="例: job-001" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
+      <label>テストプロファイル <input id="github-profile" value="default" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
     </div>
     <button id="github-verify" class="primary" disabled title="GitHubソースを登録して選択すると実行できます">取得して検証</button>
     <button id="github-exit-status" disabled title="GitHubソースを登録して選択すると実行できます">出口状態を確認</button>
     <details class="advanced"><summary>ブランチ・PR管理（書き込み操作）</summary><fieldset><legend>固定作業ブランチ1本</legend>
-      <label>基底SHA <input id="github-base-sha" placeholder="40桁SHA（ブランチ作成の起点）"></label>
+      <label>基底SHA <input id="github-base-sha" placeholder="40桁SHA（ブランチ作成の起点）" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <button id="github-branch-create" disabled title="GitHubソースを登録して選択すると実行できます">固定作業ブランチを作成</button>
       <label>PRタイトル <input id="github-pr-title" placeholder="変更内容を1行で"></label>
       <label>PR本文 <input id="github-pr-body" placeholder="任意。検証記録は自動で添付されます"></label>
@@ -269,7 +269,7 @@
   <h2 id="grants-heading">資源割当</h2>
   <p class="sub">ユーザーへローカル資源を割り当てます。割当済みの資源は、本人が実行前確認をしたうえで資源上限の範囲で実行できます。割当のない資源は実行できません。管理操作は個別管理者（adminロール）のログインのみです（中継経由の個別管理者ログインを含む）。共有資格・中継キーでは操作できません。</p>
   <div class="step">
-    <label>ユーザー <select id="grant-user"></select></label>
+    <label>ユーザー <select id="grant-user" aria-describedby="grant-diagnostics"></select></label>
     <div id="grant-resources"><p class="note">読み込み中…</p></div>
     <p id="grant-diagnostics" class="note"></p>
     <p id="grant-dirty" class="note" role="status" aria-live="polite" hidden>未保存の割当変更があります。「割当を保存」で確定します（上部の「設定を保存」の対象外で、ユーザーを切り替えると破棄されます）。</p>
@@ -324,10 +324,10 @@
   <p class="sub">SSH固定操作の開始・終了・拒否の記録を新しい順に検索します。表示はadminロールでログインした場合、または許可ネットワークからの直接アクセスのみです。本文・資格情報は記録されておらず、詳細はマスク済みです。</p>
   <div class="step">
     <div class="fields">
-      <label>キーワード（空白区切りで複数語AND） <input id="audit-q" placeholder="例: my-project refused"></label>
-      <label>イベント <select id="audit-event"><option value="">すべて</option><option value="started">started（開始）</option><option value="finished">finished（終了）</option><option value="refused">refused（拒否）</option></select></label>
-      <label>状態 <input id="audit-status" placeholder="例: succeeded / refused"></label>
-      <label>操作 <input id="audit-operation" placeholder="例: probe"></label>
+      <label>キーワード（空白区切りで複数語AND） <input id="audit-q" placeholder="例: my-project refused" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result"></label>
+      <label>イベント <select id="audit-event" aria-describedby="audit-result"><option value="">すべて</option><option value="started">started（開始）</option><option value="finished">finished（終了）</option><option value="refused">refused（拒否）</option></select></label>
+      <label>状態 <input id="audit-status" placeholder="例: succeeded / refused" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result"></label>
+      <label>操作 <input id="audit-operation" placeholder="例: probe" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result"></label>
     </div>
     <button type="button" id="audit-search" class="primary">検索</button>
     <button type="button" id="audit-prev" disabled title="検索すると使えます">← 新しい50件</button>

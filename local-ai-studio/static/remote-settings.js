@@ -15,6 +15,11 @@ let discardingSettings = false;
 let registeringAgent = false;
 let configEditable = false;
 const pendingEditors = new Set();
+// 編集欄への移動は、動きを減らす設定では滑らかなスクロールにしない。
+function editorScrollBehavior() {
+  return window.matchMedia("(prefers-reduced-motion: reduce)").matches
+    ? "auto" : "smooth";
+}
 // 名前変更・失効の実行中エージェント。一覧を再描画しても同じ
 // エージェントのボタンが再有効化されて二重に送られないようにする（タスクAI）。
 const busyAgents = new Set();
@@ -241,6 +246,11 @@ function addProfileRow(containerId, name = "", commands = [],
   nameLabel.textContent = "プロファイル名"; cmdLabel.textContent = "コマンド（1行に1つ）";
   const n = document.createElement("input"), c = document.createElement("textarea");
   n.value = name; n.placeholder = "default"; n.dataset.profileName = "";
+  // 名前・コマンドは識別子のため、自動大文字化・自動修正・綴り検査を止める。
+  for (const el of [n, c]) {
+    el.setAttribute("autocapitalize", "off");
+    el.setAttribute("autocorrect", "off"); el.spellcheck = false;
+  }
   c.rows = 3; c.placeholder = "php -l index.php"; c.dataset.profileCommands = "";
   c.value = (commands || []).map(formatCommandLine).join("\n");
   nameLabel.append(n); cmdLabel.append(c);
@@ -410,7 +420,7 @@ function renderSettings(syncFields = true) {
       $("set-ssh-add").textContent = `ターゲット「${n}」を更新して保存（設定全体）`;
       $("ssh-editor-summary").textContent =
         `「${n}」を編集中（名前は変更できません。別名にする場合は新規登録して旧名を削除）`;
-      $("ssh-step1").scrollIntoView({ behavior: "smooth" });
+      $("ssh-step1").scrollIntoView({ behavior: editorScrollBehavior() });
       $("set-ssh-host").focus();
       show("settings-result",
         `「${n}」を編集中です。名前は変更できません。内容を変更して保存してください。`);
@@ -438,7 +448,7 @@ function renderSettings(syncFields = true) {
       $("set-gh-add").textContent = `ソース「${n}」を更新して保存（設定全体）`;
       $("gh-editor-summary").textContent =
         `「${n}」を編集中（名前は変更できません。別名にする場合は新規登録して旧名を削除）`;
-      $("gh-step1").scrollIntoView({ behavior: "smooth" });
+      $("gh-step1").scrollIntoView({ behavior: editorScrollBehavior() });
       $("set-gh-repo").focus();
       show("settings-result",
         `「${n}」を編集中です。名前は変更できません。内容を変更して保存してください。`);
@@ -701,6 +711,11 @@ function addAgentWorkspace(name = "", path = "", focusName = false) {
   const n = document.createElement("input"), p = document.createElement("input");
   n.value = name; n.placeholder = "project"; n.dataset.workspaceName = "";
   p.value = path; p.placeholder = "C:/repos/project または /srv/project"; p.dataset.workspacePath = "";
+  // 作業名・パスは識別子のため、自動大文字化・自動修正・綴り検査を止める。
+  for (const el of [n, p]) {
+    el.setAttribute("autocapitalize", "off");
+    el.setAttribute("autocorrect", "off"); el.spellcheck = false;
+  }
   nameLabel.append(n); pathLabel.append(p);
   const remove = document.createElement("button");
   remove.type = "button"; remove.textContent = "削除";

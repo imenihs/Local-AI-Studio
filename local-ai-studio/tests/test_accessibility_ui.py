@@ -1130,5 +1130,29 @@ class AccessibilityUiTest(unittest.TestCase):
                         dev.index("if(!confirm(paths.length+"
                                   "'件をコミットしますか？"))
 
+    def test_dev_reduced_motion_and_field_descriptions(self):
+        # dev画面だけ動きを減らす設定への配慮が無く、Gitコミット
+        # 欄と結果欄、ログイン欄とヒントが関連付いていなかった。
+        # ワークスペース名・パス・SHA等の識別子欄では自動大文字化
+        # 等が入力を書き換えかねなかった（タスクCD）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        ui = (ROOT / "static" / "index-ui.js").read_text(encoding="utf-8")
+        self.assertIn("@media(prefers-reduced-motion:reduce)", dev)
+        for field in ("gitPaths", "gitMessage"):
+            self.assertRegex(
+                dev, rf'id="{field}"[^>]*aria-describedby="gitNote"')
+        for field in ("workspace", "remoteBaseSha", "workflowJson"):
+            self.assertRegex(
+                dev, rf'id="{field}"[^>]*autocapitalize="off"')
+        for marker in ("userHint.id='loginUserHint'",
+                       "keyHint.id='loginKeyHint'",
+                       "userInput.setAttribute('aria-describedby',"
+                       "'loginUserHint')",
+                       "input.setAttribute('aria-describedby',"
+                       "'loginKeyHint')",
+                       "userInput.autocapitalize='off'",
+                       "name.autocapitalize='off'"):
+            self.assertIn(marker, ui)
+
 if __name__ == "__main__":
     unittest.main()

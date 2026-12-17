@@ -591,7 +591,7 @@ async function openAccountUsers(deletedName='',savedName=''){
             if(modalSaving)return;
             $('modal').close();
             const [a,name]=field('ユーザー名','input',user?.username||''),[b,role]=field('ロール','select',''),[c,password]=field(user?'新しいパスワード（変更しない場合は空欄）':'パスワード（8〜256文字）','input','');
-            name.required=true;name.readOnly=!!user;name.maxLength=64;name.pattern='[A-Za-z0-9][A-Za-z0-9._-]{0,63}';
+            name.required=true;name.readOnly=!!user;name.maxLength=64;name.autocapitalize='off';name.setAttribute('autocorrect','off');name.spellcheck=false;name.pattern='[A-Za-z0-9][A-Za-z0-9._-]{0,63}';
             for(const r of roles)opt(role,r,accountRoleLabel(r)+' ('+r+')');role.value=user?.role||'chat';
             password.type='password';password.autocomplete='new-password';password.minLength=8;password.maxLength=256;password.required=!user;
             name.oninput=()=>setFieldValidity(name,name.value&&!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name.value)?'ユーザー名は英数字で開始し、英数字・.・_・-で64文字以内にしてください':'');
@@ -646,14 +646,14 @@ $('login').onclick=()=>{
     const [label,input]=field(remoteWeb?'Web UI 接続用キー または ログインコード':'自宅PCの api-key.txt の値','input',key);
     input.type='password';input.autocomplete='current-password';
     const [userLabel,userInput]=field('ユーザー名（ユーザーログインの場合）','input','');
-    userInput.autocomplete='username';
+    userInput.autocomplete='username';userInput.autocapitalize='off';userInput.setAttribute('autocorrect','off');userInput.spellcheck=false;userInput.setAttribute('aria-describedby','loginUserHint');passInput.setAttribute('aria-describedby','loginUserHint');
     const [passLabel,passInput]=field('パスワード（ユーザーログインの場合）','input','');
     passInput.type='password';passInput.autocomplete='current-password';
-    const userHint=document.createElement('small');
+    const userHint=document.createElement('small');userHint.id='loginUserHint';
     userHint.textContent='ユーザー名とパスワードを入れた場合はユーザーログインになり、ロール（チャット利用者／開発者／管理者）の範囲で使えます。キー欄は空で構いません。';
     const fields=[label,userLabel,passLabel,userHint];
     if(remoteWeb){
-        const keyHint=document.createElement('small');
+        const keyHint=document.createElement('small');keyHint.id='loginKeyHint';input.setAttribute('aria-describedby','loginKeyHint');
         keyHint.textContent='設置PCの runtime/keys/web-ui-connection-key.txt の内容か、自宅PCの「APIキー設定」で表示した8桁のログインコードを入力してください。';
         fields.push(keyHint);
     }
