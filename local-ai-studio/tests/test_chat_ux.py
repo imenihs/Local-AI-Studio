@@ -1358,6 +1358,35 @@ class ChatUxTest(unittest.TestCase):
                                  "読み取れませんでした"),
                         ui.index("r.code.slice(0,4)"))
 
+    def test_render_ide_gpu_reject_broken(self):
+        # 描画応答の html が無いと回答が "undefined" に置き換わり、
+        # IDE情報・GPU計測の応答が壊れていると undefined 表示や
+        # 生の英語エラーになった。表示前に検証する（タスクBW）。
+        render = self.js["index-render.js"]
+        for marker in ("typeof result.html!=='string'",
+                       "描画の応答を読み取れませんでした",
+                       "}catch{el.textContent=raw}"):
+            self.assertIn(marker, render)
+        self.assertLess(render.index("描画の応答を読み取れませんでした"),
+                        render.index("applyHtml(el,result.html);"))
+        handlers = self.js["index-handlers.js"]
+        for marker in ("typeof x.title!=='string'",
+                       "typeof x.record!=='boolean'",
+                       "VS Code（Continue）連携の応答を"
+                       "読み取れませんでした",
+                       "ルールファイルの応答を読み取れませんでした",
+                       "GPU情報の応答を読み取れませんでした",
+                       "typeof result.model!=='string'",
+                       "実測プローブの応答を読み取れませんでした",
+                       "測定だけ完了している可能性があるため"):
+            self.assertIn(marker, handlers)
+        self.assertLess(handlers.index("VS Code（Continue）連携の応答を"
+                                       "読み取れませんでした"),
+                        handlers.index("record.checked=x.record"))
+        self.assertLess(handlers.index("実測プローブの応答を"
+                                       "読み取れませんでした"),
+                        handlers.index("benchmarkSummaryText(result)"))
+
 
 if __name__ == "__main__":
     unittest.main()

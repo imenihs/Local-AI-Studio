@@ -1297,3 +1297,30 @@ class RemoteUXTest(unittest.TestCase):
         self.assertLess(js.index('設定保存の応答を読み取れませんでした'),
                         js.index('currentRemote = r.remote;'))
 
+    def test_resource_grants_reject_broken(self):
+        # 資源割当の応答が壊れていると grantState だけ壊れた値で
+        # 置き換わり生の英語エラーになり、帰属確認IDや保存後の
+        # revision が壊れていると undefined への確認送信や
+        # 誤表示になった。代入・送信前に検証する（タスクBW）。
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('!Array.isArray(data.users)',
+                       '!Array.isArray(u.workspaces)',
+                       '!Number.isFinite(u.revision)',
+                       '!Array.isArray(data.available)',
+                       '!Array.isArray(data.diagnostics)',
+                       '資源割当の応答を読み取れませんでした',
+                       'typeof issued.confirmation_id !== "string"',
+                       '帰属確認の応答を読み取れませんでした',
+                       '!Number.isFinite(r.revision)',
+                       '資源割当保存の応答を読み取れませんでした',
+                       '保存だけ完了している可能性があります'):
+            self.assertIn(marker, js)
+        self.assertNotIn('grantState = await api', js)
+        self.assertLess(js.index('資源割当の応答を読み取れませんでした'),
+                        js.index('grantState = data;'))
+        self.assertLess(js.index('帰属確認の応答を読み取れませんでした'),
+                        js.index('encodeURIComponent(issued.confirmation_id)'))
+        self.assertLess(js.index('資源割当保存の応答を'
+                                 '読み取れませんでした'),
+                        js.index('保存しました。revision'))
+

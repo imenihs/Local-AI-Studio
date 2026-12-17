@@ -149,6 +149,9 @@ $('ide').onclick=async()=>{
     try{
         const id=current,x=id?await api('/api/chats/'+id+'/ide'):null;
         if(!modalOpenCurrent(ticket)||(id&&current!==id))return;
+        // 応答が壊れていると undefined のチャット名や記録設定の
+        // ままモーダルが開いた。開く前に検証する（タスクBW）。
+        if(id&&(!x||typeof x!=='object'||typeof x.title!=='string'||typeof x.record!=='boolean'))throw Error('VS Code（Continue）連携の応答を読み取れませんでした');
         const el=(tag,cls,text)=>{const e=document.createElement(tag);if(cls)e.className=cls;if(text!==undefined)e.textContent=text;return e};
         // Rich text with `code` spans, built without innerHTML.
         const note=text=>{const p=el('p','ideNote');text.split('`').forEach((part,i)=>p.append(i%2?el('code','',part):document.createTextNode(part)));return p};
@@ -171,6 +174,7 @@ $('ide').onclick=async()=>{
             if(!response.ok)throw await responseError(response);
             const rule=await response.text();
             if(!modalOpenCurrent(ticket)||current!==id)return;
+            if(!rule.trim())throw Error('ルールファイルの応答を読み取れませんでした');
             const ta=el('textarea','ideRule');ta.value=rule;ta.readOnly=true;
             const row2=el('div','ideButtons');
             action(row2,'ルールファイルをダウンロード',async()=>saveBlob(new Blob([rule],{type:'text/markdown;charset=utf-8'}),'local-ai-studio.md'),'ダウンロードしました');
@@ -309,7 +313,7 @@ function benchmarkSummaryText(x){
     lines.push('※短時間プローブは全コンテキスト保証ではない');
     return lines.join('\n');
 }
-$('gpuInfo').onclick=async()=>{if(busy||uploading||$('gpuInfo').disabled)return;const ticket=beginModalOpen();try{let x=await api('/api/v1/vram');if(!modalOpenCurrent(ticket))return;let out=document.createElement('pre');out.style.cssText='white-space:pre-wrap;max-height:50vh;overflow:auto';out.textContent=vramSummaryText(x);let raw=document.createElement('details'),rawTitle=document.createElement('summary'),rawBody=document.createElement('pre');rawTitle.textContent='生データ（JSON）';rawBody.style.cssText='white-space:pre-wrap;max-height:40vh;overflow:auto';rawBody.textContent=JSON.stringify(x,null,2);raw.append(rawTitle,rawBody);let [a,m]=field('モデル','select',''),[b,c]=field('計測コンテキスト','select','');for(let k of ['qwen','gemma','mellum'])opt(m,k,k);for(let k of [4096,8192,16384,24576,32768])opt(c,k,k);let run=document.createElement('button');run.type='button';run.textContent='短時間の実測プローブ';run.onclick=async()=>{if(run.disabled||modalSaving)return;const model=m.value,ctx=Number(c.value);run.disabled=true;m.disabled=true;c.disabled=true;setModalActionBusy(true);try{out.textContent='測定中…（'+model+' / コンテキスト '+ctx+'）';let result=await api('/api/v1/vram/benchmark',{method:'POST',body:JSON.stringify({model,num_ctx:ctx})});out.textContent=benchmarkSummaryText(result);rawBody.textContent=JSON.stringify(result,null,2)}catch(e){out.textContent='実測プローブを実行できませんでした: '+model+' / コンテキスト '+ctx+' / '+e.message+'。モデルと計測コンテキストを確認して再試行してください。'}finally{run.disabled=false;m.disabled=false;c.disabled=false;setModalActionBusy(false)}};show('GPU測定（全コンテキスト保証ではない）',[out,a,b,run,raw],async()=>{})}catch(e){if(modalOpenCurrent(ticket))alert('GPU情報を取得できませんでした: '+e.message+'。もう一度押して再試行してください。')}};
+$('gpuInfo').onclick=async()=>{if(busy||uploading||$('gpuInfo').disabled)return;const ticket=beginModalOpen();try{let x=await api('/api/v1/vram');if(!modalOpenCurrent(ticket))return;if(!x||typeof x!=='object'||Array.isArray(x))throw Error('GPU情報の応答を読み取れませんでした');let out=document.createElement('pre');out.style.cssText='white-space:pre-wrap;max-height:50vh;overflow:auto';out.textContent=vramSummaryText(x);let raw=document.createElement('details'),rawTitle=document.createElement('summary'),rawBody=document.createElement('pre');rawTitle.textContent='生データ（JSON）';rawBody.style.cssText='white-space:pre-wrap;max-height:40vh;overflow:auto';rawBody.textContent=JSON.stringify(x,null,2);raw.append(rawTitle,rawBody);let [a,m]=field('モデル','select',''),[b,c]=field('計測コンテキスト','select','');for(let k of ['qwen','gemma','mellum'])opt(m,k,k);for(let k of [4096,8192,16384,24576,32768])opt(c,k,k);let run=document.createElement('button');run.type='button';run.textContent='短時間の実測プローブ';run.onclick=async()=>{if(run.disabled||modalSaving)return;const model=m.value,ctx=Number(c.value);run.disabled=true;m.disabled=true;c.disabled=true;setModalActionBusy(true);try{out.textContent='測定中…（'+model+' / コンテキスト '+ctx+'）';let result=await api('/api/v1/vram/benchmark',{method:'POST',body:JSON.stringify({model,num_ctx:ctx})});if(!result||typeof result!=='object'||typeof result.model!=='string'||typeof result.status!=='string'||!Number.isFinite(result.num_ctx)||(result.load_seconds!=null&&!Number.isFinite(result.load_seconds)))throw Error('実測プローブの応答を読み取れませんでした。測定だけ完了している可能性があるため、GPU情報を開き直して確認してください');out.textContent=benchmarkSummaryText(result);rawBody.textContent=JSON.stringify(result,null,2)}catch(e){out.textContent='実測プローブを実行できませんでした: '+model+' / コンテキスト '+ctx+' / '+e.message+'。モデルと計測コンテキストを確認して再試行してください。'}finally{run.disabled=false;m.disabled=false;c.disabled=false;setModalActionBusy(false)}};show('GPU測定（全コンテキスト保証ではない）',[out,a,b,run,raw],async()=>{})}catch(e){if(modalOpenCurrent(ticket))alert('GPU情報を取得できませんでした: '+e.message+'。もう一度押して再試行してください。')}};
 
 // ショートカット・フォーカス移動（担当AX）。既存は入力欄のEnter送信だけ
 // で、検索・一覧・モーダルへはTabを何度も押す必要があった。全体

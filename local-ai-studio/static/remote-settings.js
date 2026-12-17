@@ -1072,7 +1072,27 @@ async function loadGrants() {
   loadingGrants = true; refreshGrantDirty();
   $("grant-resources").setAttribute("aria-busy", "true");
   try {
-    grantState = await api("/api/v1/admin/resource-grants");
+    const data = await api("/api/v1/admin/resource-grants");
+    // 応答が壊れていると grantState だけ壊れた値で置き換わり、
+    // 生の英語エラーと「前回分」誤案内になった。代入前に
+    // 検証して表示中の割当を残す（タスクBW）。
+    if (!data || typeof data !== "object"
+        || !Array.isArray(data.users)
+        || data.users.some(u => !u || typeof u.username !== "string"
+            || typeof u.user_id !== "string"
+            || typeof u.role !== "string"
+            || typeof u.disabled !== "boolean"
+            || !Array.isArray(u.workspaces)
+            || u.workspaces.some(w => typeof w !== "string")
+            || !Number.isFinite(u.revision))
+        || !Array.isArray(data.available)
+        || data.available.some(w => typeof w !== "string")
+        || !Array.isArray(data.diagnostics)
+        || data.diagnostics.some(d => !d
+            || typeof d.workspace !== "string"
+            || typeof d.state !== "string"))
+      throw new Error("資源割当の応答を読み取れませんでした");
+    grantState = data;
     fillSelect("grant-user", grantState.users.map(u =>
       [u.user_id, `${u.username} (${u.role}${u.disabled ? "/無効" : ""})`]));
     renderGrants();
@@ -1174,6 +1194,11 @@ $("grant-save").onclick = async () => {
       }
       const issued = await post("/api/v1/admin/resource-grants/confirmations",
         { user_id: user.user_id, workspace: name });
+      if (!issued || typeof issued.confirmation_id !== "string"
+          || !issued.confirmation_id)
+        throw new Error("帰属確認の応答を読み取れませんでした。" +
+          "確認だけ完了している場合でも割当はまだ保存して" +
+          "いません。「再読み込み」で状態を確認してください");
       await post("/api/v1/admin/resource-grants/confirmations/" +
         encodeURIComponent(issued.confirmation_id) + "/confirm",
         { confirm: true });
@@ -1190,13 +1215,21 @@ $("grant-save").onclick = async () => {
       body: JSON.stringify({ local_workspace_ids: wanted,
         expected_revision: fresh.revision, confirm: true }),
     });
-    show("grant-result", `保存しました。revision ${r.revision}。割当済み資源は本人が実行前確認のうえ実行できます。`);
+    const savedBroken = !r || !Number.isFinite(r.revision);
+    if (savedBroken)
+      show("grant-result", "資源割当保存の応答を読み取れませんでした。" +
+        "保存だけ完了している可能性があるため、再保存する前に" +
+        "表示を再読み込みして確認します。");
+    else
+      show("grant-result", `保存しました。revision ${r.revision}。割当済み資源は本人が実行前確認のうえ実行できます。`);
     // 保存成功後の再読込失敗を保存失敗と混同させない（再保存不要）。
     const reloadError = await loadGrants();
     if (reloadError) {
       setGrantDirty(false);
       $("grant-result").textContent +=
-        "\n\n保存は完了しましたが、割当表示を再読み込みできませんでした: " +
+        (savedBroken
+          ? "\n\n割当表示も再読み込みできませんでした: "
+          : "\n\n保存は完了しましたが、割当表示を再読み込みできませんでした: ") +
         reloadError.message +
         "。「再読み込み」を押して確認してください。再保存は不要です。";
     }

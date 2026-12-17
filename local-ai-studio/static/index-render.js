@@ -43,6 +43,9 @@ function applyHtml(el,html){
 async function render(el,raw){
     try{
         const result=await api('/api/render',{method:'POST',body:JSON.stringify({text:raw})});
+        // html が無い応答をそのまま入れると回答が "undefined" に
+        // 置き換わる。検証してプレーンテキスト表示へ落とす（タスクBW）。
+        if(!result||typeof result.html!=='string')throw Error('描画の応答を読み取れませんでした');
         applyHtml(el,result.html);
         await typesetMath(el);
     }catch{el.textContent=raw}

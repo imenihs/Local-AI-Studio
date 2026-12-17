@@ -1028,6 +1028,25 @@ class AccessibilityUiTest(unittest.TestCase):
                                   "読み取れませんでした"),
                         dev.index("selectedWorkflow=submitted;"))
 
+    def test_dev_promote_and_revert_reject_broken(self):
+        # 正式反映の応答が壊れていると例外で表示が出ず再反映を
+        # 招き、revert の summary が無いと再読み込み失敗と
+        # 誤表示した。完了の可能性を示して検証する（タスクBW）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("!Array.isArray(r.changed)",
+                       "正式反映の応答を読み取れませんでした",
+                       "反映だけ完了している可能性があります",
+                       "typeof r.summary!=='string'",
+                       "取り消し（revert）は完了しましたが、"
+                       "応答を読み取れませんでした",
+                       "押し直さないでください"):
+            self.assertIn(marker, dev)
+        self.assertLess(dev.index("正式反映の応答を"
+                                  "読み取れませんでした"),
+                        dev.index("promoted=true;"))
+        self.assertLess(dev.index("typeof r.summary!=='string'"),
+                        dev.index("r.summary.split"))
+
 
 if __name__ == "__main__":
     unittest.main()
