@@ -12,11 +12,13 @@ class AccountUITest(unittest.TestCase):
         js = (ROOT / 'index-ui.js').read_text(encoding='utf-8')
         ids = re.findall(r'\bid="([^"]+)"', html)
         self.assertEqual(len(ids), len(set(ids)))
+        self.assertNotIn('accountHeader', ids)
+        self.assertIn('<details id="accountMenu"><summary>', html)
         for name in ('accountArea', 'accountMenu', 'accountName', 'accountKind',
                      'accountPermissions', 'accountSettings', 'accountUsers',
-                     'accountLogout', 'accountHeader', 'login'):
+                     'accountLogout', 'login'):
             self.assertIn(name, ids)
-            if name not in ('accountArea',):
+            if name not in ('accountArea', 'accountMenu'):
                 self.assertIn("$('" + name + "')", js)
         self.assertIn("api('/api/auth/me')", js)
         self.assertIn("location.reload()", js)

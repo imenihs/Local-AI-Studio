@@ -61,7 +61,7 @@ class UiLayoutTest(unittest.TestCase):
                             button_id)
         for button_id in ('toggle', 'mode', 'effort', 'editChat',
                           'exportChat', 'links', 'summary', 'ide', 'files',
-                          'accountHeader', 'older', 'newer', 'latest',
+                          'older', 'newer', 'latest',
                           'attach', 'stop', 'send'):
             self.assertIn(f'id="{button_id}"', self.html, button_id)
 

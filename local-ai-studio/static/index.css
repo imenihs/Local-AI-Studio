@@ -1,8 +1,9 @@
-/* 開発接続選択：入力欄の直前に置き、狭幅では折り返す。 */
-#developmentConnection{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:0 0 8px;font-size:13px}
+/* 開発接続はヘッダー内に専用の行を設け、狭い画面では各項目を折り返す。 */
+main>header{flex-wrap:wrap}
+#developmentConnection{display:flex;flex:0 0 100%;min-width:0;flex-wrap:wrap;gap:6px 10px;align-items:center;font-size:13px}
 #developmentConnection[hidden],#developmentConnection [hidden]{display:none!important}
 #developmentConnection select{max-width:100%;min-width:0}
-#connectionNotice{flex-basis:100%;color:var(--muted);overflow-wrap:anywhere}
+#connectionNotice{min-width:0;color:var(--muted);overflow-wrap:anywhere}
 /* Local AI Studio チャット画面のレイアウト・部品スタイル。
    コードブロックのシンタックスハイライトは index-highlight.css に分離。
    index.html から相対パス assets/index.css で読み込む（中継経由の
@@ -15,7 +16,7 @@
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}dialog input[aria-invalid="true"]{outline:2px solid #ffb4a9}form:focus-within{border-color:var(--accent)}@media(max-width:700px){button,select{min-height:44px}.chip button{min-height:32px;min-width:32px}#chatSearch{font-size:16px}#input,dialog input:not([type=checkbox]),dialog select,dialog textarea{font-size:16px}}@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
 
 /* アカウントはチャット履歴の末尾に固定し、長い履歴は独立してスクロールする。 */
-#sidebar #list{flex:1;min-height:0;overflow:auto}#accountArea{margin-top:auto;border-top:1px solid var(--border);padding-top:8px;flex-shrink:0}#accountMenu>summary{display:flex;gap:8px;align-items:center;cursor:pointer;padding:8px;border-radius:8px;background:#303236;list-style:none}#accountMenu>summary::-webkit-details-marker{display:none}.accountIcon{font-size:20px;color:var(--accent)}.accountIdentity{min-width:0;display:grid;gap:2px}.accountIdentity strong,.accountIdentity small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.accountIdentity small{font-size:11px;color:var(--muted)}.accountPermissions{display:flex;gap:4px;flex-wrap:wrap;padding:6px 0}.accountPermissions span{font-size:11px;background:#3b3d41;border-radius:5px;padding:2px 6px}.accountActions{display:grid;gap:5px;margin-top:5px}.accountActions button{text-align:left;font-size:13px}.accountUserRow{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--border);padding:6px 0}.accountUserRow p{flex:1;min-width:0;overflow-wrap:anywhere;margin:0}.accountUserList{max-height:40vh;overflow:auto}#accountHeader{max-width:160px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px}#accountArea [hidden]{display:none!important}@media(max-width:700px){#accountHeader{max-width:120px}}
+#sidebar #list{flex:1;min-height:0;overflow:auto;align-content:start}#accountArea{margin-top:auto;border-top:1px solid var(--border);padding-top:8px;flex-shrink:0}#accountMenu>summary{display:flex;gap:8px;align-items:center;cursor:pointer;padding:8px;border-radius:8px;background:#303236;list-style:none}#accountMenu>summary::-webkit-details-marker{display:none}.accountIcon{font-size:20px;color:var(--accent)}.accountIdentity{min-width:0;display:grid;gap:2px}.accountIdentity strong,.accountIdentity small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.accountIdentity small{font-size:11px;color:var(--muted)}.accountPermissions{display:flex;gap:4px;flex-wrap:wrap;padding:6px 0}.accountPermissions span{font-size:11px;background:#3b3d41;border-radius:5px;padding:2px 6px}.accountActions{display:grid;gap:5px;margin-top:5px}.accountActions button{text-align:left;font-size:13px}.accountUserRow{display:flex;gap:6px;align-items:center;border-bottom:1px solid var(--border);padding:6px 0}.accountUserRow p{flex:1;min-width:0;overflow-wrap:anywhere;margin:0}.accountUserList{max-height:40vh;overflow:auto}#accountArea [hidden]{display:none!important}
 
 /* 表示テーマ（担当AY）: 既定は従来どおりダーク。OSがライト設定のときだけ
    ライト配色へ切り替える。リンク色は両テーマでアクセント色にそろえる

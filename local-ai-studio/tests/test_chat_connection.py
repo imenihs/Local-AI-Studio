@@ -21,7 +21,8 @@ class ChatConnectionTest(unittest.TestCase):
         grants = Mock()
         grants.list_for.return_value = ['alpha']
         remote = SimpleNamespace(remote={'allow_ssh': True,
-            'ssh_targets': {'host-a': {'allowed': True}, 'host-b': {'allowed': False}}})
+            'ssh_targets': {'host-a': {'allowed': True}, 'host-b': {'allowed': False},
+                            'host-c': {'allowed': True}}})
         self.agent = ChatAgentTools(jobs, Mock(), grants, remote,
             {'development': {'enabled': True, 'workspaces': {'alpha': str(root), 'beta': str(root)}}})
         self.operator = Scope('user', 'u', 'user', 'operator')
@@ -33,7 +34,15 @@ class ChatConnectionTest(unittest.TestCase):
         self.assertFalse(self.agent.connection_options(self.reader)['can_develop'])
         self.assertEqual(self.agent.connection_options(self.operator)['local'], ['alpha'])
         self.assertEqual(self.agent.connection_options(self.operator)['ssh'], [])
-        self.assertEqual(self.agent.connection_options(self.admin)['ssh'], ['host-a'])
+        self.assertEqual(self.agent.connection_options(self.admin)['ssh'], ['host-a', 'host-c'])
+        selected = {'method': 'ssh', 'target': 'host-c'}
+        self.agent.validate_connection(self.admin, selected)
+        args = self.agent._connection_args(self.admin, 'admin', 'ssh_operation',
+                                           {'operation': 'repo_state'}, selected)
+        self.assertEqual(args['target'], 'host-c')
+        with self.assertRaises(ValueError):
+            self.agent._connection_args(self.admin, 'admin', 'ssh_operation',
+                                        {'operation': 'repo_state', 'target': 'host-a'}, selected)
         for scope, conn in ((self.reader, self.local),
                             (self.operator, {'method': 'local', 'target': 'beta'}),
                             (self.operator, {'method': 'ssh', 'target': 'host-a'}),

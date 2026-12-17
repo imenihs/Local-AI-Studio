@@ -260,8 +260,6 @@ const accountPermissionLabels={chat:'チャット',dev:'開発',remote:'他PC操
 function accountButton(label,action,ariaLabel){const b=document.createElement('button');b.type='button';b.textContent=label;if(ariaLabel){b.setAttribute('aria-label',ariaLabel);b.title=ariaLabel}b.onclick=action;return b}
 function accountText(text){const p=document.createElement('p');p.textContent=text;return p}
 function accountReadonly(title,fields){show(title,fields,async()=>{});$('modalForm').querySelector('button[type=submit]').hidden=true}
-function accountOpen(){ $('accountMenu').open=true; $('sidebar').classList.add('open'); $('accountMenu').querySelector('summary').focus(); }
-$('accountHeader').onclick=accountOpen;
 // セッション期限のカウントダウン表示（担当AK）。期限は /api/auth/me と
 // パスワード変更応答の session_expires_at / 残り秒数から受け取る。
 // APIキー・中継セッションでは期限が null のため表示しない。残り秒数
@@ -411,7 +409,6 @@ function renderAccount(me,notice=''){
     const knownShared=['api_key','gateway_key','mcp_key'].includes(kind);
     const name=individual?me.username:knownShared?'共有キー接続':me?'認証方式不明':'未ログイン';
     $('accountName').textContent=name;
-    $('accountHeader').textContent=name;
     $('accountKind').textContent=individual?(kind==='gateway_user'?'中継ユーザー':'直接ユーザー')+' / '+accountRoleLabel(me.role):knownShared?'個別アカウントではありません':me?'権限を確認できません':'ログインしてください';
     $('accountPermissions').replaceChildren();
     if(individual||knownShared)for(const k of categories){if(!accountPermissionLabels[k])continue;const span=document.createElement('span');span.textContent=accountPermissionLabels[k];$('accountPermissions').append(span)}

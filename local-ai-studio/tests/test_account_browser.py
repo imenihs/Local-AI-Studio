@@ -39,7 +39,7 @@ CHECK = r"""
  assert($('accountPermissions').textContent.includes('チャット'),'categories');
  assert($('accountPermissions').getBoundingClientRect().height>0,'collapsed permission visibility');
  assert(!$('accountUsers').hidden,'admin menu');
- $('accountHeader').click();
+ $('accountMenu').querySelector('summary').click();
  assert($('accountMenu').open,'open menu');
  $('accountSettings').click();await tick();
  assert($('modal').open,'settings dialog');
