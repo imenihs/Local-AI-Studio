@@ -1020,5 +1020,23 @@ input:in-range:not([type=range]){border-color:var(--accent)}
 [hidden=until-found]{display:revert!important;content-visibility:visible}
 @page:blank{@bottom-center{content:none}}
 }
+/* 引用符は言語によらず日本語の「」『』へそろえて
+   おり、英語・中国語の引用まで日本語の引用符で
+   出て言語の区別がつかなかったため、言語に合わせた
+   引用符へ切り替える。数式表示（MathJax）の器は
+   横へはみ出さないよう止めていたが、素のMathMLの
+   数式は止めておらず、長い式が狭い画面で本文を
+   横へ押し広げ得たため、表示数式だけ内側で横へ
+   送れるようにする。リンク先の言語（hreflang）は
+   読み上げへだけ伝わり見た目では分からず、開いて
+   から読めない言語だと気づくことがあったため、
+   別タブ・ダウンロード・メール・電話の印が付く
+   リンクを除き、言語コードを併記する（タスクDT）。 */
+q:lang(en),q:lang(zh){quotes:"“" "”" "‘" "’"}
+@media screen{
+math{max-width:100%}
+math[display=block]{display:block;overflow-x:auto;overflow-y:hidden;padding:.4em 0;overscroll-behavior-x:contain}
+a[hreflang]:not([target=_blank]):not([download]):not([href^="mailto:"]):not([href^="tel:"]):not([aria-haspopup])::after{content:" [" attr(hreflang) "]";font-size:.85em;color:var(--muted)}
+}
 
 
