@@ -667,3 +667,32 @@ class RemoteUXTest(unittest.TestCase):
             'ADVANCED_BUTTONS.forEach((id) => { $(id).disabled = false; });',
             js)
 
+    def test_dynamic_row_remove_keeps_input_and_focus(self):
+        # 適用ファイル・テストプロファイル・作業フォルダーの行削除は、
+        # 同じ削除ボタンが並ぶため対象名入りの読み上げ名にし、入力済み
+        # の行は確認なしに消さない。追加時は新しい行の先頭欄へ、削除
+        # 後は隣の行か追加ボタンへフォーカスを移す（タスクAQ）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('function addApplyFileRow(containerId, '
+                       'focusPath = false) {',
+                       '`適用ファイル「${path}」を削除`',
+                       'pathInput.addEventListener("input", '
+                       'syncRemoveLabel);',
+                       '"入力した内容は消えます。"',
+                       'row.nextElementSibling?.querySelector('
+                       '".apply-path")',
+                       'addApplyFileRow("ssh-file-rows", true)',
+                       'if (focusPath) pathInput.focus();'):
+            self.assertIn(marker, js)
+        settings = (ROOT / 'remote-settings.js').read_text(
+            encoding='utf-8')
+        for marker in ('`テストプロファイル「${n.value.trim()}」行を削除`',
+                       '"を削除しますか？入力したプロファイル名と'
+                       'コマンドは消えます。"',
+                       'addProfileRow(b.dataset.profileAdd, "", [], true)',
+                       '`作業フォルダー「${n.value.trim()}」行を削除`',
+                       '"を削除しますか？入力した作業名とパスは消えます。"',
+                       'addAgentWorkspace("", "", true)',
+                       'if (focusName) n.focus();'):
+            self.assertIn(marker, settings)
+

@@ -530,13 +530,13 @@ class ChatUxTest(unittest.TestCase):
         handlers = self.js["index-handlers.js"]
         for marker in ("if(importingChat){alert('チャットを読み込み中は添付できません。",
                        "if(loadingHistory){alert('履歴を読み込み中は添付できません。",
-                       "b.disabled=busy||uploading||importingChat||loadingHistory;",
-                       "if(!busy&&!uploading&&!importingChat&&!loadingHistory)"
+                       "b.disabled=busy||uploading||importingChat||loadingHistory||deletingProject;",
+                       "if(!busy&&!uploading&&!importingChat&&!loadingHistory&&!deletingProject)"
                        "$('fileInput').click()",
-                       "dropEffect=(busy||uploading||importingChat||loadingHistory)"):
+                       "dropEffect=(busy||uploading||importingChat||loadingHistory||deletingProject)"):
             self.assertIn(marker, handlers)
         history = self.js["index-history.js"]
-        for marker in ("attach.disabled=busy||uploading||importingChat||loadingHistory;",
+        for marker in ("attach.disabled=busy||uploading||importingChat||loadingHistory||deletingProject;",
                        "document.querySelectorAll('#chips button')"):
             self.assertIn(marker, history)
 
@@ -699,6 +699,23 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, history)
         self.assertIn("syncProjectButtons();\n    updateSendButton();",
                       self.js["index-ui.js"])
+
+    def test_project_buttons_start_disabled_and_attach_waits_delete(self):
+        # プロジェクト未選択（未分類）の初期状態では編集・削除を押しても
+        # 無反応にならないよう、HTML初期値から無効化して理由を示す。
+        # プロジェクト削除中は添付ボタン自体も理由付きで止め、ファイル
+        # 選択を開いてからアラートで断られる経路を塞ぐ（タスクAQ）。
+        self.assertIn(
+            'id="editProject" disabled title="未分類は編集できません。'
+            'プロジェクトを選んでください"', self.html)
+        self.assertIn(
+            'id="deleteProject" disabled title="未分類は削除できません。'
+            'プロジェクトを選んでください"', self.html)
+        history = self.js["index-history.js"]
+        for marker in ("attach.title=busy?'生成中は添付できません'",
+                       "deletingProject?'プロジェクトを削除中です'"
+                       ":'ファイルを添付'"):
+            self.assertIn(marker, history)
 
 
 if __name__ == "__main__":

@@ -630,7 +630,7 @@ function checkBaseSha(value, required) {
   return sha;
 }
 // 適用ファイル行。パス・内容・上書き前提を意味ごとに分ける。
-function addApplyFileRow(containerId) {
+function addApplyFileRow(containerId, focusPath = false) {
   const row = document.createElement("div");
   row.className = "apply-file-row";
   const make = (tag, className, labelText, attrs = {}) => {
@@ -643,11 +643,13 @@ function addApplyFileRow(containerId) {
     row.append(label);
     return input;
   };
-  make("input", "apply-path", "ファイルパス（相対パス）",
+  const pathInput = make("input", "apply-path", "ファイルパス（相対パス）",
        { placeholder: "例: src/app.py" });
-  make("textarea", "apply-content", "ファイル内容（全文）", { rows: 6 });
-  make("input", "apply-expected", "既存ファイルのSHA-256（上書き前提）",
-       { placeholder: "64桁の16進数" });
+  const contentInput = make(
+    "textarea", "apply-content", "ファイル内容（全文）", { rows: 6 });
+  const expectedInput = make(
+    "input", "apply-expected", "既存ファイルのSHA-256（上書き前提）",
+    { placeholder: "64桁の16進数" });
   const absentLabel = document.createElement("label");
   absentLabel.className = "check";
   const absent = document.createElement("input");
@@ -658,9 +660,34 @@ function addApplyFileRow(containerId) {
   const remove = document.createElement("button");
   remove.type = "button";
   remove.textContent = "このファイルを削除";
-  remove.onclick = () => row.remove();
+  // 同じ削除ボタンが並ぶため、読み上げ名と title に対象パスを入れる。
+  // 入力済みの行は確認なしに消さず、削除後は隣の行か追加ボタンへ
+  // フォーカスを移して body へ落とさない（タスクAQ）。
+  const syncRemoveLabel = () => {
+    const path = pathInput.value.trim();
+    remove.setAttribute("aria-label", path
+      ? `適用ファイル「${path}」を削除` : "適用ファイル行を削除");
+    remove.title = remove.getAttribute("aria-label");
+  };
+  pathInput.addEventListener("input", syncRemoveLabel);
+  syncRemoveLabel();
+  remove.onclick = () => {
+    const path = pathInput.value.trim();
+    const entered = path || contentInput.value.trim() ||
+      expectedInput.value.trim() || absent.checked;
+    if (entered && !confirm(
+        `適用ファイル${path ? `「${path}」` : "行"}を削除しますか？` +
+        "入力した内容は消えます。")) return;
+    const focusTarget =
+      row.nextElementSibling?.querySelector(".apply-path") ||
+      row.previousElementSibling?.querySelector(".apply-path") ||
+      $(containerId === "ssh-file-rows" ? "ssh-file-add" : "agent-file-add");
+    row.remove();
+    focusTarget.focus();
+  };
   row.append(remove);
   $(containerId).append(row);
+  if (focusPath) pathInput.focus();
 }
 function collectApplyFiles(containerId, absentKey) {
   const rows = [...$(containerId).querySelectorAll(".apply-file-row")];
@@ -767,8 +794,8 @@ function buildAgentJob() {
 }
 addApplyFileRow("ssh-file-rows");
 addApplyFileRow("agent-file-rows");
-$("ssh-file-add").onclick = () => addApplyFileRow("ssh-file-rows");
-$("agent-file-add").onclick = () => addApplyFileRow("agent-file-rows");
+$("ssh-file-add").onclick = () => addApplyFileRow("ssh-file-rows", true);
+$("agent-file-add").onclick = () => addApplyFileRow("agent-file-rows", true);
 $("ssh-operation").onchange = () =>
   updateOpFields("ssh", SSH_OP_FIELDS, SSH_OP_NOTES);
 $("agent-operation").onchange = () =>

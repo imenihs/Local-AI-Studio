@@ -9,10 +9,14 @@ function updateSendButton(){
     send.disabled=busy||uploading||importingChat||loadingHistory||deletingProject||empty;
     send.title=busy?'生成中です。停止するか完了を待ってください':uploading?'添付をアップロード中です':importingChat?'チャットを読み込み中です':loadingHistory?'履歴を読み込み中です':deletingProject?'プロジェクトを削除中です':empty?'メッセージを入力すると送信できます':'送信（Enter）';
     // 添付ボタンと添付チップの取り外しも同じ条件で止める。生成・添付・
-    // 読み込み・履歴読込の途中で送信対象を変えると、送信済み内容や
-    // 切替先チャットと食い違うため（タスクAK）。
-    const attach=$('attach');if(attach)attach.disabled=busy||uploading||importingChat||loadingHistory;
-    document.querySelectorAll('#chips button').forEach(b=>{b.disabled=busy||uploading||importingChat||loadingHistory});
+    // 読み込み・履歴読込・プロジェクト削除の途中で送信対象を変えると、
+    // 送信済み内容や切替先チャットと食い違うため（タスクAK・AQ）。
+    // attachFiles 側の削除中アラートだけでは、ファイル選択を開いてから
+    // 断られるため、ボタン自体も理由付きで止める。
+    const attach=$('attach');
+    if(attach){attach.disabled=busy||uploading||importingChat||loadingHistory||deletingProject;
+        attach.title=busy?'生成中は添付できません':uploading?'添付をアップロード中です':importingChat?'チャットを読み込み中です':loadingHistory?'履歴を読み込み中です':deletingProject?'プロジェクトを削除中です':'ファイルを添付'}
+    document.querySelectorAll('#chips button').forEach(b=>{b.disabled=busy||uploading||importingChat||loadingHistory||deletingProject});
     // チャット未選択・生成中などでは対象が無いヘッダー操作を押しても
     // 無反応にならないよう、送信可否と同じ中央判定で止めて理由を
     // title で示す。各操作の実行条件は従来のハンドラ側ガードとそろえ、

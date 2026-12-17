@@ -139,7 +139,8 @@ function markProfilePending(el) {
   const editor = el.closest("#ssh-editor, #gh-editor");
   if (editor) { pendingEditors.add(editor.id); refreshDirty(); }
 }
-function addProfileRow(containerId, name = "", commands = []) {
+function addProfileRow(containerId, name = "", commands = [],
+                       focusName = false) {
   const row = document.createElement("div");
   row.className = "profile-row workspace-row";
   const nameLabel = document.createElement("label"), cmdLabel = document.createElement("label");
@@ -151,10 +152,30 @@ function addProfileRow(containerId, name = "", commands = []) {
   nameLabel.append(n); cmdLabel.append(c);
   const remove = document.createElement("button");
   remove.type = "button"; remove.textContent = "削除";
-  remove.setAttribute("aria-label", "テストプロファイル行を削除");
-  remove.onclick = () => { markProfilePending(row); row.remove(); };
+  // 同じ削除ボタンが並ぶため対象名を読み上げ名と title に入れ、
+  // 入力済みの行は確認なしに消さない。削除後は隣の行か追加ボタンへ
+  // フォーカスを移す（タスクAQ）。
+  const syncRemoveLabel = () => {
+    const label = n.value.trim()
+      ? `テストプロファイル「${n.value.trim()}」行を削除`
+      : "テストプロファイル行を削除";
+    remove.setAttribute("aria-label", label); remove.title = label;
+  };
+  n.addEventListener("input", syncRemoveLabel); syncRemoveLabel();
+  remove.onclick = () => {
+    if ((n.value.trim() || c.value.trim()) && !confirm(
+        `テストプロファイル${n.value.trim() ? `「${n.value.trim()}」` : "行"}` +
+        "を削除しますか？入力したプロファイル名とコマンドは消えます。")) return;
+    const focusTarget =
+      row.nextElementSibling?.querySelector("[data-profile-name]") ||
+      row.previousElementSibling?.querySelector("[data-profile-name]") ||
+      document.querySelector(`[data-profile-add="${containerId}"]`);
+    markProfilePending(row); row.remove();
+    if (focusTarget) focusTarget.focus();
+  };
   row.append(nameLabel, cmdLabel, remove);
   $(containerId).append(row);
+  if (focusName) n.focus();
 }
 function renderProfileRows(containerId, profiles) {
   const container = $(containerId);
@@ -184,7 +205,9 @@ function collectProfiles(containerId) {
   return result;
 }
 document.querySelectorAll("[data-profile-add]").forEach((b) => {
-  b.onclick = () => { markProfilePending(b); addProfileRow(b.dataset.profileAdd); };
+  b.onclick = () => {
+    markProfilePending(b); addProfileRow(b.dataset.profileAdd, "", [], true);
+  };
 });
 renderProfileRows("set-agent-profile-rows", {});
 
@@ -478,7 +501,7 @@ if (!$("set-agent-server-url").value) {
 }
 
 // 作業フォルダーは通常の入力欄で編集し、送信直前だけJSONに変換する。
-function addAgentWorkspace(name = "", path = "") {
+function addAgentWorkspace(name = "", path = "", focusName = false) {
   const row = document.createElement("div");
   row.className = "workspace-row";
   const nameLabel = document.createElement("label"), pathLabel = document.createElement("label");
@@ -488,10 +511,32 @@ function addAgentWorkspace(name = "", path = "") {
   p.value = path; p.placeholder = "C:/repos/project または /srv/project"; p.dataset.workspacePath = "";
   nameLabel.append(n); pathLabel.append(p);
   const remove = document.createElement("button");
-  remove.type = "button"; remove.textContent = "削除"; remove.setAttribute("aria-label", "作業フォルダー行を削除");
-  remove.onclick = () => row.remove();
+  remove.type = "button"; remove.textContent = "削除";
+  // プロファイル行と同じく対象名入りの読み上げ名にし、入力済みの
+  // 行は確認なしに消さず、削除後のフォーカス先を決める（タスクAQ）。
+  // 初期表示の作業名 project だけの行は未入力として扱う。
+  const syncRemoveLabel = () => {
+    const label = n.value.trim()
+      ? `作業フォルダー「${n.value.trim()}」行を削除`
+      : "作業フォルダー行を削除";
+    remove.setAttribute("aria-label", label); remove.title = label;
+  };
+  n.addEventListener("input", syncRemoveLabel); syncRemoveLabel();
+  remove.onclick = () => {
+    const entered = p.value.trim() ||
+      (n.value.trim() && n.value.trim() !== "project");
+    if (entered && !confirm(
+        `作業フォルダー${n.value.trim() ? `「${n.value.trim()}」` : "行"}` +
+        "を削除しますか？入力した作業名とパスは消えます。")) return;
+    const focusTarget =
+      row.nextElementSibling?.querySelector("[data-workspace-name]") ||
+      row.previousElementSibling?.querySelector("[data-workspace-name]") ||
+      $("agent-workspace-add");
+    row.remove(); focusTarget.focus();
+  };
   row.append(nameLabel, pathLabel, remove);
   $("agent-workspace-rows").append(row);
+  if (focusName) n.focus();
 }
 function collectAgentWorkspaces() {
   const result = Object.create(null);
@@ -506,7 +551,7 @@ function collectAgentWorkspaces() {
   if (!Object.keys(result).length) throw new Error("作業フォルダーを1件以上登録してください");
   return result;
 }
-$("agent-workspace-add").onclick = () => addAgentWorkspace();
+$("agent-workspace-add").onclick = () => addAgentWorkspace("", "", true);
 addAgentWorkspace("project");
 function updateAgentBundleFields() {
   $("agent-workspace-fields").hidden = !$("set-agent-bundle").checked;

@@ -488,6 +488,19 @@ class AccessibilityUiTest(unittest.TestCase):
                        "'compositionend',scheduleJobSearch);"):
             self.assertIn(marker, dev)
 
+    def test_dev_job_form_reopen_keeps_unsaved_input(self):
+        # ジョブ投入フォームの開き直しは入力欄を初期化するため、
+        # 表示中に入力した指示は確認なしに消さない。開いたら目標欄へ
+        # フォーカスを移す（タスクAQ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("function jobFormDirty(){return "
+                       "!$('formPanel').hidden&&['goal','files',",
+                       "if(jobFormDirty()&&!confirm("
+                       "'入力中のジョブ指示を破棄して開き直しますか？",
+                       "$('formPanel').scrollIntoView({block:'start'});"
+                       "$('goal').focus()}"):
+            self.assertIn(marker, dev)
+
 
 if __name__ == "__main__":
     unittest.main()
