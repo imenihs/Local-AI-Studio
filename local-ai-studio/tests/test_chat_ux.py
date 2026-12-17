@@ -1067,5 +1067,23 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, handlers)
         self.assertNotIn("done.textContent=e.message", handlers)
 
+    def test_modal_save_failure_names_screen_and_keeps_input(self):
+        # モーダル保存失敗は生エラーだけにせず、対象画面名・理由・
+        # 入力が残ること・再保存方法を示し、確認取消は失敗と区別する。
+        # 検証で止まった欄が無ければエラー文へフォーカスを移す
+        # （タスクBH）。
+        ui = self.js["index-ui.js"]
+        for marker in ("feedback.tabIndex=-1;",
+                       "const reason=(err.message||'原因不明のエラー')"
+                       ".replace(/。$/,'');",
+                       "reason.endsWith('取り消しました')",
+                       "'「'+modalBaseTitle+'」を保存できませんでした: '",
+                       "入力内容は残っています。内容を確認して、"
+                       "もう一度「保存」を押してください。",
+                       "else feedback.focus({preventScroll:true})"):
+            self.assertIn(marker, ui)
+        self.assertNotIn("feedback.textContent=err.message||"
+                         "'保存できませんでした。'", ui)
+
 if __name__ == "__main__":
     unittest.main()

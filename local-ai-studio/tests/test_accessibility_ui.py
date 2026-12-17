@@ -645,8 +645,9 @@ class AccessibilityUiTest(unittest.TestCase):
                        "'開発計画を読み込み中です…','muted'));",
                        "workflowsEl.textContent.startsWith("
                        "'開発計画を読み込み中')",
-                       "'開発計画を取得できませんでした。"
-                       "「一覧更新」を押して再試行してください。'"):
+                       "'開発計画を取得できませんでした: '"
+                       "+e.message+'。「一覧更新」を押して"
+                       "再試行してください。'"):
             self.assertIn(marker, dev)
 
 
@@ -785,6 +786,30 @@ class AccessibilityUiTest(unittest.TestCase):
         # 一覧取得経路に生エラーだけの表示を残さない。
         self.assertNotIn("loadJobs(true).catch(error)", dev)
         self.assertNotIn("loadJobs().catch(error)", dev)
+
+    def test_dev_workflow_list_load_failure_explains_stale_and_retry(self):
+        # 開発計画一覧の取得失敗は生エラーだけにせず、表示中が前回
+        # 取得分か初回未表示か、一覧更新済みで詳細だけ失敗したかと
+        # 次アクションを示す（タスクBH）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("let workflowsLoaded=false;",
+                       "function showWorkflowsLoadError(e){",
+                       "開発計画を取得できませんでした: ",
+                       "一覧は更新済みで、選択中の計画の詳細だけ"
+                       "表示できていません。",
+                       "表示中の一覧は前回取得したままで、"
+                       "最新とは限りません。",
+                       "一覧はまだ表示できていません。",
+                       "接続と権限を確認して、「一覧更新」を押して"
+                       "再試行してください。",
+                       "workflowsLoaded=true;if(wantedWorkflow){",
+                       "e.workflowListUpdated=true;throw e",
+                       "loadWorkflows().catch(showWorkflowsLoadError)"):
+            self.assertIn(marker, dev)
+        self.assertEqual(
+            dev.count("loadWorkflows().catch(showWorkflowsLoadError)"), 3)
+        # 一覧取得経路に生エラーだけの表示を残さない。
+        self.assertNotIn("loadWorkflows().catch(error)", dev)
 
 if __name__ == "__main__":
     unittest.main()

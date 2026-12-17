@@ -357,10 +357,24 @@ async function loadStatus() {
   }
   updateStepBadges();
 }
+// 端末ジョブ一覧の取得失敗は生エラーだけにせず、表示中が前回取得分
+// か切替前の端末分か初回未表示かと、次アクションを示す（タスクBH）。
+let agentJobsLoadedFor = null;
+function showAgentJobsLoadError(e) {
+  const selected = $("agent-probe-target").value;
+  showError("agent-result", new Error(
+    "この端末のジョブ一覧を取得できませんでした: " + e.message + "。" +
+    (agentJobsLoadedFor && agentJobsLoadedFor !== selected
+      ? "表示中の一覧は切替前の端末のままで、選択中の端末のものではありません。"
+      : agentJobsLoadedFor
+        ? "表示中の一覧は前回取得したままで、最新とは限りません。"
+        : "一覧はまだ表示できていません。") +
+    "接続と権限を確認して、「ジョブ一覧を更新」を押して再試行してください。"));
+}
 async function loadAgentJobs() {
   const ticket = ++agentJobsLoadTicket;
   const selected = $("agent-probe-target").value;
-  if (!selected) { $("agent-jobs").textContent = "登録端末がありません。手順1で端末を登録してから選択してください。"; return; }
+  if (!selected) { agentJobsLoadedFor = null; $("agent-jobs").textContent = "登録端末がありません。手順1で端末を登録してから選択してください。"; return; }
   let response;
   try { response = await api("/api/v1/remote/agent/jobs?limit=50"); }
   catch (e) { if (ticket !== agentJobsLoadTicket) return; throw e; }
@@ -379,6 +393,7 @@ async function loadAgentJobs() {
         `<td class="${cls(j)}">${htmlText(jobStatusLabels[j.status] ? jobStatusLabels[j.status] + "（" + j.status + "）" : j.status)}</td>` +
         `<td>${["pending","leased","running"].includes(j.status) ? '<button data-cancel="' + htmlText(j.job_id) + '" data-operation="' + htmlText(j.operation) + '"' + ((cancellingAgentJobs.has(j.job_id) || advancedRunning) ? " disabled" : "") + ' aria-label="ジョブ「' + htmlText(j.operation) + ' / ' + htmlText(j.job_id) + '」をキャンセル">キャンセル</button>' : "—"}</td></tr>`).join("") + "</table>"
     : "<p class='note'>この端末のジョブはまだありません。「接続を確認」で接続確認ジョブを実行できます。</p>";
+  agentJobsLoadedFor = selected;
   document.querySelectorAll("[data-cancel]").forEach((b) => {
     b.onclick = async () => {
       if (b.disabled || cancellingAgentJobs.has(b.dataset.cancel)) return;
@@ -396,7 +411,12 @@ async function loadAgentJobs() {
           "\n\nキャンセル要求は完了しましたが、ジョブ一覧を再読み込み" +
           "できませんでした: " + e.message +
           "。「ジョブ一覧を更新」を押してください。再キャンセルは不要です。";
-        else showError("agent-result",e);
+        else showError("agent-result", new Error(
+          "ジョブ「" + (b.dataset.operation || "") + " / " +
+          b.dataset.cancel + "」のキャンセル要求を送れませんでした: " +
+          e.message + "。表示中の一覧はそのままです。" +
+          "「ジョブ一覧を更新」で状態を確認してから、必要なら" +
+          "もう一度キャンセルしてください。"));
       }
       finally {
         cancellingAgentJobs.delete(b.dataset.cancel);
@@ -440,7 +460,7 @@ $("refresh").onclick = async () => {
 };
 $("ssh-target").onchange = () => { updateStepBadges(); syncProbeButtons(); syncAdvancedButtons(); };
 $("agent-id").addEventListener("input", syncAdvancedButtons);
-$("agent-probe-target").onchange = () => { agentProbeTarget = null; updateStepBadges(); syncProbeButtons(); loadAgentJobs().catch(e => showError("agent-result", e)); };
+$("agent-probe-target").onchange = () => { agentProbeTarget = null; updateStepBadges(); syncProbeButtons(); loadAgentJobs().catch(showAgentJobsLoadError); };
 // 接続確認は対象が未登録・未選択の間は押せないようにする（押してから
 // 「未登録です」とだけ出る経路を塞ぐ）。確認中・高度操作中は、状態の
 // 再取得でボタンが再有効化されないよう実行中フラグでも止める（タスクAH）。
@@ -463,7 +483,7 @@ function syncProbeButtons() {
       ? "端末を登録して選択すると接続確認できます" : "接続を確認";
 }
 for (const id of ["github-source","github-sha","github-job","github-profile"]) $(id).addEventListener("input",updateStepBadges);
-window.addEventListener("hashchange", () => { if (location.hash === "#flow-agent" && !advancedRunning) loadAgentJobs().catch(e => showError("agent-result", e)); });
+window.addEventListener("hashchange", () => { if (location.hash === "#flow-agent" && !advancedRunning) loadAgentJobs().catch(showAgentJobsLoadError); });
 
 // 手順3の接続確認。probe の成否を言葉で示し、失敗時は次の一手を添える。
 $("ssh-probe").onclick = async () => {
@@ -974,7 +994,7 @@ $("agent-jobs-refresh").onclick = async () => {
   syncAgentJobsRefreshTitle();
   $("agent-jobs").setAttribute("aria-busy", "true");
   try { await loadAgentJobs(); }
-  catch (e) { showError("agent-result", e); }
+  catch (e) { showAgentJobsLoadError(e); }
   finally {
     agentJobsRefreshing = false;
     $("agent-jobs-refresh").disabled = advancedRunning;
@@ -1706,4 +1726,4 @@ if (location.hash === "#models")
   loadModels(false).catch(showModelsLoadError);
 
 loadAccountBadge();
-loadStatus().then(() => { if (location.hash === "#flow-agent") return loadAgentJobs(); }).catch((e) => { $("status-cards").textContent = "状態取得に失敗しました。"; showError("settings-result", e); });
+loadStatus().then(() => { if (location.hash === "#flow-agent") return loadAgentJobs().catch(showAgentJobsLoadError); }).catch((e) => { $("status-cards").textContent = "状態取得に失敗しました。"; showError("settings-result", e); });

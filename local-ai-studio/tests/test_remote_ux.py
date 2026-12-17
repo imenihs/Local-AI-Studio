@@ -1003,3 +1003,33 @@ class RemoteUXTest(unittest.TestCase):
         # URL検証は登録確認ダイアログより前に行う。
         self.assertLess(js.index('サーバーURLは https://'),
                         js.index('エージェント「${name}」を登録し'))
+
+    def test_agent_jobs_load_failure_explains_stale_and_retry(self):
+        # 端末ジョブ一覧の取得失敗は生エラーだけにせず、表示中が
+        # 前回取得分か切替前の端末分か初回未表示かと次アクションを
+        # 示す。初回表示で一覧だけ失敗した場合に状態取得失敗と
+        # 誤表示しない。キャンセル要求の失敗も対象と次アクションを
+        # 示す（タスクBH）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('let agentJobsLoadedFor = null;',
+                       'function showAgentJobsLoadError(e) {',
+                       'この端末のジョブ一覧を取得できませんでした: ',
+                       '表示中の一覧は切替前の端末のままで、'
+                       '選択中の端末のものではありません。',
+                       '表示中の一覧は前回取得したままで、'
+                       '最新とは限りません。',
+                       '一覧はまだ表示できていません。',
+                       '接続と権限を確認して、「ジョブ一覧を更新」を'
+                       '押して再試行してください。',
+                       'agentJobsLoadedFor = selected;',
+                       'loadAgentJobs().catch(showAgentJobsLoadError)',
+                       'のキャンセル要求を送れませんでした: ',
+                       '「ジョブ一覧を更新」で状態を確認してから、'
+                       '必要なら'):
+            self.assertIn(marker, js)
+        self.assertEqual(
+            js.count('loadAgentJobs().catch(showAgentJobsLoadError)'), 3)
+        # 一覧取得・キャンセル経路に生エラーだけの表示を残さない。
+        self.assertNotIn('loadAgentJobs().catch(e => '
+                         'showError("agent-result", e))', js)
+        self.assertNotIn('else showError("agent-result",e);', js)

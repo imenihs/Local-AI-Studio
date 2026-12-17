@@ -49,7 +49,7 @@ function show(title,fields,save,options={}){
     // 同期で開く画面も、取得待ちの古いモーダルより優先する。
     modalOpenTicket++;
     const feedback=document.createElement('p'),submit=$('modalForm').querySelector('button[type=submit]');
-    feedback.setAttribute('role','alert');feedback.hidden=true;if(submit){submit.hidden=false;submit.title='保存'}$('cancelModal').title='閉じる';
+    feedback.setAttribute('role','alert');feedback.tabIndex=-1;feedback.hidden=true;if(submit){submit.hidden=false;submit.title='保存'}$('cancelModal').title='閉じる';
     modalBaseTitle=title;
     modalTrackUnsaved=!!options.trackUnsaved;
     $('modalTitle').textContent=title;$('modalBody').replaceChildren(...fields,feedback);
@@ -69,7 +69,7 @@ function show(title,fields,save,options={}){
         for(const el of frozen)el.disabled=true;
         $('modal').setAttribute('aria-busy','true');
         try{await save();modalTrackUnsaved=false;modalInitialHash=null;$('modal').close()}
-        catch(err){feedback.textContent=err.message||'保存できませんでした。';feedback.hidden=false}
+        catch(err){const reason=(err.message||'原因不明のエラー').replace(/。$/,'');feedback.textContent=reason.endsWith('取り消しました')?reason+'。入力内容は残っています。':'「'+modalBaseTitle+'」を保存できませんでした: '+reason+'。'+'入力内容は残っています。内容を確認して、もう一度「保存」を押してください。';feedback.hidden=false}
         finally{
             modalSaving=false;
             for(const el of frozen)el.disabled=false;
@@ -78,7 +78,7 @@ function show(title,fields,save,options={}){
             $('modal').removeAttribute('aria-busy');
             // 保存失敗時は検証で止まった欄へ戻す。本文は保存中凍結
             // されていたため、凍結解除後のここで移す（タスクAY）。
-            if(!feedback.hidden){const invalid=$('modalBody').querySelector('[aria-invalid="true"]');if(invalid)invalid.focus({preventScroll:true})}
+            if(!feedback.hidden){const invalid=$('modalBody').querySelector('[aria-invalid="true"]');if(invalid)invalid.focus({preventScroll:true});else feedback.focus({preventScroll:true})}
         }
     };
     // 非同期で開く画面の二重押しでは、2回目の show() が開いたままの
