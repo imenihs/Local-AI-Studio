@@ -768,3 +768,23 @@ class RemoteUXTest(unittest.TestCase):
                        '"\' aria-label=\'モデル「" + htmlText(m.alias)'):
             self.assertIn(marker, js)
 
+    def test_settings_editor_buttons_disabled_reasons(self):
+        # 登録・編集フォームの保存・登録・行追加／削除・入力取消は、
+        # 保存・破棄・登録・名前変更／失効中と権限なしでは理由付きで
+        # 止め、行削除の対象名入りtitleは完了後に戻す（タスクAU）。
+        settings = (ROOT / 'remote-settings.js').read_text(
+            encoding='utf-8')
+        for marker in ('const editorReason = busyReason',
+                       '"現在の権限では設定を変更できません"',
+                       '"#set-ssh-add,#set-gh-add,#set-agent-register,"',
+                       '"[data-profile-add],[data-discard-editor],'
+                       '#agent-workspace-add,"',
+                       '".profile-row button,.workspace-row button"',
+                       'b.disabled = !!editorReason;',
+                       'b.title = editorReason || '
+                       'b.dataset.enabledTitle || "";',
+                       'remove.dataset.enabledTitle = label;'):
+            self.assertIn(marker, settings)
+        self.assertEqual(
+            settings.count('remove.dataset.enabledTitle = label;'), 2)
+

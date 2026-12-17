@@ -250,9 +250,13 @@ const modeSelect=$('mode'),effortSelect=$('effort');
 const modelPrefKey='localai_model_pref';
 function syncEffortAvailability(){
     const noThinking=modeSelect.value==='mellum';
-    effortSelect.disabled=noThinking;
-    effortSelect.title=noThinking?'Mellumは思考（thinking）非対応のため思考設定は使えません':'思考の深さ（思考対応モデルのみ）';
-    effortSelect.setAttribute('aria-disabled',String(noThinking));
+    // 生成中は思考設定を変えても実行中の生成に効かないため、モデル
+    // 選択と同じく理由付きで止める（タスクAU）。生成中の理由を
+    // Mellum 非対応より先に示し、完了後は元の理由へ戻す。
+    const generating=typeof busy!=='undefined'&&busy;
+    effortSelect.disabled=noThinking||generating;
+    effortSelect.title=generating?'生成中は思考設定を変更できません。停止するか完了を待ってください':noThinking?'Mellumは思考（thinking）非対応のため思考設定は使えません':'思考の深さ（思考対応モデルのみ）';
+    effortSelect.setAttribute('aria-disabled',String(noThinking||generating));
 }
 function saveModelPref(){try{localStorage.setItem(modelPrefKey,JSON.stringify({mode:modeSelect.value,effort:effortSelect.value}))}catch{}}
 (function restoreModelPref(){

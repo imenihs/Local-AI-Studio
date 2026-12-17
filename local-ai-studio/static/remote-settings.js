@@ -41,6 +41,20 @@ function refreshDirty() {
     || ((!settingsDirty && !pendingEditors.size)
       ? "破棄する未保存の変更はありません"
       : "保存していない設定変更と編集入力を破棄します");
+  // 登録・編集フォームの保存・登録・行追加・入力取消も、保存・破棄・
+  // 登録・名前変更／失効の実行中と権限なしでは理由付きで止める。
+  // 従来は名前変更・失効中でも押せる見た目で、登録ボタンは無反応、
+  // 保存ボタンは押してからエラーになっていた（タスクAU）。
+  const editorReason = busyReason
+    || (!configEditable ? "現在の権限では設定を変更できません" : null);
+  document.querySelectorAll(
+    "#set-ssh-add,#set-gh-add,#set-agent-register,"
+    + "[data-profile-add],[data-discard-editor],#agent-workspace-add,"
+    + ".profile-row button,.workspace-row button"
+  ).forEach((b) => {
+    b.disabled = !!editorReason;
+    b.title = editorReason || b.dataset.enabledTitle || "";
+  });
 }
 function setDirty(dirty) {
   settingsDirty = dirty; refreshDirty();
@@ -176,6 +190,7 @@ function addProfileRow(containerId, name = "", commands = [],
       ? `テストプロファイル「${n.value.trim()}」行を削除`
       : "テストプロファイル行を削除";
     remove.setAttribute("aria-label", label); remove.title = label;
+    remove.dataset.enabledTitle = label;
   };
   n.addEventListener("input", syncRemoveLabel); syncRemoveLabel();
   remove.onclick = () => {
@@ -536,6 +551,7 @@ function addAgentWorkspace(name = "", path = "", focusName = false) {
       ? `作業フォルダー「${n.value.trim()}」行を削除`
       : "作業フォルダー行を削除";
     remove.setAttribute("aria-label", label); remove.title = label;
+    remove.dataset.enabledTitle = label;
   };
   n.addEventListener("input", syncRemoveLabel); syncRemoveLabel();
   remove.onclick = () => {

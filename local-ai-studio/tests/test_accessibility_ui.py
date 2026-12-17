@@ -163,7 +163,7 @@ class AccessibilityUiTest(unittest.TestCase):
                        "正式反映は完了しましたが、一覧を更新できませんでした: ",
                        "再反映は不要です。",
                        "finally{promoting=false;if(selected===id&&detail?.id===id&&!cancelling){",
-                       "if(!promoted&&detail.status==='needs_review'&&detail.promotion?.status!=='promoted')$('promoteJob').disabled=false",
+                       "if(promoted)detail.promotion={...(detail.promotion||{}),status:'promoted'};syncDetailButtons()",
                        "の中止は完了しましたが、一覧を更新できませんでした: ",
                        "開発計画は登録済みです（ID: ",
                        "再登録は不要です。",
@@ -220,7 +220,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 中止・再試行・継承・正式反映を押せないこと。詳細表示後の
         # イベント/一覧更新失敗は詳細取得失敗と区別する（タスクAA）。
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
-        for marker in ("detail=null;for(const b of ['cancelJob','retryJob','extendJob','promoteJob'])$(b).disabled=true;",
+        for marker in ("detail=null;syncDetailButtons();",
                        "text('jobTitle','ジョブ詳細を読み込み中…')",
                        "text('jobTitle','ジョブ詳細を取得できませんでした')",
                        "表示中の旧詳細では操作できません。",
@@ -235,12 +235,12 @@ class AccessibilityUiTest(unittest.TestCase):
         # 押し直せる状態にしない（タスクAB）。
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
         for marker in ("let cancelling=false;",
-                       "cancelling=true;$('cancelJob').disabled=true;",
-                       "$('cancelJob').disabled=cancelling||promoting||!activeStates.includes(r.status);",
-                       "$('promoteJob').disabled=cancelling||promoting||r.status!=='needs_review'||promoted;",
+                       "cancelling=true;syncDetailButtons();",
+                       "$('cancelJob').disabled=cancelling||promoting||!detail||!activeStates.includes(r.status);",
+                       "$('promoteJob').disabled=cancelling||promoting||!detail||r.status!=='needs_review'||promoted;",
                        "finally{cancelling=false;if(selected===id&&detail?.id===id&&!promoting){",
-                       "if(!cancelled&&activeStates.includes(detail.status))$('cancelJob').disabled=false",
-                       "if(!promoted&&detail.status==='needs_review'&&detail.promotion?.status!=='promoted')$('promoteJob').disabled=false"):
+                       "if(cancelled)detail.status='cancelled';syncDetailButtons()",
+                       "if(promoted)detail.promotion={...(detail.promotion||{}),status:'promoted'};syncDetailButtons()"):
             self.assertIn(marker, dev)
         self.assertNotIn("finally{if(!cancelled)$('cancelJob').disabled=false}", dev)
         self.assertNotIn("if(!promoted)$('promoteJob').disabled=false", dev)
@@ -414,12 +414,10 @@ class AccessibilityUiTest(unittest.TestCase):
         for marker in ("$('retryJob').disabled=cancelling||promoting||",
                        "$('extendJob').disabled=cancelling||promoting||",
                        "if(detail&&!cancelling&&!promoting)openForm(",
-                       "cancelling=true;$('cancelJob').disabled=true;"
-                       "$('retryJob').disabled=true;$('extendJob').disabled=true;",
-                       "promoting=true;$('promoteJob').disabled=true;"
-                       "$('cancelJob').disabled=true;$('retryJob').disabled=true;"
-                       "$('extendJob').disabled=true;",
-                       "$('extendJob').disabled=detail.status!=='needs_review'"):
+                       "cancelling=true;syncDetailButtons();",
+                       "promoting=true;syncDetailButtons();",
+                       "$('extendJob').disabled=cancelling||promoting||!detail||"
+                       "r.status!=='needs_review';"):
             self.assertIn(marker, dev)
 
     def test_dev_cancel_promote_completion_restores_current_detail(self):
@@ -516,7 +514,8 @@ class AccessibilityUiTest(unittest.TestCase):
                        "function syncPageButtons(pageOffset=offset){",
                        "$('prev').title=jobsPaging?'ページを移動中です'",
                        "$('next').title=jobsPaging?'ページを移動中です'",
-                       "const detailReason=cancelling?",
+                       "const detailReason=cancelling?'候補ジョブを中止中です':"
+                       "promoting?'正式反映中です':!detail?",
                        "$('cancelJob').title=detailReason||",
                        "$('promoteJob').title=detailReason||",
                        "$('resumeWorkflow').title=workflowBusy?",
@@ -580,6 +579,25 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(marker, dev)
         self.assertNotIn("if(workflowData){$('resumeWorkflow')"
                          ".disabled=!", dev)
+
+    def test_dev_detail_buttons_sync_reasons(self):
+        # 詳細ボタンは同期関数で決め直し、中止中は正式反映も止め、
+        # 選択直後の読み込み中も理由を示し、成功後の再読込失敗でも
+        # 中止済み・正式反映済みを再有効化しない（タスクAU）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("function syncDetailButtons(){",
+                       "!detail?'ジョブ詳細を読み込み中です':null;",
+                       "cancelling=true;syncDetailButtons();",
+                       "promoting=true;syncDetailButtons();",
+                       "detail=null;syncDetailButtons();",
+                       "if(cancelled)detail.status='cancelled';"
+                       "syncDetailButtons()",
+                       "status:'promoted'};syncDetailButtons()",
+                       "$('promoteJob').textContent=promoted?"
+                       "'正式反映済み':'正式反映';"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("$('cancelJob').disabled=true;"
+                         "$('retryJob').disabled=true;", dev)
 
 
 if __name__ == "__main__":

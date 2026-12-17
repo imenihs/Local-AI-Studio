@@ -825,6 +825,26 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, ui)
         self.assertNotIn("finally{$('new').disabled=false}", history)
 
+    def test_mode_effort_disabled_while_generating(self):
+        # 処理モード・思考設定は送信時に読み取るため、生成中に変えても
+        # 実行中の生成には効かない。生成中は理由付きで止め、思考設定は
+        # Mellum非対応の理由と完了後に戻し分ける（タスクAU）。
+        history = self.js["index-history.js"]
+        for marker in ("const modeSelectEl=$('mode');",
+                       "modeSelectEl.disabled=busy;",
+                       "生成中はモデルを変更できません。",
+                       "if(typeof syncEffortAvailability==='function')"
+                       "syncEffortAvailability();"):
+            self.assertIn(marker, history)
+        handlers = self.js["index-handlers.js"]
+        for marker in ("const generating=typeof busy!=='undefined'&&busy;",
+                       "effortSelect.disabled=noThinking||generating;",
+                       "生成中は思考設定を変更できません。",
+                       "Mellumは思考（thinking）非対応のため",
+                       "String(noThinking||generating)"):
+            self.assertIn(marker, handlers)
+        self.assertNotIn("effortSelect.disabled=noThinking;", handlers)
+
 
 if __name__ == "__main__":
     unittest.main()

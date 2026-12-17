@@ -72,6 +72,14 @@ function updateSendButton(){
     const scopeSelect=$('scope');
     if(scopeSelect){scopeSelect.disabled=!!blockedReason;
         scopeSelect.title=blockedReason||'添付の共有範囲'}
+    // 処理モード・思考設定は送信時に読み取るため、生成中に変えても
+    // 実行中の生成には効かない。切り替わったと誤認しないよう生成中は
+    // 理由付きで止める（思考設定は Mellum 非対応の理由と合わせて
+    // syncEffortAvailability 側で決める。タスクAU）。
+    const modeSelectEl=$('mode');
+    if(modeSelectEl){modeSelectEl.disabled=busy;
+        modeSelectEl.title=busy?'生成中はモデルを変更できません。停止するか完了を待ってください':'処理モード、または使うモデルを直接選ぶ'}
+    if(typeof syncEffortAvailability==='function')syncEffortAvailability();
     for(const [id,label] of [['accountSettings','アカウント設定'],
         ['accountUsers','ユーザー管理'],
         ['login','ログイン方式・アカウント切替'],
