@@ -2389,6 +2389,78 @@ class AccessibilityUiTest(unittest.TestCase):
                           "{border-color:var(--accent);font-weight:600}",
                           css)
 
+    def test_os_display_and_pointer_settings_are_respected(self):
+        # 透明度を減らす・色を反転するOS設定、ホバーできない・
+        # 指で触る入力方式への配慮が無く、半透明の背景や字幕が
+        # 読みにくかったり、写真・動画だけ反転して見えたり、
+        # タップ後にホバーの色が残ったり、画面が広いタブレット
+        # 等ではタップ領域が小さいままだったりしたため、背景の
+        # 濃さ・媒体の再反転・ホバー色の解除・タップ領域で示す
+        # （タスクDD）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("@media(prefers-reduced-transparency:reduce){",
+                          css)
+            self.assertIn("dialog::backdrop"
+                          "{background:rgba(0,0,0,.85)}", css)
+            self.assertIn("::cue{background:#000000}", css)
+            self.assertIn("@media(inverted-colors:inverted){", css)
+            self.assertIn("img,video{filter:invert(1)}", css)
+            self.assertIn("@media(hover:none){", css)
+            self.assertIn("tbody tr:hover{background:transparent}", css)
+            self.assertIn("::-webkit-scrollbar-thumb:hover"
+                          "{background:var(--muted)}", css)
+            self.assertIn("@media(pointer:coarse){", css)
+            self.assertIn("button,select,summary{min-height:44px}", css)
+            self.assertIn("input[type=checkbox],input[type=radio]"
+                          "{min-width:24px;min-height:24px}", css)
+
+    def test_print_page_breaks_keep_context(self):
+        # 印刷では段落の孤立行や見出しだけがページ末尾に残り、
+        # 表の行・図・引用がページ境界で割れ、長い表では見出し
+        # 行が次ページに出なかったため、改ページ位置と見出し行・
+        # 合計行の繰り返しをそろえる（タスクDD）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("p,li,blockquote{orphans:3;widows:3}", css)
+            self.assertIn("h1,h2,h3,h4,h5,h6{break-after:avoid}", css)
+            self.assertIn("tr,figure,blockquote{break-inside:avoid}",
+                          css)
+            self.assertIn("thead{display:table-header-group}", css)
+            self.assertIn("tfoot{display:table-footer-group}", css)
+
+    def test_input_inner_parts_match_theme(self):
+        # 検索欄の候補ボタン、日時欄の消去ボタンと年月日等の
+        # 区画、連絡先・資格情報の自動入力ボタン、Caps Lockの
+        # 印はブラウザ既定の見た目・カーソルのままで、押せる
+        # こと・今どの区画を編集しているか・大文字入力中かが
+        # 分からなかったため、カーソルと区画の強調色・警告色へ
+        # そろえる（タスクDD）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("input[type=search]"
+                          "::-webkit-search-results-button"
+                          "{cursor:pointer}", css)
+            self.assertIn("input::-webkit-clear-button{cursor:pointer}",
+                          css)
+            self.assertIn("input::-webkit-datetime-edit-year-field:focus",
+                          css)
+            self.assertIn("input::-webkit-datetime-edit-ampm-field:focus"
+                          "{background:var(--accent);color:var(--bg)}",
+                          css)
+            self.assertIn("input::-webkit-contacts-auto-fill-button"
+                          "{cursor:pointer}", css)
+            self.assertIn("input::-webkit-credentials-auto-fill-button"
+                          "{cursor:pointer}", css)
+            self.assertIn("input::-webkit-caps-lock-indicator"
+                          "{color:var(--warn,#e5c17a)}", css)
+
 
 
 if __name__ == "__main__":
