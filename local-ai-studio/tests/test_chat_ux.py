@@ -1024,5 +1024,18 @@ class ChatUxTest(unittest.TestCase):
                          "再試行し、通知を落とさない", run)
 
 
+    def test_stop_without_run_id_is_not_reported_as_stopped(self):
+        # 生成ランのIDを確認できないまま監視だけ止めると、サーバ側で
+        # 生成が続いていても「停止しました」と誤表示する。停止要求を
+        # 送れていないものとして案内へ回す（タスクBE）。
+        run = self.js["index-run.js"]
+        for marker in ("if(!id)throw Error('生成ランのIDを"
+                       "確認できませんでした');",
+                       "await api('/api/chat/runs/'+id,{method:'DELETE'});",
+                       "停止要求を送れませんでした: "):
+            self.assertIn(marker, run)
+        self.assertNotIn("if(id)await api('/api/chat/runs/'+id,"
+                         "{method:'DELETE'});", run)
+
 if __name__ == "__main__":
     unittest.main()

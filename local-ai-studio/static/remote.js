@@ -1357,7 +1357,16 @@ function runAudit(nextOffset) {
   auditOffset = nextOffset;
   loadAudit().catch((e) => {
     auditOffset = previousOffset;
-    showError("audit-result", e);
+    // 失敗時は古い一覧が残る（初回は空のまま）。生エラーだけでは
+    // 表示中が前回分なのか、権限不足で読めないのか分からないため、
+    // 状態と次アクションを添える（タスクBE）。
+    const hasRows = $("audit-entries").textContent.trim() !== "";
+    showError("audit-result", new Error(
+      "監査ログを検索できませんでした: " + e.message + "。" +
+      (hasRows
+        ? "表示中の一覧は前回検索したままです。"
+        : "一覧はまだ表示できていません。") +
+      "admin権限と接続を確認して、「検索」をもう一度押してください。"));
   });
 }
 $("audit-search").onclick = () => runAudit(0);

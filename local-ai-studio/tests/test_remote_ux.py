@@ -944,3 +944,17 @@ class RemoteUXTest(unittest.TestCase):
         # 設定側の一覧も同じ関数を使うため、両表で鮮度表示がそろう。
         settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
         self.assertIn('esc(agentLastSeen(a))', settings)
+
+    def test_audit_search_failure_explains_stale_list_and_retry(self):
+        # 監査ログ検索の失敗は生エラーだけにせず、表示中が前回検索分
+        # か初回未表示かと、権限確認・再検索の次アクションを示す
+        # （タスクBE）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('監査ログを検索できませんでした: ',
+                       '表示中の一覧は前回検索したままです。',
+                       '一覧はまだ表示できていません。',
+                       'admin権限と接続を確認して、「検索」を'
+                       'もう一度押してください。',
+                       'const hasRows = $("audit-entries")'
+                       '.textContent.trim() !== "";'):
+            self.assertIn(marker, js)

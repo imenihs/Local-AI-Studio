@@ -302,13 +302,75 @@ function modeFields(){let m=$('mode').value;$('supervisorFields').hidden=m==='au
 // ジョブ指示がある場合は確認なしに消さない（タスクAQ）。閉じた後の
 // 再オープンは明示的な閉鎖後なので確認しない。
 function jobFormDirty(){return !$('formPanel').hidden&&['goal','files','newFiles','parent','plan','acceptance','ranges','patches','remoteTarget','remoteWorkspace','remoteProfile','remoteBaseSha'].some(id=>$(id).value.trim())}
-function openForm(req=null,retry=null){if(jobSubmitting){text('formStatus','ジョブを投入中です。完了してから開き直してください。');return}if(jobFormDirty()&&!confirm('入力中のジョブ指示を破棄して開き直しますか？入力内容は消えます。'))return;$('formPanel').hidden=false;formRetry=retry;$('jobForm').reset();$('goal').value=req?.goal||'';$('mode').value=req?.mode||'auto';$('workspace').value=req?.workspace||'self';$('files').value=(req?.files||[]).filter(n=>!(req?.new_files||[]).includes(n)).join('\n');$('newFiles').value=(req?.new_files||[]).join('\n');$('parent').value=req?.parent_job_id||'';$('plan').value=req?.plan||'';$('acceptance').value=req?.acceptance||'';$('ranges').value=req?.ranges?pretty(req.ranges):'';$('patches').value='';$('localReview').checked=req?.local_review??true;$('remoteMethod').value=req?.remote?.method||'';$('remoteTarget').value=req?.remote?.target||'';$('remoteWorkspace').value=req?.remote?.workspace||'';$('remoteProfile').value=req?.remote?.profile||'';$('remoteBaseSha').value=req?.remote?.base_sha||'';$('remoteTimeout').value=req?.remote?.timeout_seconds||'';$('remoteKeep').checked=!!req?.remote?.keep_worktree;modeFields();text('formStatus',retry?'再試行元: '+retry+'（パッチ本文は再入力）':'');$('formPanel').scrollIntoView({block:'start'});$('goal').focus()}
+function openForm(req=null,retry=null){if(jobSubmitting){text('formStatus','ジョブを投入中です。完了してから開き直してください。');return}if(jobFormDirty()&&!confirm('入力中のジョブ指示を破棄して開き直しますか？入力内容は消えます。'))return;$('formPanel').hidden=false;formRetry=retry;$('jobForm').reset();$('jobForm').querySelectorAll('[aria-invalid]').forEach(el=>el.removeAttribute('aria-invalid'));$('goal').value=req?.goal||'';$('mode').value=req?.mode||'auto';$('workspace').value=req?.workspace||'self';$('files').value=(req?.files||[]).filter(n=>!(req?.new_files||[]).includes(n)).join('\n');$('newFiles').value=(req?.new_files||[]).join('\n');$('parent').value=req?.parent_job_id||'';$('plan').value=req?.plan||'';$('acceptance').value=req?.acceptance||'';$('ranges').value=req?.ranges?pretty(req.ranges):'';$('patches').value='';$('localReview').checked=req?.local_review??true;$('remoteMethod').value=req?.remote?.method||'';$('remoteTarget').value=req?.remote?.target||'';$('remoteWorkspace').value=req?.remote?.workspace||'';$('remoteProfile').value=req?.remote?.profile||'';$('remoteBaseSha').value=req?.remote?.base_sha||'';$('remoteTimeout').value=req?.remote?.timeout_seconds||'';$('remoteKeep').checked=!!req?.remote?.keep_worktree;modeFields();text('formStatus',retry?'再試行元: '+retry+'（パッチ本文は再入力）':'');$('formPanel').scrollIntoView({block:'start'});$('goal').focus()}
 $('newJob').onclick=()=>openForm();$('closeForm').onclick=()=>{if(jobSubmitting)return;$('formPanel').hidden=true;formRetry=null;$('newJob').focus()};$('retryJob').onclick=()=>{if(detail&&!cancelling&&!promoting)openForm(detail.request,detail.id)};$('extendJob').onclick=()=>{if(detail&&!cancelling&&!promoting)openForm({workspace:detail.request.workspace,parent_job_id:detail.id,mode:'direct',local_review:false})};
 // ジョブ投入。送信中は入力・閉じる・開き直しも固定して二重投入と
 // 投入開始後の編集が完了時の閉鎖で黙って消えることを防ぎ、client_request_id を付ける。
 let jobSubmitting=false;
 function setJobFormDisabled(v){for(const el of $('jobForm').querySelectorAll('input,select,textarea,button'))el.disabled=v;$('closeForm').disabled=v;$('closeForm').title=v?'ジョブを投入中は閉じられません':'閉じる';$('submitJob').title=v?'ジョブを投入中です':'候補作成を開始';syncHeaderButtons();if(v)$('formPanel').setAttribute('aria-busy','true');else $('formPanel').removeAttribute('aria-busy')}
-$('jobForm').onsubmit=async e=>{e.preventDefault();if(jobSubmitting)return;jobSubmitting=true;setJobFormDisabled(true);text('formStatus','ジョブを投入中…');let submitted=null;try{let m=$('mode').value,req={goal:$('goal').value.trim(),workspace:$('workspace').value.trim(),files:lines('files'),new_files:lines('newFiles'),mode:m,local_review:$('localReview').checked,client_request_id:crypto.randomUUID?crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(36).slice(2)};if($('parent').value.trim())req.parent_job_id=$('parent').value.trim();else if(formRetry)req.parent_job_id=null;if(m!=='auto'){req.plan=$('plan').value.trim();req.acceptance=$('acceptance').value.trim()}req.ranges=m==='patch'?{}:jsonField('ranges','編集行範囲');req.patches=m==='patch'?jsonField('patches','厳密な編集内容'):{};if($('remoteMethod').value){req.remote={method:$('remoteMethod').value,target:$('remoteTarget').value.trim(),profile:$('remoteProfile').value.trim(),base_sha:$('remoteBaseSha').value.trim(),keep_worktree:$('remoteKeep').checked};if($('remoteWorkspace').value.trim())req.remote.workspace=$('remoteWorkspace').value.trim();if($('remoteTimeout').value)req.remote.timeout_seconds=Number($('remoteTimeout').value)}else if(formRetry)req.remote=null;let r=formRetry?await post(apiBase+'/jobs/'+formRetry+'/retry',req):await post(apiBase+'/jobs',req);submitted=r;$('formPanel').hidden=true;formRetry=null;await selectJob(r.id);$('jobTitle').focus();error(null)}catch(e){if(submitted){error(new Error('ジョブは投入済みです（ID: '+submitted.id.slice(0,8)+'）が、詳細を開けませんでした: '+e.message+'。一覧から選んで確認してください。再投入は不要です。'))}else{text('formStatus','投入できませんでした: '+e.message+'。入力内容は残っています。');error(e)}}finally{jobSubmitting=false;setJobFormDisabled(false)}};
+// 投入前の入力検証。サーバーの汎用英語エラー（goal and 1-8 explicit
+// files required 等）で返される前に、欄名・直し方・対象欄への
+// aria-invalid とフォーカスで具体的に止める（タスクBE）。検証は
+// フォームを無効化する前に行う。無効化後では focus() が効かず、
+// JSON欄のエラーでも対象欄へ移れなかった。
+function jobFieldError(id,message){const el=$(id);el.setAttribute('aria-invalid','true');el.focus();throw new Error(message)}
+function validateJobForm(){
+    const m=$('mode').value,goal=$('goal').value.trim(),workspace=$('workspace').value.trim();
+    const files=lines('files'),newFiles=lines('newFiles');
+    if(!goal)jobFieldError('goal','改修目標が空です。何をどう変えるか入力してください（空白のみは不可）');
+    if(goal.length>8000)jobFieldError('goal','改修目標は8000文字以内です（現在'+goal.length+'文字）');
+    if(!workspace)jobFieldError('workspace','ワークスペースが空です。self か登録済みワークスペース名を入力してください');
+    if(!files.length&&!newFiles.length)jobFieldError('files','対象ファイルがありません。既存ファイルか新規ファイルを1行1件で1件以上入力してください');
+    if(files.length+newFiles.length>8)jobFieldError(files.length>8?'files':'newFiles','対象ファイルは既存・新規合わせて8件までです（現在'+(files.length+newFiles.length)+'件）。件数を減らしてください');
+    const seen=new Map();
+    for(const [id,list] of [['files',files],['newFiles',newFiles]])for(const name of list){
+        const key=name.toLowerCase();
+        if(seen.has(key))jobFieldError(id,'ファイル「'+name+'」が重複しています（大文字小文字違いも同じ扱い）。既存・新規のどちらか一方だけにしてください');
+        seen.set(key,name);
+    }
+    const req={goal,workspace,files,new_files:newFiles,mode:m,local_review:$('localReview').checked,client_request_id:crypto.randomUUID?crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(36).slice(2)};
+    if($('parent').value.trim())req.parent_job_id=$('parent').value.trim();else if(formRetry)req.parent_job_id=null;
+    if(m!=='auto'){
+        req.plan=$('plan').value.trim();req.acceptance=$('acceptance').value.trim();
+        if(!req.plan)jobFieldError('plan','設計・実装指示が空です。直接／パッチ方式では必須です（空白のみは不可）');
+        if(req.plan.length>8000)jobFieldError('plan','設計・実装指示は8000文字以内です（現在'+req.plan.length+'文字）');
+        if(!req.acceptance)jobFieldError('acceptance','受入条件が空です。直接／パッチ方式では必須です（空白のみは不可）');
+        if(req.acceptance.length>8000)jobFieldError('acceptance','受入条件は8000文字以内です（現在'+req.acceptance.length+'文字）');
+    }
+    req.ranges=m==='patch'?{}:jsonField('ranges','編集行範囲');
+    if(m!=='patch'){
+        if(!req.ranges||typeof req.ranges!=='object'||Array.isArray(req.ranges))jobFieldError('ranges','編集行範囲は {"ファイル名":{"start":1,"end":80}} の形のJSONオブジェクトで入力してください');
+        for(const [name,r] of Object.entries(req.ranges)){
+            if(!files.includes(name))jobFieldError('ranges','編集行範囲の「'+name+'」は既存ファイルにありません。既存ファイルへ追加するか、範囲から外してください');
+            if(!r||typeof r!=='object'||Object.keys(r).sort().join(',')!=='end,start'||!Number.isInteger(r.start)||!Number.isInteger(r.end)||r.start<1||r.end<r.start)jobFieldError('ranges','編集行範囲「'+name+'」は {"start":開始行,"end":終了行}（1以上の整数、開始≦終了）で入力してください');
+        }
+    }
+    req.patches=m==='patch'?jsonField('patches','厳密な編集内容'):{};
+    if(m==='patch'){
+        if(!req.patches||typeof req.patches!=='object'||Array.isArray(req.patches))jobFieldError('patches','厳密な編集内容は {"ファイル名":{"edits":[...]}} の形のJSONオブジェクトで入力してください');
+        const declared=[...files,...newFiles],keys=Object.keys(req.patches);
+        const missing=declared.filter(n=>!keys.includes(n)),extra=keys.filter(n=>!declared.includes(n));
+        if(missing.length||extra.length)jobFieldError('patches','厳密な編集内容の対象が宣言ファイルと一致しません'+(missing.length?'。不足: '+missing.join(', '):'')+(extra.length?'。余分: '+extra.join(', '):'')+'。既存・新規ファイル全件分を過不足なく入れてください');
+    }
+    if($('remoteMethod').value){
+        const method=$('remoteMethod').value,target=$('remoteTarget').value.trim(),profile=$('remoteProfile').value.trim(),baseSha=$('remoteBaseSha').value.trim(),remoteWorkspace=$('remoteWorkspace').value.trim();
+        if(!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(target))jobFieldError('remoteTarget','リモート検証の対象が未入力か形式不正です。登録済みSSHターゲット名／エージェントIDを入力してください');
+        if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(profile))jobFieldError('remoteProfile','固定テストプロファイルが未入力か形式不正です。対象側に登録済みのプロファイル名を入力してください');
+        if(!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(baseSha))jobFieldError('remoteBaseSha','基準SHAは40桁（または64桁）の小文字16進のフルSHAで入力してください（短縮形・大文字は不可）');
+        if(method==='ssh'&&remoteWorkspace)jobFieldError('remoteWorkspace','エージェント側ワークスペースはエージェント方式のみです。SSH方式では空にしてください');
+        if(remoteWorkspace&&!/^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$/.test(remoteWorkspace))jobFieldError('remoteWorkspace','エージェント側ワークスペースの形式が不正です。エージェントに登録済みの名前を入力してください');
+        req.remote={method,target,profile,base_sha:baseSha,keep_worktree:$('remoteKeep').checked};
+        if(remoteWorkspace)req.remote.workspace=remoteWorkspace;
+        if($('remoteTimeout').value.trim()){
+            const timeout=Number($('remoteTimeout').value);
+            if(!Number.isInteger(timeout)||timeout<30||timeout>3600)jobFieldError('remoteTimeout','タイムアウト秒は30〜3600の整数で入力してください（空欄なら既定900秒）');
+            req.remote.timeout_seconds=timeout;
+        }
+    }else if(formRetry)req.remote=null;
+    return req;
+}
+for(const id of ['goal','workspace','files','newFiles','plan','acceptance','remoteTarget','remoteWorkspace','remoteProfile','remoteBaseSha','remoteTimeout'])$(id).addEventListener('input',e=>e.target.removeAttribute('aria-invalid'));
+$('jobForm').onsubmit=async e=>{e.preventDefault();if(jobSubmitting)return;let req;try{req=validateJobForm()}catch(err){text('formStatus','投入できませんでした: '+err.message+'。入力内容は残っています。');error(err);return}jobSubmitting=true;setJobFormDisabled(true);text('formStatus','ジョブを投入中…');let submitted=null;try{let r=formRetry?await post(apiBase+'/jobs/'+formRetry+'/retry',req):await post(apiBase+'/jobs',req);submitted=r;$('formPanel').hidden=true;formRetry=null;await selectJob(r.id);$('jobTitle').focus();error(null)}catch(e){if(submitted){error(new Error('ジョブは投入済みです（ID: '+submitted.id.slice(0,8)+'）が、詳細を開けませんでした: '+e.message+'。一覧から選んで確認してください。再投入は不要です。'))}else{text('formStatus','投入できませんでした: '+e.message+'。入力内容は残っています。');error(e)}}finally{jobSubmitting=false;setJobFormDisabled(false)}};
 // 中止・イベント再読込・差分取得。差分は分割取得し、表示上限を超えたらエラーにする。
 // 取得中に選択ジョブが変わったら結果を捨てる。
 let cancelling=false;

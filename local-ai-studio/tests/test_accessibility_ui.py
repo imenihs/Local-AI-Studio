@@ -707,5 +707,31 @@ class AccessibilityUiTest(unittest.TestCase):
                        "保存する差分がありません。"):
             self.assertIn(marker, dev)
 
+    def test_dev_job_form_validation_names_the_field(self):
+        # devジョブ投入フォームはサーバーの汎用英語エラーで返される
+        # 前に、目標・ファイル件数・重複・指示／受入条件・編集範囲・
+        # パッチ対象・リモート検証欄を欄名と直し方で止め、対象欄へ
+        # aria-invalid とフォーカスを付ける。検証はフォーム無効化の
+        # 前に行い、無効化でフォーカスが効かない経路を塞ぐ（タスクBE）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("function validateJobForm(){",
+                       "function jobFieldError(id,message){",
+                       "改修目標が空です。何をどう変えるか入力してください",
+                       "対象ファイルは既存・新規合わせて8件までです",
+                       "が重複しています（大文字小文字違いも同じ扱い）",
+                       "設計・実装指示が空です。直接／パッチ方式では必須です",
+                       "受入条件が空です。直接／パッチ方式では必須です",
+                       "は既存ファイルにありません。既存ファイルへ追加するか",
+                       "厳密な編集内容の対象が宣言ファイルと一致しません",
+                       "基準SHAは40桁（または64桁）の小文字16進のフルSHAで",
+                       "エージェント側ワークスペースはエージェント方式のみです",
+                       "タイムアウト秒は30〜3600の整数で入力してください",
+                       "let req;try{req=validateJobForm()}catch(err){",
+                       "querySelectorAll('[aria-invalid]')"):
+            self.assertIn(marker, dev)
+        # 検証は無効化より前に完了する（無効化後の focus は効かない）。
+        self.assertLess(dev.index("req=validateJobForm()"),
+                        dev.index("jobSubmitting=true;setJobFormDisabled(true)"))
+
 if __name__ == "__main__":
     unittest.main()

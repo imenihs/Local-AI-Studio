@@ -212,7 +212,11 @@ async function stopChat(){
     try{
         let id=runId;
         if(!id&&current)id=(await api('/api/chats/'+current+'/run')).run?.id;
-        if(id)await api('/api/chat/runs/'+id,{method:'DELETE'});
+        // ランIDを確認できないまま監視だけ止めると、サーバ側で生成が
+        // 続いていても「停止しました」と誤表示する。停止要求を送れて
+        // いないものとして扱い、開き直して確認する案内へ回す（タスクBE）。
+        if(!id)throw Error('生成ランのIDを確認できませんでした');
+        await api('/api/chat/runs/'+id,{method:'DELETE'});
     }catch(e){stopFailed=e}
     streamCtl?.abort();
 }
