@@ -860,5 +860,21 @@ class AccessibilityUiTest(unittest.TestCase):
                         dev.index("loadWorkflows().catch"
                                   "(showWorkflowsLoadError)};return b"))
 
+    def test_git_load_failure_shows_freshness(self):
+        # Git状態・差分の取得失敗で、表示中が前回取得分か初回
+        # 未表示かを示し、古い表示を最新と誤認させない（タスクBK）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("let gitStatusLoaded=false,gitDiffLoadedLabel='';",
+                       "gitStatusLoaded=true;text('gitStatus'",
+                       "表示中の状態・直近コミット・コミット対象は"
+                       "前回取得したままで、最新とは限りません。",
+                       "状態はまだ表示できていません。",
+                       "gitDiffLoadedLabel=label;",
+                       "表示中の差分は前回取得した「'",
+                       "今回取得しようとした「'",
+                       "差分はまだ表示できていません。"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("text('gitStatus','取得失敗: '", dev)
+
 if __name__ == "__main__":
     unittest.main()

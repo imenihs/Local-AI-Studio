@@ -908,7 +908,10 @@ const ADVANCED_INPUTS = ["ssh-target", "ssh-operation", "ssh-job",
   "agent-worktree", "agent-sha", "agent-paths", "agent-directory",
   "agent-profile", "agent-force", "agent-file-add", "agent-probe",
   "agent-probe-target", "agent-jobs-refresh"];
-async function runAdvanced(resultId, run) {
+// 高度操作の失敗は生エラーだけにせず、操作名・対象と、書き込み系で
+// 完了したかどうか不明な場合の確認手順を示す。入力検証で止まった
+// 場合は送信前であることを nextAction 側でも示す（タスクBK）。
+async function runAdvanced(resultId, label, run, note) {
   if (advancedRunning) return;
   if (sshProbeRunning || agentProbeRunning) {
     showError(resultId, new Error(
@@ -929,7 +932,13 @@ async function runAdvanced(resultId, run) {
   $(resultId).setAttribute("aria-busy", "true");
   show(resultId, "実行中…完了するまで他の高度操作はできません。入力欄も固定しています。");
   try { await run(); }
-  catch (e) { showError(resultId, e); }
+  catch (e) {
+    const inputOnly = String(e && e.message || "").startsWith("入力エラー");
+    showError(resultId, new Error(label + "を実行できませんでした: " +
+      e.message + "。" + (inputOnly
+        ? "入力を直してからもう一度押してください。"
+        : note)));
+  }
   finally {
     advancedRunning = false;
     syncAdvancedButtons();
@@ -947,7 +956,8 @@ async function runAdvanced(resultId, run) {
     $(resultId).removeAttribute("aria-busy");
   }
 }
-$("ssh-plan").onclick = () => runAdvanced("ssh-result", async () => {
+$("ssh-plan").onclick = () => runAdvanced("ssh-result",
+  "SSH計画（対象「" + ($("ssh-target").value || "未選択") + "」）", async () => {
     // dry-run計画は標準操作列の計画。対象パス・プロファイル欄の
     // 現在値をそのまま使い、ジョブID不足は送信前に明示する。
     const jobId = checkJobId($("ssh-job").value.trim(), "ジョブID", true);
@@ -958,12 +968,20 @@ $("ssh-plan").onclick = () => runAdvanced("ssh-result", async () => {
       profile: $("ssh-profile").value.trim() || null,
       base_sha: baseSha || null,
     }));
-});
-$("ssh-run").onclick = () => runAdvanced("ssh-result", async () => {
+}, "計画の取得のみで、対象PCは変更されていません。接続と権限を確認して、もう一度押してください。");
+$("ssh-run").onclick = () => runAdvanced("ssh-result",
+  "SSH操作「" + $("ssh-operation").selectedOptions[0].textContent +
+    "」（対象「" + ($("ssh-target").value || "未選択") + "」）",
+  async () => {
     show("ssh-result", await post(
       "/api/v1/remote/ssh/operation", buildSshOperation()));
-});
-$("agent-submit").onclick = () => runAdvanced("agent-result", async () => {
+  },
+  "操作が完了したかどうかはこの表示だけでは分かりません。押し直す前に「状態を更新」と対象PCの状態を確認してください。");
+$("agent-submit").onclick = () => runAdvanced("agent-result",
+  "エージェントジョブ投入「" +
+    $("agent-operation").selectedOptions[0].textContent +
+    "」（エージェント「" + ($("agent-id").value.trim() || "未入力") + "」）",
+  async () => {
     show("agent-result", await post(
       "/api/v1/remote/agent/jobs", buildAgentJob()));
     try { await loadAgentJobs(); }
@@ -972,7 +990,8 @@ $("agent-submit").onclick = () => runAdvanced("agent-result", async () => {
         "\n\n投入は完了しましたが、ジョブ一覧を再読み込みできませんでした: " +
         e.message + "。「ジョブ一覧を更新」で確認してください。";
     }
-});
+  },
+  "ジョブが投入されたかどうかはこの表示だけでは分かりません。押し直す前に「ジョブ一覧を更新」して投入済みか確認してください。");
 // ジョブ一覧の手動更新は連打で重ねず、更新中は一覧へ aria-busy を
 // 付ける。対象切替・画面遷移からの取得は世代番号で古い応答を
 // 捨てるため、ここでは手動更新の二重実行だけを止める（タスクAG）。

@@ -1075,6 +1075,23 @@ class RemoteUXTest(unittest.TestCase):
                        '確認して、"'):
             self.assertIn(marker, js)
         self.assertNotIn('showError("github-result", e)', js)
+    def test_advanced_operation_failure_names_target_and_unknown(self):
+        # 高度操作の失敗は生エラーだけにせず、操作・対象と完了不明時
+        # の確認手順を示す。入力検証は送信前として区別する（タスクBK）。
+        js = (ROOT / "remote.js").read_text(encoding="utf-8")
+        for marker in ("async function runAdvanced(resultId, label, run, note)",
+                       'label + "を実行できませんでした: "',
+                       'startsWith("入力エラー")',
+                       '"SSH計画（対象「"',
+                       "計画の取得のみで、対象PCは変更されていません。",
+                       '"SSH操作「"',
+                       "押し直す前に「状態を更新」と対象PCの状態を"
+                       "確認してください。",
+                       '"エージェントジョブ投入「"',
+                       "押し直す前に「ジョブ一覧を更新」して投入済みか"
+                       "確認してください。"):
+            self.assertIn(marker, js)
+        self.assertNotIn("catch (e) { showError(resultId, e); }", js)
 
 
 

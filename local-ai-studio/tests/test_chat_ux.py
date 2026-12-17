@@ -1122,5 +1122,17 @@ class ChatUxTest(unittest.TestCase):
             "try{await showHistory();await refresh();"
             "await resumeRun(id)}catch(err)", history)
 
+    def test_files_delete_reopen_failure_distinguishes_stage(self):
+        # 資料削除後の一覧再表示失敗を削除失敗と取り違えさせない
+        # （タスクBK）。
+        handlers = self.js["index-handlers.js"]
+        for marker in ("let filesReopenAfterDelete=null;",
+                       "filesReopenAfterDelete={name:f.name,chatId};",
+                       "の削除は完了しましたが、一覧を再表示"
+                       "できませんでした: ",
+                       "削除を押し直す必要はありません。",
+                       "「資料」をもう一度押して確認してください。"):
+            self.assertIn(marker, handlers)
+
 if __name__ == "__main__":
     unittest.main()
