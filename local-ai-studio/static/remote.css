@@ -682,4 +682,39 @@ td:empty::after{content:"—";color:var(--muted)}
 h1,h2,h3,h4,h5,h6{font-feature-settings:"palt"}
 svg{max-width:100%;height:auto;object-fit:contain}
 }
+/* 折りたたみ端末では画面がヒンジで2分割され、ダイアログと
+   ポップオーバーが折り目を跨いで文字や操作部品が読みにくく
+   なり、画面を更新できない表示ではアニメーションや遷移が
+   意味を持たなかったため、片側の区画へ寄せて収め、動きを
+   止める。
+   印刷では両面印刷の綴じ代が左右ページで同じ余白のため
+   綴じ側の文字が綴じ目へ寄り、コード・ログの長い行と
+   画像・動画も紙幅を超えて切れ得たため、左右ページの
+   綴じ代・行の折り返し・媒体の最大幅をそろえる。
+   ダウンロード・メール・電話のリンクは通常のリンクと
+   見分けが付かず、押して初めて保存や別アプリ起動になる
+   ことが分からなかったため、種別の印でも示す（別窓の印と
+   重なる場合は別窓を優先する）（タスクDH）。 */
+@media(horizontal-viewport-segments:2){
+dialog:modal{margin-inline:16px auto}
+dialog:modal,[popover]:popover-open{max-width:calc(env(viewport-segment-width 0 0,100vw) - 32px)}
+}
+@media(vertical-viewport-segments:2){
+dialog:modal{margin-block:16px auto}
+dialog:modal,[popover]:popover-open{max-height:calc(env(viewport-segment-height 0 0,100dvh) - 32px)}
+}
+@media(update:none){
+*{animation:none!important;transition:none!important}
+}
+@media print{
+@page:left{margin-left:12mm;margin-right:20mm}
+@page:right{margin-left:20mm;margin-right:12mm}
+pre{white-space:pre-wrap;overflow-wrap:anywhere}
+img,video{max-width:100%;height:auto}
+}
+@media screen{
+a[download]:not([target=_blank]):not([aria-haspopup])::after{content:" ↓";font-size:.85em}
+a[href^="mailto:"]:not([download]):not([target=_blank]):not([aria-haspopup])::after{content:" ✉";font-size:.85em}
+a[href^="tel:"]:not([download]):not([target=_blank]):not([aria-haspopup])::after{content:" ☎";font-size:.85em}
+}
 

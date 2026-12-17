@@ -2636,6 +2636,76 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn("svg{max-width:100%;height:auto;"
                           "object-fit:contain}", css)
 
+    def test_foldable_segments_and_update_none(self):
+        # 折りたたみ端末では画面がヒンジで2分割され、
+        # ダイアログとポップオーバーが折り目を跨いで読み
+        # にくく、画面を更新できない表示ではアニメーション
+        # や遷移が意味を持たなかったため、片側の区画へ寄せて
+        # 収め、動きを止める（タスクDH）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("@media(horizontal-viewport-segments:2){",
+                          css)
+            self.assertIn("dialog:modal{margin-inline:16px auto}",
+                          css)
+            self.assertIn(
+                "dialog:modal,[popover]:popover-open{max-width:calc("
+                "env(viewport-segment-width 0 0,100vw) - 32px)}", css)
+            self.assertIn("@media(vertical-viewport-segments:2){",
+                          css)
+            self.assertIn("dialog:modal{margin-block:16px auto}",
+                          css)
+            self.assertIn(
+                "dialog:modal,[popover]:popover-open{max-height:calc("
+                "env(viewport-segment-height 0 0,100dvh) - 32px)}", css)
+            self.assertIn("@media(update:none){", css)
+            self.assertIn("*{animation:none!important;"
+                          "transition:none!important}", css)
+
+    def test_print_gutter_pre_wrap_and_media_fit(self):
+        # 印刷では両面印刷の綴じ代が左右ページで同じ余白の
+        # ため綴じ側の文字が綴じ目へ寄り、コード・ログの
+        # 長い行と画像・動画も紙幅を超えて切れ得たため、
+        # 左右ページの綴じ代・行の折り返し・媒体の最大幅を
+        # そろえる（タスクDH）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("@page:left{margin-left:12mm;"
+                          "margin-right:20mm}", css)
+            self.assertIn("@page:right{margin-left:20mm;"
+                          "margin-right:12mm}", css)
+            self.assertIn("pre{white-space:pre-wrap;"
+                          "overflow-wrap:anywhere}", css)
+            # 画面用（タスクCN）に加え印刷用にもあること。
+            self.assertEqual(
+                css.count("img,video{max-width:100%;height:auto}"), 2)
+
+    def test_download_mail_and_tel_link_marks(self):
+        # ダウンロード・メール・電話のリンクは通常のリンクと
+        # 見分けが付かず、押して初めて保存や別アプリ起動に
+        # なることが分からなかったため、種別の印でも示す
+        # （別窓の印と重なる場合は別窓を優先する）（タスクDH）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "a[download]:not([target=_blank])"
+                ':not([aria-haspopup])::after{content:" ↓";'
+                "font-size:.85em}", css)
+            self.assertIn(
+                'a[href^="mailto:"]:not([download])'
+                ":not([target=_blank]):not([aria-haspopup])::after"
+                '{content:" ✉";font-size:.85em}', css)
+            self.assertIn(
+                'a[href^="tel:"]:not([download])'
+                ":not([target=_blank]):not([aria-haspopup])::after"
+                '{content:" ☎";font-size:.85em}', css)
+
 
 if __name__ == "__main__":
     unittest.main()
