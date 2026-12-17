@@ -22,6 +22,12 @@ function updateSendButton(){
     const empty=!$('input').value.trim();
     send.disabled=busy||uploading||importingChat||loadingHistory||deletingProject||empty;
     send.title=busy?'生成中です。停止するか完了を待ってください':uploading?'添付をアップロード中です':importingChat?'チャットを読み込み中です':loadingHistory?'履歴を読み込み中です':deletingProject?'プロジェクトを削除中です':empty?'メッセージを入力すると送信できます':'送信（Enter）';
+    // ボタンの見た目も状態に追随させる。titleだけでは、生成中・添付中
+    // でも「送信 ↑」のまま薄く見えるだけで、何が起きているか分から
+    // なかった（タスクAX）。空入力は処理中ではないため通常文言のまま。
+    const sendBusy=busy||uploading||importingChat||loadingHistory||deletingProject;
+    send.textContent=busy?'生成中…':uploading?'添付中…':importingChat?'読込中…':loadingHistory?'履歴読込中…':deletingProject?'削除中…':'送信 ↑';
+    if(sendBusy)send.setAttribute('aria-busy','true');else send.removeAttribute('aria-busy');
     // 添付ボタンと添付チップの取り外しも同じ条件で止める。生成・添付・
     // 読み込み・履歴読込・プロジェクト削除の途中で送信対象を変えると、
     // 送信済み内容や切替先チャットと食い違うため（タスクAK・AQ）。

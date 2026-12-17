@@ -635,6 +635,19 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertEqual(dev.count("loadJobs(true).catch(error)"), 2)
         self.assertIn("stage='ジョブ一覧';await loadJobs();", dev)
 
+    def test_dev_workflow_list_loading_and_failure_empty_state(self):
+        # 開発計画一覧は、計画ボタンが無い間の読み込み中を見える文言で
+        # 示し、失敗時は読み込み中のまま残さず再試行案内へ戻す。
+        # 既存一覧がある再読込では表示を消さない（タスクAX）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("if(!workflowsEl.querySelector('button'))"
+                       "workflowsEl.replaceChildren(node('p',"
+                       "'開発計画を読み込み中です…','muted'));",
+                       "workflowsEl.textContent.startsWith("
+                       "'開発計画を読み込み中')",
+                       "'開発計画を取得できませんでした。"
+                       "「一覧更新」を押して再試行してください。'"):
+            self.assertIn(marker, dev)
 
 if __name__ == "__main__":
     unittest.main()

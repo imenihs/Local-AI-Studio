@@ -881,6 +881,19 @@ class ChatUxTest(unittest.TestCase):
                        "'新しいユーザーを登録'"):
             self.assertIn(marker, ui)
 
+    def test_send_button_label_and_aria_busy_follow_state(self):
+        # 送信ボタンは title だけでなく表示文言と aria-busy も状態に
+        # 追随し、完了・空入力では通常文言へ戻る（タスクAX）。
+        history = self.js["index-history.js"]
+        for marker in ("const sendBusy=busy||uploading||importingChat||"
+                       "loadingHistory||deletingProject;",
+                       "send.textContent=busy?'生成中…'",
+                       "uploading?'添付中…'",
+                       "loadingHistory?'履歴読込中…'",
+                       ":'送信 ↑';",
+                       "if(sendBusy)send.setAttribute('aria-busy','true');"
+                       "else send.removeAttribute('aria-busy');"):
+            self.assertIn(marker, history)
 
 if __name__ == "__main__":
     unittest.main()

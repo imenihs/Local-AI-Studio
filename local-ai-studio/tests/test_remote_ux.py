@@ -818,3 +818,15 @@ class RemoteUXTest(unittest.TestCase):
                        'の空き容量・書き込み権限・接続を',
                        '"\\n\\n保存先: " + backupDestination +'):
             self.assertIn(marker, js)
+
+    def test_probe_failure_names_target_and_next_step(self):
+        # SSH／エージェント接続確認の失敗は対象名と未成立・未投入、
+        # 次アクションを示し、元のエラー文言も残す（タスクAX）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('"SSH接続確認に失敗しました（対象: " + target + "）: "',
+                       '接続は成立していません。登録内容',
+                       'もう一度「接続を確認」を押してください',
+                       '"エージェント接続確認に失敗しました（対象: " + agentId',
+                       'probeジョブは投入されていません。',
+                       '登録が失効していないかを確認してから'):
+            self.assertIn(marker, js)

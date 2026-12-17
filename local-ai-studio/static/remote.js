@@ -486,7 +486,15 @@ $("ssh-probe").onclick = async () => {
         JSON.stringify(r, null, 2) +
         "\n\n次にやること: " + nextAction(JSON.stringify(r)));
     }
-  } catch (e) { showError("ssh-result", e); } finally {
+  } catch (e) {
+    // 失敗時は対象名と「接続は成立していない」ことを名指しする。
+    // 生エラーだけでは、どの接続先の確認が失敗したか分からなかった
+    // （タスクAX）。元の文言は残し、showError の次アクション判定
+    // （鍵・タイムアウト等のキーワード）もそのまま効かせる。
+    showError("ssh-result", new Error(
+      "SSH接続確認に失敗しました（対象: " + target + "）: " + e.message +
+      "。接続は成立していません。登録内容（ホスト・ポート・ユーザー・鍵）と対象PCの起動・ネットワーク接続を確認してから、もう一度「接続を確認」を押してください"));
+  } finally {
     sshProbeRunning = false;
     $("ssh-target").disabled = false;
     syncProbeButtons();
@@ -529,7 +537,10 @@ $("agent-probe").onclick = async () => {
       "\n\nprobeジョブは投入済みですが、ジョブ一覧を再読み込み" +
       "できませんでした: " + e.message +
       "。「ジョブ一覧を更新」を押してください。再投入は不要です。";
-    else showError("agent-result", e);
+    else showError("agent-result", new Error(
+      "エージェント接続確認に失敗しました（対象: " + agentId + "）: " +
+      e.message + "。probeジョブは投入されていません。対象PCで" +
+      "エージェントが起動しているか、登録が失効していないかを確認してから、もう一度「接続を確認」を押してください"));
   }
   finally {
     agentProbeRunning = false;
