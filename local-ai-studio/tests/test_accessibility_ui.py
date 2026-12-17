@@ -681,5 +681,19 @@ class AccessibilityUiTest(unittest.TestCase):
                        "e.target.removeAttribute('aria-invalid')"):
             self.assertIn(marker, dev)
 
+    def test_dev_empty_tables_explain_next_state(self):
+        # dev詳細の工程表・イベント表・計画工程の試行欄は、空のとき
+        # 空白のままにせず次に起きることを示す（タスクBB）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("工程はまだありません。ジョブが進行すると、"
+                       "ここに工程ごとの状態が表示されます。",
+                       "td.colSpan=4",
+                       "イベントはまだありません。ジョブが進行すると、"
+                       "ここに履歴が表示されます。",
+                       "td.colSpan=3",
+                       "if(!state.attempts.length)td.append("
+                       "node('span','未実行','muted'))"):
+            self.assertIn(marker, dev)
+
 if __name__ == "__main__":
     unittest.main()

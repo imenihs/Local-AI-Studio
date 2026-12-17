@@ -30,7 +30,7 @@ class UiLayoutTest(unittest.TestCase):
         self.assertNotIn('remoteSettings', self.all_js)
         # /remote への遷移はアカウントメニューの1か所だけ。
         self.assertEqual(self.all_js.count("appPath('/remote')"), 1)
-        self.assertIn("$('accountSystem').onclick=()=>{location.href=appPath('/remote')}",
+        self.assertIn("$('accountSystem').onclick=()=>{if(busy||uploading||$('accountSystem').disabled)return;location.href=appPath('/remote')}",
                       self.ui_js)
         self.assertIn('システム設定（他PC設定）', self.html)
         # 入口はアカウントメニュー内にある。

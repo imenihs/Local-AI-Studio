@@ -60,7 +60,7 @@ class WebUiVersionTest(unittest.TestCase):
         self.assertIn("me.kind==='user'||me.kind==='gateway_user'", self.js)
         self.assertIn("me.role==='admin'||me.role==='operator'", self.js)
         self.assertIn("$('accountSystem').hidden=!canRemote", self.js)
-        self.assertIn("$('accountSystem').onclick=()=>{location.href=appPath('/remote')}",
+        self.assertIn("$('accountSystem').onclick=()=>{if(busy||uploading||$('accountSystem').disabled)return;location.href=appPath('/remote')}",
                       self.js)
         self.assertEqual(self.js.count("appPath('/remote')"), 1)
 

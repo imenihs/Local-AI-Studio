@@ -956,5 +956,24 @@ class ChatUxTest(unittest.TestCase):
                       "コードは保存されていません。", render)
 
 
+    def test_account_menu_all_entries_disabled_while_busy(self):
+        # アカウントメニューの全入口（システム設定・ルール・GPU含む）は
+        # 生成・添付中は理由付きで止め、ハンドラ側でも止める。
+        # 従来は3件だけ押せて、遷移で下書きが消えたりGPU計測が
+        # 生成と競合したりした（タスクBB）。
+        history = self.js["index-history.js"]
+        for marker in ("['accountSystem','システム設定（他PC設定）']",
+                       "['rules','グローバルルール']",
+                       "['gpuInfo','GPU計測']"):
+            self.assertIn(marker, history)
+        ui = self.js["index-ui.js"]
+        self.assertIn("$('rules').onclick=async()=>{if(busy||uploading||"
+                      "$('rules').disabled)return;", ui)
+        self.assertIn("$('accountSystem').onclick=()=>{if(busy||uploading||"
+                      "$('accountSystem').disabled)return;", ui)
+        self.assertIn("$('gpuInfo').onclick=async()=>{if(busy||uploading||"
+                      "$('gpuInfo').disabled)return;",
+                      self.js["index-handlers.js"])
+
 if __name__ == "__main__":
     unittest.main()

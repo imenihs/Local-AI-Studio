@@ -99,8 +99,14 @@ function updateSendButton(){
     if(modeSelectEl){modeSelectEl.disabled=busy;
         modeSelectEl.title=busy?'生成中はモデルを変更できません。停止するか完了を待ってください':'処理モード、または使うモデルを直接選ぶ'}
     if(typeof syncEffortAvailability==='function')syncEffortAvailability();
+    // システム設定・グローバルルール・GPU計測も同じ理由で止める。
+    // 従来は生成・添付中でも押せ、画面遷移で未送信の下書きが消えたり
+    // GPU計測が生成と競合したりした（タスクBB）。
     for(const [id,label] of [['accountSettings','アカウント設定'],
         ['accountUsers','ユーザー管理'],
+        ['accountSystem','システム設定（他PC設定）'],
+        ['rules','グローバルルール'],
+        ['gpuInfo','GPU計測'],
         ['login','ログイン方式・アカウント切替'],
         ['accountLogout','ログアウト']]){
         const b=$(id);if(!b)continue;

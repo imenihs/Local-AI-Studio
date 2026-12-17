@@ -518,6 +518,9 @@ async function loadSettings() {
   // 取得しない（保存・破棄側が完了後に表示をそろえる）。
   if (savingSettings || discardingSettings) return;
   const ticket = ++settingsLoadTicket;
+  // 読込中は状態表示へ aria-busy を付け、古い表示を最新と誤認させない
+  // （タスクBB）。後発の取得が始まっていたら、その表示は消さない。
+  $("settings-body").setAttribute("aria-busy", "true");
   try {
     const data = await api("/api/v1/remote/settings");
     if (ticket !== settingsLoadTicket) return;
@@ -536,6 +539,9 @@ async function loadSettings() {
     $("settings-body").textContent =
       "設定を表示できません（" + String(e) + "）。次にやること: " +
       nextAction(String(e));
+  } finally {
+    if (ticket === settingsLoadTicket)
+      $("settings-body").removeAttribute("aria-busy");
   }
 }
 
@@ -845,6 +851,10 @@ async function saveSettings() {
   settingsLoadTicket++;
   refreshDirty();
   const restoreControls = freezeSettingsControls();
+  // 保存中は結果欄へ進行中表示と aria-busy を出す。従来は前回の
+  // 結果が残ったまま無効化だけされ、保存中か分からなかった（タスクBB）。
+  $("settings-result").setAttribute("aria-busy", "true");
+  show("settings-result", "設定を保存中です…");
   try {
     const r = await api("/api/v1/remote/settings", {
       method: "PUT",
@@ -867,6 +877,7 @@ async function saveSettings() {
       "「状態を更新」を押してください。再保存は不要です。"; });
   } catch (e) { showError("settings-result", e); }
   finally {
+    $("settings-result").removeAttribute("aria-busy");
     savingSettings = false;
     restoreControls();
     restoreSettingsRowButtons();
@@ -884,6 +895,9 @@ $("settings-discard").onclick = async () => {
   // 再取得中に編集・保存・登録を重ねると、入力が破棄で黙って消えたり
   // 保存と競合したりするため、設定操作をまとめて止める。
   const restoreControls = freezeSettingsControls();
+  // 破棄・再読込中も結果欄へ進行中表示と aria-busy を出す（タスクBB）。
+  $("settings-result").setAttribute("aria-busy", "true");
+  show("settings-result", "未保存の変更を破棄し、保存済み設定を読み込み中です…");
   // 再取得が成功するまでは編集中の状態を捨てない。
   try {
     const data = await api("/api/v1/remote/settings");
@@ -900,6 +914,7 @@ $("settings-discard").onclick = async () => {
       "未保存の変更を破棄できませんでした: " + e.message +
       "。編集内容はそのまま残っています。")); }
   finally {
+    $("settings-result").removeAttribute("aria-busy");
     discardingSettings = false;
     restoreControls();
     restoreSettingsRowButtons();

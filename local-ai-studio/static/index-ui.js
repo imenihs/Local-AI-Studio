@@ -242,7 +242,7 @@ $('deleteProject').onclick=async()=>{
         syncProjectButtons();drawChatList();updateSendButton();
     }
 };
-$('rules').onclick=async()=>{const ticket=beginModalOpen();try{let p=await api('/api/settings/rules');if(!modalOpenCurrent(ticket))return;let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}),{trackUnsaved:true})}catch(e){if(modalOpenCurrent(ticket))alert('グローバルルールを取得できませんでした: '+e.message+'。もう一度押して再試行してください。')}};
+$('rules').onclick=async()=>{if(busy||uploading||$('rules').disabled)return;const ticket=beginModalOpen();try{let p=await api('/api/settings/rules');if(!modalOpenCurrent(ticket))return;let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}),{trackUnsaved:true})}catch(e){if(modalOpenCurrent(ticket))alert('グローバルルールを取得できませんでした: '+e.message+'。もう一度押して再試行してください。')}};
 $('editChat').onclick=()=>{if(busy||uploading||importingChat||loadingHistory||deletingProject||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;const chatId=current;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name+'（チャット'+(z.chat_count??0)+'件）');p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+chatId,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;rememberProject();try{await loadProjects()}catch(err){alert('チャット「'+n.value+'」は保存しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。再保存は不要です。')}},{trackUnsaved:true})};
 $('links').onclick=async()=>{if(busy||uploading||importingChat||loadingHistory||deletingProject||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}const id=current,pid=projectId,ticket=beginModalOpen();let ids;try{ids=await api('/api/chats/'+id+'/links')}catch(e){if(modalOpenCurrent(ticket))alert('関連チャット参照を取得できませんでした: '+e.message+'。もう一度押して再試行してください。');return}if(!modalOpenCurrent(ticket)||current!==id||projectId!==pid)return;let choices=allChats.filter(x=>x.project_id===pid&&x.id!==id);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];if(!choices.length){let empty=document.createElement('p');empty.textContent='同じプロジェクトに参照できる他のチャットがまだありません。先にこのプロジェクトで別のチャットを作ると、ここで選べるようになります。';fields.push(empty)}for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+id+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}),{trackUnsaved:true})};
 $('cancelModal').onclick=()=>{
@@ -508,7 +508,7 @@ $('accountLogout').onclick=async()=>{
 };
 // システム設定（他PC設定）画面への唯一の入口。戻る導線は遷移先の
 // 「← Local AI Studio」リンクが担う。
-$('accountSystem').onclick=()=>{location.href=appPath('/remote')};
+$('accountSystem').onclick=()=>{if(busy||uploading||$('accountSystem').disabled)return;location.href=appPath('/remote')};
 async function openAccountUsers(){
     if(busy||uploading||$('accountUsers').disabled)return;
     $('accountUsers').dataset.accountBusy='1';$('accountUsers').disabled=true;if(typeof updateSendButton==='function')updateSendButton();

@@ -898,3 +898,22 @@ class RemoteUXTest(unittest.TestCase):
         self.assertIn('config.json の models（別名→モデル名）に定義してから'
                       '「一覧を再読み込み」を押してください。', remote)
 
+    def test_settings_save_discard_load_show_busy_state(self):
+        # 設定の保存・破棄・読込中は結果欄／状態表示へ進行中表示と
+        # aria-busy を出し、完了（失敗含む）で必ず外す。前回の結果が
+        # 残ったまま無効化だけされる状態にしない（タスクBB）。
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('$("settings-body").setAttribute("aria-busy", "true");',
+                       '$("settings-body").removeAttribute("aria-busy");',
+                       'show("settings-result", "設定を保存中です…");',
+                       'show("settings-result", "未保存の変更を破棄し、'
+                       '保存済み設定を読み込み中です…");'):
+            self.assertIn(marker, js)
+        self.assertEqual(
+            js.count('$("settings-result").setAttribute("aria-busy", "true");'), 2)
+        self.assertEqual(
+            js.count('$("settings-result").removeAttribute("aria-busy");'), 2)
+        # 読込の aria-busy は後発取得の表示を消さないよう世代で守る。
+        self.assertIn('if (ticket === settingsLoadTicket)\n'
+                      '      $("settings-body").removeAttribute("aria-busy");', js)
+
