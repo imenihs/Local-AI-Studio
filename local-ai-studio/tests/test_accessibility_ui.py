@@ -184,7 +184,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 応答だけ表示する。Git状態の再取得で手編集したコミット
         # 対象を黙って上書きしない（タスクX）。
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
-        for marker in ("let jobsTicket=0,jobsNextAvailable=false;",
+        for marker in ("let jobsTicket=0,jobsNextAvailable=false,jobsLoaded=false;",
                        "if(ticket!==jobsTicket)return;",
                        "let workflowsTicket=0,workflowsLoading=false;",
                        "if(ticket!==workflowsTicket)return;",
@@ -521,7 +521,7 @@ class AccessibilityUiTest(unittest.TestCase):
                        "$('promoteJob').title=detailReason||",
                        "$('resumeWorkflow').title=workflowBusy?",
                        "$('cancelWorkflow').title=workflowBusy?",
-                       "$('refresh').focus();loadJobs().catch(error)};",
+                       "$('refresh').focus();loadJobs().catch(showJobsLoadError)};",
                        "$('formPanel').hidden=true;formRetry=null;"
                        "$('newJob').focus()};",
                        "$('workflowHeading').focus();",
@@ -629,10 +629,10 @@ class AccessibilityUiTest(unittest.TestCase):
                        "$('jobs').setAttribute('aria-busy','true');",
                        "ticket===jobsBlockingTicket",
                        "$('jobs').removeAttribute('aria-busy');",
-                       "loadJobs(true).catch(error)",
+                       "loadJobs(true).catch(showJobsLoadError)",
                        "jobsListBlocking?'ジョブ一覧を更新中です'"):
             self.assertIn(marker, dev)
-        self.assertEqual(dev.count("loadJobs(true).catch(error)"), 2)
+        self.assertEqual(dev.count("loadJobs(true).catch(showJobsLoadError)"), 2)
         self.assertIn("stage='ジョブ一覧';await loadJobs();", dev)
 
     def test_dev_workflow_list_loading_and_failure_empty_state(self):
@@ -758,6 +758,33 @@ class AccessibilityUiTest(unittest.TestCase):
         # 検証は無効化より前に完了する（無効化後の focus は効かない）。
         self.assertLess(dev.index("req=validateWorkflowRequest()"),
                         dev.index("setWorkflowBusy(true);let submitted=null"))
+
+    def test_dev_job_list_load_failure_explains_stale_and_retry(self):
+        # 検索・状態フィルタ・ページ送り・通知を閉じた直後の一覧取得
+        # 失敗は生エラーだけにせず、表示中が前回取得分か初回未表示か、
+        # ページ位置を戻したかと次アクションを示す（タスクBG）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("let jobsTicket=0,jobsNextAvailable=false,"
+                       "jobsLoaded=false;",
+                       "function showJobsLoadError(e,paging=false){",
+                       "ジョブ一覧を取得できませんでした: ",
+                       "表示中の一覧は前回取得したままで、"
+                       "検索・状態・ページの条件とは一致しない場合があります。",
+                       "一覧はまだ表示できていません。",
+                       "ページ位置は元に戻しました。",
+                       "接続と権限を確認して、検索・状態フィルタを"
+                       "操作するか「更新」を押して再試行してください。",
+                       "jobsLoaded=true;detectJobTransitions(rows);",
+                       "loadJobs().catch(showJobsLoadError)};",
+                       ".catch(e=>showJobsLoadError(e,true))"):
+            self.assertIn(marker, dev)
+        self.assertEqual(
+            dev.count("loadJobs(true).catch(showJobsLoadError)"), 2)
+        self.assertEqual(
+            dev.count(".catch(e=>showJobsLoadError(e,true))"), 2)
+        # 一覧取得経路に生エラーだけの表示を残さない。
+        self.assertNotIn("loadJobs(true).catch(error)", dev)
+        self.assertNotIn("loadJobs().catch(error)", dev)
 
 if __name__ == "__main__":
     unittest.main()

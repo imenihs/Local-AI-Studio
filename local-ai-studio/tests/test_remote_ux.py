@@ -980,3 +980,26 @@ class RemoteUXTest(unittest.TestCase):
         # 保存先・再確認手順を後段で添えるため対象外）。
         self.assertNotIn('loadBackup().catch((e) => '
                          'showError("backup-result", e))', js)
+
+    def test_agent_bundle_inputs_validated_before_registration(self):
+        # 配置バンドルの作業名・絶対パス・サーバーURLはサーバー側と
+        # 同じ規則で登録確認前に止め、英語の汎用エラーで返されない
+        # ようにする（タスクBG）。
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)',
+                       '作業名は英数字で始まる64文字以内',
+                       'markFieldInvalid(pathEl);',
+                       '対象PC上の絶対パスを入力してください',
+                       'path.split(',
+                       '.includes("..")',
+                       'サーバーURLは https:// で始まるURLにしてください',
+                       'http は localhost 等のループバックのみ',
+                       '"作業フォルダーまたはテスト設定を'
+                       '確認してください: " + e.message'):
+            self.assertIn(marker, js)
+        # 旧の緩い作業名規則と Error: 前置きの表示を残さない。
+        self.assertNotIn('/^[A-Za-z0-9_-]+$/.test(name)', js)
+        self.assertNotIn('確認してください: " + String(e)', js)
+        # URL検証は登録確認ダイアログより前に行う。
+        self.assertLess(js.index('サーバーURLは https://'),
+                        js.index('エージェント「${name}」を登録し'))

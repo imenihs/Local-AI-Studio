@@ -145,8 +145,8 @@ $('ide').onclick=async()=>{
         const note=text=>{const p=el('p','ideNote');text.split('`').forEach((part,i)=>p.append(i%2?el('code','',part):document.createTextNode(part)));return p};
         // A button keeps its label; the result appears next to it for a few seconds.
         const ideActionButtons=[];let ideActionRunning=false;
-        const action=(row,text,run,okText)=>{const b=el('button','',text),done=el('span','ideDone');b.type='button';let doneTimer=null;ideActionButtons.push(b);
-            b.onclick=async()=>{if(ideActionRunning||modalSaving)return;ideActionRunning=true;setModalActionBusy(true);for(const x of ideActionButtons)x.disabled=true;clearTimeout(doneTimer);done.textContent='';try{await run();done.textContent='✓ '+okText;doneTimer=setTimeout(()=>{done.textContent=''},4000)}catch(e){done.textContent=e.message}finally{ideActionRunning=false;setModalActionBusy(false);for(const x of ideActionButtons)x.disabled=false}};
+        const action=(row,text,run,okText)=>{const b=el('button','',text),done=el('span','ideDone');done.setAttribute('role','status');b.type='button';let doneTimer=null;ideActionButtons.push(b);
+            b.onclick=async()=>{if(ideActionRunning||modalSaving)return;ideActionRunning=true;setModalActionBusy(true);for(const x of ideActionButtons)x.disabled=true;clearTimeout(doneTimer);done.textContent='';try{await run();done.textContent='✓ '+okText;doneTimer=setTimeout(()=>{done.textContent=''},4000)}catch(e){done.textContent='「'+text+'」を実行できませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{ideActionRunning=false;setModalActionBusy(false);for(const x of ideActionButtons)x.disabled=false}};
             row.append(b,done)};
         const step1=el('section','ideStep'),row1=el('div','ideButtons');
         action(row1,'Continue 設定をダウンロード',()=>downloadFrom('/api/continue-config','local-ai-studio.yaml'),'ダウンロードしました');
@@ -167,7 +167,7 @@ $('ide').onclick=async()=>{
             action(row2,'ルールファイルをダウンロード',async()=>saveBlob(new Blob([rule],{type:'text/markdown;charset=utf-8'}),'local-ai-studio.md'),'ダウンロードしました');
             action(row2,'内容をコピー',()=>navigator.clipboard.writeText(rule),'コピーしました');
             const l=el('label'),record=el('input'),saved=el('span','ideDone');record.type='checkbox';record.checked=x.record;saved.setAttribute('role','status');
-            record.onchange=async()=>{if(record.disabled)return;const wanted=record.checked;record.disabled=true;saved.textContent='保存中…';try{await api('/api/chats/'+id+'/ide',{method:'PUT',body:JSON.stringify({record:wanted})});saved.textContent=' ✓ 保存しました'}catch(e){record.checked=!wanted;saved.textContent=' 保存できませんでした: '+e.message}finally{record.disabled=false}};
+            record.onchange=async()=>{if(record.disabled)return;const wanted=record.checked;record.disabled=true;saved.textContent='保存中…';try{await api('/api/chats/'+id+'/ide',{method:'PUT',body:JSON.stringify({record:wanted})});saved.textContent=' ✓ 保存しました'}catch(e){record.checked=!wanted;saved.textContent=' 保存できませんでした: '+e.message+'。チェックは元に戻しました。もう一度操作して再試行してください。'}finally{record.disabled=false}};
             l.append(record,document.createTextNode(' Continue の最終回答をこのチャットに保存（入力のコードも保存され得る）'),saved);
             step2.append(note('開発するアプリのフォルダに `.continue/rules/local-ai-studio.md` として置く。Continue で質問すると「'+x.title+'」チャットのプロジェクトルール・要約・参照チャットが使われる。'),
                 note('中身はチャット ID だけでキーは含まないため、アプリのリポジトリに登録してよい。'),ta,row2,l);

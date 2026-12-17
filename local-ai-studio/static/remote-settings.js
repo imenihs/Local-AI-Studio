@@ -679,9 +679,19 @@ function collectAgentWorkspaces() {
       markFieldInvalid(!name ? nameEl : pathEl);
       throw new Error("作業名と対象PC上の絶対パスを入力してください");
     }
-    if (!/^[A-Za-z0-9_-]+$/.test(name)) {
+    // サーバー側バンドル検証と同じ規則（英数字開始・64文字以内）。
+    // 従来は先頭の -・_ や65文字以上が通り、英語の汎用エラーで
+    // 返されていた（タスクBG）。
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
       markFieldInvalid(nameEl);
-      throw new Error("作業名は英数字・-・_で指定してください: " + name);
+      throw new Error("作業名は英数字で始まる64文字以内" +
+        "（英数字・.・-・_）で指定してください: " + name);
+    }
+    if (!/^(?:[A-Za-z]:[\\/]|\\\\|\/)/.test(path) ||
+        path.split(/[\\/]/).includes("..")) {
+      markFieldInvalid(pathEl);
+      throw new Error("対象PC上の絶対パスを入力してください" +
+        "（.. は使えません）: " + path);
     }
     if (Object.hasOwn(result, name)) {
       markFieldInvalid(nameEl);
@@ -718,13 +728,25 @@ $("set-agent-register").onclick = async () => {
         test_profiles: collectProfiles("set-agent-profile-rows"),
       };
     } catch (e) {
-      showError("settings-result", new Error("作業フォルダーまたはテスト設定を確認してください: " + String(e)));
+      showError("settings-result", new Error("作業フォルダーまたはテスト設定を確認してください: " + e.message));
       return;
     }
     if (!bundle.server_url) {
       markFieldInvalid($("set-agent-server-url"));
       showError("settings-result",
         new Error("サーバーURLを入力してください（対象PCから届くURL）"));
+      return;
+    }
+    // サーバー側と同じ規則（https必須、httpはループバックのみ）を
+    // 登録確認の前に示し、英語の汎用エラーで返されないようにする。
+    if (!/^https:\/\//.test(bundle.server_url) &&
+        !/^http:\/\/(127\.0\.0\.1|localhost|\[::1\])(:\d+)?(\/|$)/
+          .test(bundle.server_url)) {
+      markFieldInvalid($("set-agent-server-url"));
+      showError("settings-result", new Error(
+        "サーバーURLは https:// で始まるURLにしてください" +
+        "（http は localhost 等のループバックのみ）: " +
+        bundle.server_url));
       return;
     }
   }

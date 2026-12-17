@@ -1053,5 +1053,19 @@ class ChatUxTest(unittest.TestCase):
                        "startsWith('以前の接続先'))"):
             self.assertIn(marker, ui)
 
+    def test_ide_action_and_record_failure_give_next_action(self):
+        # VS Code連携の操作失敗は生エラーだけにせず、操作名と再試行
+        # 方法を示して role=status で読み上げられるようにする。
+        # 保存チェックの失敗は元に戻したことも示す（タスクBG）。
+        handlers = self.js["index-handlers.js"]
+        for marker in ("done.setAttribute('role','status');",
+                       "done.textContent='「'+text+'」を"
+                       "実行できませんでした: '+e.message+"
+                       "'。もう一度押して再試行してください。'",
+                       "チェックは元に戻しました。"
+                       "もう一度操作して再試行してください。"):
+            self.assertIn(marker, handlers)
+        self.assertNotIn("done.textContent=e.message", handlers)
+
 if __name__ == "__main__":
     unittest.main()
