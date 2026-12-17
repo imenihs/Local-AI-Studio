@@ -798,7 +798,12 @@ $("set-agent-register").onclick = async () => {
       "。再登録すると別のエージェントとトークンが発行されます。" +
       "まず「状態を更新」で登録済みか確認し、トークンを控えられていない" +
       "場合は失効してから再登録してください。"));
-    else showError("settings-result", e);
+    else showError("settings-result", new Error(
+      "エージェント「" + name + "」を登録できませんでした: " +
+      e.message + "。接続が切れた場合は登録だけ完了している" +
+      "可能性があるため、押し直す前に「状態を更新」で同名の" +
+      "登録が無いか確認してください。登録済みでトークンを" +
+      "控えられていない場合は、失効してから再登録してください。"));
   }
   finally {
     registeringAgent = false;

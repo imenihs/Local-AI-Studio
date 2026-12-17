@@ -1117,5 +1117,31 @@ class RemoteUXTest(unittest.TestCase):
                        '"現在の設定を確認してください。"'):
             self.assertIn(marker, settings)
 
+    def test_initial_status_and_models_and_agent_register_failures(self):
+        # 初回状態取得・モデル一覧取得・エージェント登録の失敗は
+        # 生エラーだけにせず、未表示範囲・前回取得分か・登録済み
+        # 可能性と次アクションを示す（タスクBN）。
+        js = (ROOT / "remote.js").read_text(encoding="utf-8")
+        for marker in ('"状態を取得できませんでした: " + e.message +',
+                       '"。SSH・エージェント・GitHubの状態は表示できていません。"',
+                       '"モデル一覧を取得できませんでした: "'
+                       ' + e.message + "。"',
+                       '"表示中の一覧は前回取得したままです。最新とは限りません。"',
+                       '"一覧はまだ表示できていません。"',
+                       '"admin権限と接続を確認して、'
+                       '「一覧を再読み込み」または"'):
+            self.assertIn(marker, js)
+        self.assertNotIn('showError("models-result", e);', js)
+        self.assertNotIn('"状態取得に失敗しました。"', js)
+        settings = (ROOT / "remote-settings.js").read_text(
+            encoding="utf-8")
+        for marker in ('"エージェント「" + name + "」を登録できませんでした: "',
+                       '"可能性があるため、押し直す前に「状態を更新」で同名の"',
+                       '"控えられていない場合は、失効してから'
+                       '再登録してください。"'):
+            self.assertIn(marker, settings)
+        self.assertNotIn('else showError("settings-result", e);',
+                         settings)
+
 
 

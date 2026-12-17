@@ -1778,11 +1778,15 @@ async function updateModel(alias, model) {
 // 一覧取得の失敗表示。既存の表が残っている場合は前回取得分で
 // あることを明示し、最新の状態と誤認させない（タスクBC）。
 function showModelsLoadError(e) {
-  showError("models-result", e);
-  if ($("models-list").querySelector("table"))
-    $("models-result").textContent +=
-      "\n\n表示中の一覧は前回取得したままです。" +
-      "「一覧を再読み込み」で再試行してください。";
+  // 生エラーだけでは権限不足か接続失敗か、表示中が前回取得分かが
+  // 分からない（タスクBN）。
+  showError("models-result", new Error(
+    "モデル一覧を取得できませんでした: " + e.message + "。" +
+    ($("models-list").querySelector("table")
+      ? "表示中の一覧は前回取得したままです。最新とは限りません。"
+      : "一覧はまだ表示できていません。") +
+    "admin権限と接続を確認して、「一覧を再読み込み」または" +
+    "「更新を確認」をもう一度押してください。"));
 }
 $("models-reload").onclick = () => {
   if (modelsLoading || modelsUpdating) return;
@@ -1806,4 +1810,12 @@ if (location.hash === "#models")
   loadModels(false).catch(showModelsLoadError);
 
 loadAccountBadge();
-loadStatus().then(() => { if (location.hash === "#flow-agent") return loadAgentJobs().catch(showAgentJobsLoadError); }).catch((e) => { $("status-cards").textContent = "状態取得に失敗しました。"; showError("settings-result", e); });
+loadStatus().then(() => { if (location.hash === "#flow-agent") return loadAgentJobs().catch(showAgentJobsLoadError); }).catch((e) => {
+  // 初回状態取得の失敗を、開いていない設定節の結果欄へ生エラーで
+  // 出しても気づけない。状態カード欄自体へ理由と次アクションを
+  // 出す（タスクBN）。
+  $("status-cards").textContent =
+    "状態を取得できませんでした: " + e.message +
+    "。SSH・エージェント・GitHubの状態は表示できていません。" +
+    "接続とログイン・権限を確認して、「状態を更新」を押してください。";
+});

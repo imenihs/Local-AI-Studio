@@ -475,10 +475,17 @@ async function init(){
     catch(e){
         if(e.status===401){signedIn=false;$('status').textContent='認証が必要';$('login').click();return}
     }
+    // check() は失敗を内部で表示して投げないため、ここへ来るのは
+    // プロジェクト・チャット一覧の取得失敗。生エラーだけを状態欄へ
+    // 出すと何が表示できていないか分からない（タスクBN）。
     try{signedIn=true;await loadProjects();await check()}
     catch(e){
-        $('status').textContent=e.status===401?'認証が必要':e.message;
-        if(e.status===401){signedIn=false;renderAccount(null,'認証が必要です');$('login').click()}
+        if(e.status===401){signedIn=false;$('status').textContent='認証が必要';renderAccount(null,'認証が必要です');$('login').click()}
+        else{
+            $('status').textContent='一覧を取得できませんでした';
+            $('status').title=e.message;
+            $('accountNotice').textContent='プロジェクト・チャット一覧を取得できませんでした: '+e.message+'。接続とログインを確認して、ページを再読み込みしてください。';
+        }
     }
 }
 $('accountSettings').onclick=async()=>{

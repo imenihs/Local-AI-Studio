@@ -1148,5 +1148,19 @@ class ChatUxTest(unittest.TestCase):
         self.assertNotIn("接続先一覧を取得できません。再読み込みするか"
                          "チャットのみを選択してください。", ui)
 
+    def test_init_list_failure_explains_what_is_missing(self):
+        # 初期表示の一覧取得失敗は生エラーだけにせず、何が表示
+        # できていないかと再読み込み手順を示す（タスクBN）。
+        ui = self.js["index-ui.js"]
+        for marker in ("$('status').textContent="
+                       "'一覧を取得できませんでした';",
+                       "'プロジェクト・チャット一覧を"
+                       "取得できませんでした: '+e.message+",
+                       "接続とログインを確認して、"
+                       "ページを再読み込みしてください。"):
+            self.assertIn(marker, ui)
+        self.assertNotIn("$('status').textContent=e.status===401?"
+                         "'認証が必要':e.message;", ui)
+
 if __name__ == "__main__":
     unittest.main()
