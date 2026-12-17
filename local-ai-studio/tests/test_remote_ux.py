@@ -1057,4 +1057,24 @@ class RemoteUXTest(unittest.TestCase):
             '"資源割当を保存できませんでした: " + e.message));',
             settings)
 
+    def test_github_failures_name_target_and_unknown_completion(self):
+        # GitHub検証・出口操作の失敗は生エラーだけにせず、対象と
+        # 検証未成立・完了不明時の確認手順を示す（タスクBJ）。
+        js = (ROOT / "remote.js").read_text(encoding="utf-8")
+        for marker in ('"GitHub検証を実行できませんでした（ソース「"',
+                       '"。検証合格は成立していません。入力と接続・'
+                       '権限を確認して、"',
+                       '"/api/v1/remote/github/pull-request/create": '
+                       '"PRの作成"',
+                       'ghLabel + "を実行できませんでした（ソース「"',
+                       '"操作が完了したかどうかはこの表示だけでは'
+                       '分かりません。"',
+                       '"押し直す前に「出口状態を確認」で現在の状態を'
+                       '確認してください。"',
+                       '"出口状態は確認できていません。接続と権限を'
+                       '確認して、"'):
+            self.assertIn(marker, js)
+        self.assertNotIn('showError("github-result", e)', js)
+
+
 

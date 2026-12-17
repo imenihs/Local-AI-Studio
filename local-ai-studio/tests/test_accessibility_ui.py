@@ -315,7 +315,7 @@ class AccessibilityUiTest(unittest.TestCase):
                        "if(jobSubmitting){text('formStatus','ジョブを投入中です。",
                        "$('closeForm').onclick=()=>{if(jobSubmitting)return;",
                        "b.disabled=workflowBusy;",
-                       "selectedWorkflow=r.id;workflowData=null;",
+                       "selectedWorkflow=r.id;clearWorkflowDetail(r.title);",
                        "$('resumeWorkflow').disabled=workflowBusy||",
                        "$('cancelWorkflow').disabled=workflowBusy||",
                        "'workflowJson','workflowExample','refreshWorkflows','closeWorkflow'",
@@ -838,6 +838,27 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertLess(dev.index("$('steps').replaceChildren();"),
                         dev.index("r=await api(apiBase+'/jobs/'+id)"))
         self.assertNotIn("表示中の旧詳細では操作できません", dev)
+
+
+    def test_dev_select_workflow_clears_stale_detail(self):
+        # 別計画選択時に旧計画の概要・工程表・詳細JSONを残さず、
+        # 取得失敗で読み込み中表示のままにしない（タスクBJ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("function clearWorkflowDetail(title){"
+                       "workflowData=null;",
+                       "の詳細を読み込み中です…');"
+                       "$('workflowStages').replaceChildren();"
+                       "$('workflowStageTable').hidden=true;",
+                       "$('workflowDetail').hidden=true;"
+                       "text('workflowDetail','')}",
+                       "selectedWorkflow=r.id;"
+                       "clearWorkflowDetail(r.title);",
+                       "選択した開発計画の詳細を表示できていません。"
+                       "「一覧更新」を押して再試行してください。"):
+            self.assertIn(marker, dev)
+        self.assertLess(dev.index("clearWorkflowDetail(r.title);"),
+                        dev.index("loadWorkflows().catch"
+                                  "(showWorkflowsLoadError)};return b"))
 
 if __name__ == "__main__":
     unittest.main()

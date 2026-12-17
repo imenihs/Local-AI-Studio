@@ -1062,7 +1062,17 @@ $("github-verify").onclick = async () => {
     if (v.passed === true && v.status === "pass") githubVerification = selection;
     updateStepBadges();
     show("github-result", (githubVerification ? "検証合格" : "検証未合格（" + (v.status || "不明") + "）") + "\n\n" + JSON.stringify(result, null, 2));
-  } catch (e) { showError("github-result", e); } finally { setGhBusy(false); }
+  } catch (e) {
+    // 生エラーだけでは、どのソース・SHA・ジョブの検証が成立して
+    // いないか分からない。検証済み表示は開始時に消してあるため、
+    // PR・マージへ進まず再検証する手順まで示す（タスクBJ）。
+    showError("github-result", new Error(
+      "GitHub検証を実行できませんでした（ソース「" +
+      $("github-source").value + "」/ SHA " + $("github-sha").value +
+      " / ジョブ " + $("github-job").value + "）: " + e.message +
+      "。検証合格は成立していません。入力と接続・権限を確認して、" +
+      "もう一度「取得して検証」を押してください。"));
+  } finally { setGhBusy(false); }
 };
 
 // B方式の出口実行。書き込み系は確認ダイアログを経て confirm=true で送る。
@@ -1082,9 +1092,30 @@ async function ghExit(path, data, confirmText, guard = {}) {
   if (confirmText && !confirm(confirmText)) return;
   setGhBusy(true);
   show("github-result", "実行中…完了するまで他の出口操作はできません。");
+  // 失敗時に操作名と対象、書き込み系では完了したかどうか不明な
+  // 場合があることを示す。確認せず押し直すとPR等の二重作成を
+  // 招くため、先に出口状態で確認する手順を添える（タスクBJ）。
+  const ghLabels = {
+    "/api/v1/remote/github/exit-status": "出口状態の確認",
+    "/api/v1/remote/github/branch/create": "固定作業ブランチの作成",
+    "/api/v1/remote/github/pull-request/create": "PRの作成",
+    "/api/v1/remote/github/pull-request/merge": "PRのマージ",
+    "/api/v1/remote/github/branch/delete": "固定作業ブランチの削除",
+  };
+  const ghLabel = ghLabels[path] || "GitHub出口操作";
+  const ghWrite = path !== "/api/v1/remote/github/exit-status";
   try {
     show("github-result", await post(path, data));
-  } catch (e) { showError("github-result", e); }
+  } catch (e) {
+    showError("github-result", new Error(
+      ghLabel + "を実行できませんでした（ソース「" +
+      $("github-source").value + "」）: " + e.message + "。" +
+      (ghWrite
+        ? "操作が完了したかどうかはこの表示だけでは分かりません。" +
+          "押し直す前に「出口状態を確認」で現在の状態を確認してください。"
+        : "出口状態は確認できていません。接続と権限を確認して、" +
+          "もう一度「出口状態を確認」を押してください。")));
+  }
   finally {
     setGhBusy(false);
   }

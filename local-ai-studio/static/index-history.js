@@ -215,7 +215,17 @@ async function load(id,keepDraft=false){
     if(keepDraft){const draft=drafts.get('new:'+projectId);if(draft){drafts.set(id,draft);drafts.delete('new:'+projectId)}}
     restoreDraft();
     $('sidebar').classList.remove('open');
-    try{await showHistory();await refresh();await resumeRun(id)}catch(err){if(current===id)alert('チャットを開けませんでした: '+err.message+'。一覧から選び直してください。')}
+    // 履歴表示・一覧更新・生成中回答への再接続は失敗時の状態が違う。
+    // 履歴が表示済みなのに「開けませんでした」と出すと、選び直しや
+    // 再送信を招くため段階を分けて案内する（タスクBJ）。
+    let stage='履歴';
+    try{await showHistory();stage='一覧';await refresh();stage='再接続';await resumeRun(id)}
+    catch(err){if(current!==id)return;
+        alert(stage==='履歴'
+            ?'チャットを開けませんでした: '+err.message+'。履歴は表示できていません。接続とログイン状態を確認して、一覧から選び直してください。'
+            :stage==='一覧'
+            ?'チャットの履歴は表示しましたが、一覧を更新できませんでした: '+err.message+'。表示中の一覧は前回取得したままで、最新とは限りません。ページを再読み込みするか、検索欄を操作して一覧を更新してください。チャットを選び直す必要はありません。'
+            :'チャットの履歴は表示しましたが、生成中回答への再接続に失敗しました: '+err.message+'。回答はサーバーで生成を続けている可能性があります。再送信せず、チャットを開き直して確認してください。')}
 }
 async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id,true)}$('new').onclick=async()=>{if(creatingChat||uploading||importingChat||deletingProject||$('new').disabled)return;creatingChat=true;updateSendButton();$('new').disabled=true;try{await create()}catch(e){alert('新規チャットを作成できませんでした: '+e.message+'。入力中の下書きは残っています。')}finally{creatingChat=false;updateSendButton();if(document.activeElement===document.body)$('input').focus({preventScroll:true})}};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=e=>{if(!e.isComposing)scheduleChatSearch()};$('chatSearch').addEventListener('compositionend',()=>scheduleChatSearch());$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
 // 接続確認とバージョン表示。取得失敗時も表示を壊さない。

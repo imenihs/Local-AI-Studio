@@ -1101,5 +1101,26 @@ class ChatUxTest(unittest.TestCase):
         self.assertEqual(core.count("chatListLoaded=true"), 2)
         self.assertNotIn("（表示中の一覧は直前の結果です）", core)
 
+
+    def test_chat_open_failure_distinguishes_stage(self):
+        # 履歴表示・一覧更新・再接続の失敗を「開けませんでした」で
+        # 一括りにせず、表示済みの範囲と再送信不要を示す（タスクBJ）。
+        history = self.js["index-history.js"]
+        for marker in ("let stage='履歴';",
+                       "stage='一覧';await refresh();"
+                       "stage='再接続';await resumeRun(id)",
+                       "履歴は表示できていません。接続とログイン状態を"
+                       "確認して、一覧から選び直してください。",
+                       "チャットの履歴は表示しましたが、一覧を"
+                       "更新できませんでした: ",
+                       "チャットを選び直す必要はありません。",
+                       "生成中回答への再接続に失敗しました: ",
+                       "再送信せず、チャットを開き直して"
+                       "確認してください。"):
+            self.assertIn(marker, history)
+        self.assertNotIn(
+            "try{await showHistory();await refresh();"
+            "await resumeRun(id)}catch(err)", history)
+
 if __name__ == "__main__":
     unittest.main()
