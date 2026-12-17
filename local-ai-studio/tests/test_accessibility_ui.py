@@ -2188,6 +2188,70 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn("::cue{background:rgba(0,0,0,.75);"
                           "color:#ffffff}", css)
 
+    def test_fieldset_and_checked_label_states_are_visible(self):
+        # 入力欄のまとまりは、中の欄へフォーカスが入っても枠が
+        # 通常のままで今どのまとまりを編集しているか分からず、
+        # 選んだ選択肢のラベルも同じ濃さで、不正な入力を含む
+        # まとまりも欄単位でしか分からなかったため、枠の色と
+        # ラベルの太さでも示す（タスクDA）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("fieldset:focus-within"
+                          "{border-color:var(--accent)}", css)
+            self.assertIn("label:has(>input:checked)"
+                          "{font-weight:600}", css)
+            self.assertIn("fieldset:has([aria-invalid=true],"
+                          ":user-invalid){border-color:#e5484d}", css)
+
+    def test_popup_drag_and_editable_hints_are_visible(self):
+        # ポップアップを開く操作・ドラッグできる要素・直接編集
+        # できる領域は、読み上げや属性では伝わっても見た目に
+        # 手がかりが無く、開けること・つかめること・書き換え
+        # られることが分からなかったため、三角印とカーソル・
+        # 入力カーソルの色でも示す（タスクDA）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("[aria-haspopup]"
+                          ":not([aria-haspopup=false])::after"
+                          "{content:\" \u25be\"}", css)
+            self.assertIn("[draggable=true]{cursor:grab}", css)
+            self.assertIn("[draggable=true]:active"
+                          "{cursor:grabbing}", css)
+            self.assertIn("[contenteditable]"
+                          ":not([contenteditable=false])"
+                          "{cursor:text;"
+                          "caret-color:var(--accent)}", css)
+
+    def test_progress_and_range_thumb_match_theme(self):
+        # 進捗バーはアクセント色を指定してもブラウザ内部の部品
+        # （WebKit・Firefoxの疑似要素）には届かず既定色のままで、
+        # 範囲スライダーのつまみもつかめることがカーソルで
+        # 分からなかったため、内部部品の地色・進み具合の色と
+        # つまみのカーソルへそろえる（タスクDA）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("progress::-webkit-progress-bar"
+                          "{background:rgba(127,127,127,.25)}", css)
+            self.assertIn("progress::-webkit-progress-value"
+                          "{background:var(--accent)}", css)
+            self.assertIn("progress::-moz-progress-bar"
+                          "{background:var(--accent)}", css)
+            self.assertIn("input[type=range]"
+                          "::-webkit-slider-thumb{cursor:grab}", css)
+            self.assertIn("input[type=range]"
+                          "::-moz-range-thumb{cursor:grab}", css)
+            self.assertIn("input[type=range]:active"
+                          "::-webkit-slider-thumb"
+                          "{cursor:grabbing}", css)
+            self.assertIn("input[type=range]:active"
+                          "::-moz-range-thumb{cursor:grabbing}", css)
+
 
 
 if __name__ == "__main__":

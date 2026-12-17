@@ -409,4 +409,34 @@ input:placeholder-shown,textarea:placeholder-shown{border-style:dashed}
 [popover]:popover-open{max-height:calc(100dvh - 32px);overflow:auto}
 ::cue{background:rgba(0,0,0,.75);color:#ffffff}
 }
+/* 入力欄のまとまり（fieldset）は、中の欄へフォーカスが入っても
+   枠が通常のままで今どのまとまりを編集しているか分からず、
+   選んだ選択肢のラベルも選んでいないものと同じ濃さで、
+   不正な入力を含むまとまりも欄単位でしか分からなかったため、
+   枠の色とラベルの太さでも示す。
+   ポップアップを開く操作・ドラッグできる要素・直接編集できる
+   領域は、読み上げや属性では伝わっても見た目に手がかりが無く、
+   開けること・つかめること・書き換えられることが分からなかった
+   ため、三角印とカーソル・入力カーソルの色でも示す。
+   進捗バーはアクセント色を指定してもブラウザ内部の部品
+   （WebKit・Firefoxの疑似要素）には届かず既定色のままで、
+   範囲スライダーのつまみもつかめることがカーソルで
+   分からなかったため、内部部品の地色・進み具合の色と
+   つまみのカーソルへそろえる（タスクDA）。 */
+@media screen{
+fieldset:focus-within{border-color:var(--accent)}
+label:has(>input:checked){font-weight:600}
+fieldset:has([aria-invalid=true],:user-invalid){border-color:#e5484d}
+[aria-haspopup]:not([aria-haspopup=false])::after{content:" ▾"}
+[draggable=true]{cursor:grab}
+[draggable=true]:active{cursor:grabbing}
+[contenteditable]:not([contenteditable=false]){cursor:text;caret-color:var(--accent)}
+progress::-webkit-progress-bar{background:rgba(127,127,127,.25)}
+progress::-webkit-progress-value{background:var(--accent)}
+progress::-moz-progress-bar{background:var(--accent)}
+input[type=range]::-webkit-slider-thumb{cursor:grab}
+input[type=range]::-moz-range-thumb{cursor:grab}
+input[type=range]:active::-webkit-slider-thumb{cursor:grabbing}
+input[type=range]:active::-moz-range-thumb{cursor:grabbing}
+}
 
