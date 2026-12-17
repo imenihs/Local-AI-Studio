@@ -1466,5 +1466,28 @@ class ChatUxTest(unittest.TestCase):
         self.assertLess(handlers.index("!Number.isFinite(r.through_id)"),
                         handlers.index("要約済み発言ID: '+r.through_id"))
 
+    def test_downloads_reject_empty_response(self):
+        # 空の成功応答を保存すると空ファイルを「ダウンロード
+        # しました」と誤表示し、書き出しではモーダルも閉じた。
+        # ファイル名の符号化が壊れると生の英語エラーになった
+        # ため、保存前に確かめる（タスクCB）。
+        render = self.js["index-render.js"]
+        handlers = self.js["index-handlers.js"]
+        for marker in ("if(!blob.size)throw Error("
+                       "'ダウンロードする内容が空でした。",
+                       "saveBlob(blob,name)"):
+            self.assertIn(marker, render)
+        self.assertLess(render.index("if(!blob.size)"),
+                        render.rindex("saveBlob(blob,name)"))
+        for marker in ("if(!blob.size)throw Error('書き出し内容が"
+                       "空でした。",
+                       "try{fileName=decodeURIComponent(star[1])"
+                       "||fileName}catch{}",
+                       "saveBlob(blob,fileName)"):
+            self.assertIn(marker, handlers)
+        self.assertNotIn("saveBlob(await r.blob(),star?", handlers)
+        self.assertLess(handlers.index("if(!blob.size)"),
+                        handlers.index("saveBlob(blob,fileName)"))
+
 if __name__ == "__main__":
     unittest.main()

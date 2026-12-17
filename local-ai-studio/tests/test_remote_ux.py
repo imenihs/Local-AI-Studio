@@ -1418,4 +1418,21 @@ class RemoteUXTest(unittest.TestCase):
         self.assertLess(js.index('typeof s.last_run.at !== "string"'),
                         js.index('backupLoaded = true;'))
 
+    def test_api_rejects_broken_success_json(self):
+        # 成功応答のJSONが壊れているのを {} に化かすと、
+        # キャンセル等が "{}" の成功表示になった。エラー応答
+        # だけHTTP番号から案内を作る（タスクCB）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('if (res.status === 204) return {};',
+                       'body = await res.json();',
+                       '"サーバー応答を読み取れませんでした。"',
+                       'err.status = res.status;'):
+            self.assertIn(marker, js)
+        # モデル更新のエラー応答側（字下げ深い方）は残るため1件だけ。
+        self.assertEqual(
+            js.count('const body = await res.json()'
+                     '.catch(() => ({}));'), 1)
+        self.assertLess(js.index('body = await res.json();'),
+                        js.index('if (!res.ok) {'))
+
 

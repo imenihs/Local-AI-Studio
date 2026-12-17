@@ -197,8 +197,14 @@ $('ide').onclick=async()=>{
 async function downloadExport(format,chatId){
     const r=await directFetch(appPath('/api/chats/'+chatId+'/export?format='+format),{headers:bearer()});
     if(!r.ok)throw await responseError(r);
+    const blob=await r.blob();
+    // 空の成功応答を保存してモーダルを閉じると、書き出せたと誤認する。
+    // ファイル名の符号化が壊れている場合も生の英語エラーにせず既定名で保存する（タスクCB）。
+    if(!blob.size)throw Error('書き出し内容が空でした。接続を確認してもう一度押してください。');
     const star=(r.headers.get('content-disposition')||'').match(/filename\*=UTF-8''([^;]+)/);
-    saveBlob(await r.blob(),star?decodeURIComponent(star[1]):'chat.'+(format==='markdown'?'md':'json'));
+    let fileName='chat.'+(format==='markdown'?'md':'json');
+    if(star){try{fileName=decodeURIComponent(star[1])||fileName}catch{}}
+    saveBlob(blob,fileName);
 }
 $('exportChat').onclick=()=>{
     // 押せない理由を取り違えないよう、生成中・添付中・読み込み中・

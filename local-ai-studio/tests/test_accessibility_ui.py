@@ -911,7 +911,8 @@ class AccessibilityUiTest(unittest.TestCase):
                        "status===403?'この操作を行う権限がありません。",
                        "status===404?'対象が見つかりませんでした。",
                        "status===409?'ほかの操作と競合しました。",
-                       "throw Error(httpErrorText(r.status))",
+                       "if(r.ok)throw Error('サーバー応答を"
+                       "読み取れませんでした。",
                        "detailText(data.detail)||data.error||"
                        "httpErrorText(r.status)",
                        "'サーバーに接続できませんでした。接続を確認して"
@@ -1092,6 +1093,24 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertEqual(dev.count("if(!validJobDetail(r))"), 2)
         self.assertLess(dev.index("function validJobDetail(r){"),
                         dev.index("function renderDetail(r){"))
+
+    def test_dev_commit_and_api_reject_broken_success(self):
+        # Gitコミットは revert と違い応答未検証で「コミット完了」
+        # と表示しメッセージも消していた。成功応答のJSONが
+        # 壊れている場合は「通信エラー（HTTP 200）」になっていた
+        # ため、どちらも読み取れない応答として示す（タスクCB）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("r.committed!==true",
+                       "typeof r.summary!=='string'",
+                       "コミットは完了しましたが、"
+                       "応答を読み取れませんでした",
+                       "再コミットは不要です",
+                       "if(r.ok)throw Error('サーバー応答を"
+                       "読み取れませんでした。"):
+            self.assertIn(marker, dev)
+        self.assertLess(dev.index("r.committed!==true"),
+                        dev.index("text('gitNote','コミット完了:"))
+        self.assertNotIn("throw Error(httpErrorText(r.status))})", dev)
 
 if __name__ == "__main__":
     unittest.main()

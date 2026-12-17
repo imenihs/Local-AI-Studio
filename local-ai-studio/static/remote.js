@@ -136,7 +136,22 @@ async function api(path, options = {}, retried = false) {
   if (res.status === 401 && !retried && await askKey()) {
     return api(path, options, true);
   }
-  const body = await res.json().catch(() => ({}));
+  if (res.status === 204) return {};
+  let body;
+  try {
+    body = await res.json();
+  } catch {
+    // 成功応答が壊れているのを {} に化かすと、キャンセル等が
+    // "{}" の成功表示になった。エラー応答だけ従来どおり
+    // HTTP番号から案内を作る（タスクCB）。
+    if (res.ok) {
+      const err = new Error("サーバー応答を読み取れませんでした。" +
+        "接続を確認してもう一度お試しください。");
+      err.status = res.status;
+      throw err;
+    }
+    body = {};
+  }
   if (!res.ok) {
     // 502/503/504 は中継・プロキシがアプリへ届かなかった応答で、
     // アプリ側のエラー文は入っていない。再起動の瞬間に起きやすい。

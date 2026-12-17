@@ -15,7 +15,9 @@ function codeFileName(pre){
 }
 // ダウンロードは Blob 経由。認証が要る取得は fetch してから保存する（リンク直行ではヘッダを付けられないため）。
 function saveBlob(blob,name){const u=URL.createObjectURL(blob),a=document.createElement('a');a.href=u;a.download=name;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),1000)}
-async function downloadFrom(path,name){const r=await directFetch(appPath(path),{headers:bearer()});if(!r.ok)throw await responseError(r);saveBlob(await r.blob(),name)}
+// 空の成功応答をそのまま保存すると、空ファイルを「ダウンロード
+// しました」と誤表示する。保存前に中身があるか確かめる（タスクCB）。
+async function downloadFrom(path,name){const r=await directFetch(appPath(path),{headers:bearer()});if(!r.ok)throw await responseError(r);const blob=await r.blob();if(!blob.size)throw Error('ダウンロードする内容が空でした。接続を確認してもう一度押してください。');saveBlob(blob,name)}
 // innerHTML を使うのはサーバ側で無害化済みの HTML のみ。コードブロックへコピー／保存ボタンを付ける。
 function applyHtml(el,html){
     el.innerHTML=html;
