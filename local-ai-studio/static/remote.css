@@ -717,4 +717,40 @@ a[download]:not([target=_blank]):not([aria-haspopup])::after{content:" ↓";font
 a[href^="mailto:"]:not([download]):not([target=_blank]):not([aria-haspopup])::after{content:" ✉";font-size:.85em}
 a[href^="tel:"]:not([download]):not([target=_blank]):not([aria-haspopup])::after{content:" ☎";font-size:.85em}
 }
+/* 広色域（P3）表示ではアクセント色がsRGBの範囲に
+   閉じ込められて本来の鮮やかさが出ず、HDR表示では
+   画像・動画だけが画面より明るく光ってまぶしかった
+   ため、対応表示ではアクセントを広色域の色へ替え
+   （ライト配色では明るい地向けに上書き、印刷には
+   効かせない）、媒体の明るさを画面の範囲へ収める。
+   印刷では折りたたみを展開しても開閉の三角印が紙に
+   残り、画像・動画・SVGがページ境界で割れ、選択済み
+   チェックボックス・ラジオの色も省かれて選択状態が
+   分からなかったため、三角印を消し、媒体を割らず、
+   選択部品の色を保持する。
+   強調（em・i）は斜体が既定で日本語が読みにくく、
+   代替書体では文字の大きさの見え方がずれ、見出しの
+   字間も詰まっていたため、日本語の傍点で示し、
+   書体の大きさをそろえ、見出しの字間を少し開ける
+   （タスクDI）。 */
+@media screen and (color-gamut:p3){
+:root{--accent:color(display-p3 .62 .74 1)}
+}
+@media screen and (prefers-color-scheme:light) and (color-gamut:p3){
+:root{--accent:color(display-p3 .07 .27 .92)}
+}
+@media(dynamic-range:high){
+img,video{dynamic-range-limit:standard}
+}
+@media print{
+summary{list-style:none}
+details>summary::-webkit-details-marker{display:none}
+img,video,svg{break-inside:avoid}
+input[type=checkbox],input[type=radio]{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+@media screen{
+em,i{font-style:normal;text-emphasis:filled dot var(--accent);text-emphasis-position:over right}
+body{font-size-adjust:from-font}
+h1,h2,h3,h4,h5,h6{letter-spacing:.01em}
+}
 

@@ -2707,5 +2707,66 @@ class AccessibilityUiTest(unittest.TestCase):
                 '{content:" ☎";font-size:.85em}', css)
 
 
+
+    def test_wide_gamut_and_hdr_media(self):
+        # 広色域（P3）表示ではアクセント色がsRGBの範囲に
+        # 閉じ込められ、HDR表示では画像・動画だけが画面
+        # より明るく光ってまぶしかったため、対応表示では
+        # アクセントを広色域の色へ替え（ライト配色では
+        # 明るい地向けに上書き、印刷には効かせない）、
+        # 媒体の明るさを画面の範囲へ収める（タスクDI）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("@media screen and (color-gamut:p3){", css)
+            self.assertIn(
+                ":root{--accent:color(display-p3 .62 .74 1)}", css)
+            self.assertIn(
+                "@media screen and (prefers-color-scheme:light) "
+                "and (color-gamut:p3){", css)
+            self.assertIn(
+                ":root{--accent:color(display-p3 .07 .27 .92)}", css)
+            self.assertIn("@media(dynamic-range:high){", css)
+            self.assertIn(
+                "img,video{dynamic-range-limit:standard}", css)
+
+    def test_print_summary_media_and_choice_color(self):
+        # 印刷では折りたたみを展開しても開閉の三角印が
+        # 紙に残り、画像・動画・SVGがページ境界で割れ、
+        # 選択済みチェックボックス・ラジオの色も省かれて
+        # 選択状態が分からなかったため、三角印を消し、
+        # 媒体を割らず、選択部品の色を保持する（タスクDI）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("summary{list-style:none}", css)
+            self.assertIn(
+                "details>summary::-webkit-details-marker"
+                "{display:none}", css)
+            self.assertIn("img,video,svg{break-inside:avoid}", css)
+            self.assertIn(
+                "input[type=checkbox],input[type=radio]"
+                "{-webkit-print-color-adjust:exact;"
+                "print-color-adjust:exact}", css)
+
+    def test_emphasis_dots_font_adjust_and_heading_spacing(self):
+        # 強調（em・i）は斜体が既定で日本語が読みにくく、
+        # 代替書体では文字の大きさの見え方がずれ、見出し
+        # の字間も詰まっていたため、日本語の傍点で示し、
+        # 書体の大きさをそろえ、見出しの字間を少し開ける
+        # （タスクDI）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "em,i{font-style:normal;text-emphasis:filled dot "
+                "var(--accent);text-emphasis-position:over right}", css)
+            self.assertIn("body{font-size-adjust:from-font}", css)
+            self.assertIn(
+                "h1,h2,h3,h4,h5,h6{letter-spacing:.01em}", css)
+
 if __name__ == "__main__":
     unittest.main()
