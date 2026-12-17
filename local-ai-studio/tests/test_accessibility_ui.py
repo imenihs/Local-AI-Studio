@@ -1569,6 +1569,43 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn("input:focus,select:focus,textarea:focus"
                           "{border-color:var(--accent)}", css)
 
+    def test_media_fits_content_width(self):
+        # 画像・動画に寸法指定が無いと本文幅を超えてはみ出し、
+        # 横スクロールやレイアウト崩れを招くため、本文幅へ収めて
+        # 縦横比を保つ（タスクCN）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("img,video{max-width:100%;height:auto}", css)
+
+    def test_tab_size_matches_code_indent(self):
+        # タブを含むコード・ログ・入力欄は既定のタブ幅8で
+        # 字下げが過大になるため4へそろえる。remote画面の
+        # 結果欄も対象にする（タスクCN）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev):
+            self.assertIn("pre,textarea{tab-size:4}", css)
+        self.assertIn("pre,textarea,.result{tab-size:4}", remote_css)
+
+    def test_anchor_target_keeps_top_space(self):
+        # アンカーやスキップリンクの移動先が画面上端へ張り付くと
+        # 見出しが読みにくく、remote画面では上部に張り付く
+        # 結果・未保存表示の下へ隠れるため、上に余白を残して
+        # 止める（タスクCN）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        self.assertIn("html,#scroll{scroll-padding-top:"
+                      "calc(16px + env(safe-area-inset-top))}", self.css)
+        self.assertIn("html{scroll-padding-top:"
+                      "calc(16px + env(safe-area-inset-top))}", dev)
+        self.assertIn("html{scroll-padding-top:"
+                      "calc(72px + env(safe-area-inset-top))}",
+                      remote_css)
+
 
 if __name__ == "__main__":
     unittest.main()

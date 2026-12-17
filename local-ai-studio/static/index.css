@@ -166,4 +166,15 @@ h1,h2,h3,h4,h5,h6{text-wrap:balance}
 p,li{text-wrap:pretty}
 dialog input:not([type=checkbox]):focus,dialog select:focus,dialog textarea:focus,#chatSearch:focus{border-color:var(--accent)}
 }
+/* 画像・動画は寸法指定が無いと本文幅を超えてはみ出し、横スクロールや
+   レイアウト崩れを招くため、本文幅へ収めて縦横比を保つ。タブを含む
+   コード・ログ・入力欄は既定のタブ幅8で字下げが過大になるため4へ
+   そろえる。アンカーやスキップリンクの移動先が画面上端へ張り付くと
+   見出しが読みにくいため、上に余白（セーフエリア分を含む）を残して
+   止める（タスクCN）。 */
+@media screen{
+img,video{max-width:100%;height:auto}
+pre,textarea{tab-size:4}
+html,#scroll{scroll-padding-top:calc(16px + env(safe-area-inset-top))}
+}
 
