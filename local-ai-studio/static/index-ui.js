@@ -646,9 +646,9 @@ $('login').onclick=()=>{
     const [label,input]=field(remoteWeb?'Web UI 接続用キー または ログインコード':'自宅PCの api-key.txt の値','input',key);
     input.type='password';input.autocomplete='current-password';
     const [userLabel,userInput]=field('ユーザー名（ユーザーログインの場合）','input','');
-    userInput.autocomplete='username';userInput.autocapitalize='off';userInput.setAttribute('autocorrect','off');userInput.spellcheck=false;userInput.setAttribute('aria-describedby','loginUserHint');passInput.setAttribute('aria-describedby','loginUserHint');
+    userInput.autocomplete='username';userInput.autocapitalize='off';userInput.setAttribute('autocorrect','off');userInput.spellcheck=false;userInput.setAttribute('aria-describedby','loginUserHint');
     const [passLabel,passInput]=field('パスワード（ユーザーログインの場合）','input','');
-    passInput.type='password';passInput.autocomplete='current-password';
+    passInput.type='password';passInput.autocomplete='current-password';passInput.setAttribute('aria-describedby','loginUserHint');
     const userHint=document.createElement('small');userHint.id='loginUserHint';
     userHint.textContent='ユーザー名とパスワードを入れた場合はユーザーログインになり、ロール（チャット利用者／開発者／管理者）の範囲で使えます。キー欄は空で構いません。';
     const fields=[label,userLabel,passLabel,userHint];

@@ -1154,5 +1154,35 @@ class AccessibilityUiTest(unittest.TestCase):
                        "name.autocapitalize='off'"):
             self.assertIn(marker, ui)
 
+    def test_login_hint_and_status_role_and_heading_order(self):
+        # ログイン欄の aria-describedby をパスワード欄の宣言前に
+        # 付けていたため、宣言前参照（TDZ）で例外になりログイン
+        # モーダル自体が開かなかった（タスクCE）。宣言後に付ける。
+        ui = (ROOT / "static" / "index-ui.js").read_text(encoding="utf-8")
+        self.assertLess(
+            ui.index("const [passLabel,passInput]="),
+            ui.index("passInput.setAttribute('aria-describedby',"
+                     "'loginUserHint')"))
+        # 接続確認の成功時に role=status を消したまま戻しておらず、
+        # 以後の状態変化が読み上げられなかった。再試行欄から
+        # フォーカスが落ちないよう入力欄へ移す（タスクCE）。
+        history = (ROOT / "static"
+                   / "index-history.js").read_text(encoding="utf-8")
+        self.assertIn("$('status').setAttribute('role','status')", history)
+        self.assertNotIn("$('status').removeAttribute('role')", history)
+        self.assertIn("const statusHadFocus="
+                      "document.activeElement===$('status')", history)
+        self.assertIn("if(statusHadFocus)$('input').focus("
+                      "{preventScroll:true})", history)
+        # チャット画面だけ h1 が無く、モーダル見出しが h3 で
+        # 見出し階層が飛んでいた（タスクCE）。
+        self.assertIn("<h1>Local AI Studio ", self.html)
+        self.assertIn('<h2 id="modalTitle"></h2>', self.html)
+        self.assertNotIn("<h2>Local AI Studio ", self.html)
+        self.assertNotIn('<h3 id="modalTitle">', self.html)
+        self.assertIn("aside h1{font-size:16px;margin:0}", self.css)
+        self.assertIn("dialog h2{font-size:1.17em}", self.css)
+        self.assertNotIn("aside h2{", self.css)
+
 if __name__ == "__main__":
     unittest.main()

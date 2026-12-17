@@ -259,7 +259,13 @@ async function check(){
         statusCheckFailed=false;
         $('status').textContent=s.online?'Ollama 接続中':'Ollama 未接続';
         $('status').title=JSON.stringify(s.installed);
-        $('status').style.cursor='';$('status').onclick=null;$('status').onkeydown=null;$('status').removeAttribute('tabindex');$('status').removeAttribute('role');$('status').removeAttribute('aria-label');
+        // 成功時は再試行ボタン化を解き、初期表示と同じ role=status へ
+        // 戻す（消したままだと以後の状態変化が読み上げられない）。
+        // 再試行欄にフォーカスがあった場合は、tabindex を外すと
+        // フォーカスが本文へ落ちるためメッセージ入力欄へ移す。
+        const statusHadFocus=document.activeElement===$('status');
+        $('status').style.cursor='';$('status').onclick=null;$('status').onkeydown=null;$('status').removeAttribute('tabindex');$('status').setAttribute('role','status');$('status').removeAttribute('aria-label');
+        if(statusHadFocus)$('input').focus({preventScroll:true});
         if(s.version)$('appVersion').textContent='v'+s.version;
     }catch(e){
         statusCheckFailed=true;
