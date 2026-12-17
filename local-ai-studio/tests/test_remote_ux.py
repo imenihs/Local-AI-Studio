@@ -616,11 +616,10 @@ class RemoteUXTest(unittest.TestCase):
                        'if (modelsUpdating || modelsLoading) return;',
                        '$("models-reload").onclick = () => {\n'
                        '  if (modelsLoading || modelsUpdating) return;',
-                       'document.querySelectorAll("[data-model-update]")'
-                       '.forEach((b) => {\n      b.disabled = true;',
-                       'if (!modelsUpdating)\n'
-                       '      document.querySelectorAll('
-                       '"[data-model-update]:not([title])")'):
+                       'markModelUpdateButtonsBusy(() => '
+                       '"モデル一覧を取得中です");',
+                       'if (!modelsUpdating) {\n'
+                       '      clearModelUpdateButtonsBusy();'):
             self.assertIn(marker, js)
 
     def test_agent_jobs_refresh_and_advanced_mutual_exclusion(self):
@@ -788,3 +787,21 @@ class RemoteUXTest(unittest.TestCase):
         self.assertEqual(
             settings.count('remove.dataset.enabledTitle = label;'), 2)
 
+
+    def test_model_update_buttons_busy_reasons(self):
+        # モデル一覧取得・更新中は更新ボタンへ理由を title で示し、
+        # 実行中で止めたものだけ完了時に戻す。最新・エラー等で
+        # 元々止まっていたボタンは上書き・再有効化しない（タスクAV）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('function markModelUpdateButtonsBusy(reasonFor) {',
+                       'if (b.title && !b.dataset.modelsBusy) return;',
+                       'b.dataset.modelsBusy = "1";',
+                       'function clearModelUpdateButtonsBusy() {',
+                       '"[data-model-update][data-models-busy]"',
+                       'markModelUpdateButtonsBusy(() => '
+                       '"モデル一覧を取得中です");',
+                       '"このモデルを更新中です"',
+                       '"別のモデルを更新中です。完了を待ってください"',
+                       'clearModelUpdateButtonsBusy();'):
+            self.assertIn(marker, js)
+        self.assertEqual(js.count('clearModelUpdateButtonsBusy();'), 2)

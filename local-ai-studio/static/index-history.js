@@ -5,6 +5,17 @@
 // 新規チャット作成中フラグ。作成完了時の再有効化が添付・読み込み・
 // プロジェクト削除中の無効化を上書きしないよう中央判定で使う（タスクAT）。
 let creatingChat=false;
+// 添付チップの取り外しが止まる理由。描画直後（index-handlers.js の
+// drawChips）と状態変化時（updateSendButton）の両方で同じ文言を使う。
+// 従来は無効化だけで title が対象名のまま残り、なぜ外せないか
+// 分からなかった（タスクAV）。
+function chipRemoveReason(){
+    return busy?'生成中は添付を外せません。停止するか完了を待ってください'
+        :uploading?'添付をアップロード中は外せません'
+        :importingChat?'チャットを読み込み中は外せません'
+        :loadingHistory?'履歴を読み込み中は外せません'
+        :deletingProject?'プロジェクトを削除中は外せません':null;
+}
 // 送信可否を一元化する。空・空白のみ／生成中／添付中／履歴読込中は無効化し、理由を title で示す（空送信の無言 return を防ぐ）。
 function updateSendButton(){
     const send=$('send');if(!send)return;
@@ -19,7 +30,8 @@ function updateSendButton(){
     const attach=$('attach');
     if(attach){attach.disabled=busy||uploading||importingChat||loadingHistory||deletingProject;
         attach.title=busy?'生成中は添付できません':uploading?'添付をアップロード中です':importingChat?'チャットを読み込み中です':loadingHistory?'履歴を読み込み中です':deletingProject?'プロジェクトを削除中です':'ファイルを添付'}
-    document.querySelectorAll('#chips button').forEach(b=>{b.disabled=busy||uploading||importingChat||loadingHistory||deletingProject});
+    const chipReason=chipRemoveReason();
+    document.querySelectorAll('#chips button').forEach(b=>{b.disabled=!!chipReason;b.title=chipReason||b.getAttribute('aria-label')||'添付を送信対象から外す'});
     // チャット未選択・生成中などでは対象が無いヘッダー操作を押しても
     // 無反応にならないよう、送信可否と同じ中央判定で止めて理由を
     // title で示す。整理・参照・要約・資料も、読み込み・履歴読込・

@@ -845,6 +845,27 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, handlers)
         self.assertNotIn("effortSelect.disabled=noThinking;", handlers)
 
+    def test_chip_and_modal_busy_reasons(self):
+        # 添付チップの取り外しとモーダルの閉じる・保存は、実行中に
+        # 無効化するだけでなく理由を title で示し、完了後は対象名／
+        # 通常文言へ戻す（タスクAV）。
+        history = self.js["index-history.js"]
+        for marker in ("function chipRemoveReason(){",
+                       "生成中は添付を外せません。",
+                       "const chipReason=chipRemoveReason();",
+                       "b.title=chipReason||b.getAttribute('aria-label')"):
+            self.assertIn(marker, history)
+        handlers = self.js["index-handlers.js"]
+        for marker in ("b.title=b.disabled?chipRemoveReason():b.ariaLabel;",
+                       "資料を操作中は閉じられません。"):
+            self.assertIn(marker, handlers)
+        ui = self.js["index-ui.js"]
+        for marker in ("処理中は閉じられません。完了を待ってください",
+                       "submit.title='保存中です。完了を待ってください'",
+                       "$('cancelModal').title='閉じる';"):
+            self.assertIn(marker, ui)
+        self.assertIn('id="cancelModal" title="閉じる"', self.html)
+
 
 if __name__ == "__main__":
     unittest.main()

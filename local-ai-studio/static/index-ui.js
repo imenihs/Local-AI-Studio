@@ -14,7 +14,12 @@ let modalSaving=false;
 // ロックで止める。実行中に閉じる・Esc・別モーダルで上書きされると、
 // 完了処理が別画面を閉じたり、結果が閉じた画面の中で消えたりする
 // ため（タスクAM）。
-function setModalActionBusy(v){modalSaving=v;$('cancelModal').disabled=v;if(v)$('modal').setAttribute('aria-busy','true');else $('modal').removeAttribute('aria-busy')}
+function setModalActionBusy(v){modalSaving=v;$('cancelModal').disabled=v;
+    // 閉じる・保存が押せない理由を title で示し、完了後は戻す（タスクAV）。
+    $('cancelModal').title=v?'処理中は閉じられません。完了を待ってください':'閉じる';
+    const submit=$('modalForm').querySelector('button[type=submit]');
+    if(submit)submit.title=v?'処理中です。完了を待ってください':'保存';
+    if(v)$('modal').setAttribute('aria-busy','true');else $('modal').removeAttribute('aria-busy')}
 // 非同期で開くモーダルの世代番号。資料・要約・ルール等を続けて押すと、
 // 遅れて返った古い取得結果が後から開いた画面を上書きし、編集中の入力や
 // 対象チャットを取り違えるため、最後に押した取得だけを表示する。
@@ -44,7 +49,7 @@ function show(title,fields,save,options={}){
     // 同期で開く画面も、取得待ちの古いモーダルより優先する。
     modalOpenTicket++;
     const feedback=document.createElement('p'),submit=$('modalForm').querySelector('button[type=submit]');
-    feedback.setAttribute('role','alert');feedback.hidden=true;if(submit)submit.hidden=false;
+    feedback.setAttribute('role','alert');feedback.hidden=true;if(submit){submit.hidden=false;submit.title='保存'}$('cancelModal').title='閉じる';
     modalBaseTitle=title;
     modalTrackUnsaved=!!options.trackUnsaved;
     $('modalTitle').textContent=title;$('modalBody').replaceChildren(...fields,feedback);
@@ -54,8 +59,9 @@ function show(title,fields,save,options={}){
     $('modalForm').onsubmit=async e=>{
         e.preventDefault();if(modalSaving)return;
         modalSaving=true;feedback.hidden=true;
-        if(submit)submit.disabled=true;
+        if(submit){submit.disabled=true;submit.title='保存中です。完了を待ってください'}
         $('cancelModal').disabled=true;
+        $('cancelModal').title='保存中は閉じられません。完了を待ってください';
         // 保存中に本文を編集できると、保存対象は開始時点の値なのに
         // 完了でモーダルが閉じて編集分が黙って消える。本文の操作要素も
         // 止め、元々無効だった要素は完了後も無効のまま戻す。
@@ -67,8 +73,8 @@ function show(title,fields,save,options={}){
         finally{
             modalSaving=false;
             for(const el of frozen)el.disabled=false;
-            if(submit)submit.disabled=false;
-            $('cancelModal').disabled=false;
+            if(submit){submit.disabled=false;submit.title='保存'}
+            $('cancelModal').disabled=false;$('cancelModal').title='閉じる';
             $('modal').removeAttribute('aria-busy');
         }
     };
@@ -85,7 +91,7 @@ $('modal').addEventListener('cancel',e=>{
 });
 $('modal').addEventListener('close',()=>{
     modalTrackUnsaved=false;modalInitialHash=null;modalSaving=false;
-    $('cancelModal').disabled=false;
+    $('cancelModal').disabled=false;$('cancelModal').title='閉じる';
     $('modal').removeAttribute('aria-busy');
 });
 function field(title,tag,value){let label=document.createElement('label');label.textContent=title;let el=document.createElement(tag);el.value=value||'';label.append(el);return [label,el]}

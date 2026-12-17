@@ -1343,22 +1343,43 @@ function syncModelsButtons() {
   $("models-reload").disabled = !!reason;
   $("models-reload").title = reason || "モデル一覧を再読み込み";
 }
+// モデル更新ボタンが実行中に押せない理由を title で示す。理由付きで
+// 元々止まっていたボタン（最新・エラー等）は上書きせず、実行中で
+// 止めたものだけ data-models-busy を付けて完了時に戻す。従来は
+// 無効化だけで理由が無く、完了復旧も title の有無に依存していた
+// （タスクAV）。
+function markModelUpdateButtonsBusy(reasonFor) {
+  document.querySelectorAll("[data-model-update]").forEach((b) => {
+    if (b.title && !b.dataset.modelsBusy) return;
+    b.dataset.modelsBusy = "1";
+    b.disabled = true;
+    b.title = reasonFor(b);
+  });
+}
+function clearModelUpdateButtonsBusy() {
+  document.querySelectorAll("[data-model-update][data-models-busy]")
+    .forEach((b) => {
+      delete b.dataset.modelsBusy;
+      b.removeAttribute("title");
+      b.disabled = false;
+    });
+}
 function setModelsLoading(loading) {
   modelsLoading = loading;
   syncModelsButtons();
   // 取得中の旧一覧から更新を始めると、取得完了の再描画や確認結果が
-  // 更新表示を上書きするため、既存の更新ボタンも止める。完了後は
-  // 理由（title）の無いボタンだけ戻し、最新・エラー等で止めた
-  // ボタンを再有効化しない。
+  // 更新表示を上書きするため、既存の更新ボタンも理由付きで止める。
+  // 完了後は取得中で止めたものだけ戻し、最新・エラー等で止めた
+  // ボタンを再有効化しない（タスクAV）。
   if (loading) {
-    document.querySelectorAll("[data-model-update]").forEach((b) => {
-      b.disabled = true;
-    });
+    markModelUpdateButtonsBusy(() => "モデル一覧を取得中です");
     $("models-list").setAttribute("aria-busy", "true");
   } else {
-    if (!modelsUpdating)
+    if (!modelsUpdating) {
+      clearModelUpdateButtonsBusy();
       document.querySelectorAll("[data-model-update]:not([title])")
         .forEach((b) => { b.disabled = false; });
+    }
     $("models-list").removeAttribute("aria-busy");
   }
 }
@@ -1457,10 +1478,11 @@ async function updateModel(alias, model) {
       "・digestが変わると旧版はこのタグでは使えなくなります")) return;
   modelsUpdating = true;
   syncModelsButtons();
-  // 他モデルのボタンも止め、押しても無言で戻る状態にしない。
-  document.querySelectorAll("[data-model-update]").forEach((b) => {
-    b.disabled = true;
-  });
+  // 他モデルのボタンも理由付きで止め、押しても無言で戻る状態にしない。
+  markModelUpdateButtonsBusy((b) =>
+    b.dataset.modelUpdate === alias
+      ? "このモデルを更新中です"
+      : "別のモデルを更新中です。完了を待ってください");
   $("models-progress").hidden = false;
   $("models-progress-bar").value = 0;
   $("models-progress-text").textContent = "更新を開始しています…";
@@ -1555,8 +1577,10 @@ async function updateModel(alias, model) {
   } finally {
     modelsUpdating = false;
     syncModelsButtons();
-    // 取得失敗で一覧を差し替えられなかった場合も、理由なく止めた
-    // ボタン（title=無効理由が無いもの）は押せる状態へ戻す。
+    // 取得失敗で一覧を差し替えられなかった場合も、更新中で止めた
+    // ボタンは理由 title ごと戻し、元々理由付きで止まっていた
+    // ボタンは再有効化しない。
+    clearModelUpdateButtonsBusy();
     document.querySelectorAll("[data-model-update]:not([title])")
       .forEach((b) => { b.disabled = false; });
   }

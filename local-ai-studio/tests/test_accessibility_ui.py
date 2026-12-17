@@ -599,6 +599,24 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertNotIn("$('cancelJob').disabled=true;"
                          "$('retryJob').disabled=true;", dev)
 
+    def test_dev_diff_and_event_empty_states(self):
+        # 差分・イベントの空状態は次アクションを示し、差分なしで
+        # 取得済みの保存ボタンは「取得すると保存できます」と誤案内
+        # しない（タスクAV）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("差分がないため保存する内容がありません",
+                       "差分はまだ取得していません。"
+                       "「差分を取得」を押してください。",
+                       "差分はありません（候補の変更がまだ無いか、"
+                       "稼働版と同一です）",
+                       "イベント履歴を読み込み中です…",
+                       "イベントはまだありません。ジョブが進行すると、"
+                       "ここに履歴が表示されます。",
+                       "else if(eventDetailEl.textContent.startsWith("
+                       "'イベントはまだありません')"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("text('diffText','未取得')", dev)
+
 
 if __name__ == "__main__":
     unittest.main()
