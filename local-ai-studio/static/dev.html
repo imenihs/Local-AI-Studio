@@ -1181,19 +1181,7 @@ label:has(>input[type=checkbox]:focus-visible),label:has(>input[type=radio]:focu
 ins[datetime]::after,del[datetime]::after{content:" (" attr(datetime) ")";font-size:.85em;color:#333333}
 data[value]::after{content:" (" attr(value) ")";font-size:.85em;color:#333333}
 }
-/* 一覧表示の選択欄で選択済みの選択肢は、
-   ブラウザ既定の地色の上にアクセント色の
-   文字が乗り、色が近くなって読みにくかった
-   ため、地色と文字色を対でそろえる
-   （強制カラーではHighlight色の対）。
-   dir=rtlではコードとメール・URL・電話・
-   数値の入力欄まで右から左へ並び、記号や
-   桁の順序が読み取りにくかったため、
-   左から右の並びへ固定する。
-   寸法指定の無い埋め込み表示（iframe）は
-   既定の小さな箱のままで、動画等の埋め込みが
-   読めず操作もしにくかったため、本文幅に
-   合わせて16:9で広げる（タスクEC）。 */
+/* 選択済み選択肢の配色・rtlでの左から右固定・埋め込み16:9（タスクEC）。 */
 @media screen{
 select[multiple] option:checked,select[size] option:checked{background:var(--accent);color:var(--bg)}
 pre{direction:ltr;text-align:left}
@@ -1204,21 +1192,7 @@ iframe:not([width]):not([height]){display:block;width:100%;aspect-ratio:16/9;hei
 @media(forced-colors:active){
 select[multiple] option:checked,select[size] option:checked{background:Highlight;color:HighlightText}
 }
-/* ルビの読み仮名は通常の仮名字形のままで小さな
-   文字がつぶれて読みにくく、略語の英字も本文と
-   同じ大きさの大文字で目立ちすぎていたため、
-   ルビ用字形と小さい大文字（字間少し広め）へ
-   そろえる。
-   引用・図版・箇条書き・表のセル・折りたたみ・
-   ダイアログ・ポップオーバーは、先頭・末尾の
-   子要素（段落・見出し等）の余白が内側へ残り、
-   上下の間隔がそろわなかったため、端の余白を
-   切り取る。
-   候補一覧付き入力欄（datalist）の候補ボタンは
-   日時欄のボタンと違い押せることがカーソルで
-   分からず、印刷では候補・日時のボタンまで
-   紙に残っていたため、カーソルと薄さをそろえ、
-   印刷では隠す（タスクED）。 */
+/* ルビ字形・略語の小さい大文字・端の余白切り取り・候補ボタン（タスクED）。 */
 @media screen{
 rt{font-variant-east-asian:ruby}
 abbr{font-variant-caps:all-small-caps;letter-spacing:.03em}
@@ -1228,6 +1202,15 @@ input[list]::-webkit-calendar-picker-indicator:hover{opacity:1}
 }
 @media print{
 input[list]::-webkit-calendar-picker-indicator,input[type=date]::-webkit-calendar-picker-indicator,input[type=time]::-webkit-calendar-picker-indicator,input[type=datetime-local]::-webkit-calendar-picker-indicator,input[type=month]::-webkit-calendar-picker-indicator,input[type=week]::-webkit-calendar-picker-indicator{display:none}
+}
+/* スクロール溝・印の字形・印刷の孤立防止（タスクEE）。 */
+@media screen{
+pre,textarea,select[multiple],select[size],dialog,[popover]{scrollbar-gutter:stable}
+a::after,[aria-sort]::after,[aria-haspopup]::after{font-variant-emoji:text}
+}
+@media print{
+summary,hgroup{break-after:avoid}
+figcaption{break-before:avoid}
 }
 </style></head><body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>

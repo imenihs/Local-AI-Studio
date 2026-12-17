@@ -664,6 +664,40 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 "::-webkit-calendar-picker-indicator"
                 "{display:none}", css)
 
+    def test_scroll_containers_reserve_scrollbar_gutter(self):
+        # コード表示・複数行欄・一覧表示の選択欄・
+        # ダイアログ・ポップオーバーは、スクロール
+        # バーが出た瞬間に中身の幅が狭くなり、行の
+        # 折り返し位置や選択肢の見え方がずれた
+        # ため、バーの溝を確保する（タスクEE）。
+        for css in self.screens:
+            self.assertIn(
+                "pre,textarea,select[multiple],"
+                "select[size],dialog,[popover]"
+                "{scrollbar-gutter:stable}", css)
+
+    def test_generated_marks_use_text_presentation(self):
+        # リンク・並び順・ポップアップの印は環境に
+        # よって色付き絵文字で出て、大きさ・色が
+        # 本文と合わなかったため、文字としての
+        # 字形へそろえる（タスクEE）。
+        for css in self.screens:
+            self.assertIn(
+                "a::after,[aria-sort]::after,"
+                "[aria-haspopup]::after"
+                "{font-variant-emoji:text}", css)
+
+    def test_print_headings_and_figure_captions_not_orphaned(self):
+        # 印刷では折りたたみの見出し・見出し群だけが
+        # ページ末尾へ残って中身が次ページへ送られ、
+        # 図の説明だけが図から離れ得たため、見出しと
+        # 中身・図と説明を離さない（タスクEE）。
+        for css in self.screens:
+            self.assertIn(
+                "@media print{\n"
+                "summary,hgroup{break-after:avoid}\n"
+                "figcaption{break-before:avoid}", css)
+
 
 
 

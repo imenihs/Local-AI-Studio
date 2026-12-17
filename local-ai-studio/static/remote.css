@@ -1297,5 +1297,28 @@ input[list]::-webkit-calendar-picker-indicator:hover{opacity:1}
 @media print{
 input[list]::-webkit-calendar-picker-indicator,input[type=date]::-webkit-calendar-picker-indicator,input[type=time]::-webkit-calendar-picker-indicator,input[type=datetime-local]::-webkit-calendar-picker-indicator,input[type=month]::-webkit-calendar-picker-indicator,input[type=week]::-webkit-calendar-picker-indicator{display:none}
 }
+/* コード表示・複数行欄・一覧表示の選択欄・
+   ダイアログ・ポップオーバーは、スクロール
+   バーが出た瞬間に中身の幅が狭くなり、行の
+   折り返し位置や選択肢の見え方がずれて
+   読み直し・押し間違いの元になっていたため、
+   バーの溝をあらかじめ確保する。
+   リンク・並び順・ポップアップの印は、環境に
+   よって色付き絵文字で出て大きさ・色が本文と
+   合わず目立ちすぎたり読み取りにくかったり
+   したため、文字としての字形へそろえる。
+   印刷では折りたたみの見出し・見出し群だけが
+   ページ末尾へ残って中身が次ページへ送られ、
+   図の説明だけが図から離れて次ページへ
+   送られ得たため、見出しと中身・図と説明を
+   離さない（タスクEE）。 */
+@media screen{
+pre,textarea,select[multiple],select[size],dialog,[popover]{scrollbar-gutter:stable}
+a::after,[aria-sort]::after,[aria-haspopup]::after{font-variant-emoji:text}
+}
+@media print{
+summary,hgroup{break-after:avoid}
+figcaption{break-before:avoid}
+}
 
 
