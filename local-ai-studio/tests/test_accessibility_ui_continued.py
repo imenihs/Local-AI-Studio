@@ -437,6 +437,66 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
             self.assertIn(
                 "audio{width:min(100%,32em)}", css)
 
+    def test_coarse_pointer_range_color_file_targets(self):
+        # タッチ操作では範囲・色・ファイル選択の
+        # 入力欄が文字入力欄の高さ下限から外れて
+        # おり、つまみの移動範囲や色の見本・
+        # ファイル選択ボタンが小さくて押しにく
+        # かったため、粗いポインタではボタン等と
+        # 同じ44pxへそろえる（タスクEA）。
+        for css in self.screens:
+            self.assertIn(
+                "@media(pointer:coarse),"
+                "(any-pointer:coarse){\n"
+                "input[type=range],input[type=file]"
+                "{min-height:44px}", css)
+            self.assertIn(
+                "input[type=color]{min-width:44px;"
+                "min-height:44px}", css)
+            self.assertIn(
+                "input[type=file]::file-selector-button"
+                "{box-sizing:border-box;"
+                "min-height:44px}", css)
+
+    def test_pdf_embed_and_video_fit_screen(self):
+        # PDFの埋め込み表示は高さが既定の小ささの
+        # ままで1ページも読めず、動画は縦長だと
+        # 画面の高さを超えて操作部が画面外へ出得た
+        # ため、PDFは読める高さへ広げ、動画は
+        # 画面内に収めて余白を黒地にする
+        # （タスクEA）。
+        for css in self.screens:
+            self.assertIn(
+                'object[type="application/pdf"],'
+                'embed[type="application/pdf"]'
+                "{display:block;width:100%;"
+                "height:min(75dvh,48em);"
+                "background:#ffffff}", css)
+            self.assertIn(
+                "video{max-height:80dvh;"
+                "background:#000000;"
+                "object-fit:contain}", css)
+
+    def test_dialog_backdrop_blurs_behind(self):
+        # ダイアログとポップオーバーの背景は暗転
+        # だけで後ろの文字が透けて読み取りの邪魔に
+        # なるため、少しぼかして後ろを落とし、
+        # 透明度を減らす設定・強制カラー・更新の
+        # 遅い／できない表示ではぼかしを外す
+        # （タスクEA）。
+        for css in self.screens:
+            self.assertIn(
+                "dialog::backdrop,[popover]::backdrop"
+                "{-webkit-backdrop-filter:blur(2px);"
+                "backdrop-filter:blur(2px)}", css)
+            self.assertIn(
+                "@media(prefers-reduced-transparency:"
+                "reduce),(forced-colors:active),"
+                "(update:slow),(update:none){\n"
+                "dialog::backdrop,[popover]::backdrop"
+                "{-webkit-backdrop-filter:none;"
+                "backdrop-filter:none}", css)
+
 
 if __name__ == "__main__":
     unittest.main()

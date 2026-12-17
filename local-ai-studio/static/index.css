@@ -1168,5 +1168,32 @@ audio{width:min(100%,32em)}
 @media print{
 input[type=submit],input[type=reset],input[type=button],input[type=image]{display:none!important}
 }
+/* タッチ操作では範囲・色・ファイル選択の入力欄が
+   文字入力欄の高さ下限から外れており、つまみの
+   移動範囲や色の見本・ファイル選択ボタンが小さく
+   て押しにくかったため、粗いポインタではボタン等
+   と同じ44pxへそろえる。PDFの埋め込み表示は
+   高さが既定の小ささのままで1ページも読めず、
+   動画は縦長だと画面の高さを超えて操作部が
+   画面外へ出得たため、PDFは読める高さへ広げ、
+   動画は画面内に収めて余白を黒地にする。
+   ダイアログとポップオーバーの背景は暗転だけで
+   後ろの文字が透けて読み取りの邪魔になるため、
+   少しぼかして後ろを落とし、透明度を減らす
+   設定・強制カラー・更新の遅い／できない表示
+   ではぼかしを外す（タスクEA）。 */
+@media(pointer:coarse),(any-pointer:coarse){
+input[type=range],input[type=file]{min-height:44px}
+input[type=color]{min-width:44px;min-height:44px}
+input[type=file]::file-selector-button{box-sizing:border-box;min-height:44px}
+}
+@media screen{
+object[type="application/pdf"],embed[type="application/pdf"]{display:block;width:100%;height:min(75dvh,48em);background:#ffffff}
+video{max-height:80dvh;background:#000000;object-fit:contain}
+dialog::backdrop,[popover]::backdrop{-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px)}
+}
+@media(prefers-reduced-transparency:reduce),(forced-colors:active),(update:slow),(update:none){
+dialog::backdrop,[popover]::backdrop{-webkit-backdrop-filter:none;backdrop-filter:none}
+}
 
 
