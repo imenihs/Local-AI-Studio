@@ -1401,6 +1401,31 @@ class ChatUxTest(unittest.TestCase):
                                  "読み取れませんでした"),
                         ui.index("else{resetChat();projectId=x.id;"))
 
+    def test_poll_and_targets_reject_broken(self):
+        # 完了通知ポーリングの応答が壊れていると例外が無言で
+        # 繰り返されたり成功扱いで復旧通知が出て監視対象が残り、
+        # 接続先一覧の応答が壊れていると生の英語エラーや欄の
+        # 無言消去で権限不足と区別できなかった（タスクBY）。
+        run = self.js["index-run.js"]
+        for marker in ("watchedChatJobs.size&&!Array.isArray(data.jobs)",
+                       "watchedChatTests.size&&!Array.isArray(data.test_runs)",
+                       "watchedChatExecutions.size&&"
+                       "!Array.isArray(data.executions)",
+                       "typeof j.id!=='string'",
+                       "typeof r.test_run_id!=='string'",
+                       "typeof r.execution_id!=='string'",
+                       "完了通知の応答を読み取れませんでした"):
+            self.assertIn(marker, run)
+        self.assertLess(run.index("完了通知の応答を読み取れませんでした"),
+                        run.index("完了通知の取得が復旧しました"))
+        ui = self.js["index-ui.js"]
+        for marker in ("typeof data.can_develop!=='boolean'",
+                       "!Array.isArray(data.local)",
+                       "!Array.isArray(data.ssh)",
+                       "接続先一覧の応答を読み取れませんでした"):
+            self.assertIn(marker, ui)
+        self.assertLess(ui.index("接続先一覧の応答を読み取れませんでした"),
+                        ui.index("if(!data.can_develop)"))
 
 
 if __name__ == "__main__":

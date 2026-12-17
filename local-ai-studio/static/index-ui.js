@@ -436,6 +436,14 @@ async function refreshDevelopmentConnections(me){
     try{
         const data=await api('/api/chats/development-targets');
         if(ticket!==connectionTicket)return;
+        // 応答が壊れていると生の英語エラーになったり、接続先が
+        // 無いものとして欄が黙って消え、権限不足と区別できなかった。
+        // 表示を書き換える前に検証する（タスクBY）。
+        if(!data||typeof data!=='object'||Array.isArray(data)
+            ||typeof data.can_develop!=='boolean'
+            ||!Array.isArray(data.local)||!Array.isArray(data.ssh)
+            ||[...data.local,...data.ssh].some(x=>typeof x!=='string'||!x))
+            throw Error('接続先一覧の応答を読み取れませんでした');
         connectionLoading=false;
         if(!data.can_develop){area.hidden=true;connectionByChat.clear();connectionOptions={local:[],ssh:[]};return}
         setConnectionChoices(data);

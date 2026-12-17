@@ -285,6 +285,17 @@ async function pollChatJobs(){
         const testIds=[...watchedChatTests.keys()].join(',');
         const execIds=[...watchedChatExecutions.keys()].join(',');
         data=await api('/api/v1/dev/chat-agent/jobs?ids='+encodeURIComponent(ids)+'&test_ids='+encodeURIComponent(testIds)+'&exec_ids='+encodeURIComponent(execIds));
+        // 応答が壊れていると null 参照の例外が無言で繰り返されたり、
+        // 配列が無い応答を成功扱いして復旧通知を出し、監視対象が
+        // 残り続けた。通信失敗と同じ扱いで検証する（タスクBY）。
+        if(!data||typeof data!=='object'||Array.isArray(data)
+            ||(watchedChatJobs.size&&!Array.isArray(data.jobs))
+            ||(watchedChatTests.size&&!Array.isArray(data.test_runs))
+            ||(watchedChatExecutions.size&&!Array.isArray(data.executions))
+            ||(data.jobs||[]).some(j=>!j||typeof j!=='object'||typeof j.id!=='string'||typeof j.status!=='string')
+            ||(data.test_runs||[]).some(r=>!r||typeof r!=='object'||typeof r.test_run_id!=='string'||typeof r.status!=='string')
+            ||(data.executions||[]).some(r=>!r||typeof r!=='object'||typeof r.execution_id!=='string'||typeof r.status!=='string'))
+            throw Error('完了通知の応答を読み取れませんでした');
     }catch(e){
         // 通信失敗は次回ポーリングで再試行するが、無言で失敗し続けると
         // 完了通知が来ない理由が分からない。3回連続（約15秒）で一度だけ

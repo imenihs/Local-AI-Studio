@@ -1343,3 +1343,25 @@ class RemoteUXTest(unittest.TestCase):
                                  '可能性があります'),
                         js.index('"probeジョブを投入しました。'))
 
+    def test_advanced_and_github_reject_broken_response(self):
+        # 高度操作・GitHub出口の応答が壊れていると "null" 等を
+        # 成功表示として出し、完了したかどうか分からないまま
+        # 再実行を招いた。表示前に検証して既存の失敗案内へ
+        # 回す（タスクBY）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('function requireResultObject(value, label)',
+                       'label + "の応答を読み取れませんでした"',
+                       'requireResultObject(await post("/api/v1/remote/ssh/plan"',
+                       'requireResultObject(await post('
+                       '\n      "/api/v1/remote/ssh/operation"',
+                       '"エージェントジョブ投入"',
+                       'requireResultObject(await post("/api/v1/remote/github/verify"',
+                       '"GitHub検証の応答を読み取れませんでした"',
+                       'requireResultObject(await post(path, data), ghLabel)'):
+            self.assertIn(marker, js)
+        self.assertNotIn('show("ssh-result", await post(', js)
+        self.assertNotIn('show("agent-result", await post(', js)
+        self.assertNotIn('show("github-result", await post(path, data))', js)
+        self.assertLess(js.index('function requireResultObject'),
+                        js.index('async function runAdvanced'))
+

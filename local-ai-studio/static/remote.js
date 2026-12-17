@@ -49,6 +49,15 @@ function agentLastSeen(a) {
 const show = (id, value) => {
   $(id).textContent = typeof value === "string" ? value : JSON.stringify(value, null, 2);
 };
+// 高度操作・GitHub出口の応答が壊れていると "null" 等を成功表示
+// として出し、完了したかどうか分からないまま再実行を招いた。
+// 表示前に検証し、既存の失敗案内（完了不明・確認手順）へ回す
+// （タスクBY）。
+function requireResultObject(value, label) {
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error(label + "の応答を読み取れませんでした");
+  return value;
+}
 
 // 公開パス配下（中継経由）でも動くよう、API は画面の場所を基準にする。
 const appBase = new URL(".", location.href).pathname;
@@ -1018,19 +1027,19 @@ $("ssh-plan").onclick = () => runAdvanced("ssh-result",
     // 現在値をそのまま使い、ジョブID不足は送信前に明示する。
     const jobId = checkJobId($("ssh-job").value.trim(), "ジョブID", true);
     const baseSha = checkBaseSha($("ssh-sha").value, false);
-    show("ssh-result", await post("/api/v1/remote/ssh/plan", {
+    show("ssh-result", requireResultObject(await post("/api/v1/remote/ssh/plan", {
       target: requireText("ssh-target", "ターゲット"), job_id: jobId,
       files: parsePaths("ssh-paths", "対象ファイルパス", false),
       profile: $("ssh-profile").value.trim() || null,
       base_sha: baseSha || null,
-    }));
+    }), "SSH計画"));
 }, "計画の取得のみで、対象PCは変更されていません。接続と権限を確認して、もう一度押してください。");
 $("ssh-run").onclick = () => runAdvanced("ssh-result",
   "SSH操作「" + $("ssh-operation").selectedOptions[0].textContent +
     "」（対象「" + ($("ssh-target").value || "未選択") + "」）",
   async () => {
-    show("ssh-result", await post(
-      "/api/v1/remote/ssh/operation", buildSshOperation()));
+    show("ssh-result", requireResultObject(await post(
+      "/api/v1/remote/ssh/operation", buildSshOperation()), "SSH操作"));
   },
   "操作が完了したかどうかはこの表示だけでは分かりません。押し直す前に「状態を更新」と対象PCの状態を確認してください。");
 $("agent-submit").onclick = () => runAdvanced("agent-result",
@@ -1038,8 +1047,9 @@ $("agent-submit").onclick = () => runAdvanced("agent-result",
     $("agent-operation").selectedOptions[0].textContent +
     "」（エージェント「" + ($("agent-id").value.trim() || "未入力") + "」）",
   async () => {
-    show("agent-result", await post(
-      "/api/v1/remote/agent/jobs", buildAgentJob()));
+    show("agent-result", requireResultObject(await post(
+      "/api/v1/remote/agent/jobs", buildAgentJob()),
+      "エージェントジョブ投入"));
     try { await loadAgentJobs(); }
     catch (e) {
       $("agent-result").textContent +=
@@ -1129,10 +1139,14 @@ $("github-verify").onclick = async () => {
     githubVerification = null; updateStepBadges();
     setGhBusy(true);
     show("github-result", "指定コミットを検証中…");
-    const result = await post("/api/v1/remote/github/verify", {
+    const result = requireResultObject(await post("/api/v1/remote/github/verify", {
       source: $("github-source").value, sha: $("github-sha").value,
       job_id: $("github-job").value, profile: $("github-profile").value || "default",
-    });
+    }), "GitHub検証");
+    if (result.verification != null &&
+        (typeof result.verification !== "object" ||
+         Array.isArray(result.verification)))
+      throw new Error("GitHub検証の応答を読み取れませんでした");
     const v = result.verification || {};
     if (v.passed === true && v.status === "pass") githubVerification = selection;
     updateStepBadges();
@@ -1180,7 +1194,7 @@ async function ghExit(path, data, confirmText, guard = {}) {
   const ghLabel = ghLabels[path] || "GitHub出口操作";
   const ghWrite = path !== "/api/v1/remote/github/exit-status";
   try {
-    show("github-result", await post(path, data));
+    show("github-result", requireResultObject(await post(path, data), ghLabel));
   } catch (e) {
     showError("github-result", new Error(
       ghLabel + "を実行できませんでした（ソース「" +
