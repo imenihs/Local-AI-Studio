@@ -1653,6 +1653,36 @@ class AccessibilityUiTest(unittest.TestCase):
         for css in (dev, remote_css):
             self.assertIn(selector + "{border-color:var(--bad)}", css)
 
+    def test_japanese_line_break_is_strict(self):
+        # 日本語の本文・見出しは小書き仮名や長音符が行頭へ来ると
+        # 読みにくいため、禁則処理を厳しくする（タスクCP）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("h1,h2,h3,h4,h5,h6,p,li{line-break:strict}",
+                          css)
+
+    def test_link_underline_clears_text(self):
+        # リンクの下線は文字の下部へ重なって読みにくいため、
+        # 少し離して太さをそろえる（タスクCP）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("a{text-underline-offset:.18em;"
+                          "text-decoration-thickness:.08em}", css)
+
+    def test_textarea_resizes_vertically_only(self):
+        # 複数行入力欄は横へ広げるとレイアウトが崩れるため、
+        # 縦方向だけへそろえる。remote画面では一部の欄だけ
+        # 指定されていた（タスクCP）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("textarea{resize:vertical}", css)
+
 
 if __name__ == "__main__":
     unittest.main()

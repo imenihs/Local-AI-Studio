@@ -220,4 +220,15 @@ button,summary,.remote-sidebar nav a{-webkit-user-select:none;user-select:none}
 pre,code,.result{font-variant-ligatures:none;font-variant-numeric:tabular-nums slashed-zero}
 input:user-invalid,select:user-invalid,textarea:user-invalid{border-color:var(--bad)}
 }
+/* 日本語の本文・見出しは小書き仮名や長音符が行頭へ来ると
+   読みにくいため、禁則処理を厳しくする。リンクの下線は文字の
+   下部へ重なって読みにくいため、少し離して太さをそろえる。
+   複数行入力欄は横へ広げるとレイアウトが崩れるため、縦方向
+   だけへそろえる（remote画面では一部の欄だけ指定されていた）
+   （タスクCP）。 */
+@media screen{
+h1,h2,h3,h4,h5,h6,p,li{line-break:strict}
+a{text-underline-offset:.18em;text-decoration-thickness:.08em}
+textarea{resize:vertical}
+}
 
