@@ -1143,5 +1143,30 @@ input[readonly]:not(:disabled),textarea[readonly]:not(:disabled),input[aria-read
 @media screen and (min-width:701px){
 thead th:first-child:dir(rtl),tbody th:first-child:dir(rtl),tbody td:first-child:dir(rtl),tfoot th:first-child:dir(rtl),tfoot td:first-child:dir(rtl){left:auto;right:0;box-shadow:inset 1px 0 0 var(--border)}
 }
+/* 一部選択（aria-checked・aria-pressedのmixed）は
+   読み上げへだけ伝わり、選択済み・未選択と見分けが
+   付かなかったため破線で示し、展開中のポップアップ
+   の印は閉じたときと同じ下向きのままで開いている
+   ことが分からなかったため上向きへ変える。
+   ボタン型の入力欄（submit・reset・button）は
+   button要素と見た目がそろわず、画像型は親幅を
+   超え得て、印刷ではbutton要素だけ消えてこれらが
+   紙に残っていたためそろえる。音声プレーヤーは
+   既定の幅が狭く、狭い画面では再生位置のつまみを
+   細かく動かしにくかったため、親幅まで広げる
+   （タスクDZ）。 */
+@media screen{
+[aria-checked=mixed],[aria-pressed=mixed]{outline:2px dashed var(--accent);outline-offset:-2px;font-weight:600}
+[aria-haspopup]:not([aria-haspopup=false])[aria-expanded=true]::after{content:" ▴" / ""}
+input[type=submit],input[type=reset],input[type=button]{font:inherit;color:inherit;background:rgba(127,127,127,.18);border:1px solid var(--border);border-radius:6px;padding:7px 12px;cursor:pointer}
+input[type=image]{max-width:100%;height:auto;vertical-align:middle}
+audio{width:min(100%,32em)}
+}
+@media(forced-colors:active){
+[aria-checked=mixed],[aria-pressed=mixed]{outline:2px dashed Highlight;outline-offset:-2px}
+}
+@media print{
+input[type=submit],input[type=reset],input[type=button],input[type=image]{display:none!important}
+}
 
 

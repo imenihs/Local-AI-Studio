@@ -376,6 +376,67 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 "textarea[aria-readonly=true]"
                 ":not(:disabled){cursor:text}", css)
 
+    def test_mixed_and_expanded_state_marks(self):
+        # 一部選択（aria-checked・aria-pressedの
+        # mixed）は読み上げへだけ伝わり、選択済み・
+        # 未選択と見分けが付かなかったため破線で
+        # 示し、展開中のポップアップの印は閉じた
+        # ときと同じ下向きのままで開いていることが
+        # 分からなかったため上向きへ変える
+        # （タスクDZ）。
+        for css in self.screens:
+            self.assertIn(
+                "[aria-checked=mixed],"
+                "[aria-pressed=mixed]"
+                "{outline:2px dashed var(--accent);"
+                "outline-offset:-2px;font-weight:600}",
+                css)
+            self.assertIn(
+                '[aria-haspopup]'
+                ':not([aria-haspopup=false])'
+                '[aria-expanded=true]::after'
+                '{content:" ▴" / ""}', css)
+            self.assertIn(
+                "@media(forced-colors:active){\n"
+                "[aria-checked=mixed],"
+                "[aria-pressed=mixed]"
+                "{outline:2px dashed Highlight;"
+                "outline-offset:-2px}", css)
+
+    def test_button_and_image_inputs_match_buttons(self):
+        # ボタン型の入力欄（submit・reset・button）
+        # はbutton要素と見た目がそろわず、画像型は
+        # 親幅を超え得て、印刷ではbutton要素だけ
+        # 消えてこれらが紙に残っていたため
+        # そろえる（タスクDZ）。
+        for css in self.screens:
+            self.assertIn(
+                "input[type=submit],input[type=reset],"
+                "input[type=button]{font:inherit;"
+                "color:inherit;"
+                "background:rgba(127,127,127,.18);"
+                "border:1px solid var(--border);"
+                "border-radius:6px;padding:7px 12px;"
+                "cursor:pointer}", css)
+            self.assertIn(
+                "input[type=image]{max-width:100%;"
+                "height:auto;vertical-align:middle}",
+                css)
+            self.assertIn(
+                "@media print{\n"
+                "input[type=submit],input[type=reset],"
+                "input[type=button],input[type=image]"
+                "{display:none!important}", css)
+
+    def test_audio_player_uses_parent_width(self):
+        # 音声プレーヤーは既定の幅が狭く、狭い
+        # 画面では再生位置のつまみを細かく
+        # 動かしにくかったため、親幅まで広げる
+        # （タスクDZ）。
+        for css in self.screens:
+            self.assertIn(
+                "audio{width:min(100%,32em)}", css)
+
 
 if __name__ == "__main__":
     unittest.main()
