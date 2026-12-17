@@ -159,6 +159,51 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 "caption,figcaption,dt{"
                 "overflow-wrap:anywhere}", css)
 
+    def test_sort_direction_arrow(self):
+        # 表の並び順は色と太字だけで示しており、
+        # 昇順か降順かは読み上げへだけ伝わって
+        # 見た目では区別が付かなかったため、
+        # 向きの印でも示す（タスクDW）。
+        for css in self.screens:
+            self.assertIn(
+                '[aria-sort=ascending]::after{'
+                'content:" \u25b2";font-size:.85em}', css)
+            self.assertIn(
+                '[aria-sort=descending]::after{'
+                'content:" \u25bc";font-size:.85em}', css)
+
+    def test_embed_object_progress_fit_parent(self):
+        # 埋め込み表示は印刷でだけ親幅へ収めて
+        # おり、画面では既定の大きさで親の幅を
+        # 超え得たため、画面でも親幅へ収めて
+        # 高さを合わせる。進捗表示も量の表示と
+        # 違って親幅へ収めておらず、行の中で
+        # 下端へ寄っていたためそろえる
+        # （タスクDW）。
+        for css in self.screens:
+            self.assertIn(
+                "embed,object{max-width:100%;"
+                "height:auto;vertical-align:middle}", css)
+            self.assertIn(
+                "progress{max-width:100%;"
+                "vertical-align:middle}", css)
+
+    def test_coarse_pointer_text_input_height(self):
+        # タッチ操作ではボタン・選択欄・折りたたみの
+        # 見出しだけ高さの下限があり、文字入力欄は
+        # それより低くて押しにくかったため、同じ
+        # 下限へそろえる（チェックボックス・
+        # ラジオ・範囲・色・ファイル選択・隠し欄は
+        # 対象外）（タスクDW）。
+        for css in self.screens:
+            self.assertIn(
+                "@media(pointer:coarse){\n"
+                "input:not([type=checkbox])"
+                ":not([type=radio]):not([type=range])"
+                ":not([type=color]):not([type=file])"
+                ":not([type=hidden]){min-height:44px}",
+                css)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1055,5 +1055,29 @@ input,select,textarea{max-width:100%}
 select{text-overflow:ellipsis}
 }
 h1,h2,h3,h4,h5,h6,summary,legend,caption,figcaption,dt{overflow-wrap:anywhere}
+/* 表の並び順は色と太字だけで示しており、昇順か
+   降順かは読み上げへだけ伝わって見た目では
+   区別が付かなかったため、向きの印でも示す。
+   埋め込み表示（embed・object）は印刷でだけ親幅へ
+   収めており、画面では既定の大きさで親の幅を
+   超えて本文を横へ押し広げ得たため、画面でも
+   親幅へ収めて高さを合わせる。進捗表示
+   （progress）も量の表示（meter）と違って親幅へ
+   収めておらず、行の中で下端へ寄っていたため
+   そろえる。タッチ操作ではボタン・選択欄・
+   折りたたみの見出しだけ高さの下限があり、
+   文字入力欄はそれより低くて押しにくかったため、
+   同じ下限へそろえる（チェックボックス・
+   ラジオ・範囲・色・ファイル選択・隠し欄は
+   対象外）（タスクDW）。 */
+@media screen{
+[aria-sort=ascending]::after{content:" ▲";font-size:.85em}
+[aria-sort=descending]::after{content:" ▼";font-size:.85em}
+embed,object{max-width:100%;height:auto;vertical-align:middle}
+progress{max-width:100%;vertical-align:middle}
+}
+@media(pointer:coarse){
+input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=hidden]){min-height:44px}
+}
 
 
