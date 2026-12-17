@@ -89,6 +89,16 @@ header{padding:calc(10px + env(safe-area-inset-top)) calc(10px + env(safe-area-i
 .layout{padding:8px calc(8px + env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) calc(8px + env(safe-area-inset-left))}
 }
 table,.badge,.metric{font-variant-numeric:tabular-nums}
+/* プレースホルダはブラウザ既定の薄さに任せず補助文字色で読みやすくし、
+   選択範囲・入力カーソルもアクセント色へそろえる。横向き時の文字の
+   自動拡大を止め、スクロールバーの出没で本文幅が揺れないよう溝を
+   確保し、内側スクロールの勢いが外側へ伝わらないようにする（タスクCK）。 */
+::placeholder{color:var(--muted);opacity:1}
+::selection{background:var(--accent);color:var(--bg)}
+input,textarea{caret-color:var(--accent)}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+html,.jobs,.events,.scrolltable,pre{scrollbar-gutter:stable}
+.jobs,.events,.scrolltable,pre{overscroll-behavior:contain}
 }
 </style></head><body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
@@ -202,6 +212,11 @@ async function loadAccountBadge(){
 }
 // 背景タブではタイマーが間引かれるため、戻った時点で即時再描画する。
 document.addEventListener('visibilitychange',()=>{if(!document.hidden){renderAccountBadge();if($('autoRefresh').checked)refresh()}});
+// 入力中のジョブ指示・開発計画JSON・コミットメッセージは画面内にしか
+// 無いため、再読み込み・タブを閉じる操作で黙って消えないよう離脱前に
+// 確認する（remote画面の設定未保存警告とそろえる、タスクCK）。
+// コミット対象パスは状態取得で自動入力されるため対象に含めない。
+addEventListener('beforeunload',e=>{if(jobFormDirty()||$('workflowJson').value.trim()||$('gitMessage').value.trim()){e.preventDefault();e.returnValue=''}});
 
 // DOM 組み立ては textContent 経由で行い innerHTML を使わない（ジョブ名等の文字列による XSS 防止）。
 function node(tag,txt,cls){let n=document.createElement(tag);if(txt!=null)n.textContent=txt;if(cls)n.className=cls;return n}

@@ -121,5 +121,15 @@ body{padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-i
 @media(max-width:700px){aside{padding:calc(16px + env(safe-area-inset-top)) 16px calc(16px + env(safe-area-inset-bottom)) calc(16px + env(safe-area-inset-left))}}
 #status,#sessionExpiry,.meta,.rendered table{font-variant-numeric:tabular-nums}
 input[type=checkbox]{accent-color:var(--accent)}
+/* プレースホルダはブラウザ既定の薄さに任せず補助文字色で読みやすくし、
+   選択範囲・入力カーソルもアクセント色へそろえる。横向き時の文字の
+   自動拡大を止め、スクロールバーの出没で本文幅が揺れないよう溝を
+   確保し、内側スクロールの勢いが外側へ伝わらないようにする（タスクCK）。 */
+::placeholder{color:var(--muted);opacity:1}
+::selection{background:var(--accent);color:var(--bg)}
+input,textarea{caret-color:var(--accent)}
+html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
+#scroll,aside,#sidebar #list{scrollbar-gutter:stable;overscroll-behavior:contain}
+.rendered pre,.rendered table{overscroll-behavior-x:contain}
 }
 

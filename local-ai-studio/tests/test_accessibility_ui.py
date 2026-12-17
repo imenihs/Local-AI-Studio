@@ -1378,6 +1378,74 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertIn('input[type=checkbox]{accent-color:var(--accent)}',
                       self.css)
 
+    def test_unsaved_input_warns_before_leaving(self):
+        # 未送信の下書き（チャット）・入力中のジョブ指示／開発計画JSON／
+        # コミットメッセージ（dev）は画面内にしか無いため、再読み込みや
+        # タブを閉じる操作で黙って消えないよう離脱前に確認する。
+        # remote画面の設定未保存警告とそろえる（タスクCK）。
+        handlers = (ROOT / "static" / "index-handlers.js").read_text(
+            encoding="utf-8")
+        self.assertIn("addEventListener('beforeunload',e=>{"
+                      "if(drafts.size||$('input').value)", handlers)
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        self.assertIn("addEventListener('beforeunload',e=>{"
+                      "if(jobFormDirty()||"
+                      "$('workflowJson').value.trim()||"
+                      "$('gitMessage').value.trim())", dev)
+        # コミット対象パスは状態取得で自動入力されるため、未入力でも
+        # 警告が出続けないよう対象に含めない。
+        unload = dev.split("addEventListener('beforeunload'", 1)[1]
+        self.assertNotIn("gitPaths", unload.split("\n", 1)[0])
+        remote = (ROOT / "static" / "remote-settings.js").read_text(
+            encoding="utf-8")
+        self.assertIn('window.addEventListener("beforeunload"', remote)
+
+    def test_placeholder_selection_and_caret_are_readable(self):
+        # プレースホルダはブラウザ既定の薄い色に任せず、補助文字色
+        # （入力欄の地に対してWCAG AA以上）で全画面そろえる。
+        # 選択範囲・入力カーソルもアクセント色へそろえる（タスクCK）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("::placeholder{color:var(--muted);opacity:1}",
+                          css)
+            self.assertIn("::selection{background:var(--accent);"
+                          "color:var(--bg)}", css)
+            self.assertIn("input,textarea{caret-color:var(--accent)}",
+                          css)
+        # 補助文字色と入力欄の地、選択範囲の文字と地のコントラスト。
+        for fg, bg in (("#a5a8ad", "#303236"), ("#a8a8a8", "#2b2b2b"),
+                       ("#b0b3b8", "#303236"), ("#4b5563", "#ffffff"),
+                       ("#212224", "#9bbaf1"), ("#181818", "#86b8e8"),
+                       ("#ffffff", "#1d4ed8"), ("#eef0f3", "#1d4ed8")):
+            self.assertGreaterEqual(_contrast(fg, bg), 4.5, (fg, bg))
+
+    def test_scroll_layout_does_not_shift_or_chain(self):
+        # 横向き時の文字の自動拡大を止め、スクロールバーの出没で
+        # 本文幅が揺れないよう溝を確保し、内側スクロールの勢いが
+        # 外側（ページの再読み込み等）へ伝わらないようにする
+        # （タスクCK）。印刷規則は上書きしない。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("html{-webkit-text-size-adjust:100%;"
+                          "text-size-adjust:100%}", css)
+        self.assertIn("#scroll,aside,#sidebar #list{"
+                      "scrollbar-gutter:stable;"
+                      "overscroll-behavior:contain}", self.css)
+        self.assertIn(".rendered pre,.rendered table{"
+                      "overscroll-behavior-x:contain}", self.css)
+        self.assertIn("html,.jobs,.events,.scrolltable,pre{"
+                      "scrollbar-gutter:stable}", dev)
+        self.assertIn(".jobs,.events,.scrolltable,pre{"
+                      "overscroll-behavior:contain}", dev)
+        self.assertIn("html,.remote-sidebar,.result{"
+                      "scrollbar-gutter:stable}", remote_css)
+        self.assertIn(".table-scroll{overscroll-behavior-x:contain}",
+                      remote_css)
+
 
 if __name__ == "__main__":
     unittest.main()

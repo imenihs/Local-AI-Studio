@@ -416,4 +416,10 @@ $('list').addEventListener('keydown',e=>{
     titles[next]?.focus();
 });
 
+// 未送信の下書きはメモリ内のみのため、再読み込み・タブを閉じる操作で
+// 黙って消えないよう離脱前に確認する（remote画面の設定未保存警告と
+// そろえる、タスクCK）。ログイン切替等で下書きを消してから
+// 再読み込みする経路は drafts・入力欄とも空のため確認が出ない。
+addEventListener('beforeunload',e=>{if(drafts.size||$('input').value){e.preventDefault();e.returnValue=''}});
+
 init();setInterval(()=>{if(signedIn)check()},15000);
