@@ -180,7 +180,10 @@ class AuditApiTest(unittest.TestCase):
             self.assertIn(f'id="{element_id}"', html)
         self.assertIn('/api/v1/admin/audit/search', js)
         # 監査本文は必ずエスケープしてから innerHTML へ入れる。
-        self.assertIn('htmlText(e.detail', js)
+        # 詳細がオブジェクトの場合は文字列化済みの値を出す
+        # （タスクBZ。元の値だと [object Object] になる）。
+        self.assertIn('htmlText(detail)', js)
+        self.assertNotIn('htmlText(e.detail)', js)
         # 空欄は — にそろえ、長い詳細は折りたたんで表を押し広げ
         # ない（タスクBM）。
         self.assertIn('function auditCell(value)', js)

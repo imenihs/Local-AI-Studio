@@ -1058,6 +1058,22 @@ class AccessibilityUiTest(unittest.TestCase):
                         dev.index("text('diagnostic',pretty(result))"))
 
 
+    def test_dev_account_me_reject_broken(self):
+        # 主体情報の応答が壊れていると username 等が
+        # [object Object] や undefined で表示された。表示前に
+        # 検証し、既存の取得失敗案内へ回す（タスクBZ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("const validAccountMe=me=>",
+                       "typeof me.kind==='string'",
+                       "typeof me.role==='string'",
+                       "if(!validAccountMe(me))throw Error("
+                       "'アカウント情報の応答を"
+                       "読み取れませんでした')"):
+            self.assertIn(marker, dev)
+        self.assertLess(dev.index("アカウント情報の応答を"
+                                  "読み取れませんでした"),
+                        dev.index("setAccountBadge(me)}"))
+
 
 if __name__ == "__main__":
     unittest.main()

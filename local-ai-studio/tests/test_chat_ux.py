@@ -1427,6 +1427,26 @@ class ChatUxTest(unittest.TestCase):
         self.assertLess(ui.index("接続先一覧の応答を読み取れませんでした"),
                         ui.index("if(!data.can_develop)"))
 
+    def test_account_me_reject_broken(self):
+        # 主体情報の応答が壊れていると username 等が
+        # [object Object] や undefined で表示され、権限表示も
+        # 当てにならなかった。表示前に検証する（タスクBZ）。
+        ui = self.js["index-ui.js"]
+        for marker in ("const validAccountMe=me=>",
+                       "typeof me.kind==='string'",
+                       "typeof me.role==='string'",
+                       "me.categories.every(k=>typeof k==='string')",
+                       "if(!validAccountMe(me))throw Error("
+                       "'アカウント情報の応答を"
+                       "読み取れませんでした')",
+                       "アカウント情報を取得できません: '+e.message+"
+                       "'。接続とログインを確認して、"
+                       "ページを再読み込みしてください。"):
+            self.assertIn(marker, ui)
+        self.assertLess(ui.index("アカウント情報の応答を"
+                                 "読み取れませんでした"),
+                        ui.index("renderAccount(me);return me"))
+
 
 if __name__ == "__main__":
     unittest.main()

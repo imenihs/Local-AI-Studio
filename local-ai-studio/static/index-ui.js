@@ -273,6 +273,10 @@ $('cancelModal').onclick=()=>{
 // ログイン主体はサーバ応答だけを正とし、共有資格を個別管理者と混同しない。
 let accountMe=null;
 const accountIndividual=me=>!!me&&(me.kind==='user'||me.kind==='gateway_user')&&!!me.username;
+// 主体情報の応答が壊れていると username 等が [object Object] や
+// undefined で表示され、権限表示も当てにならなかった。表示・
+// 呼び出し側へ渡す前に検証する（タスクBZ）。
+const validAccountMe=me=>!!me&&typeof me==='object'&&!Array.isArray(me)&&typeof me.kind==='string'&&!!me.kind&&typeof me.role==='string'&&!!me.role&&(me.username==null||typeof me.username==='string')&&(!['user','gateway_user'].includes(me.kind)||!!me.username)&&(me.categories==null||(Array.isArray(me.categories)&&me.categories.every(k=>typeof k==='string')));
 const accountRoleLabel=role=>({admin:'管理者',operator:'開発者',chat:'チャット利用者'})[role]||'不明';
 const accountPermissionLabels={chat:'チャット',dev:'開発',remote:'他PC操作',settings:'設定',admin:'管理'};
 function accountButton(label,action,ariaLabel){const b=document.createElement('button');b.type='button';b.textContent=label;if(ariaLabel){b.setAttribute('aria-label',ariaLabel);b.title=ariaLabel}b.onclick=action;return b}
@@ -492,8 +496,8 @@ async function refreshRemoteLink(){
     // 返った古い主体情報や古い失敗が新しいアカウント表示を
     // 上書きしないようにする（戻り値自体は呼び出し側へ返す）。
     const ticket=++accountRefreshTicket;
-    try{const me=await api('/api/auth/me');if(ticket===accountRefreshTicket)renderAccount(me);return me}
-    catch(e){if(ticket===accountRefreshTicket)renderAccount(null,e.status===401?'認証が必要です':'アカウント情報を取得できません。');throw e}
+    try{const me=await api('/api/auth/me');if(!validAccountMe(me))throw Error('アカウント情報の応答を読み取れませんでした');if(ticket===accountRefreshTicket)renderAccount(me);return me}
+    catch(e){if(ticket===accountRefreshTicket)renderAccount(null,e.status===401?'認証が必要です':'アカウント情報を取得できません: '+e.message+'。接続とログインを確認して、ページを再読み込みしてください。');throw e}
 }
 async function init(){
     // 主体表示の取得失敗（401以外）でチャット自体を開けなくしない。

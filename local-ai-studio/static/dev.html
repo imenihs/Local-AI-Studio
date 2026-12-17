@@ -49,6 +49,10 @@ const post=(path,obj)=>api(path,{method:'POST',body:JSON.stringify(obj)});
 // textContent 経由でのみ表示する（innerHTML を使わない）。
 let accountExpiresAt=null,accountTimer=null,accountLabel='主体を確認中…',accountBadgeTicket=0;
 const accountRoleLabel=role=>({admin:'管理者',operator:'開発者',chat:'チャット利用者'})[role]||'不明';
+// 主体情報の応答が壊れていると username 等が [object Object] や
+// undefined で表示された。表示前に検証し、既存の取得失敗案内へ
+// 回す（タスクBZ）。
+const validAccountMe=me=>!!me&&typeof me==='object'&&!Array.isArray(me)&&typeof me.kind==='string'&&!!me.kind&&typeof me.role==='string'&&!!me.role&&(me.username==null||typeof me.username==='string')&&(!['user','gateway_user'].includes(me.kind)||!!me.username)&&(me.categories==null||(Array.isArray(me.categories)&&me.categories.every(k=>typeof k==='string')));
 // 工程表の役割・状態は生値（planning/running等）でなく日本語ラベルで出す。未知値は生値を残し、原因調査を妨げない。
 const stepRoleLabels={planning:'計画',code:'実装',design:'設計',review:'レビュー',test_design:'テスト設計',general:'汎用'};
 const stepStatusLabels={queued:'待機中',running:'実行中',completed:'完了',failed:'失敗',cancelled:'中止',interrupted:'中断',needs_review:'承認待ち',timeout:'時間上限超過',skipped:'未実行'};
@@ -103,7 +107,7 @@ function setAccountBadge(me){
 async function loadAccountBadge(){
     // 古い取得結果・失敗で新しい主体表示を上書きしない（タスクZ）。
     const ticket=++accountBadgeTicket;
-    try{const me=await api('/api/auth/me');if(ticket!==accountBadgeTicket)return;setAccountBadge(me)}
+    try{const me=await api('/api/auth/me');if(ticket!==accountBadgeTicket)return;if(!validAccountMe(me))throw Error('アカウント情報の応答を読み取れませんでした');setAccountBadge(me)}
     catch(e){if(ticket!==accountBadgeTicket)return;
         if(e.status===401)setAccountBadge(null);
         else{accountExpiresAt=null;if(accountTimer){clearInterval(accountTimer);accountTimer=null}accountLabel='主体表示の取得失敗: '+e.message+'。ログイン主体と権限は確認できていません。接続を確認して「更新」を押してください';renderAccountBadge()}

@@ -169,6 +169,16 @@ let accountLabel = "主体を確認中…";
 let accountBadgeTicket = 0;
 const accountRoleLabel = (role) =>
   ({ admin: "管理者", operator: "開発者", chat: "チャット利用者" })[role] || "不明";
+// 主体情報の応答が壊れていると username 等が [object Object] や
+// undefined で表示された。表示前に検証し、既存の取得失敗案内へ
+// 回す（タスクBZ）。
+const validAccountMe = (me) => !!me && typeof me === "object" &&
+  !Array.isArray(me) && typeof me.kind === "string" && !!me.kind &&
+  typeof me.role === "string" && !!me.role &&
+  (me.username == null || typeof me.username === "string") &&
+  (!["user", "gateway_user"].includes(me.kind) || !!me.username) &&
+  (me.categories == null || (Array.isArray(me.categories) &&
+    me.categories.every((k) => typeof k === "string")));
 function accountRemaining(seconds) {
   if (seconds <= 0) return "期限切れ";
   const total = Math.ceil(seconds);
@@ -243,6 +253,8 @@ async function loadAccountBadge() {
   try {
     const me = await api("/api/auth/me");
     if (ticket !== accountBadgeTicket) return;
+    if (!validAccountMe(me))
+      throw new Error("アカウント情報の応答を読み取れませんでした");
     setAccountBadge(me);
   } catch (e) {
     if (ticket !== accountBadgeTicket) return;
@@ -1460,10 +1472,12 @@ function auditDetailCell(e) {
     : typeof e.detail === "string" ? e.detail
     : JSON.stringify(e.detail);
   if (!detail) return "—";
-  if (detail.length <= 120) return htmlText(e.detail);
+  // 文字列化した detail ではなく元の e.detail を出すと、詳細が
+  // オブジェクトの場合に [object Object] になった（タスクBZ）。
+  if (detail.length <= 120) return htmlText(detail);
   return "<details><summary>" + htmlText(detail.slice(0, 60)) +
     "…（全" + detail.length + "文字）</summary>" +
-    htmlText(e.detail) + "</details>";
+    htmlText(detail) + "</details>";
 }
 // ページ送りが押せない理由（検索中・端）を title で示す（タスクAR）。
 function syncAuditPaging() {
@@ -1806,6 +1820,24 @@ async function updateModel(alias, model) {
           "更新が完了したかは「一覧を再読み込み」でdigestを" +
           "確認してください。変わっていなければ再試行できます。");
       }
+      // イベントの形が壊れていると null 参照の生英語エラーや
+      // [object Object] 表示、digest の slice 例外になった。構文
+      // エラーと同じく成否不明として digest 確認へ誘導する
+      // （タスクBZ）。
+      const optText = (v) => v == null || typeof v === "string";
+      const optNum = (v) => v == null || Number.isFinite(v);
+      if (!event || typeof event !== "object" || Array.isArray(event) ||
+          typeof event.type !== "string" ||
+          !optNum(event.percent) || !optText(event.status) ||
+          !optNum(event.total_bytes) || !optNum(event.completed_bytes) ||
+          !optText(event.message) || !optText(event.error) ||
+          !optText(event.old_digest) || !optText(event.new_digest) ||
+          (event.verify != null &&
+            (typeof event.verify !== "object" ||
+             !optText(event.verify.response))))
+        throw new Error("更新応答を読み取れませんでした。" +
+          "更新が完了したかは「一覧を再読み込み」でdigestを" +
+          "確認してください。変わっていなければ再試行できます。");
       if (event.type === "progress" || event.type === "started" ||
           event.type === "verifying") {
         if (event.percent != null)

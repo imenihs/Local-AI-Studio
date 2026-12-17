@@ -1365,3 +1365,39 @@ class RemoteUXTest(unittest.TestCase):
         self.assertLess(js.index('function requireResultObject'),
                         js.index('async function runAdvanced'))
 
+    def test_account_me_and_audit_detail_broken(self):
+        # 主体情報の応答が壊れていると username 等が
+        # [object Object] や undefined で表示された。監査ログ詳細は
+        # 文字列化前の値を出していたため、オブジェクト詳細が
+        # [object Object] になった（タスクBZ）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('const validAccountMe = (me) =>',
+                       'typeof me.kind === "string"',
+                       'typeof me.role === "string"',
+                       'if (!validAccountMe(me))',
+                       '"アカウント情報の応答を読み取れませんでした"',
+                       'if (detail.length <= 120) '
+                       'return htmlText(detail);',
+                       'htmlText(detail) + "</details>"'):
+            self.assertIn(marker, js)
+        self.assertNotIn('htmlText(e.detail)', js)
+        self.assertLess(js.index('アカウント情報の応答を'
+                                 '読み取れませんでした'),
+                        js.index('setAccountBadge(me);'))
+
+    def test_model_update_stream_reject_broken_event(self):
+        # モデル更新イベントの形が壊れていると null 参照の生英語
+        # エラーや [object Object] 表示、digest の slice 例外に
+        # なった。成否不明として digest 確認へ誘導する
+        # （タスクBZ）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('const optText = (v) =>',
+                       'const optNum = (v) =>',
+                       'typeof event.type !== "string"',
+                       '!optNum(event.percent)',
+                       '!optText(event.old_digest)',
+                       '!optText(event.verify.response)'):
+            self.assertIn(marker, js)
+        self.assertLess(js.index('typeof event.type !== "string"'),
+                        js.index('if (event.type === "progress"'))
+
