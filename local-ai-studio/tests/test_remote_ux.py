@@ -1200,6 +1200,16 @@ class RemoteUXTest(unittest.TestCase):
                        'b.dataset.revoke);'):
             self.assertIn(marker, settings)
 
-
-
-
+    def test_audit_rejects_broken_response(self):
+        # 監査ログ応答の entries/total/offset が壊れていると
+        # 「全undefined件」や生の英語エラーになり、詳細が文字列で
+        # ないと [object Object] になるため検証する（タスクBR）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('!Array.isArray(r.entries)',
+                       'r.entries.some((e) => !e || typeof e !== "object")',
+                       '!Number.isFinite(r.total)',
+                       '!Number.isFinite(r.offset)',
+                       '監査ログの応答を読み取れませんでした',
+                       'typeof e.detail === "string" ? e.detail',
+                       'JSON.stringify(e.detail)'):
+            self.assertIn(marker, js)

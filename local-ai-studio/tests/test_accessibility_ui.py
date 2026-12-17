@@ -919,6 +919,21 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(marker, dev)
         self.assertNotIn("throw Error('HTTP '+r.status)", dev)
 
+    def test_dev_paging_rejects_broken_responses(self):
+        # イベント・差分のページング応答が壊れていると、生の英語
+        # エラー、同じページの繰り返し取り込み、"undefined" を
+        # 差分として保存、取得が終わらない、のいずれかになるため
+        # 検証して日本語で止める（タスクBR）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("!Array.isArray(p.events)||"
+                       "p.events.some(e=>!e||typeof e!=='object')",
+                       "p.has_more&&nextAfter<=cursor",
+                       "イベント履歴の応答を読み取れませんでした",
+                       "typeof p.text!=='string'",
+                       "Number.isFinite(p.next_offset)&&p.next_offset>off",
+                       "差分の応答を読み取れませんでした"):
+            self.assertIn(marker, dev)
+
 
 if __name__ == "__main__":
     unittest.main()

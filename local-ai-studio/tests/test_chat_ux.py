@@ -1222,6 +1222,22 @@ class ChatUxTest(unittest.TestCase):
                        "'ユーザー「'+savedName+'」を保存しました。'"):
             self.assertIn(marker, ui)
 
+    def test_files_and_summary_reject_broken_responses(self):
+        # 資料一覧・要約の応答が壊れていると、生の英語エラーや
+        # 空欄表示のまま保存して長期記憶を消す事故になるため、
+        # 開く前に理由付きで止める（タスクBR）。
+        handlers = self.js["index-handlers.js"]
+        for marker in ("!Array.isArray(rows)||rows.some(f=>!f||"
+                       "typeof f!=='object'||f.id==null||"
+                       "typeof f.name!=='string')",
+                       "一覧の応答を読み取れませんでした",
+                       "資料一覧の応答を読み取れませんでした",
+                       "if(!r||typeof r.content!=='string')",
+                       "チャット要約の応答を読み取れませんでした",
+                       "if(!x||typeof x.content!=='string')throw Error("
+                       "'要約更新の応答を読み取れませんでした')"):
+            self.assertIn(marker, handlers)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1380,7 +1380,9 @@ function auditCell(value) {
   return value == null || value === "" ? "—" : htmlText(value);
 }
 function auditDetailCell(e) {
-  const detail = e.detail == null ? "" : String(e.detail);
+  const detail = e.detail == null ? ""
+    : typeof e.detail === "string" ? e.detail
+    : JSON.stringify(e.detail);
   if (!detail) return "—";
   if (detail.length <= 120) return htmlText(e.detail);
   return "<details><summary>" + htmlText(detail.slice(0, 60)) +
@@ -1421,6 +1423,13 @@ async function loadAudit() {
       if (value) params.set(name, value);
     }
     const r = await api("/api/v1/admin/audit/search?" + params.toString());
+    // entries/total/offset が壊れた応答では「全undefined件」や生の
+    // 英語エラーになるため、検索失敗として理由を示す（タスクBR）。
+    if (!r || !Array.isArray(r.entries) ||
+        r.entries.some((e) => !e || typeof e !== "object") ||
+        !Number.isFinite(r.total) || r.total < 0 ||
+        !Number.isFinite(r.offset) || r.offset < 0)
+      throw new Error("監査ログの応答を読み取れませんでした");
     const rows = (r.entries || []).map((e) =>
       "<tr><td>" + auditCell(String(e.ts || "").replace("T", " ")) +
       "</td><td>" + htmlText(auditLabel(AUDIT_EVENT_LABELS, e.event)) +
