@@ -560,6 +560,55 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 '{content:" (" attr(value) ")";'
                 "font-size:.85em;color:#333333}", css)
 
+    def test_listbox_checked_option_is_readable(self):
+        # 一覧表示の選択欄で選択済みの選択肢は
+        # ブラウザ既定の地色の上にアクセント色の
+        # 文字が乗り、色が近くなって読みにくかった
+        # ため、地色と文字色を対でそろえる
+        # （強制カラーではHighlight色の対）
+        # （タスクEC）。
+        for css in self.screens:
+            self.assertIn(
+                "select[multiple] option:checked,"
+                "select[size] option:checked"
+                "{background:var(--accent);"
+                "color:var(--bg)}", css)
+            self.assertIn(
+                "@media(forced-colors:active){\n"
+                "select[multiple] option:checked,"
+                "select[size] option:checked"
+                "{background:Highlight;"
+                "color:HighlightText}", css)
+
+    def test_code_and_identifier_inputs_stay_ltr(self):
+        # dir=rtlではコードとメール・URL・電話・
+        # 数値の入力欄まで右から左へ並び、記号や
+        # 桁の順序が読み取りにくかったため、
+        # 左から右の並びへ固定する（タスクEC）。
+        for css in self.screens:
+            self.assertIn(
+                "pre{direction:ltr;text-align:left}", css)
+            self.assertIn(
+                "code,kbd,samp,var"
+                "{unicode-bidi:isolate;direction:ltr}", css)
+            self.assertIn(
+                "input[type=email],input[type=url],"
+                "input[type=tel],input[type=number]"
+                "{direction:ltr;text-align:left}", css)
+
+    def test_bare_iframe_uses_wide_aspect(self):
+        # 寸法指定の無い埋め込み表示（iframe）は
+        # 既定の小さな箱のままで、動画等の埋め込みが
+        # 読めず操作もしにくかったため、本文幅に
+        # 合わせて16:9で広げる（タスクEC）。
+        for css in self.screens:
+            self.assertIn(
+                "iframe:not([width]):not([height])"
+                "{display:block;width:100%;"
+                "aspect-ratio:16/9;height:auto;"
+                "max-height:80dvh}", css)
+
+
 
 
 if __name__ == "__main__":

@@ -1181,6 +1181,29 @@ label:has(>input[type=checkbox]:focus-visible),label:has(>input[type=radio]:focu
 ins[datetime]::after,del[datetime]::after{content:" (" attr(datetime) ")";font-size:.85em;color:#333333}
 data[value]::after{content:" (" attr(value) ")";font-size:.85em;color:#333333}
 }
+/* 一覧表示の選択欄で選択済みの選択肢は、
+   ブラウザ既定の地色の上にアクセント色の
+   文字が乗り、色が近くなって読みにくかった
+   ため、地色と文字色を対でそろえる
+   （強制カラーではHighlight色の対）。
+   dir=rtlではコードとメール・URL・電話・
+   数値の入力欄まで右から左へ並び、記号や
+   桁の順序が読み取りにくかったため、
+   左から右の並びへ固定する。
+   寸法指定の無い埋め込み表示（iframe）は
+   既定の小さな箱のままで、動画等の埋め込みが
+   読めず操作もしにくかったため、本文幅に
+   合わせて16:9で広げる（タスクEC）。 */
+@media screen{
+select[multiple] option:checked,select[size] option:checked{background:var(--accent);color:var(--bg)}
+pre{direction:ltr;text-align:left}
+code,kbd,samp,var{unicode-bidi:isolate;direction:ltr}
+input[type=email],input[type=url],input[type=tel],input[type=number]{direction:ltr;text-align:left}
+iframe:not([width]):not([height]){display:block;width:100%;aspect-ratio:16/9;height:auto;max-height:80dvh}
+}
+@media(forced-colors:active){
+select[multiple] option:checked,select[size] option:checked{background:Highlight;color:HighlightText}
+}
 </style></head><body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
 <noscript><p class="noScript" role="alert">JavaScriptが無効なため、この画面は操作できません。ブラウザの設定でJavaScriptを有効にしてから再読み込みしてください。</p></noscript>
