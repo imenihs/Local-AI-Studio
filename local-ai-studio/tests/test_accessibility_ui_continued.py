@@ -821,6 +821,39 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 "video::-webkit-media-controls"
                 "{display:none}", css)
 
+    def test_icons_and_choice_inputs_do_not_shrink(self):
+        # ボタン・リンク内のアイコン（SVG・画像）と
+        # ラベル内のチェックボックス・ラジオは、
+        # 横並びの中で幅が足りないと潰れて形が崩れ、
+        # 押せる範囲も狭くなっていたため、縮まない
+        # ようにする（タスクEI）。
+        for css in self.screens:
+            self.assertIn(
+                "button svg,a svg,button img,a img"
+                "{flex:none}", css)
+            self.assertIn(
+                "label>input[type=checkbox],"
+                "label>input[type=radio]{flex:none}", css)
+
+    def test_label_for_shows_pointer_cursor(self):
+        # for属性で入力欄と結ばれたラベルは、押して
+        # も欄へ移れるのにカーソルが通常のままで
+        # 押せることが分からなかったため、指
+        # カーソルへそろえる（タスクEI）。
+        for css in self.screens:
+            self.assertIn("label[for]{cursor:pointer}", css)
+
+    def test_print_hides_password_field(self):
+        # 印刷ではパスワード欄の伏せ字が紙に残り、
+        # 文字数だけでも読み取れてしまうため、
+        # 欄ごと隠す（タスクEI）。
+        for css in self.screens:
+            self.assertIn(
+                "@media print{\n"
+                "input[type=password]"
+                "{visibility:hidden}", css)
+
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1339,5 +1339,25 @@ img{object-fit:contain;object-position:center}
 svg{fill:currentColor}
 input[type=search]::-webkit-search-cancel-button,input[type=search]::-webkit-search-results-button,input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button,input[type=file]::file-selector-button,input::-webkit-clear-button,input::-ms-clear,input[type=password]::-ms-reveal,input::-webkit-contacts-auto-fill-button,input::-webkit-credentials-auto-fill-button,input::-webkit-caps-lock-indicator,video::-webkit-media-controls{display:none}
 }
+/* ボタン・リンク内のアイコン（SVG・画像）と
+   ラベル内のチェックボックス・ラジオは、横並び
+   （flex）の中で幅が足りないと潰れて形が崩れ、
+   押せる範囲も狭くなっていたため、縮まない
+   ようにする。
+   for属性で入力欄と結ばれたラベルは、ラベルを
+   押しても欄へ移れるのに、欄を内包するラベルと
+   違いカーソルが通常のままで押せることが
+   分からなかったため、指カーソルへそろえる。
+   印刷ではパスワード欄の伏せ字が紙に残り、
+   文字数だけでも読み取れてしまうため、欄ごと
+   隠す（タスクEI）。 */
+@media screen{
+button svg,a svg,button img,a img{flex:none}
+label>input[type=checkbox],label>input[type=radio]{flex:none}
+label[for]{cursor:pointer}
+}
+@media print{
+input[type=password]{visibility:hidden}
+}
 
 
