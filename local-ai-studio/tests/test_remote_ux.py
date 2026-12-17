@@ -1435,4 +1435,35 @@ class RemoteUXTest(unittest.TestCase):
         self.assertLess(js.index('body = await res.json();'),
                         js.index('if (!res.ok) {'))
 
+    def test_advanced_and_github_validation_focus_field(self):
+        # 高度操作・GitHub操作の入力検証は結果欄の文言だけで、
+        # 直す欄を探す必要があった。PRタイトル・PR番号は未入力
+        # でも確認ダイアログを通っていたため、対象欄へ
+        # aria-invalid とフォーカスを付け確認前に止める
+        # （タスクCC）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('const inputError = (message, field = null)',
+                       'err.field = typeof field === "string"',
+                       '"ジョブID", jobRequired, "ssh-job"',
+                       '"worktree ID", true, "agent-worktree"',
+                       'checkBaseSha($("agent-sha").value, true, '
+                       '"agent-sha")',
+                       'invalidField = e && e.field ? e.field : null;',
+                       'invalidField.setAttribute("aria-invalid", '
+                       '"true");',
+                       'invalidField.focus({ preventScroll: true });',
+                       'prTitle = false, prNumber = false',
+                       '"PRタイトルを入力してください"',
+                       '"PR番号は1以上の整数で入力してください"',
+                       '{ sha: true, job: true, prTitle: true }',
+                       '{ sha: true, job: true, prNumber: true }'):
+            self.assertIn(marker, js)
+        # 検証は入力凍結中に行われるため、フォーカスは凍結解除後。
+        self.assertLess(
+            js.index('frozen.forEach((el) => { el.disabled = false; });'),
+            js.index('invalidField.focus'))
+        self.assertNotIn(
+            'function ghGuard({ sha = false, baseSha = false, '
+            'job = false } = {})', js)
+
 

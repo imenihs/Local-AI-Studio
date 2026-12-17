@@ -487,7 +487,13 @@ function renderAccount(me,notice=''){
     $('accountSystem').hidden=!canRemote;
     $('accountLogout').hidden=!(individual||knownShared);
     $('login').textContent=me?'ログイン方式・アカウント切替':'ログイン';
-    $('accountNotice').textContent=notice||(admin&&kind==='gateway_user'?'ユーザー管理は直接接続で操作できます。':'');
+    // 権限で隠れる入口は、無いことだけでは理由が分からないため、
+    // チャット利用者・共有キーでは表示されない範囲と依頼先を示す
+    // （タスクCC）。
+    const permissionNotice=individual&&me.role==='chat'
+        ?'チャット利用者のため、開発接続・システム設定・ユーザー管理は表示されません。必要な場合は管理者にロール変更を依頼してください。'
+        :knownShared?'共有キー接続のため、システム設定・ユーザー管理は表示されません。個別アカウント（開発者／管理者）でログインすると表示されます。':'';
+    $('accountNotice').textContent=notice||(admin&&kind==='gateway_user'?'ユーザー管理は直接接続で操作できます。':permissionNotice);
     updateSessionExpiry(me);
 }
 let accountRefreshTicket=0;
@@ -722,8 +728,16 @@ $('login').onclick=()=>{
         };
         fields.push(logout);
     }
+    for(const el of [input,userInput,passInput])el.addEventListener('input',()=>el.removeAttribute('aria-invalid'));
     show('ログイン・接続方式の切替',fields,async()=>{
         const username=userInput.value.trim();
+        // 片方だけの入力をサーバーへ送ったり、パスワードだけを
+        // 黙って無視してキー接続へ進めたりせず、不足欄を示す
+        // （タスクCC）。モーダル共通処理が凍結解除後に
+        // aria-invalid の欄へフォーカスを戻す。
+        for(const el of [input,userInput,passInput])el.removeAttribute('aria-invalid');
+        if(username&&!passInput.value){passInput.setAttribute('aria-invalid','true');throw Error('パスワードを入力してください。ユーザーログインにはユーザー名とパスワードの両方が必要です。')}
+        if(!username&&passInput.value){userInput.setAttribute('aria-invalid','true');throw Error('ユーザー名を入力してください。パスワードだけではログインできません（キー接続の場合はパスワード欄を空にしてください）。')}
         if(username){
             // ユーザーログイン。直接接続は Studio の /api/auth/login、中継経由は
             // 中継の /session へ JSON で送る。どちらも Cookie セッションになる。
@@ -735,7 +749,7 @@ $('login').onclick=()=>{
             return;
         }
         const raw=input.value.trim();
-        if(!raw)throw Error('APIキーか、ユーザー名とパスワードを入力してください。');
+        if(!raw){input.setAttribute('aria-invalid','true');throw Error('APIキーか、ユーザー名とパスワードを入力してください。')}
         // A login code may be typed with spaces, hyphens or full-width digits ("１２３４ ５６７８").
         const folded=raw.normalize('NFKC');
         const entered=remoteWeb&&/^[0-9\s-]+$/.test(folded)?folded.replace(/[\s-]/g,''):raw;

@@ -1112,5 +1112,23 @@ class AccessibilityUiTest(unittest.TestCase):
                         dev.index("text('gitNote','コミット完了:"))
         self.assertNotIn("throw Error(httpErrorText(r.status))})", dev)
 
+    def test_dev_git_commit_rejects_duplicate_and_absolute_paths(self):
+        # コミット対象の重複・絶対パス・.. は確認ダイアログを
+        # 通ってサーバーの汎用エラーになっていたため、確認前に
+        # 対象欄へ aria-invalid とフォーカスを付けて止める
+        # （タスクCC）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("const duplicatePath=paths.find(",
+                       "const invalidPath=paths.find(",
+                       "が重複しています。1件だけにしてください",
+                       "リポジトリ内の相対パス（/区切り、..なし）"
+                       "で入力してください",
+                       "$('gitPaths').setAttribute('aria-invalid',"
+                       "'true')"):
+            self.assertIn(marker, dev)
+        self.assertLess(dev.index("const duplicatePath="),
+                        dev.index("if(!confirm(paths.length+"
+                                  "'件をコミットしますか？"))
+
 if __name__ == "__main__":
     unittest.main()

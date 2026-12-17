@@ -733,17 +733,24 @@ function updateOpFields(prefix, spec, notes) {
   });
   $(prefix + "-op-note").textContent = notes[operation] || "";
 }
-const inputError = (message) => new Error("入力エラー: " + message);
+// 入力検証で止めた欄をエラーへ持たせ、実行中の凍結を解いた後に
+// aria-invalid とフォーカスで示せるようにする（タスクCC）。
+// 結果欄の文言だけでは、どの欄を直すか探す必要があった。
+const inputError = (message, field = null) => {
+  const err = new Error("入力エラー: " + message);
+  err.field = typeof field === "string" ? $(field) : field;
+  return err;
+};
 function requireText(id, label) {
   const value = $(id).value.trim();
-  if (!value) throw inputError(label + "を入力してください");
+  if (!value) throw inputError(label + "を入力してください", id);
   return value;
 }
-function checkRelativePath(path, label) {
+function checkRelativePath(path, label, field = null) {
   if (path.includes("\\") || path.startsWith("/") || path.startsWith("-") ||
       /^[A-Za-z]:/.test(path) ||
       path.split("/").some((part) => ["", ".", ".."].includes(part))) {
-    throw inputError(label + "は相対パス（/区切り、..なし）で入力してください: " + path);
+    throw inputError(label + "は相対パス（/区切り、..なし）で入力してください: " + path, field);
   }
   return path;
 }
@@ -751,38 +758,38 @@ function parsePaths(id, label, required) {
   const paths = $(id).value.split(/\r?\n/).map((line) => line.trim())
     .filter(Boolean);
   if (required && !paths.length) {
-    throw inputError(label + "を1行に1つ入力してください");
+    throw inputError(label + "を1行に1つ入力してください", id);
   }
-  if (paths.length > 8) throw inputError(label + "は最大8件です");
-  paths.forEach((path) => checkRelativePath(path, label));
+  if (paths.length > 8) throw inputError(label + "は最大8件です", id);
+  paths.forEach((path) => checkRelativePath(path, label, id));
   if (new Set(paths).size !== paths.length) {
-    throw inputError(label + "に重複があります");
+    throw inputError(label + "に重複があります", id);
   }
   return paths;
 }
 function optionalDirectory(id) {
   const value = $(id).value.trim();
-  return value ? checkRelativePath(value, "対象ディレクトリ") : "";
+  return value ? checkRelativePath(value, "対象ディレクトリ", id) : "";
 }
 function checkProfile(id) {
   const value = requireText(id, "テストプロファイル名");
   if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value)) {
-    throw inputError("テストプロファイル名は英数字と - _（最大64文字）で入力してください");
+    throw inputError("テストプロファイル名は英数字と - _（最大64文字）で入力してください", id);
   }
   return value;
 }
-function checkJobId(value, label, required) {
-  if (!value && required) throw inputError(label + "を入力してください");
+function checkJobId(value, label, required, field = null) {
+  if (!value && required) throw inputError(label + "を入力してください", field);
   if (value && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(value)) {
-    throw inputError(label + "は英数字と - _（最大64文字）で入力してください");
+    throw inputError(label + "は英数字と - _（最大64文字）で入力してください", field);
   }
   return value;
 }
-function checkBaseSha(value, required) {
+function checkBaseSha(value, required, field = null) {
   const sha = value.trim().toLowerCase();
-  if (!sha && required) throw inputError("基準SHAを入力してください");
+  if (!sha && required) throw inputError("基準SHAを入力してください", field);
   if (sha && !/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(sha)) {
-    throw inputError("基準SHAは40桁（または64桁）のフルSHAで入力してください");
+    throw inputError("基準SHAは40桁（または64桁）のフルSHAで入力してください", field);
   }
   return sha;
 }
@@ -856,27 +863,32 @@ function collectApplyFiles(containerId, absentKey) {
       .toLowerCase();
     const absent = row.querySelector(".apply-absent").checked;
     if (!path && !content && !expected && !absent) continue;
-    if (!path) throw inputError("適用ファイルのパスを入力してください");
-    checkRelativePath(path, "適用ファイルのパス");
+    if (!path) throw inputError("適用ファイルのパスを入力してください", row.querySelector(".apply-path"));
+    checkRelativePath(path, "適用ファイルのパス", row.querySelector(".apply-path"));
     if (expected && absent) {
-      throw inputError(path + ": SHA-256と「新規ファイル」は同時に指定できません");
+      throw inputError(path + ": SHA-256と「新規ファイル」は同時に指定できません", row.querySelector(".apply-expected"));
     }
     if (!expected && !absent) {
-      throw inputError(path + ": 既存ファイルのSHA-256か「新規ファイル」のどちらかを指定してください");
+      throw inputError(path + ": 既存ファイルのSHA-256か「新規ファイル」のどちらかを指定してください", row.querySelector(".apply-expected"));
     }
     if (expected && !/^[0-9a-f]{64}$/.test(expected)) {
-      throw inputError(path + ": SHA-256は64桁の16進数で入力してください");
+      throw inputError(path + ": SHA-256は64桁の16進数で入力してください", row.querySelector(".apply-expected"));
     }
     const file = { path, content };
     if (expected) file.expected_sha256 = expected;
     file[absentKey] = absent;
     files.push(file);
   }
-  if (!files.length) throw inputError("適用ファイルを1件以上入力してください");
-  if (files.length > 8) throw inputError("適用ファイルは最大8件です");
+  const firstPath = rows[0]?.querySelector(".apply-path") || null;
+  if (!files.length) throw inputError("適用ファイルを1件以上入力してください", firstPath);
+  if (files.length > 8) throw inputError("適用ファイルは最大8件です", firstPath);
   const paths = files.map((file) => file.path);
   if (new Set(paths).size !== paths.length) {
-    throw inputError("適用ファイルのパスに重複があります");
+    const dup = paths.find((path, i) => paths.indexOf(path) !== i);
+    const dupRow = rows.filter((row) =>
+      row.querySelector(".apply-path").value.trim() === dup)[1];
+    throw inputError("適用ファイルのパスに重複があります",
+                     dupRow?.querySelector(".apply-path") || firstPath);
   }
   return files;
 }
@@ -884,9 +896,9 @@ function buildSshOperation() {
   const operation = $("ssh-operation").value;
   const jobRequired = ["create_worktree", "apply_files", "run_checks",
     "collect_diff", "remove_worktree", "cancel_checks"].includes(operation);
-  const jobId = checkJobId($("ssh-job").value.trim(), "ジョブID", jobRequired);
+  const jobId = checkJobId($("ssh-job").value.trim(), "ジョブID", jobRequired, "ssh-job");
   const shaRequired = ["create_worktree", "apply_files"].includes(operation);
-  const baseSha = checkBaseSha($("ssh-sha").value, shaRequired);
+  const baseSha = checkBaseSha($("ssh-sha").value, shaRequired, "ssh-sha");
   const params = {};
   let files;
   if (operation === "read_instructions") {
@@ -913,7 +925,7 @@ function buildAgentJob() {
   const args = {};
   const workspace = $("agent-workspace").value.trim();
   const worktreeId = () => checkJobId(
-    $("agent-worktree").value.trim(), "worktree ID", true);
+    $("agent-worktree").value.trim(), "worktree ID", true, "agent-worktree");
   if (operation === "repo_state") {
     if (workspace) args.workspace = workspace;
   } else if (operation === "read_instructions") {
@@ -926,12 +938,12 @@ function buildAgentJob() {
   } else if (operation === "read_files") {
     if (workspace) args.workspace = workspace;
     const worktree = $("agent-worktree").value.trim();
-    if (worktree) args.worktree_id = checkJobId(worktree, "worktree ID", false);
+    if (worktree) args.worktree_id = checkJobId(worktree, "worktree ID", false, "agent-worktree");
     args.files = parsePaths("agent-paths", "対象ファイルパス", true);
   } else if (operation === "create_worktree") {
     if (workspace) args.workspace = workspace;
     args.worktree_id = worktreeId();
-    args.base_sha = checkBaseSha($("agent-sha").value, true);
+    args.base_sha = checkBaseSha($("agent-sha").value, true, "agent-sha");
   } else if (operation === "apply_files") {
     args.worktree_id = worktreeId();
     args.files = collectApplyFiles("agent-file-rows", "must_not_exist");
@@ -1005,6 +1017,10 @@ const ADVANCED_INPUTS = ["ssh-target", "ssh-operation", "ssh-job",
 // 場合は送信前であることを nextAction 側でも示す（タスクBK）。
 async function runAdvanced(resultId, label, run, note) {
   if (advancedRunning) return;
+  for (const id of ADVANCED_INPUTS) $(id)?.removeAttribute("aria-invalid");
+  document.querySelectorAll(
+    "#ssh-file-rows [aria-invalid], #agent-file-rows [aria-invalid]")
+    .forEach((el) => el.removeAttribute("aria-invalid"));
   if (sshProbeRunning || agentProbeRunning) {
     showError(resultId, new Error(
       "接続確認の実行中は高度操作を実行できません。確認が終わってからもう一度押してください"));
@@ -1023,8 +1039,10 @@ async function runAdvanced(resultId, label, run, note) {
   frozen.forEach((el) => { el.disabled = true; });
   $(resultId).setAttribute("aria-busy", "true");
   show(resultId, "実行中…完了するまで他の高度操作はできません。入力欄も固定しています。");
+  let invalidField = null;
   try { await run(); }
   catch (e) {
+    invalidField = e && e.field ? e.field : null;
     const inputOnly = String(e && e.message || "").startsWith("入力エラー");
     showError(resultId, new Error(label + "を実行できませんでした: " +
       e.message + "。" + (inputOnly
@@ -1046,14 +1064,20 @@ async function runAdvanced(resultId, label, run, note) {
     $("agent-jobs-refresh").disabled = agentJobsRefreshing;
     syncAgentJobsRefreshTitle();
     $(resultId).removeAttribute("aria-busy");
+    // 検証は入力凍結中に行われるため、凍結を解いたここで対象欄へ
+    // aria-invalid とフォーカスを付ける（タスクCC）。
+    if (invalidField) {
+      invalidField.setAttribute("aria-invalid", "true");
+      invalidField.focus({ preventScroll: true });
+    }
   }
 }
 $("ssh-plan").onclick = () => runAdvanced("ssh-result",
   "SSH計画（対象「" + ($("ssh-target").value || "未選択") + "」）", async () => {
     // dry-run計画は標準操作列の計画。対象パス・プロファイル欄の
     // 現在値をそのまま使い、ジョブID不足は送信前に明示する。
-    const jobId = checkJobId($("ssh-job").value.trim(), "ジョブID", true);
-    const baseSha = checkBaseSha($("ssh-sha").value, false);
+    const jobId = checkJobId($("ssh-job").value.trim(), "ジョブID", true, "ssh-job");
+    const baseSha = checkBaseSha($("ssh-sha").value, false, "ssh-sha");
     show("ssh-result", requireResultObject(await post("/api/v1/remote/ssh/plan", {
       target: requireText("ssh-target", "ターゲット"), job_id: jobId,
       files: parsePaths("ssh-paths", "対象ファイルパス", false),
@@ -1115,13 +1139,57 @@ $("agent-jobs-refresh").onclick = async () => {
   }
 };
 const isSha = (v) => /^[0-9a-fA-F]{40}$/.test((v || "").trim());
-function ghGuard({ sha = false, baseSha = false, job = false } = {}) {
-  if (!$("github-source").value) return "ソースが未登録です";
-  if (sha && !isSha($("github-sha").value)) return "コミットSHAは40桁で入力してください";
-  if (baseSha && !isSha($("github-base-sha").value)) return "基底SHAは40桁で入力してください";
-  if (job && !$("github-job").value.trim()) return "ジョブIDを入力してください（検証記録の束縛に使います）";
+// 検証で止めた欄へ aria-invalid とフォーカスを付け、結果欄の
+// 文言だけにしない。PRタイトル・PR番号は未入力のまま確認
+// ダイアログを通ってサーバーの汎用エラーになっていたため、
+// 確認前にここで止める（タスクCC）。
+function ghGuard({ sha = false, baseSha = false, job = false,
+                   prTitle = false, prNumber = false } = {}) {
+  for (const id of ["github-source", "github-sha", "github-base-sha",
+                    "github-job", "github-profile", "github-pr-title",
+                    "github-pr-number"])
+    $(id).removeAttribute("aria-invalid");
+  const profile = $("github-profile").value.trim();
+  const checks = [
+    [!$("github-source").value, "github-source",
+     "ソースが未登録です。登録済みソースを選択してください"],
+    [sha && !isSha($("github-sha").value), "github-sha",
+     "コミットSHAは40桁で入力してください"],
+    [baseSha && !isSha($("github-base-sha").value), "github-base-sha",
+     "基底SHAは40桁で入力してください"],
+    [job && !$("github-job").value.trim(), "github-job",
+     "ジョブIDを入力してください（検証記録の束縛に使います）"],
+    [!!profile && !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(profile),
+     "github-profile",
+     "テストプロファイル名は英数字と - _（最大64文字）で入力してください（空欄なら default）"],
+    [prTitle && !$("github-pr-title").value.trim(), "github-pr-title",
+     "PRタイトルを入力してください"],
+    [prNumber && (!Number.isInteger(Number($("github-pr-number").value)) ||
+                  Number($("github-pr-number").value) < 1),
+     "github-pr-number", "PR番号は1以上の整数で入力してください"],
+  ];
+  for (const [bad, id, message] of checks) {
+    if (!bad) continue;
+    $(id).setAttribute("aria-invalid", "true");
+    $(id).focus({ preventScroll: true });
+    return message;
+  }
   return "";
 }
+for (const id of ["github-source", "github-sha", "github-base-sha",
+                  "github-job", "github-profile", "github-pr-title",
+                  "github-pr-number",
+                  "ssh-job", "ssh-sha", "ssh-paths", "ssh-directory",
+                  "ssh-profile", "agent-id", "agent-workspace",
+                  "agent-worktree", "agent-sha", "agent-paths",
+                  "agent-directory", "agent-profile"])
+  $(id).addEventListener("input",
+    (e) => e.target.removeAttribute("aria-invalid"));
+document.addEventListener("input", (e) => {
+  if (e.target.classList?.contains("apply-path") ||
+      e.target.classList?.contains("apply-expected"))
+    e.target.removeAttribute("aria-invalid");
+});
 // 検証と出口操作（ブランチ/PR/マージ/削除）は同じ入力（ソース・SHA・
 // ジョブ・プロファイル等）を共有するため、どちらか実行中は両方の
 // ボタンと入力欄を止める。検証中にマージしたり、実行中に入力を
@@ -1253,14 +1321,14 @@ $("github-pr-create").onclick = () => ghExit(
     title: $("github-pr-title").value, body: $("github-pr-body").value,
     confirm: true },
   "検証合格SHAでPRを作成しますか？\n検証記録（SHA＋ジョブID）が本文へ添付されます。",
-  { sha: true, job: true });
+  { sha: true, job: true, prTitle: true });
 $("github-pr-merge").onclick = () => ghExit(
   "/api/v1/remote/github/pull-request/merge",
   { ...ghCommon(), pr_number: Number($("github-pr-number").value),
     sha: $("github-sha").value, method: $("github-merge-method").value,
     confirm: true },
   "PRをマージしますか？\n競合がある場合は自動解決せず停止します。マージ後はマージ後SHAの再検証が必要です。",
-  { sha: true, job: true });
+  { sha: true, job: true, prNumber: true });
 $("github-branch-delete").onclick = () => ghExit(
   "/api/v1/remote/github/branch/delete",
   { source: $("github-source").value, sha: $("github-sha").value || null,

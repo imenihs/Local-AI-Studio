@@ -1489,5 +1489,34 @@ class ChatUxTest(unittest.TestCase):
         self.assertLess(handlers.index("if(!blob.size)"),
                         handlers.index("saveBlob(blob,fileName)"))
 
+    def test_login_partial_input_and_permission_notice(self):
+        # ユーザー名だけ／パスワードだけの入力はサーバーへ送るか
+        # 黙って無視され、不足欄が分からなかった。権限で隠れる
+        # 入口も理由が無かったため、不足欄と表示されない範囲を
+        # 示す（タスクCC）。
+        ui = self.js["index-ui.js"]
+        for marker in ("if(username&&!passInput.value)",
+                       "passInput.setAttribute('aria-invalid','true')",
+                       "ユーザーログインにはユーザー名と"
+                       "パスワードの両方が必要です",
+                       "if(!username&&passInput.value)",
+                       "userInput.setAttribute('aria-invalid','true')",
+                       "パスワードだけではログインできません",
+                       "input.setAttribute('aria-invalid','true');"
+                       "throw Error('APIキーか、ユーザー名と"
+                       "パスワードを入力してください。')",
+                       "const permissionNotice="
+                       "individual&&me.role==='chat'",
+                       "チャット利用者のため、開発接続・"
+                       "システム設定・ユーザー管理は表示されません",
+                       "共有キー接続のため、システム設定・"
+                       "ユーザー管理は表示されません"):
+            self.assertIn(marker, ui)
+        self.assertLess(ui.index("if(username&&!passInput.value)"),
+                        ui.index("'/api/auth/login'"))
+        self.assertLess(ui.index("const permissionNotice="),
+                        ui.index("$('accountNotice').textContent="
+                                 "notice||"))
+
 if __name__ == "__main__":
     unittest.main()
