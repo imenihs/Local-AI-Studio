@@ -191,6 +191,18 @@ class MarkdownDisplayTest(unittest.TestCase):
         out = html('```no-such-lang\nhello\n```')
         self.assertIn('hello', out)
 
+    def test_headings_are_demoted_below_screen_headings(self):
+        # 回答内の # が画面の h1（画面名）と同格に並ぶと見出し階層が
+        # 壊れるため、本文見出しは2段下げる（h4以降は h6 で止める）。
+        out = html('# 大見出し\n\n## 中見出し\n\n#### 小見出し')
+        self.assertIn('<h3>大見出し</h3>', out)
+        self.assertIn('<h4>中見出し</h4>', out)
+        self.assertIn('<h6>小見出し</h6>', out)
+        self.assertNotIn('<h1>', out)
+        self.assertNotIn('<h2>', out)
+        # コードブロック内の見出し記号は変換対象にしない。
+        self.assertIn('# 見出しではない', html('```\n# 見出しではない\n```'))
+
     def test_links_and_images_stay_disabled(self):
         self.assertNotIn('<a ', html('[x](https://example.com)'))
         self.assertNotIn('<img', html('![x](https://example.com/a.png)'))
@@ -201,7 +213,9 @@ class MarkdownDisplayTest(unittest.TestCase):
         # インラインコードの地色・表見出し・見出しスケール（画面のみ）。
         self.assertIn('.rendered :not(pre)>code', css)
         self.assertIn('.rendered th{background:', css)
-        self.assertIn('.rendered h1{font-size:1.5em}', css)
+        # 本文見出しは h3 以降へ格下げされるため、最大サイズは h3。
+        self.assertIn('.rendered h3{font-size:1.5em}', css)
+        self.assertNotIn('.rendered h1{font-size', css)
         self.assertIn('.codeLang{', css)
         # コードブロックの言語ラベルと、コピー後ラベルの復帰。
         # 復帰時は読み上げ名（言語・行数入り）も元へ戻す（タスクP）。

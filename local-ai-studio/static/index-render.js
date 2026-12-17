@@ -22,12 +22,16 @@ async function downloadFrom(path,name){const r=await directFetch(appPath(path),{
 function applyHtml(el,html){
     el.innerHTML=html;
     el.classList.add('rendered');
+    // 横スクロールする表はフォーカスできる要素が無いとキーボードで
+    // 送れないため、領域自体をタブ到達可能にする（タスクCH）。
+    for(const table of el.querySelectorAll('table')){table.tabIndex=0;table.setAttribute('aria-label','表（横スクロール可能）')}
     for(const pre of el.querySelectorAll('pre')){
         const code=pre.textContent,tools=document.createElement('div'),b=document.createElement('button'),d=document.createElement('button'),label=document.createElement('span');
         tools.className='codeTools';
         // 言語名を左端に表示し、何のコードか一目で分かるようにする。
         label.className='codeLang';label.textContent=((pre.querySelector('code')?.className||'').match(/language-(\S+)/)||[])[1]||'コード';
         const codeDesc=label.textContent+'のコード（'+code.split('\n').length+'行）';
+        pre.tabIndex=0;pre.setAttribute('aria-label',codeDesc+'（スクロール可能）');
         b.type='button';b.className='copyCode';b.textContent='コードをコピー';b.ariaLabel=codeDesc+'をコピー';b.title=b.ariaLabel;
         let copyTimer=null;
         // 連打でコピーを重ねず、前回の「コピー済み」復帰タイマーが

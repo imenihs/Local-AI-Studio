@@ -84,11 +84,11 @@ button,select,form,dialog,.user,.chip{border:1px solid CanvasText}
 .rendered>:first-child{margin-top:0}
 .rendered>:last-child{margin-bottom:0}
 .rendered p,.rendered ul,.rendered ol,.rendered blockquote{margin:.6em 0}
-.rendered h1,.rendered h2,.rendered h3,.rendered h4,.rendered h5,.rendered h6{line-height:1.35;margin:.9em 0 .4em}
-.rendered h1{font-size:1.5em}
-.rendered h2{font-size:1.3em}
-.rendered h3{font-size:1.15em}
-.rendered h4,.rendered h5,.rendered h6{font-size:1em}
+.rendered h3,.rendered h4,.rendered h5,.rendered h6{line-height:1.35;margin:.9em 0 .4em}
+.rendered h3{font-size:1.5em}
+.rendered h4{font-size:1.3em}
+.rendered h5{font-size:1.15em}
+.rendered h6{font-size:1em}
 .rendered ul,.rendered ol{padding-left:1.6em}
 .rendered li{margin:.2em 0}
 .rendered :not(pre)>code{background:rgba(127,127,127,.2);padding:.1em .35em;border-radius:5px;overflow-wrap:anywhere}

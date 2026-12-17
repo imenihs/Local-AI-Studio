@@ -1,5 +1,6 @@
 # チャット本文のMarkdownを安全にHTML化する。数式はテキストとして温存し、描画は表示側に委ねる。
 """Safe Markdown rendering and math token preservation."""
+import re
 from markdown_it import MarkdownIt
 from markdown_it.rules_inline import StateInline
 from pygments import highlight
@@ -44,5 +45,12 @@ def render_markdown(p:dict):
     # 表と打ち消し（~~..~~、モデル出力で頻出）は有効化する。
     md=MarkdownIt('commonmark',{'html':False,'linkify':False,'highlight':highlight_code}).enable(['table','strikethrough']).disable(['image','link','autolink'])
     md.inline.ruler.before('escape','local_math',math_rule)
-    return {'html':md.render(str(p.get('text',''))[:200000])}
+    rendered=md.render(str(p.get('text',''))[:200000])
+    # 本文見出しは画面の h1（画面名）・h2（モーダル等）の下に置くため
+    # 2段下げる（h1→h3、h4以降→h6）。表示サイズはCSS側で従来どおり。
+    # 生HTMLは無効化済みのため、ここで置換する見出しは変換結果だけ。
+    demoted=re.sub(r'<(/?)h([1-6])>',
+                   lambda m:f"<{m.group(1)}h{min(6,int(m.group(2))+2)}>",
+                   rendered)
+    return {'html':demoted}
 

@@ -35,6 +35,10 @@ class PrintThemeUiTest(unittest.TestCase):
         self.index = (ROOT / "static" / "index.css").read_text(encoding="utf-8")
         self.remote = (ROOT / "static" / "remote.css").read_text(encoding="utf-8")
         self.dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        self.index_html = (ROOT / "static" / "index.html").read_text(
+            encoding="utf-8")
+        self.remote_html = (ROOT / "static" / "remote.html").read_text(
+            encoding="utf-8")
 
     def test_dark_remains_the_default(self):
         # ライト化は OS 設定追随のみで、既定のダーク配色は変えない。
@@ -125,6 +129,26 @@ class PrintThemeUiTest(unittest.TestCase):
         self.assertIn("#diffText .diff-add,#diffText .diff-del,"
                       "#diffText .diff-hunk,#diffText .diff-meta"
                       "{color:#000000}", printed)
+
+    def test_theme_color_and_favicon_match_screen_background(self):
+        # ブラウザの枠色が画面背景と食い違うと、ライト設定でも
+        # ダークの帯が残る。theme-color は各画面の --bg とそろえ、
+        # favicon は外部取得なしのデータURIでタブを識別できるようにする。
+        for page, dark, light in (
+                (self.index_html, "#212224", "#ffffff"),
+                (self.remote_html, "#212224", "#ffffff"),
+                (self.dev, "#181818", "#eef0f3")):
+            self.assertIn(
+                f'<meta name="theme-color" '
+                f'media="(prefers-color-scheme: dark)" content="{dark}">',
+                page)
+            self.assertIn(
+                f'<meta name="theme-color" '
+                f'media="(prefers-color-scheme: light)" content="{light}">',
+                page)
+            self.assertIn('<link rel="icon" href="data:image/svg+xml,',
+                          page)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#212224"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23212224'/%3E%3Ctext x='32' y='44' font-size='36' font-family='sans-serif' font-weight='bold' fill='%239bbaf1' text-anchor='middle'%3EL%3C/text%3E%3C/svg%3E">
 <title>外部プロジェクト開発 — Local AI Studio</title>
 <link rel="stylesheet" href="static/remote.css">
 </head>
@@ -47,7 +48,7 @@
         <a class="panel-back" href="#status">← 概要へ戻る</a>
   <div class="section-head"><div><h2 id="ssh-heading">SSH接続</h2><p class="sub">対象PCへ直接接続する方式。対象PCに常駐プログラムは不要。</p></div><span id="ssh-state" class="badge">取得中</span></div>
   <ol class="steps" aria-label="準備状況"><li data-step="ssh-1"><span class="badge">未確認</span> 登録</li><li data-step="ssh-2"><span class="badge">未確認</span> 有効化</li><li data-step="ssh-3"><span class="badge">未確認</span> 選択先の接続確認</li></ol>
-  <div class="step" id="ssh-step1"><h3>登録済みの接続先</h3><div class="method-settings" data-config-only><label class="check"><input type="checkbox" id="set-allow-ssh"> SSH方式を有効化</label><span class="note">変更後は上部で保存</span></div><div id="ssh-target-list" class="table-scroll"><p class="note">読み込み中…</p></div><details id="ssh-editor" class="editor" data-config-only><summary id="ssh-editor-summary" tabindex="-1">＋ SSH接続先を登録・編集</summary><p class="note">対象PCの接続情報とプロジェクトを指定します。詳細な試験設定は必要な場合だけ変更してください。</p>    <div class="fields">
+  <div class="step" id="ssh-step1"><h3>登録済みの接続先</h3><div class="method-settings" data-config-only><label class="check"><input type="checkbox" id="set-allow-ssh"> SSH方式を有効化</label><span class="note">変更後は上部で保存</span></div><div id="ssh-target-list" class="table-scroll" tabindex="0" role="region" aria-label="SSH接続先一覧（横スクロール可能）"><p class="note">読み込み中…</p></div><details id="ssh-editor" class="editor" data-config-only><summary id="ssh-editor-summary" tabindex="-1">＋ SSH接続先を登録・編集</summary><p class="note">対象PCの接続情報とプロジェクトを指定します。詳細な試験設定は必要な場合だけ変更してください。</p>    <div class="fields">
       <label>名前（呼び名）
         <input id="set-ssh-name" placeholder="例: my-project" autocapitalize="off" autocorrect="off" spellcheck="false">
         <small class="hint">この画面とMCPで使う名前です。英数字と - _ が使えます。</small></label>
@@ -75,7 +76,7 @@
     <p class="note">保存済みの接続先を選択します。未確認・失敗・成功を区別します。</p>
     <label>ターゲット <select id="ssh-target"></select></label>
     <button id="ssh-probe" class="primary" disabled title="SSH接続先を登録して選択すると接続確認できます">接続を確認</button>
-    <pre id="ssh-result" class="result" role="status" aria-live="polite"></pre>
+    <pre id="ssh-result" class="result" tabindex="0" role="status" aria-live="polite"></pre>
   </div>
     <details>
     <summary>高度な操作（固定操作の手動実行・dry-run計画）</summary>
@@ -121,7 +122,7 @@
         <a class="panel-back" href="#status">← 概要へ戻る</a>
   <div class="section-head"><div><h2 id="agent-heading">クライアントエージェント</h2><p class="sub">対象PCからStudioに接続する方式。SSHで直接接続できないPCにも対応。</p></div><span id="agent-state" class="badge">取得中</span></div>
   <ol class="steps" aria-label="準備状況"><li data-step="agent-1"><span class="badge">未確認</span> 有効化</li><li data-step="agent-2"><span class="badge">未確認</span> 登録</li><li data-step="agent-3"><span class="badge">未確認</span> 選択先の接続確認</li></ol>
-  <div class="step" id="agent-step1"><h3>登録済みの端末</h3><div class="method-settings" data-config-only><label class="check"><input type="checkbox" id="set-agent-enabled"> エージェント方式を有効化</label><span class="note">変更後は上部で保存</span></div><div id="agents" class="table-scroll">読み込み中…</div><div id="settings-agents" class="table-scroll" hidden></div>
+  <div class="step" id="agent-step1"><h3>登録済みの端末</h3><div class="method-settings" data-config-only><label class="check"><input type="checkbox" id="set-agent-enabled"> エージェント方式を有効化</label><span class="note">変更後は上部で保存</span></div><div id="agents" class="table-scroll" tabindex="0" role="region" aria-label="登録済み端末一覧（横スクロール可能）">読み込み中…</div><div id="settings-agents" class="table-scroll" tabindex="0" role="region" aria-label="設定側の登録済み端末一覧（横スクロール可能）" hidden></div>
     <details data-config-only><summary>詳細設定</summary><label>ジョブ貸出期限（秒） <input id="set-agent-lease" type="number" inputmode="numeric" value="120" min="10" max="3600"><small class="hint">通常は120秒。変更は設定保存で確定します。</small></label></details>
     <details id="agent-editor" data-config-only><summary>＋ 端末を登録・配置バンドルを発行</summary><p class="note">登録は即時実行です。バンドルには一度だけ発行される資格情報が含まれるため、安全に取り扱ってください。</p>    <div class="fields">
       <label>登録名
@@ -143,7 +144,7 @@
       <li>展開先のREADMEの手順で install を実行します（管理者権限不要。Windowsはタスクスケジューラ、Linuxはsystemd userへ常駐登録されます）。</li>
       <li>start で起動し、status で稼働を確認します。</li>
       <li>下の一覧で状態がオンラインになっていることを確認し、接続確認（probeジョブ）を実行します。</li>
-    </ol></details></details><pre id="agent-token" class="result" role="status" aria-live="polite"></pre>
+    </ol></details></details><pre id="agent-token" class="result" tabindex="0" role="status" aria-live="polite"></pre>
   </div>
     <div class="step" id="agent-step3">
     <h3>接続確認・ジョブ</h3>
@@ -151,8 +152,8 @@
     <label>エージェント <select id="agent-probe-target"></select></label>
     <button id="agent-probe" class="primary" disabled title="端末を登録して選択すると接続確認できます">接続を確認</button>
     <button id="agent-jobs-refresh">ジョブ一覧を更新</button>
-    <div id="agent-jobs" class="table-scroll"><p class="note">端末を選択してください。</p></div>
-    <pre id="agent-result" class="result" role="status" aria-live="polite"></pre>
+    <div id="agent-jobs" class="table-scroll" tabindex="0" role="region" aria-label="端末ジョブ一覧（横スクロール可能）"><p class="note">端末を選択してください。</p></div>
+    <pre id="agent-result" class="result" tabindex="0" role="status" aria-live="polite"></pre>
   </div>
     <details>
     <summary>高度な操作（固定操作ジョブの手動投入）</summary>
@@ -199,7 +200,7 @@
         <a class="panel-back" href="#status">← 概要へ戻る</a>
   <div class="section-head"><div><h2 id="gh-heading">GitHubリポジトリ</h2><p class="sub">指定コミットの取得・検証と、承認されたブランチ・PR操作。</p></div><span id="github-state" class="badge">取得中</span></div>
   <ol class="steps" aria-label="準備状況"><li data-step="gh-1"><span class="badge">未確認</span> 登録</li><li data-step="gh-2"><span class="badge">未確認</span> 有効化</li><li data-step="gh-3"><span class="badge">未確認</span> 検証（SHA単位）</li></ol>
-  <div class="step" id="gh-step1"><h3>登録済みのリポジトリ</h3><div class="method-settings" data-config-only><label class="check"><input type="checkbox" id="set-allow-github"> GitHub方式を有効化</label><span class="note">変更後は上部で保存</span></div><div id="github-source-list" class="table-scroll"><p class="note">読み込み中…</p></div><details id="gh-editor" class="editor" data-config-only><summary id="gh-editor-summary" tabindex="-1">＋ GitHubソースを登録・編集</summary><p class="note">このPCのクローンと固定作業ブランチを登録します。既定ではGitHubへの書き込みを許可しません。</p>    <div class="fields">
+  <div class="step" id="gh-step1"><h3>登録済みのリポジトリ</h3><div class="method-settings" data-config-only><label class="check"><input type="checkbox" id="set-allow-github"> GitHub方式を有効化</label><span class="note">変更後は上部で保存</span></div><div id="github-source-list" class="table-scroll" tabindex="0" role="region" aria-label="GitHubソース一覧（横スクロール可能）"><p class="note">読み込み中…</p></div><details id="gh-editor" class="editor" data-config-only><summary id="gh-editor-summary" tabindex="-1">＋ GitHubソースを登録・編集</summary><p class="note">このPCのクローンと固定作業ブランチを登録します。既定ではGitHubへの書き込みを許可しません。</p>    <div class="fields">
       <label>名前（呼び名）
         <input id="set-gh-name" placeholder="例: my-project" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
       <label>リポジトリルート（このPC上のクローン）
@@ -249,7 +250,7 @@
       <p class="note">マージ後は表示されるマージ後SHAを「取得して検証」で再検証してから、
       ブランチを削除してください。対象PCへの反映は別途承認です。</p>
     </fieldset></details>
-    <pre id="github-result" class="result" role="status" aria-live="polite"></pre>
+    <pre id="github-result" class="result" tabindex="0" role="status" aria-live="polite"></pre>
   </div>
   <details><summary>GitHub認証・ブランチ運用について</summary><p>作業ブランチはプロジェクトごとに1本。認証はgitの資格情報ヘルパーとgh CLIを使用し、PATは保存しません。PR・マージ・削除はサーバー側の検証・承認を必須とします。</p></details>
 </section>
@@ -276,7 +277,7 @@
     <p id="grant-dirty" class="note" role="status" aria-live="polite" hidden>未保存の割当変更があります。「割当を保存」で確定します（上部の「設定を保存」の対象外で、ユーザーを切り替えると破棄されます）。</p>
     <button type="button" id="grant-reload">再読み込み</button>
     <button type="button" id="grant-save" class="primary" disabled title="対象ユーザーを読み込むと使えます（上部の「設定を保存」とは別に、資源割当だけを保存します）" aria-label="割当を保存（資源割当だけを保存。上部の設定を保存とは別）">割当を保存</button>
-    <pre id="grant-result" class="result" role="status" aria-live="polite"></pre>
+    <pre id="grant-result" class="result" tabindex="0" role="status" aria-live="polite"></pre>
   </div>
 </section>
       <section id="backup" class="remote-panel" aria-labelledby="backup-heading">
@@ -287,11 +288,11 @@
     <div id="backup-status" aria-live="polite"><p class="note">読み込み中…</p></div>
     <button type="button" id="backup-reload">状態を再読み込み</button>
     <button type="button" id="backup-create" class="primary" disabled title="バックアップ状態を確認すると使えます">今すぐバックアップを作成</button>
-    <pre id="backup-result" class="result" role="status" aria-live="polite"></pre>
+    <pre id="backup-result" class="result" tabindex="0" role="status" aria-live="polite"></pre>
     <details>
       <summary>保存先・定期実行の設定方法</summary>
       <p class="note">保存先は <code>local-ai-studio/config.local.json</code>（git管理外）に指定します。未指定のままでは作成せず、エラーで知らせます。変更は再起動なしで反映されます（定期実行は最大60秒後）。</p>
-      <pre class="result">{
+      <pre class="result" tabindex="0" aria-label="バックアップ設定例（スクロール可能）">{
   "backup": {
     "destination": "D:/backups/local-ai-studio",
     "retention_days": 14,
@@ -311,12 +312,12 @@
     <p class="note">更新は数GBのダウンロードになる場合があり、その間は新しい生成・ジョブのモデル呼び出しが待たされます。生成・開発ジョブが実行中の間は更新を開始できません（理由を表示します）。レジストリに無いローカル作成モデルは更新確認が失敗し、その理由を表示します。</p>
     <button type="button" id="models-reload">一覧を再読み込み</button>
     <button type="button" id="models-check" class="primary">更新を確認</button>
-    <div id="models-list" class="table-scroll" aria-live="polite"><p class="note">読み込み中…</p></div>
+    <div id="models-list" class="table-scroll" tabindex="0" role="region" aria-label="モデル一覧（横スクロール可能）" aria-live="polite"><p class="note">読み込み中…</p></div>
     <div id="models-progress" hidden>
       <progress id="models-progress-bar" max="100" value="0" aria-label="モデル更新の進捗"></progress>
       <span id="models-progress-text" role="status" aria-live="polite"></span>
     </div>
-    <pre id="models-result" class="result" role="status" aria-live="polite"></pre>
+    <pre id="models-result" class="result" tabindex="0" role="status" aria-live="polite"></pre>
   </div>
 </section>
       <section id="audit" class="remote-panel" aria-labelledby="audit-heading">
@@ -334,7 +335,7 @@
     <button type="button" id="audit-prev" disabled title="検索すると使えます">← 新しい50件</button>
     <button type="button" id="audit-next" disabled title="検索すると使えます">古い50件 →</button>
     <p id="audit-result" class="note" role="status" aria-live="polite">「検索」で直近の記録を表示します。</p>
-    <div id="audit-entries" class="table-scroll" aria-live="polite"></div>
+    <div id="audit-entries" class="table-scroll" tabindex="0" role="region" aria-label="監査ログ一覧（横スクロール可能）" aria-live="polite"></div>
   </div>
 </section>
     </div>

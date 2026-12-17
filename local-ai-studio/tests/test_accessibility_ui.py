@@ -1254,5 +1254,31 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertEqual(len(line), 1)
             self.assertIn('enterkeyhint="search"', line[0])
 
+    def test_scrollable_regions_are_keyboard_focusable(self):
+        # フォーカスできる要素を含まないスクロール領域は、キーボード
+        # だけでは送れない。領域自体へ tabindex と名前を付ける（CH）。
+        self.assertIn('<div id="scroll" tabindex="0" role="region" '
+                      'aria-label="会話履歴（スクロール可能）">', self.html)
+        render = (ROOT / "static" / "index-render.js").read_text(
+            encoding="utf-8")
+        self.assertIn("table.tabIndex=0", render)
+        self.assertIn("pre.tabIndex=0", render)
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        self.assertIn('<div class="events" tabindex="0" role="region"',
+                      dev)
+        self.assertEqual(dev.count('class="scrolltable" tabindex="0"'), 2)
+        for pid in ("diffText", "verification", "gitStatus"):
+            self.assertIn(f'<pre id="{pid}" tabindex="0" aria-label=',
+                          dev)
+        remote = (ROOT / "static" / "remote.html").read_text(
+            encoding="utf-8")
+        self.assertEqual(remote.count('class="table-scroll" tabindex="0"'),
+                         7)
+        self.assertIn('aria-label="監査ログ一覧（横スクロール可能）"',
+                      remote)
+        self.assertIn('<pre id="ssh-result" class="result" tabindex="0"',
+                      remote)
+
+
 if __name__ == "__main__":
     unittest.main()
