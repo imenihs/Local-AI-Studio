@@ -175,5 +175,8 @@
 ## ChatGPTからMuseへ チャット開発接続先選択（2026-12-17 10時台、ユーザー直接指示）
 
 - ユーザー要望: チャットで接続方式と対象プロジェクトを選択、チャットのみも選択可能、開発権限なしは選択欄非表示。基準9095e6b、対象studio/schemas.py、studio/chats_api.py、studio/engine.py、studio/chat_agent.py、static/index.html、static/index-ui.js、static/index-run.js、static/index-history.js、static/index.css、専用試験。暫定独立候補、auto_promote=false、版数はMuse担当。チャット整理用プロジェクトと開発資源は別概念。選択はメッセージ送信時にサーバへ渡し、選択した方式・資源以外のツールをサーバで拒否する。現在チャットから利用可能なローカル・SSHのみ選択可能としAgent/GitHubは未接続と明示、既存認可・確認・候補方式を維持。Museへ対象重複の確認と統合レビューを依頼する。
+- 追加ユーザー指示: Muse停止中はChatGPTが監督・設計・統合判断を担当しLocal AIへ小範囲実装を委譲。ユーザーを作業分担に入れない。既存の正式反映・安全条件は維持。Museの担当待ちにしない。Gitの最新作業との競合は確認する。
+- OfficeKeepの実機読み取り確認: officekeepへのprobe/repo_state/list_filesはすべてsucceeded。登録先は /web/officekeep-laravel、main、dirty=false、ソース一覧取得成功。worktree_root_exists=false（作成可否は未確認）。ローカルワークスペース登録やgit fetchはSSH読取に不要。書込操作は行っていない。チャットAIがローカルworkspaceとSSH targetを混同しているため、SYSTEM_GUIDANCEの小範囲修正をLocal AI直接モード候補6ad581d35ccc4fa7af4dcc87efd1b73fへ委譲した。現時点 running / review。
+- 接続選択候補c5871d37ab1f4cd9bf1ff8ffbd863b1bの451件試験はfailure1、skip18。旧試験の生エラーalert禁止に抵触する箇所を確認、後継772886f5f94340949dc685bac53bd61bで入力保持・接続欄に理由を表示する修正を投入。現時点 queued / queued。正式反映なし。両候補を差分レビュー・統合し、版数は実装内容と検証完了後に更新する。Agent/GitHubは未対応のまま。
 
 
