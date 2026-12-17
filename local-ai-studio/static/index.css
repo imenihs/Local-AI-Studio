@@ -1079,5 +1079,32 @@ progress{max-width:100%;vertical-align:middle}
 @media(pointer:coarse){
 input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):not([type=hidden]){min-height:44px}
 }
+/* PDF以外のファイルへのリンクは通常のリンクと
+   見分けが付かず、押して初めて圧縮・データ・
+   テキスト・文書・実行ファイルであることが
+   分からなかったため、種別の印でも示す
+   （別窓・ダウンロード・ポップアップの印と
+   重なる場合はそちらを優先し、言語の印は
+   詳細度で優先される）。表の見出しセルは
+   行・列の区別なく中央寄せで、行見出しの
+   長い名称が中央に寄って読み取りにくかった
+   ため、行見出しは行頭寄せ・列見出しは
+   中央寄せへそろえる。ページ内リンクの
+   移動先が節・項目の中にある場合は移動先
+   自体だけが示され、どの節・項目の中か
+   分かりにくかったため、含む側も破線で示す
+   （移動先自体が節・項目の場合は従来の
+   実線を保つ）（タスクDX）。 */
+@media screen{
+a[href$=".zip" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".tar" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".gz" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".tgz" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".7z" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".rar" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".bz2" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".xz" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after{content:" [圧縮ファイル]";font-size:.85em;color:var(--muted)}
+a[href$=".csv" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".json" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".xml" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".yaml" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".yml" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".toml" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after{content:" [データファイル]";font-size:.85em;color:var(--muted)}
+a[href$=".txt" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".md" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".log" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after{content:" [テキストファイル]";font-size:.85em;color:var(--muted)}
+a[href$=".doc" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".docx" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".xls" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".xlsx" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".ppt" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".pptx" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".odt" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".ods" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".odp" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".rtf" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".epub" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after{content:" [文書ファイル]";font-size:.85em;color:var(--muted)}
+a[href$=".exe" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".msi" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".dmg" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".pkg" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".deb" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".rpm" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after,a[href$=".appimage" i]:not([target=_blank]):not([download]):not([aria-haspopup])::after{content:" [実行ファイル]";font-size:.85em;color:var(--muted)}
+section:target-within:not(:target),article:target-within:not(:target){outline:1px dashed var(--accent);outline-offset:4px}
+li:target-within:not(:target){outline:1px dashed var(--accent);outline-offset:2px}
+}
+th[scope=row],th[scope=rowgroup]{text-align:start}
+th[scope=col],th[scope=colgroup]{text-align:center}
 
 

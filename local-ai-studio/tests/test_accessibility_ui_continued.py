@@ -204,6 +204,68 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 ":not([type=hidden]){min-height:44px}",
                 css)
 
+    def test_file_link_kind_markers(self):
+        # PDF以外のファイルへのリンクは通常の
+        # リンクと見分けが付かず、押して初めて
+        # 圧縮・データ・テキスト・文書・実行
+        # ファイルであることが分からなかった
+        # ため、種別の印でも示す（別窓・
+        # ダウンロード・ポップアップの印と
+        # 重なる場合はそちらを優先する）
+        # （タスクDX）。
+        excl = (":not([target=_blank])"
+                ":not([download])"
+                ":not([aria-haspopup])::after")
+        categories = (
+                (('zip', 'tar', 'gz', 'tgz', '7z', 'rar', 'bz2', 'xz'), '圧縮ファイル'),
+                (('csv', 'json', 'xml', 'yaml', 'yml', 'toml'), 'データファイル'),
+                (('txt', 'md', 'log'), 'テキストファイル'),
+                (('doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'odt', 'ods', 'odp', 'rtf', 'epub'), '文書ファイル'),
+                (('exe', 'msi', 'dmg', 'pkg', 'deb', 'rpm', 'appimage'), '実行ファイル'),
+        )
+        for css in self.screens:
+            for exts, label in categories:
+                expected = ",".join(
+                    'a[href$=".%s" i]%s' % (ext, excl)
+                    for ext in exts)
+                expected += (
+                    '{content:" [' + label + ']";'
+                    "font-size:.85em;"
+                    "color:var(--muted)}")
+                self.assertIn(expected, css)
+
+    def test_table_header_scope_alignment(self):
+        # 表の見出しセルは行・列の区別なく
+        # 中央寄せで、行見出しの長い名称が
+        # 中央に寄って読み取りにくかったため、
+        # 行見出しは行頭寄せ・列見出しは
+        # 中央寄せへそろえる（タスクDX）。
+        for css in self.screens:
+            self.assertIn(
+                "th[scope=row],th[scope=rowgroup]"
+                "{text-align:start}", css)
+            self.assertIn(
+                "th[scope=col],th[scope=colgroup]"
+                "{text-align:center}", css)
+
+    def test_target_within_ancestor_outline(self):
+        # ページ内リンクの移動先が節・項目の
+        # 中にある場合は移動先自体だけが示され、
+        # どの節・項目の中か分かりにくかった
+        # ため、含む側も破線で示す（移動先自体が
+        # 節・項目の場合は従来の実線を保つ）
+        # （タスクDX）。
+        for css in self.screens:
+            self.assertIn(
+                "section:target-within:not(:target),"
+                "article:target-within:not(:target)"
+                "{outline:1px dashed var(--accent);"
+                "outline-offset:4px}", css)
+            self.assertIn(
+                "li:target-within:not(:target)"
+                "{outline:1px dashed var(--accent);"
+                "outline-offset:2px}", css)
+
 
 if __name__ == "__main__":
     unittest.main()
