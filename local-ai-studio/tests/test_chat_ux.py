@@ -1134,5 +1134,19 @@ class ChatUxTest(unittest.TestCase):
                        "「資料」をもう一度押して確認してください。"):
             self.assertIn(marker, handlers)
 
+    def test_connection_targets_failure_explains_reason_and_next(self):
+        # 接続先一覧の取得失敗は理由と、対象が選べない状態、
+        # チャットのみで送る手順を示す（タスクBL）。
+        ui = self.js["index-ui.js"]
+        for marker in ("接続先一覧を取得できませんでした: '+err.message+",
+                       "ローカル／SSHの対象は選べません。",
+                       "接続とログイン・開発権限を確認して"
+                       "ページを再読み込みしてください。",
+                       "接続方式を「チャットのみ（接続なし）」へ"
+                       "選び直してください。"):
+            self.assertIn(marker, ui)
+        self.assertNotIn("接続先一覧を取得できません。再読み込みするか"
+                         "チャットのみを選択してください。", ui)
+
 if __name__ == "__main__":
     unittest.main()

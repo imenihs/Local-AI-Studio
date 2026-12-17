@@ -876,5 +876,17 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(marker, dev)
         self.assertNotIn("text('gitStatus','取得失敗: '", dev)
 
+    def test_dev_account_badge_failure_explains_reason_and_retry(self):
+        # 主体表示の取得失敗は理由と未確認の範囲、再試行方法を
+        # 示し、古いセッション期限titleを残さない（タスクBL）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("accountLabel='主体表示の取得失敗: '+e.message+",
+                       "ログイン主体と権限は確認できていません。",
+                       "接続を確認して「更新」を押してください",
+                       "el.title=accountLabel.startsWith"
+                       "('主体表示の取得失敗')?accountLabel:"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("accountLabel='主体表示の取得失敗';", dev)
+
 if __name__ == "__main__":
     unittest.main()

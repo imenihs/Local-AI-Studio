@@ -1093,5 +1093,29 @@ class RemoteUXTest(unittest.TestCase):
             self.assertIn(marker, js)
         self.assertNotIn("catch (e) { showError(resultId, e); }", js)
 
+    def test_account_badge_and_settings_save_failure_explain_state(self):
+        # 主体表示の取得失敗は理由と未確認の範囲、設定保存失敗は
+        # 未保存変更が残ることと保存済み不明時の確認手順を示す
+        # （タスクBL）。
+        js = (ROOT / "remote.js").read_text(encoding="utf-8")
+        for marker in ('accountLabel = "主体表示の取得失敗: " + e.message +',
+                       '"。ログイン主体と権限は確認できていません。"',
+                       '"接続を確認して「状態を更新」を押してください"',
+                       'el.title = accountLabel.startsWith'
+                       '("主体表示の取得失敗")'):
+            self.assertIn(marker, js)
+        self.assertNotIn('accountLabel = "主体表示の取得失敗";', js)
+        settings = (ROOT / "remote-settings.js").read_text(
+            encoding="utf-8")
+        for marker in ('"設定を保存できませんでした: " + e.message +',
+                       '"。未保存の変更は画面に残っています。'
+                       '接続と保存権限を"',
+                       '"確認して、「設定を保存」をもう一度'
+                       '押してください。"',
+                       '"保存済みかどうか不明な場合は、先に'
+                       '「状態を更新」で"',
+                       '"現在の設定を確認してください。"'):
+            self.assertIn(marker, settings)
+
 
 

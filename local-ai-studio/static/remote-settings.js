@@ -897,7 +897,16 @@ async function saveSettings() {
     loadStatus().catch(() => { if ($("settings-result").textContent === savedText) $("settings-result").textContent +=
       "\n\n設定は保存しましたが、状態表示を再読み込みできませんでした。" +
       "「状態を更新」を押してください。再保存は不要です。"; });
-  } catch (e) { showError("settings-result", e); }
+  } catch (e) {
+    // 生エラーだけでは未保存変更が残るか、保存済みか不明な場合に
+    // 押し直してよいか分からない（タスクBL）。
+    showError("settings-result", new Error(
+      "設定を保存できませんでした: " + e.message +
+      "。未保存の変更は画面に残っています。接続と保存権限を" +
+      "確認して、「設定を保存」をもう一度押してください。" +
+      "保存済みかどうか不明な場合は、先に「状態を更新」で" +
+      "現在の設定を確認してください。"));
+  }
   finally {
     $("settings-result").removeAttribute("aria-busy");
     savingSettings = false;

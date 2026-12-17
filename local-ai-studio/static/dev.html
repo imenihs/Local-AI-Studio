@@ -65,7 +65,7 @@ function accountRemaining(seconds){
 }
 function renderAccountBadge(){
     const el=$('accountBadge');if(!el)return;
-    if(!accountExpiresAt){el.textContent=accountLabel;el.classList.remove('warn');return}
+    if(!accountExpiresAt){el.textContent=accountLabel;el.classList.remove('warn');el.title=accountLabel.startsWith('主体表示の取得失敗')?accountLabel:'ログイン主体・ロール・セッション期限';return}
     const seconds=(accountExpiresAt-Date.now())/1000;
     if(seconds<=0){
         el.textContent=accountLabel+' / セッション期限切れ。再度ログインしてください';
@@ -103,7 +103,7 @@ async function loadAccountBadge(){
     try{const me=await api('/api/auth/me');if(ticket!==accountBadgeTicket)return;setAccountBadge(me)}
     catch(e){if(ticket!==accountBadgeTicket)return;
         if(e.status===401)setAccountBadge(null);
-        else{accountExpiresAt=null;if(accountTimer){clearInterval(accountTimer);accountTimer=null}accountLabel='主体表示の取得失敗';renderAccountBadge()}
+        else{accountExpiresAt=null;if(accountTimer){clearInterval(accountTimer);accountTimer=null}accountLabel='主体表示の取得失敗: '+e.message+'。ログイン主体と権限は確認できていません。接続を確認して「更新」を押してください';renderAccountBadge()}
     }
 }
 // 背景タブではタイマーが間引かれるため、戻った時点で即時再描画する。

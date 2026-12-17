@@ -163,6 +163,8 @@ function renderAccountBadge() {
   if (!accountExpiresAt) {
     el.textContent = accountLabel;
     el.classList.remove("warn");
+    el.title = accountLabel.startsWith("主体表示の取得失敗")
+      ? accountLabel : "ログイン主体・ロール・セッション期限";
     return;
   }
   const seconds = (accountExpiresAt - Date.now()) / 1000;
@@ -228,7 +230,9 @@ async function loadAccountBadge() {
     } else {
       accountExpiresAt = null;
       if (accountTimer) { clearInterval(accountTimer); accountTimer = null; }
-      accountLabel = "主体表示の取得失敗";
+      accountLabel = "主体表示の取得失敗: " + e.message +
+        "。ログイン主体と権限は確認できていません。" +
+        "接続を確認して「状態を更新」を押してください";
       renderAccountBadge();
     }
   }

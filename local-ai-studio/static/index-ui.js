@@ -429,7 +429,9 @@ async function refreshDevelopmentConnections(me){
         if(ticket!==connectionTicket)return;
         connectionLoading=false;
         setConnectionChoices({local:[],ssh:[]});
-        $('connectionNotice').textContent='接続先一覧を取得できません。再読み込みするかチャットのみを選択してください。';
+        // 理由なしでは権限不足か接続失敗か分からず、対象が選べない
+        // 状態とチャットのみで送る手順も示す（タスクBL）。
+        $('connectionNotice').textContent='接続先一覧を取得できませんでした: '+err.message+'。ローカル／SSHの対象は選べません。接続とログイン・開発権限を確認してページを再読み込みしてください。チャットのみで送信する場合は、接続方式を「チャットのみ（接続なし）」へ選び直してください。';
     }
     if(typeof updateSendButton==='function')updateSendButton();
 }
