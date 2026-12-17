@@ -156,7 +156,7 @@ $('project').onchange=async()=>{
     if(uploading||importingChat||switchingProject||deletingProject){$('project').value=projectId;return}
     const previous=projectId,next=$('project').value;
     const nextName=next?(projects.find(x=>x.id===next)?.name||next):'未分類';
-    switchingProject=true;$('project').disabled=true;
+    switchingProject=true;$('project').disabled=true;updateSendButton();
     try{
         await detachRun();resetChat();projectId=next;rememberProject();
         syncProjectButtons();restoreDraft();
@@ -165,7 +165,7 @@ $('project').onchange=async()=>{
     }catch(err){
         $('project').value=previous;
         alert('プロジェクト「'+nextName+'」へ切り替えできませんでした: '+err.message+'。表示中のチャットと下書きはそのままです。');
-    }finally{switchingProject=false;$('project').disabled=false}
+    }finally{switchingProject=false;$('project').disabled=false;updateSendButton()}
 };
 function projectDialog(p){
     if(busy||deletingProject)return;
@@ -346,7 +346,7 @@ async function init(){
 }
 $('accountSettings').onclick=async()=>{
     if(busy||uploading||$('accountSettings').disabled)return;
-    $('accountSettings').disabled=true;
+    $('accountSettings').dataset.accountBusy='1';$('accountSettings').disabled=true;if(typeof updateSendButton==='function')updateSendButton();
     const ticket=beginModalOpen();
     try{
         const me=await refreshRemoteLink();
@@ -365,11 +365,11 @@ $('accountSettings').onclick=async()=>{
             updateSessionExpiry(await api('/api/auth/password',{method:'POST',body:JSON.stringify({current_password:currentPassword.value,new_password:newPassword.value})}));
             currentPassword.value=newPassword.value=again.value='';$('accountNotice').textContent='パスワードを変更しました。';
         },{trackUnsaved:true});
-    }catch(e){if(modalOpenCurrent(ticket))$('accountNotice').textContent='アカウント設定を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{$('accountSettings').disabled=false}
+    }catch(e){if(modalOpenCurrent(ticket))$('accountNotice').textContent='アカウント設定を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{delete $('accountSettings').dataset.accountBusy;if(typeof updateSendButton==='function')updateSendButton();else $('accountSettings').disabled=false}
 };
 $('accountLogout').onclick=async()=>{
     if(busy||uploading||$('accountLogout').disabled||!confirm('ログアウトしますか？未送信の下書きは消えます。'))return;
-    $('accountLogout').disabled=true;
+    $('accountLogout').dataset.accountBusy='1';$('accountLogout').disabled=true;if(typeof updateSendButton==='function')updateSendButton();
     try{
         if(remoteWeb){const r=await fetch(appPath('/session'),{method:'DELETE'});if(!r.ok)throw await responseError(r)}
         else{
@@ -378,14 +378,14 @@ $('accountLogout').onclick=async()=>{
             localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot);key='';
         }
         location.reload();
-    }catch(e){$('accountLogout').disabled=false;$('accountNotice').textContent='ログアウトできませんでした: '+e.message+'。ログイン状態はそのままです。'}
+    }catch(e){delete $('accountLogout').dataset.accountBusy;if(typeof updateSendButton==='function')updateSendButton();else $('accountLogout').disabled=false;$('accountNotice').textContent='ログアウトできませんでした: '+e.message+'。ログイン状態はそのままです。'}
 };
 // システム設定（他PC設定）画面への唯一の入口。戻る導線は遷移先の
 // 「← Local AI Studio」リンクが担う。
 $('accountSystem').onclick=()=>{location.href=appPath('/remote')};
 async function openAccountUsers(){
     if(busy||uploading||$('accountUsers').disabled)return;
-    $('accountUsers').disabled=true;
+    $('accountUsers').dataset.accountBusy='1';$('accountUsers').disabled=true;if(typeof updateSendButton==='function')updateSendButton();
     const ticket=beginModalOpen();
     try{
         const me=await refreshRemoteLink();
@@ -436,7 +436,7 @@ async function openAccountUsers(){
         const registerUser=accountButton('＋ ユーザー登録',()=>openEdit(null));
         userActionButtons.push(registerUser);
         accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,registerUser]);
-    }catch(e){if(modalOpenCurrent(ticket))$('accountNotice').textContent='ユーザー管理を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{$('accountUsers').disabled=false}
+    }catch(e){if(modalOpenCurrent(ticket))$('accountNotice').textContent='ユーザー管理を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{delete $('accountUsers').dataset.accountBusy;if(typeof updateSendButton==='function')updateSendButton();else $('accountUsers').disabled=false}
 }
 $('accountUsers').onclick=openAccountUsers;
 $('login').onclick=()=>{

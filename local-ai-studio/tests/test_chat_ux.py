@@ -629,8 +629,8 @@ class ChatUxTest(unittest.TestCase):
                        "$('addProject').disabled=false;"):
             self.assertIn(marker, ui)
         self.assertIn("deletingProject?'プロジェクトを削除中です'", history)
-        self.assertIn("if(uploading||importingChat||deletingProject||"
-                      "$('new').disabled)return;", history)
+        self.assertIn("if(creatingChat||uploading||importingChat||"
+                      "deletingProject||$('new').disabled)return;", history)
         self.assertIn("if(busy||uploading||importingChat||loadingHistory||"
                       "deletingProject)return;", run)
         self.assertIn("if(deletingProject){alert('プロジェクトを削除中は"
@@ -794,6 +794,36 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, history)
         self.assertNotIn("for(const id of ['older','newer','latest'])"
                          "$(id).disabled=busy||loadingHistory;", history)
+
+    def test_new_project_account_disabled_reasons(self):
+        # 新規チャット・プロジェクト切替・アカウント操作・添付共有範囲は
+        # ハンドラ側で止める条件と見た目をそろえ、理由を title で示す。
+        # 作成・切替・アカウント処理の完了が他状態の無効化を上書きしない
+        # （タスクAT）。
+        history = self.js["index-history.js"]
+        for marker in ("let creatingChat=false;",
+                       "creatingChat?'新規チャットを作成中です'",
+                       "uploading?'添付をアップロード中は新規チャットを"
+                       "作成できません'",
+                       "typeof switchingProject!=='undefined'",
+                       "switching?'プロジェクトを切り替え中です'",
+                       "scopeSelect.disabled=!!blockedReason;",
+                       "['accountSettings','アカウント設定']",
+                       "b.disabled=!!reason||!!b.dataset.accountBusy;",
+                       "creatingChat=true;updateSendButton();",
+                       "finally{creatingChat=false;updateSendButton();"):
+            self.assertIn(marker, history)
+        ui = self.js["index-ui.js"]
+        for marker in ("$('accountSettings').dataset.accountBusy='1';",
+                       "delete $('accountSettings').dataset.accountBusy;",
+                       "$('accountUsers').dataset.accountBusy='1';",
+                       "delete $('accountUsers').dataset.accountBusy;",
+                       "$('accountLogout').dataset.accountBusy='1';",
+                       "delete $('accountLogout').dataset.accountBusy;",
+                       "switchingProject=false;$('project').disabled=false;"
+                       "updateSendButton()}"):
+            self.assertIn(marker, ui)
+        self.assertNotIn("finally{$('new').disabled=false}", history)
 
 
 if __name__ == "__main__":

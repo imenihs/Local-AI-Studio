@@ -725,6 +725,24 @@ class RemoteUXTest(unittest.TestCase):
                        '"資源割当を処理中です"'):
             self.assertIn(marker, settings)
 
+    def test_probe_advanced_github_disabled_reasons(self):
+        # 接続確認・高度操作・適用ファイル行追加・ジョブ一覧更新・
+        # GitHub操作・状態更新が押せない理由（実行中・対象未準備）を
+        # title で示し、実行中に初期文言が残らないようにする（タスクAT）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('sshProbeRunning ? "接続確認中です"',
+                       'agentProbeRunning ? "接続確認中です"',
+                       '"高度操作の実行中は接続確認できません"',
+                       'advancedRunning ? "高度操作を実行中です"',
+                       '"高度操作の実行中は適用ファイル行を追加できません"',
+                       'function syncAgentJobsRefreshTitle() {',
+                       '"ジョブ一覧を更新中です"',
+                       '"高度操作の実行中はジョブ一覧を更新できません"',
+                       'busy ? "GitHub操作を実行中です"',
+                       '$("refresh").title = "状態を更新中です";',
+                       '$("refresh").setAttribute("aria-busy", "true");'):
+            self.assertIn(marker, js)
+
     def test_settings_and_search_disabled_reasons(self):
         # 設定保存・破棄と、バックアップ再読込・監査検索・モデル
         # 一覧／更新確認が押せない理由を title で示し、モデル更新

@@ -378,7 +378,8 @@ class AccessibilityUiTest(unittest.TestCase):
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
         for marker in ("let gitLoading=false,gitDiffLoading=false;",
                        "function setGitFetchDisabled(v){",
-                       "'gitDiffStaged','gitCommit'])$(id).disabled=v",
+                       "function syncGitButtons(){",
+                       "['gitDiffStaged','ステージ済み差分を表示']",
                        "document.querySelectorAll('#gitCommits button')",
                        "if((gitBusy||gitLoading||gitDiffLoading)&&!forcePaths)return;",
                        "gitLoading=true;setGitFetchDisabled(true);",
@@ -442,14 +443,14 @@ class AccessibilityUiTest(unittest.TestCase):
                        "async function loadWorkflows(){"
                        "const ticket=++workflowsTicket;"
                        "workflowsLoading=true;",
-                       "if(!workflowBusy){$('refreshWorkflows')"
-                       ".disabled=true;$('workflowList').disabled=true}",
+                       "workflowsLoading=true;syncHeaderButtons();",
                        "$('workflows').setAttribute('aria-busy','true');",
                        "try{return await loadWorkflowsInner(ticket)}",
                        "finally{if(ticket===workflowsTicket){"
                        "workflowsLoading=false;",
-                       "if(!workflowBusy){$('refreshWorkflows')"
-                       ".disabled=false;$('workflowList').disabled=false}",
+                       "workflowsLoading=false;$('workflows')"
+                       ".removeAttribute('aria-busy');"
+                       "syncHeaderButtons()}",
                        "$('workflowList').onclick=()=>{"
                        "if(workflowBusy||workflowsLoading)return;",
                        "$('refreshWorkflows').onclick=()=>{"
@@ -552,6 +553,33 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertNotIn("$('loadDiff').disabled=false;"
                          "$('saveDiff').disabled=", dev)
         self.assertNotIn("$('reloadEvents').disabled=!selected;", dev)
+
+    def test_dev_header_workflow_git_diagnostic_disabled_reasons(self):
+        # 更新・接続・ジョブ入口・開発計画・Git・診断ボタンが押せない
+        # 理由を title で示し、計画操作完了後に「操作中」の title が
+        # 残らないようにする（タスクAT）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("function syncHeaderButtons(){",
+                       "refreshing?'更新中です'",
+                       "connecting?'接続中です'",
+                       "submitting?'ジョブを投入中です。",
+                       "wfBusy?'開発計画を操作中です'",
+                       "wfLoading?'開発計画を読み込み中です'",
+                       "function syncWorkflowButtons(){",
+                       "$('resumeWorkflow').disabled=workflowBusy||"
+                       "!workflowData||",
+                       "!workflowData?'再開できる開発計画を選んでください'",
+                       "finally{setWorkflowBusy(false)}",
+                       "function syncGitButtons(){",
+                       "gitBusy?'Git操作を実行中です'",
+                       "gitLoading?'Git状態を取得中です'",
+                       "gitDiffLoading?'Git差分を取得中です'",
+                       "$(b).title=label+'を取得中です'",
+                       "$('closeForm').title=v?'ジョブを投入中は"
+                       "閉じられません'"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("if(workflowData){$('resumeWorkflow')"
+                         ".disabled=!", dev)
 
 
 if __name__ == "__main__":

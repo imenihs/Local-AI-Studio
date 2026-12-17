@@ -399,6 +399,8 @@ async function loadAgentJobs() {
 $("refresh").onclick = async () => {
   if ($("refresh").disabled) return;
   $("refresh").disabled = true;
+  $("refresh").title = "状態を更新中です";
+  $("refresh").setAttribute("aria-busy", "true");
   // 途中で失敗しても、更新済みの表示まで「更新前のまま」と案内しない。
   // 失敗した取得を名指しし、どこまで更新済みかを示す。
   let stage = "状態";
@@ -414,7 +416,11 @@ $("refresh").onclick = async () => {
       ? "表示中の状態は更新前のままです。"
       : "状態表示は更新済みで、" + stage + "だけ更新前のままです。") +
     "「状態を更新」をもう一度押して再試行してください。")); }
-  finally { $("refresh").disabled = false; }
+  finally {
+    $("refresh").disabled = false;
+    $("refresh").title = "状態・設定・一覧を更新";
+    $("refresh").removeAttribute("aria-busy");
+  }
 };
 $("ssh-target").onchange = () => { updateStepBadges(); syncProbeButtons(); syncAdvancedButtons(); };
 $("agent-id").addEventListener("input", syncAdvancedButtons);
@@ -425,10 +431,20 @@ $("agent-probe-target").onchange = () => { agentProbeTarget = null; updateStepBa
 let sshProbeRunning = false;
 let agentProbeRunning = false;
 function syncProbeButtons() {
+  // 押せない理由（確認中・高度操作中・対象未選択）を title で示す。
+  // 実行中でも対象未選択の初期文言が残らないようにする（タスクAT）。
   $("ssh-probe").disabled = sshProbeRunning || advancedRunning ||
     !$("ssh-target").value;
+  $("ssh-probe").title = sshProbeRunning ? "接続確認中です"
+    : advancedRunning ? "高度操作の実行中は接続確認できません"
+    : !$("ssh-target").value
+      ? "SSH接続先を登録して選択すると接続確認できます" : "接続を確認";
   $("agent-probe").disabled = agentProbeRunning || advancedRunning ||
     !$("agent-probe-target").value;
+  $("agent-probe").title = agentProbeRunning ? "接続確認中です"
+    : advancedRunning ? "高度操作の実行中は接続確認できません"
+    : !$("agent-probe-target").value
+      ? "端末を登録して選択すると接続確認できます" : "接続を確認";
 }
 for (const id of ["github-source","github-sha","github-job","github-profile"]) $(id).addEventListener("input",updateStepBadges);
 window.addEventListener("hashchange", () => { if (location.hash === "#flow-agent" && !advancedRunning) loadAgentJobs().catch(e => showError("agent-result", e)); });
@@ -448,6 +464,7 @@ $("ssh-probe").onclick = async () => {
     return;
   }
   sshProbeRunning = true;
+  syncProbeButtons();
   sshProbeTarget = null; updateStepBadges();
   // 確認中に対象を切り替えると、結果と選択中の対象が食い違うため固定する。
   $("ssh-probe").disabled = true;
@@ -490,6 +507,7 @@ $("agent-probe").onclick = async () => {
     return;
   }
   agentProbeRunning = true;
+  syncProbeButtons();
   // 投入中に対象を切り替えると、一覧の絞り込みと結果が食い違うため固定する。
   $("agent-probe").disabled = true;
   $("agent-probe-target").disabled = true;
@@ -814,14 +832,23 @@ const ADVANCED_BUTTONS = ["ssh-plan", "ssh-run", "agent-submit"];
 function syncAdvancedButtons() {
   const noSsh = !$("ssh-target").value;
   const noAgent = !$("agent-id").value.trim();
-  for (const id of ["ssh-plan", "ssh-run"]) {
+  // 実行中は対象未準備の初期文言ではなく実行中であることを示す。
+  // 適用ファイル行追加も同じ理由でそろえる（タスクAT）。
+  for (const [id, label] of [["ssh-plan", "dry-run計画を実行"],
+      ["ssh-run", "SSH操作を実行"]]) {
     $(id).disabled = advancedRunning || noSsh;
-    $(id).title = noSsh
-      ? "SSH接続先を登録して選択すると実行できます" : "";
+    $(id).title = advancedRunning ? "高度操作を実行中です"
+      : noSsh ? "SSH接続先を登録して選択すると実行できます" : label;
   }
   $("agent-submit").disabled = advancedRunning || noAgent;
-  $("agent-submit").title = noAgent
-    ? "エージェントIDを入力すると投入できます" : "";
+  $("agent-submit").title = advancedRunning ? "高度操作を実行中です"
+    : noAgent ? "エージェントIDを入力すると投入できます" : "ジョブを投入";
+  for (const id of ["ssh-file-add", "agent-file-add"]) {
+    $(id).disabled = advancedRunning;
+    $(id).title = advancedRunning
+      ? "高度操作の実行中は適用ファイル行を追加できません"
+      : "適用ファイル行を追加";
+  }
 }
 syncAdvancedButtons();
 // 高度操作は開始時点の入力で実行されるため、実行中に入力を変えると
@@ -843,6 +870,9 @@ async function runAdvanced(resultId, run) {
   }
   advancedRunning = true;
   ADVANCED_BUTTONS.forEach((id) => { $(id).disabled = true; });
+  syncAdvancedButtons();
+  syncProbeButtons();
+  syncAgentJobsRefreshTitle();
   const frozen = [...ADVANCED_INPUTS.map((id) => $(id)),
     ...document.querySelectorAll(
       "#ssh-file-rows input,#ssh-file-rows textarea,#ssh-file-rows button," +
@@ -866,6 +896,7 @@ async function runAdvanced(resultId, run) {
     // 一覧更新の実行中に高度操作が始まった場合、更新ボタンは
     // frozen に入っていないため、ここで更新中かどうかから戻す。
     $("agent-jobs-refresh").disabled = agentJobsRefreshing;
+    syncAgentJobsRefreshTitle();
     $(resultId).removeAttribute("aria-busy");
   }
 }
@@ -902,16 +933,25 @@ $("agent-submit").onclick = () => runAdvanced("agent-result", async () => {
 // 再有効化しない。更新の失敗表示が高度操作の結果を上書きしたり、
 // 逆に高度操作完了が更新中のボタンを戻したりしないため（タスクAO）。
 let agentJobsRefreshing = false;
+// ジョブ一覧更新が押せない理由（更新中・高度操作中）を title で示す。
+function syncAgentJobsRefreshTitle() {
+  $("agent-jobs-refresh").title = agentJobsRefreshing
+    ? "ジョブ一覧を更新中です"
+    : advancedRunning ? "高度操作の実行中はジョブ一覧を更新できません"
+    : "ジョブ一覧を更新";
+}
 $("agent-jobs-refresh").onclick = async () => {
   if (agentJobsRefreshing || advancedRunning) return;
   agentJobsRefreshing = true;
   $("agent-jobs-refresh").disabled = true;
+  syncAgentJobsRefreshTitle();
   $("agent-jobs").setAttribute("aria-busy", "true");
   try { await loadAgentJobs(); }
   catch (e) { showError("agent-result", e); }
   finally {
     agentJobsRefreshing = false;
     $("agent-jobs-refresh").disabled = advancedRunning;
+    syncAgentJobsRefreshTitle();
     $("agent-jobs").removeAttribute("aria-busy");
   }
 };
@@ -939,10 +979,17 @@ function setGhBusy(busy) {
   // ソース未登録・未選択の初期状態では押してもエラーになるだけなので、
   // 接続確認と同じく無効化して理由を title で示す（タスクAM）。
   const noSource = !$("github-source").value;
+  const ghLabels = {"github-verify": "取得して検証",
+    "github-exit-status": "出口状態を確認",
+    "github-branch-create": "固定作業ブランチを作成",
+    "github-pr-create": "PRを作成", "github-pr-merge": "PRをマージ",
+    "github-branch-delete": "固定作業ブランチを削除（マージ後）"};
   GH_BUTTONS.forEach((id) => {
     $(id).disabled = busy || noSource;
-    $(id).title = noSource
-      ? "GitHubソースを登録して選択すると実行できます" : "";
+    // 実行中はソース未選択の初期文言ではなく実行中であることを示す。
+    $(id).title = busy ? "GitHub操作を実行中です"
+      : noSource ? "GitHubソースを登録して選択すると実行できます"
+      : ghLabels[id];
   });
   GH_INPUTS.forEach((id) => { $(id).disabled = busy; });
   if (busy) $("github-result").setAttribute("aria-busy", "true");

@@ -2,6 +2,9 @@
 // 読み込み順は index.html の <script> 並びで固定（core→history→run→ui→render→handlers）。
 // 全ファイルでトップレベルの宣言（const/let/関数）を共有するため、defer/async は付けない。
 // 履歴表示まわり。DOM には直近ページだけ保持し（trimMessages で 20 件超を間引く）、全件は持たない。
+// 新規チャット作成中フラグ。作成完了時の再有効化が添付・読み込み・
+// プロジェクト削除中の無効化を上書きしないよう中央判定で使う（タスクAT）。
+let creatingChat=false;
 // 送信可否を一元化する。空・空白のみ／生成中／添付中／履歴読込中は無効化し、理由を title で示す（空送信の無言 return を防ぐ）。
 function updateSendButton(){
     const send=$('send');if(!send)return;
@@ -47,6 +50,37 @@ function updateSendButton(){
         const b=$(id);if(!b)continue;
         b.disabled=!!blockedReason;
         b.title=blockedReason||label;
+    }
+    // 新規チャット・プロジェクト切替・アカウント操作・添付共有範囲も、
+    // ハンドラ側で止める条件と見た目をそろえる。従来は添付・読み込み・
+    // 削除・生成中でも押せる見た目で、押しても無反応だった（タスクAT）。
+    // 生成中は detach して移れるため新規作成とプロジェクト切替は止めない。
+    const newChat=$('new');
+    if(newChat){const reason=creatingChat?'新規チャットを作成中です'
+        :uploading?'添付をアップロード中は新規チャットを作成できません'
+        :importingChat?'チャットを読み込み中は新規チャットを作成できません'
+        :deletingProject?'プロジェクトを削除中は新規チャットを作成できません':null;
+        newChat.disabled=!!reason;newChat.title=reason||'新規チャットを作成'}
+    const projectSelect=$('project');
+    if(projectSelect){const switching=typeof switchingProject!=='undefined'&&switchingProject;
+        const reason=switching?'プロジェクトを切り替え中です'
+        :uploading?'添付をアップロード中はプロジェクトを切り替えできません'
+        :importingChat?'チャットを読み込み中はプロジェクトを切り替えできません'
+        :deletingProject?'プロジェクトを削除中はプロジェクトを切り替えできません':null;
+        projectSelect.disabled=!!reason;
+        projectSelect.title=reason||'プロジェクトを切り替え'}
+    const scopeSelect=$('scope');
+    if(scopeSelect){scopeSelect.disabled=!!blockedReason;
+        scopeSelect.title=blockedReason||'添付の共有範囲'}
+    for(const [id,label] of [['accountSettings','アカウント設定'],
+        ['accountUsers','ユーザー管理'],
+        ['login','ログイン方式・アカウント切替'],
+        ['accountLogout','ログアウト']]){
+        const b=$(id);if(!b)continue;
+        const reason=busy?'生成中は使えません。停止するか完了を待ってください'
+            :uploading?'添付をアップロード中は使えません':null;
+        b.disabled=!!reason||!!b.dataset.accountBusy;
+        b.title=reason||(b.dataset.accountBusy?label+'を処理中です':label);
     }
     // プロジェクト追加・編集・削除とチャット一覧の各行も、状態が変わる
     // たびに同じ判定でそろえる（押せる見た目で無反応にしない）。
@@ -150,7 +184,7 @@ async function load(id,keepDraft=false){
     $('sidebar').classList.remove('open');
     try{await showHistory();await refresh();await resumeRun(id)}catch(err){if(current===id)alert('チャットを開けませんでした: '+err.message+'。一覧から選び直してください。')}
 }
-async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id,true)}$('new').onclick=async()=>{if(uploading||importingChat||deletingProject||$('new').disabled)return;$('new').disabled=true;try{await create()}catch(e){alert('新規チャットを作成できませんでした: '+e.message+'。入力中の下書きは残っています。')}finally{$('new').disabled=false}};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=e=>{if(!e.isComposing)scheduleChatSearch()};$('chatSearch').addEventListener('compositionend',()=>scheduleChatSearch());$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
+async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id,true)}$('new').onclick=async()=>{if(creatingChat||uploading||importingChat||deletingProject||$('new').disabled)return;creatingChat=true;updateSendButton();$('new').disabled=true;try{await create()}catch(e){alert('新規チャットを作成できませんでした: '+e.message+'。入力中の下書きは残っています。')}finally{creatingChat=false;updateSendButton();if(document.activeElement===document.body)$('input').focus({preventScroll:true})}};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=e=>{if(!e.isComposing)scheduleChatSearch()};$('chatSearch').addEventListener('compositionend',()=>scheduleChatSearch());$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
 // 接続確認とバージョン表示。取得失敗時も表示を壊さない。
 let statusCheckFailed=false,statusChecking=false;
 async function check(){
