@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#212224"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23212224'/%3E%3Ctext x='32' y='44' font-size='36' font-family='sans-serif' font-weight='bold' fill='%239bbaf1' text-anchor='middle'%3EL%3C/text%3E%3C/svg%3E">
 <title>外部プロジェクト開発 — Local AI Studio</title>
 <link rel="stylesheet" href="static/remote.css">
@@ -11,7 +11,7 @@
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
 <noscript><p class="noScript" role="alert">JavaScriptが無効なため、この画面は操作できません。ブラウザの設定でJavaScriptを有効にしてから再読み込みしてください。</p></noscript>
 <div class="workspace">
-  <aside class="remote-sidebar">
+  <aside class="remote-sidebar" aria-label="外部プロジェクト開発">
     <a class="back" href="./">← Local AI Studio</a>
     <div class="brand">外部プロジェクト開発</div>
     <nav aria-label="外部プロジェクト開発メニュー">
@@ -327,10 +327,10 @@
   <p class="sub">SSH固定操作の開始・終了・拒否の記録を新しい順に検索します。表示はadminロールでログインした場合、または許可ネットワークからの直接アクセスのみです。本文・資格情報は記録されておらず、詳細はマスク済みです。</p>
   <div class="step">
     <div class="fields">
-      <label>キーワード（空白区切りで複数語AND） <input id="audit-q" placeholder="例: my-project refused" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result" enterkeyhint="search"></label>
+      <label>キーワード（空白区切りで複数語AND） <input id="audit-q" autocomplete="off" placeholder="例: my-project refused" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result" enterkeyhint="search"></label>
       <label>イベント <select id="audit-event" aria-describedby="audit-result"><option value="">すべて</option><option value="started">started（開始）</option><option value="finished">finished（終了）</option><option value="refused">refused（拒否）</option></select></label>
-      <label>状態 <input id="audit-status" placeholder="例: succeeded / refused" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result" enterkeyhint="search"></label>
-      <label>操作 <input id="audit-operation" placeholder="例: probe" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result" enterkeyhint="search"></label>
+      <label>状態 <input id="audit-status" autocomplete="off" placeholder="例: succeeded / refused" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result" enterkeyhint="search"></label>
+      <label>操作 <input id="audit-operation" autocomplete="off" placeholder="例: probe" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result" enterkeyhint="search"></label>
     </div>
     <button type="button" id="audit-search" class="primary">検索</button>
     <button type="button" id="audit-prev" disabled title="検索すると使えます">← 新しい50件</button>

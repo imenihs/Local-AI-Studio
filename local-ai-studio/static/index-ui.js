@@ -537,7 +537,7 @@ $('accountSettings').onclick=async()=>{
         if(typeof me.session_expires_at==='number')detail.push(accountText('セッション期限：'+new Date(me.session_expires_at*1000).toLocaleString('ja-JP')));
         if(me.kind!=='user'){accountReadonly('アカウント設定',[...detail,accountText('パスワード変更は設置PCまたは許可ネットワークからの直接ユーザーログインで行ってください。')]);return}
         const [a,currentPassword]=field('現在のパスワード','input',''),[b,newPassword]=field('新しいパスワード（8〜256文字）','input',''),[c,again]=field('新しいパスワード（確認）','input','');
-        for(const [el,auto] of [[currentPassword,'current-password'],[newPassword,'new-password'],[again,'new-password']]){el.type='password';el.autocomplete=auto;el.required=true;el.maxLength=256}
+        for(const [el,auto,hint] of [[currentPassword,'current-password','next'],[newPassword,'new-password','next'],[again,'new-password','go']]){el.type='password';el.autocomplete=auto;el.enterKeyHint=hint;el.required=true;el.maxLength=256}
         newPassword.minLength=again.minLength=8;
         const checkNewPassword=()=>{setFieldValidity(newPassword,newPassword.value&&newPassword.value.length<8?'新しいパスワードは8〜256文字です（現在'+newPassword.value.length+'文字）':'');setFieldValidity(again,again.value&&again.value!==newPassword.value?'新しいパスワード（確認）が一致しません。確認欄を入力し直してください':'')};
         newPassword.oninput=checkNewPassword;again.oninput=checkNewPassword;
@@ -591,9 +591,9 @@ async function openAccountUsers(deletedName='',savedName=''){
             if(modalSaving)return;
             $('modal').close();
             const [a,name]=field('ユーザー名','input',user?.username||''),[b,role]=field('ロール','select',''),[c,password]=field(user?'新しいパスワード（変更しない場合は空欄）':'パスワード（8〜256文字）','input','');
-            name.required=true;name.readOnly=!!user;name.maxLength=64;name.autocapitalize='off';name.setAttribute('autocorrect','off');name.spellcheck=false;name.pattern='[A-Za-z0-9][A-Za-z0-9._-]{0,63}';
+            name.required=true;name.readOnly=!!user;name.maxLength=64;name.autocomplete='off';name.enterKeyHint='next';name.autocapitalize='off';name.setAttribute('autocorrect','off');name.spellcheck=false;name.pattern='[A-Za-z0-9][A-Za-z0-9._-]{0,63}';
             for(const r of roles)opt(role,r,accountRoleLabel(r)+' ('+r+')');role.value=user?.role||'chat';
-            password.type='password';password.autocomplete='new-password';password.minLength=8;password.maxLength=256;password.required=!user;
+            password.type='password';password.autocomplete='new-password';password.enterKeyHint='go';password.minLength=8;password.maxLength=256;password.required=!user;
             name.oninput=()=>setFieldValidity(name,name.value&&!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name.value)?'ユーザー名は英数字で開始し、英数字・.・_・-で64文字以内にしてください':'');
             password.oninput=()=>setFieldValidity(password,password.value&&password.value.length<8?'パスワードは8〜256文字です（現在'+password.value.length+'文字）':'');
             const fields=[a,b,c];
@@ -644,11 +644,11 @@ $('accountUsers').onclick=openAccountUsers;
 $('login').onclick=()=>{
     if(busy||uploading)return;
     const [label,input]=field(remoteWeb?'Web UI 接続用キー または ログインコード':'自宅PCの api-key.txt の値','input',key);
-    input.type='password';input.autocomplete='current-password';
+    input.type='password';input.autocomplete='current-password';input.enterKeyHint='go';
     const [userLabel,userInput]=field('ユーザー名（ユーザーログインの場合）','input','');
-    userInput.autocomplete='username';userInput.autocapitalize='off';userInput.setAttribute('autocorrect','off');userInput.spellcheck=false;userInput.setAttribute('aria-describedby','loginUserHint');
+    userInput.autocomplete='username';userInput.enterKeyHint='next';userInput.autocapitalize='off';userInput.setAttribute('autocorrect','off');userInput.spellcheck=false;userInput.setAttribute('aria-describedby','loginUserHint');
     const [passLabel,passInput]=field('パスワード（ユーザーログインの場合）','input','');
-    passInput.type='password';passInput.autocomplete='current-password';passInput.setAttribute('aria-describedby','loginUserHint');
+    passInput.type='password';passInput.autocomplete='current-password';passInput.enterKeyHint='go';passInput.setAttribute('aria-describedby','loginUserHint');
     const userHint=document.createElement('small');userHint.id='loginUserHint';
     userHint.textContent='ユーザー名とパスワードを入れた場合はユーザーログインになり、ロール（チャット利用者／開発者／管理者）の範囲で使えます。キー欄は空で構いません。';
     const fields=[label,userLabel,passLabel,userHint];

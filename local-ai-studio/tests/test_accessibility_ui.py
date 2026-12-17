@@ -1300,6 +1300,84 @@ class AccessibilityUiTest(unittest.TestCase):
             css = (ROOT / "static" / name).read_text(encoding="utf-8")
             self.assertIn(".noScript{margin:16px;", css)
 
+    def test_safe_area_insets_on_all_screens(self):
+        # ノッチ・ホームインジケータのある端末で操作部品が画面端の
+        # 死角へ入らないよう、各画面とも viewport-fit=cover で広げた
+        # うえでセーフエリア内へ寄せる（タスクCJ）。
+        self.assertIn('initial-scale=1,viewport-fit=cover', self.html)
+        self.assertIn('env(safe-area-inset-top)', self.css)
+        self.assertIn('env(safe-area-inset-bottom)', self.css)
+        self.assertIn('@media(max-width:700px){aside{padding:'
+                      'calc(16px + env(safe-area-inset-top))', self.css)
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        self.assertIn('initial-scale=1,viewport-fit=cover', dev)
+        self.assertIn('.layout{padding-left:calc(16px + '
+                      'env(safe-area-inset-left))', dev)
+        remote_html = (ROOT / "static" / "remote.html").read_text(
+            encoding="utf-8")
+        self.assertIn('initial-scale=1, viewport-fit=cover', remote_html)
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        self.assertIn('.remote-sidebar{padding-top:calc(22px + '
+                      'env(safe-area-inset-top))', remote_css)
+        self.assertIn('.content{padding:14px calc(12px + '
+                      'env(safe-area-inset-right))', remote_css)
+        # 印刷規則を後置きの画面用規則で上書きしない。
+        for css in (self.css, dev, remote_css):
+            self.assertIn('@media screen{', css)
+
+    def test_enter_key_hints_match_the_action(self):
+        # メッセージ欄は Enter で送信するため、モバイルキーボードの
+        # 確定キーも「送信」表示にする。ログイン・パスワード変更・
+        # ユーザー登録は次の欄／確定を区別し、検索欄では過去の検索語
+        # を候補として出さない（タスクCJ）。
+        self.assertIn('enterkeyhint="send" required', self.html)
+        self.assertNotIn('enterkeyhint="enter"', self.html)
+        self.assertIn('enterkeyhint="search" autocomplete="off">',
+                      self.html)
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        self.assertIn('enterkeyhint="search" autocomplete="off" '
+                      'placeholder=', dev)
+        remote = (ROOT / "static" / "remote.html").read_text(
+            encoding="utf-8")
+        for fid in ("audit-q", "audit-status", "audit-operation"):
+            self.assertIn(f'id="{fid}" autocomplete="off" placeholder=',
+                          remote)
+        ui = (ROOT / "static" / "index-ui.js").read_text(encoding="utf-8")
+        self.assertIn("input.enterKeyHint='go'", ui)
+        self.assertIn("userInput.enterKeyHint='next'", ui)
+        self.assertIn("passInput.enterKeyHint='go'", ui)
+        self.assertIn("[again,'new-password','go']", ui)
+        # 管理者が他人のアカウントを作る欄へ自分のユーザー名を
+        # 自動入力させない。
+        self.assertIn("name.autocomplete='off';name.enterKeyHint='next'",
+                      ui)
+        self.assertIn("password.enterKeyHint='go'", ui)
+
+    def test_sidebar_landmarks_and_tabular_numbers(self):
+        # dev・remote 画面のサイドバー（complementary）だけ名前が無く、
+        # ランドマーク一覧で区別できなかったため、チャット画面と
+        # そろえて名前を付ける。更新される数字は等幅にして桁の揺れを
+        # 止める（タスクCJ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        self.assertIn('<aside class="sidebar" '
+                      'aria-label="開発履歴とジョブ検索">', dev)
+        self.assertIn('table,.badge,.metric{'
+                      'font-variant-numeric:tabular-nums}', dev)
+        remote = (ROOT / "static" / "remote.html").read_text(
+            encoding="utf-8")
+        self.assertIn('<aside class="remote-sidebar" '
+                      'aria-label="外部プロジェクト開発">', remote)
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        self.assertIn('table,.result,.badge,.account-badge{'
+                      'font-variant-numeric:tabular-nums}', remote_css)
+        self.assertIn('#status,#sessionExpiry,.meta,.rendered table{'
+                      'font-variant-numeric:tabular-nums}', self.css)
+        # チャット画面のチェックボックスだけアクセント色が無かった。
+        self.assertIn('input[type=checkbox]{accent-color:var(--accent)}',
+                      self.css)
+
 
 if __name__ == "__main__":
     unittest.main()
