@@ -3027,5 +3027,43 @@ class AccessibilityUiTest(unittest.TestCase):
                 "text-shadow:none!important;"
                 "background-image:none!important}", css)
 
+    def test_hidden_attribute_always_hides(self):
+        # チャット画面だけ hidden 属性の全体規則が無く、表示
+        # 方式を指定した部品（flex・grid等）へ hidden を
+        # 付けても消えない恐れがあったため、dev・remote画面と
+        # そろえて全体で隠す（タスクDN）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("[hidden]{display:none!important}", css)
+
+    def test_table_header_row_stays_visible_on_screen(self):
+        # 長い表は見出し行がスクロールで消えると列の意味が
+        # 分からなくなるため、画面では見出し行を上端へ固定
+        # する（印刷は従来どおり各ページへ見出しを繰り返す）
+        # （タスクDN）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "@media screen{\n"
+                "thead th{position:sticky;top:0;z-index:1;"
+                "background:var(--bg);"
+                "box-shadow:inset 0 -2px 0 var(--border)}", css)
+
+    def test_print_hides_buttons(self):
+        # 印刷ではチャット画面だけ操作ボタンが紙へ残っていた
+        # ため、dev・remote画面とそろえてボタンを出さない
+        # （タスクDN）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "@media print{\nbutton{display:none!important}\n}",
+                css)
+
 if __name__ == "__main__":
     unittest.main()

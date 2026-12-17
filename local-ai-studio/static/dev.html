@@ -827,6 +827,21 @@ details[open]::details-content{height:auto}
 img,video{filter:none}
 *{box-shadow:none!important;text-shadow:none!important;background-image:none!important}
 }
+/* チャット画面だけ hidden 属性の全体規則が無く、表示方式を
+   指定した部品（flex・grid等）へ hidden を付けても消えない
+   恐れがあったため、dev・remote画面とそろえて全体で隠す。
+   長い表は見出し行がスクロールで消えると列の意味が分から
+   なくなるため、画面では見出し行を上端へ固定する（印刷は
+   従来どおり各ページへ見出しを繰り返す）。
+   印刷ではチャット画面だけ操作ボタンが紙へ残っていたため、
+   dev・remote画面とそろえてボタンを出さない（タスクDN）。 */
+[hidden]{display:none!important}
+@media screen{
+thead th{position:sticky;top:0;z-index:1;background:var(--bg);box-shadow:inset 0 -2px 0 var(--border)}
+}
+@media print{
+button{display:none!important}
+}
 </style></head><body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
 <noscript><p class="noScript" role="alert">JavaScriptが無効なため、この画面は操作できません。ブラウザの設定でJavaScriptを有効にしてから再読み込みしてください。</p></noscript>
