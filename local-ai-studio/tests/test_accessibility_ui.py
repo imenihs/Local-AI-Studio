@@ -1732,6 +1732,56 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn("canvas,iframe,audio{max-width:100%}", css)
             self.assertIn("iframe{border:0}", css)
 
+    def test_disabled_controls_show_not_allowed_cursor(self):
+        # 無効な操作部品は薄さだけで示していたため、押せない
+        # ことをカーソルでも示し、無効な入力欄を含むラベルも
+        # 補助文字色へ落とす（タスクCR）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("button:disabled,input:disabled,"
+                          "select:disabled,textarea:disabled"
+                          "{cursor:not-allowed}", css)
+            self.assertIn("label:has(>input:disabled)"
+                          "{color:var(--muted);cursor:not-allowed}",
+                          css)
+
+    def test_list_and_disclosure_markers_are_toned(self):
+        # リストの行頭記号と折りたたみの三角は本文と同じ濃さで
+        # 目立っていたため、記号は補助文字色、開閉の三角は
+        # アクセント色へそろえる（タスクCR）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("li::marker{color:var(--muted)}", css)
+            self.assertIn("summary::marker{color:var(--accent)}", css)
+
+    def test_inline_semantics_match_screen_theme(self):
+        # キー表示・強調・上付き下付きはブラウザ既定のままだと
+        # 地色が浮いたり行の高さが崩れたりするため、画面の
+        # 配色と行間へそろえる（タスクCR）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("kbd{font-family:Consolas,monospace;"
+                          "font-size:.92em;"
+                          "background:rgba(127,127,127,.2);"
+                          "border:1px solid var(--border);"
+                          "border-bottom-width:2px;"
+                          "border-radius:5px;padding:.05em .35em}",
+                          css)
+            self.assertIn("mark{background:rgba(245,197,66,.35);"
+                          "color:inherit;padding:0 .15em;"
+                          "border-radius:3px}", css)
+            self.assertIn("sub,sup{font-size:.75em;line-height:0;"
+                          "position:relative;"
+                          "vertical-align:baseline}", css)
+            self.assertIn("sup{top:-.5em}", css)
+            self.assertIn("sub{bottom:-.25em}", css)
+
 
 if __name__ == "__main__":
     unittest.main()

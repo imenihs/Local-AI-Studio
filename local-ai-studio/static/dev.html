@@ -182,6 +182,24 @@ img,video,canvas,svg,iframe,audio{vertical-align:middle}
 canvas,iframe,audio{max-width:100%}
 iframe{border:0}
 }
+/* 無効な操作部品は薄さだけで示していたため、押せないことを
+   カーソルでも示し、無効な入力欄を含むラベルも補助文字色へ
+   落とす。リストの行頭記号と折りたたみの三角は本文と同じ
+   濃さで目立っていたため、記号は補助文字色、開閉の三角は
+   アクセント色へそろえる。キー表示・強調・上付き下付きは
+   ブラウザ既定のままだと地色が浮いたり行の高さが崩れたり
+   するため、画面の配色と行間へそろえる（タスクCR）。 */
+@media screen{
+button:disabled,input:disabled,select:disabled,textarea:disabled{cursor:not-allowed}
+label:has(>input:disabled){color:var(--muted);cursor:not-allowed}
+li::marker{color:var(--muted)}
+summary::marker{color:var(--accent)}
+kbd{font-family:Consolas,monospace;font-size:.92em;background:rgba(127,127,127,.2);border:1px solid var(--border);border-bottom-width:2px;border-radius:5px;padding:.05em .35em}
+mark{background:rgba(245,197,66,.35);color:inherit;padding:0 .15em;border-radius:3px}
+sub,sup{font-size:.75em;line-height:0;position:relative;vertical-align:baseline}
+sup{top:-.5em}
+sub{bottom:-.25em}
+}
 </style></head><body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
 <noscript><p class="noScript" role="alert">JavaScriptが無効なため、この画面は操作できません。ブラウザの設定でJavaScriptを有効にしてから再読み込みしてください。</p></noscript>
