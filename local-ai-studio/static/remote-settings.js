@@ -25,6 +25,22 @@ function refreshDirty() {
     : "未保存の設定変更があります。「設定を保存」でSSH・エージェント・GitHub・共通設定をまとめて保存します（資源割当・バックアップ設定は対象外）。";
   $("settings-save").disabled = !configEditable || savingSettings || discardingSettings || registeringAgent || busyAgents.size > 0 || !settingsDirty || pendingEditors.size > 0;
   $("settings-discard").disabled = savingSettings || discardingSettings || registeringAgent || busyAgents.size > 0 || (!settingsDirty && !pendingEditors.size);
+  // 押せない理由を title で示す。従来は未反映の編集入力や操作中で
+  // 保存が止まっても、保存範囲の説明文だけが残っていた（タスクAS）。
+  const busyReason = savingSettings ? "設定を保存中です"
+    : discardingSettings ? "未保存の変更を破棄中です"
+    : registeringAgent ? "エージェントを登録中です"
+    : busyAgents.size > 0 ? "エージェントを操作中です" : null;
+  $("settings-save").title = busyReason
+    || (!configEditable ? "現在の権限では設定を変更できません"
+      : pendingEditors.size > 0
+        ? "登録・編集フォームの入力を先に一覧へ反映するか、入力を取り消してください"
+        : !settingsDirty ? "未保存の設定変更はありません"
+        : "SSH・エージェント・GitHub・共通設定をまとめて保存します。資源割当・バックアップ設定は対象外です");
+  $("settings-discard").title = busyReason
+    || ((!settingsDirty && !pendingEditors.size)
+      ? "破棄する未保存の変更はありません"
+      : "保存していない設定変更と編集入力を破棄します");
 }
 function setDirty(dirty) {
   settingsDirty = dirty; refreshDirty();

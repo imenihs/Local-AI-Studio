@@ -1103,12 +1103,14 @@ $("backup-reload").onclick = async () => {
   if (backupReloading) return;
   backupReloading = true;
   $("backup-reload").disabled = true;
+  $("backup-reload").title = "バックアップ状態を再読み込み中です";
   $("backup-status").setAttribute("aria-busy", "true");
   try { await loadBackup(); }
   catch (e) { showError("backup-result", e); }
   finally {
     backupReloading = false;
     $("backup-reload").disabled = false;
+    $("backup-reload").title = "バックアップ状態を再読み込み";
     $("backup-status").removeAttribute("aria-busy");
   }
 };
@@ -1190,6 +1192,7 @@ async function loadAudit() {
   const prevTitle = $("audit-prev").title;
   const nextTitle = $("audit-next").title;
   $("audit-search").disabled = true;
+  $("audit-search").title = "監査ログを検索中です";
   $("audit-prev").disabled = true;
   $("audit-next").disabled = true;
   syncAuditPaging();
@@ -1248,6 +1251,7 @@ async function loadAudit() {
     if ($("audit-prev").title === "検索中です" ||
         $("audit-next").title === "検索中です") syncAuditPaging();
     $("audit-search").disabled = false;
+    $("audit-search").title = "監査ログを検索";
     for (const id of ["audit-q", "audit-event", "audit-status",
         "audit-operation"]) $(id).disabled = false;
     $("audit-entries").removeAttribute("aria-busy");
@@ -1283,10 +1287,18 @@ let modelsLoading = false;
 let modelsLoadTicket = 0;
 // 一覧取得・更新確認の二重実行と、遅れて返った古い応答による上書きを防ぐ。
 // 更新中は一覧を差し替えず、進捗表示とボタンの無効状態を保つ。
+// 一覧再読込・更新確認が押せない理由を title で示す（タスクAS）。
+function syncModelsButtons() {
+  const reason = modelsUpdating ? "モデルを更新中です"
+    : modelsLoading ? "モデル一覧を取得中です" : null;
+  $("models-check").disabled = !!reason;
+  $("models-check").title = reason || "レジストリへ更新を確認";
+  $("models-reload").disabled = !!reason;
+  $("models-reload").title = reason || "モデル一覧を再読み込み";
+}
 function setModelsLoading(loading) {
   modelsLoading = loading;
-  $("models-check").disabled = loading || modelsUpdating;
-  $("models-reload").disabled = loading || modelsUpdating;
+  syncModelsButtons();
   // 取得中の旧一覧から更新を始めると、取得完了の再描画や確認結果が
   // 更新表示を上書きするため、既存の更新ボタンも止める。完了後は
   // 理由（title）の無いボタンだけ戻し、最新・エラー等で止めた
@@ -1359,7 +1371,9 @@ async function loadModels(check) {
       modelDigestShort(m.registry_digest) + "</td><td>" + update +
       "</td><td>" + modelSize(m.size_bytes) + "</td><td>" +
       "<button type='button' data-model-update='" + htmlText(m.alias) +
-      "' data-model-name='" + htmlText(m.model) + "'" +
+      "' data-model-name='" + htmlText(m.model) +
+      "' aria-label='モデル「" + htmlText(m.alias) + "（" +
+      htmlText(m.model) + "）」を" + label + "'" +
       (canUpdate ? "" : " disabled") +
       (reason ? " title='" + htmlText(reason) + "'" : "") + ">" + label +
       "</button></td></tr>";
@@ -1395,8 +1409,7 @@ async function updateModel(alias, model) {
       "・完了後に短い生成で動作確認まで行います\n" +
       "・digestが変わると旧版はこのタグでは使えなくなります")) return;
   modelsUpdating = true;
-  $("models-check").disabled = true;
-  $("models-reload").disabled = true;
+  syncModelsButtons();
   // 他モデルのボタンも止め、押しても無言で戻る状態にしない。
   document.querySelectorAll("[data-model-update]").forEach((b) => {
     b.disabled = true;
@@ -1494,8 +1507,7 @@ async function updateModel(alias, model) {
     }
   } finally {
     modelsUpdating = false;
-    $("models-check").disabled = false;
-    $("models-reload").disabled = false;
+    syncModelsButtons();
     // 取得失敗で一覧を差し替えられなかった場合も、理由なく止めた
     // ボタン（title=無効理由が無いもの）は押せる状態へ戻す。
     document.querySelectorAll("[data-model-update]:not([title])")

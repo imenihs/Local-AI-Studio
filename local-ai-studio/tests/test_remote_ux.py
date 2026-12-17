@@ -725,3 +725,28 @@ class RemoteUXTest(unittest.TestCase):
                        '"資源割当を処理中です"'):
             self.assertIn(marker, settings)
 
+    def test_settings_and_search_disabled_reasons(self):
+        # 設定保存・破棄と、バックアップ再読込・監査検索・モデル
+        # 一覧／更新確認が押せない理由を title で示し、モデル更新
+        # ボタンの読み上げ名に対象モデルを入れる（タスクAS）。
+        settings = (ROOT / 'remote-settings.js').read_text(
+            encoding='utf-8')
+        for marker in ('const busyReason = savingSettings ? '
+                       '"設定を保存中です"',
+                       '$("settings-save").title = busyReason',
+                       '"登録・編集フォームの入力を先に一覧へ反映するか、'
+                       '入力を取り消してください"',
+                       '"未保存の設定変更はありません"',
+                       '$("settings-discard").title = busyReason',
+                       '"破棄する未保存の変更はありません"'):
+            self.assertIn(marker, settings)
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('$("backup-reload").title = '
+                       '"バックアップ状態を再読み込み中です";',
+                       '$("audit-search").title = "監査ログを検索中です";',
+                       'function syncModelsButtons() {',
+                       'modelsUpdating ? "モデルを更新中です"',
+                       'modelsLoading ? "モデル一覧を取得中です"',
+                       '"\' aria-label=\'モデル「" + htmlText(m.alias)'):
+            self.assertIn(marker, js)
+

@@ -50,14 +50,31 @@ function updateSendButton(){
     }
     // プロジェクト追加・編集・削除とチャット一覧の各行も、状態が変わる
     // たびに同じ判定でそろえる（押せる見た目で無反応にしない）。
+    syncHistoryNavButtons();
     if(typeof syncProjectButtons==='function')syncProjectButtons();
     if(typeof syncChatListButtons==='function')syncChatListButtons();
+}
+// 前の発言／次の発言／最新に戻るも、表示対象が切り替わる遷移中は
+// 理由付きで止める。従来は生成・履歴読込中だけ無効化され、理由も
+// 無く、添付・読み込み・プロジェクト削除中は押せて完了時の表示
+// 切替と競合した（タスクAS）。
+function syncHistoryNavButtons(){
+    const reason=busy?'生成中は履歴を移動できません。停止するか完了を待ってください'
+        :uploading?'添付をアップロード中は履歴を移動できません'
+        :importingChat?'チャットを読み込み中は履歴を移動できません'
+        :loadingHistory?'履歴を読み込み中です'
+        :deletingProject?'プロジェクトを削除中は履歴を移動できません':null;
+    for(const [id,label] of [['older','前の発言を表示'],['newer','次の発言を表示'],['latest','最新の発言に戻る']]){
+        const b=$(id);if(!b)continue;
+        b.disabled=!!reason;
+        b.title=reason||label;
+    }
 }
 function historyControls(){
     $('older').hidden=older===null;
     $('newer').hidden=$('latest').hidden=newer===null;
     $('historyNav').hidden=older===null&&newer===null;
-    for(const id of ['older','newer','latest'])$(id).disabled=busy||loadingHistory;
+    syncHistoryNavButtons();
     updateSendButton();
 }
 function clearMessages(){
@@ -105,14 +122,24 @@ async function showHistory(query=''){
         if(ticket===historyRequest){loadingHistory=false;historyControls()}
     }
 }
-async function browseHistory(query){
-    if(!busy&&!loadingHistory){
-        try{await showHistory(query)}catch(err){alert('履歴を取得できませんでした: '+err.message+'。表示中の履歴はそのままです。もう一度押して再試行してください。')}
+async function browseHistory(query,buttonId){
+    if(busy||uploading||importingChat||loadingHistory||deletingProject)return;
+    try{await showHistory(query)}catch(err){alert('履歴を取得できませんでした: '+err.message+'。表示中の履歴はそのままです。もう一度押して再試行してください。')}
+    finally{
+        // 読込中の無効化や移動後の非表示でフォーカスが本文へ落ちるため、
+        // 押したボタン（消えた場合は残りの履歴ナビ、無ければ入力欄）へ戻す。
+        // 読込中に別の場所へ移っていた場合は奪わない。
+        const pressed=buttonId?$(buttonId):null;
+        if(document.activeElement===document.body||(pressed&&document.activeElement===pressed)){
+            const target=[pressed,$('older'),$('newer'),$('latest')]
+                .find(b=>b&&!b.hidden&&!b.disabled)||$('input');
+            target.focus({preventScroll:true});
+        }
     }
 }
-$('older').onclick=()=>browseHistory('?before='+older);
-$('newer').onclick=()=>browseHistory('?after='+newer);
-$('latest').onclick=()=>browseHistory('');
+$('older').onclick=()=>browseHistory('?before='+older,'older');
+$('newer').onclick=()=>browseHistory('?after='+newer,'newer');
+$('latest').onclick=()=>browseHistory('','latest');
 // チャット切替。履歴を読み直し、生成中の回答があれば resumeRun で再接続して続きを表示する。
 async function load(id,keepDraft=false){
     resetChat();

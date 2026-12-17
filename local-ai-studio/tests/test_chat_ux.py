@@ -771,6 +771,30 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("$('stop').title='停止を要求中です';",
                       self.js["index-run.js"])
 
+    def test_history_nav_disabled_reasons_and_focus_return(self):
+        # 前の発言／次の発言／最新に戻るは遷移中（生成・添付・
+        # 読み込み・履歴読込・プロジェクト削除）理由付きで止め、
+        # 移動後はフォーカスを履歴ナビへ戻す（タスクAS）。
+        history = self.js["index-history.js"]
+        for marker in ("function syncHistoryNavButtons(){",
+                       "uploading?'添付をアップロード中は履歴を移動できません'",
+                       "importingChat?'チャットを読み込み中は履歴を移動できません'",
+                       "deletingProject?'プロジェクトを削除中は履歴を移動できません':null;",
+                       "['older','前の発言を表示']",
+                       "b.title=reason||label;",
+                       "syncHistoryNavButtons();\n"
+                       "    if(typeof syncProjectButtons==='function')",
+                       "async function browseHistory(query,buttonId){",
+                       "if(busy||uploading||importingChat||loadingHistory||"
+                       "deletingProject)return;",
+                       "document.activeElement===document.body",
+                       ".find(b=>b&&!b.hidden&&!b.disabled)||$('input');",
+                       "target.focus({preventScroll:true});",
+                       "$('latest').onclick=()=>browseHistory('','latest');"):
+            self.assertIn(marker, history)
+        self.assertNotIn("for(const id of ['older','newer','latest'])"
+                         "$(id).disabled=busy||loadingHistory;", history)
+
 
 if __name__ == "__main__":
     unittest.main()

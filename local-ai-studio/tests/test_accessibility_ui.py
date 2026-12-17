@@ -275,7 +275,8 @@ class AccessibilityUiTest(unittest.TestCase):
                        "let diffTicket=0,diffLoadPromise=null,diffLoadingFor=null;",
                        "if(diffLoadPromise&&diffLoadingFor===id)return diffLoadPromise;",
                        "$('diffText').setAttribute('aria-busy','true');",
-                       "$('saveDiff').disabled=!(diffLoadedFor===id&&diff);",
+                       "$('saveDiff').disabled=loading||"
+                       "!(diffLoadedFor===selected&&diff);",
                        "ジョブを選んでから「差分を取得」を押してください。",
                        "const diagnosticButtons=['vram','policy','vramHistory','ide'];",
                        "for(const b of diagnosticButtons)$(b).disabled=true;",
@@ -527,6 +528,30 @@ class AccessibilityUiTest(unittest.TestCase):
                        "$('workflowList').focus()};",
                        "await selectJob(r.id);$('jobTitle').focus();"):
             self.assertIn(marker, dev)
+
+    def test_dev_event_diff_button_reasons_stay_in_sync(self):
+        # イベント／差分ボタンの title は状態変化のたびに付け直し、
+        # 押せるのに初期文言（ジョブを選ぶと使えます等）が残らない
+        # ようにする（タスクAS）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("function syncEventButtons(){",
+                       "$('saveEvents').title=eventsReloading?"
+                       "'イベント履歴を読み直し中です'",
+                       "$('reloadEvents').title=eventsReloading?"
+                       "'イベント履歴を読み直し中です'",
+                       "function syncDiffButtons(){",
+                       "$('loadDiff').title=loading?'差分を取得中です'",
+                       "$('saveDiff').title=loading?"
+                       "'差分を取得中です。古い差分は保存できません'",
+                       "syncDiffButtons();syncEventButtons();",
+                       "eventsReloading=true;syncEventButtons();",
+                       "diffLoadPromise=null;diffLoadingFor=null;"
+                       "syncDiffButtons();",
+                       "})();syncDiffButtons();return diffLoadPromise}"):
+            self.assertIn(marker, dev)
+        self.assertNotIn("$('loadDiff').disabled=false;"
+                         "$('saveDiff').disabled=", dev)
+        self.assertNotIn("$('reloadEvents').disabled=!selected;", dev)
 
 
 if __name__ == "__main__":
