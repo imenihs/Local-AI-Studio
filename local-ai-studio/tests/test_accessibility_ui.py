@@ -2524,6 +2524,62 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn("input,textarea,select"
                           "{text-autospace:no-autospace}", css)
 
+    def test_scripting_display_mode_and_monochrome(self):
+        # JavaScriptが無効な環境では案内文が出ても操作部品は
+        # 通常の見た目のままで押せば動くように見え、アプリと
+        # して開いた表示では引っ張る操作で再読み込みが走って
+        # 入力途中の内容を失いかねず、モノクロ表示ではリンクの
+        # 色の違いが消えて本文と見分けが付かなかったため、
+        # JS依存部品の薄さと押せないカーソル・引っ張り更新の
+        # 停止・リンクの下線で示す（タスクDF）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("@media(scripting:none){", css)
+            self.assertIn("button,input,select,textarea"
+                          "{opacity:.55;cursor:not-allowed}", css)
+            self.assertIn("@media(display-mode:standalone),"
+                          "(display-mode:fullscreen){", css)
+            self.assertIn("body{overscroll-behavior-y:none}", css)
+            self.assertIn("@media(monochrome){", css)
+            self.assertIn("a{text-decoration:underline;"
+                          "text-underline-offset:.15em}", css)
+
+    def test_print_page_numbers_and_table_caption(self):
+        # 印刷ではページ番号が無く紙の順序が分からず、電話番号
+        # のリンク先も紙に残らず、表の題名の位置も既定任せ
+        # だったため、ページ番号と総ページ数・電話リンクの
+        # 併記・題名を表の上へそろえる（タスクDF）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn('@page{@bottom-center{content:counter(page)'
+                          '" / "counter(pages);font-size:9pt;'
+                          'color:#333333}}', css)
+            self.assertIn('a[href^="tel:"]::after'
+                          '{content:" (" attr(href) ")"}', css)
+            self.assertIn("caption{caption-side:top}", css)
+
+    def test_ruby_definition_and_heading_kerning(self):
+        # ルビは読みの位置と配分が既定任せで、定義・出典・
+        # 連絡先は斜体を止めただけでは本文と見分けが付かず、
+        # 見出しの字詰めと欧文の行分割も既定任せだったため、
+        # ルビの上配置・太さと補助文字色・字詰めと
+        # ハイフネーションへそろえる（タスクDF）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("ruby{ruby-position:over;"
+                          "ruby-align:space-around}", css)
+            self.assertIn("dfn{font-weight:650}", css)
+            self.assertIn("cite,address{color:var(--muted)}", css)
+            self.assertIn("h1,h2,h3,h4,h5,h6{font-kerning:normal;"
+                          "font-optical-sizing:auto}", css)
+            self.assertIn('[lang^="en"]{hyphens:auto}', css)
+
 
 if __name__ == "__main__":
     unittest.main()

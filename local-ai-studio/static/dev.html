@@ -541,6 +541,43 @@ body{text-autospace:normal;text-spacing-trim:trim-start;hanging-punctuation:firs
 pre,code,kbd,samp,var{text-autospace:no-autospace}
 input,textarea,select{text-autospace:no-autospace}
 }
+/* JavaScriptが無効な環境では案内文（noscript）が出ても操作部品は
+   通常の見た目のままで、押せば動くように見えてしまうため、
+   JSに依存する部品だけ薄くして押せないカーソルで示す
+   （リンクと折りたたみはJSなしでも使えるため対象外）。
+   アプリとして開いた表示（standalone・全画面）では画面を
+   引っ張る操作で再読み込みが走り、入力途中の内容を失いかね
+   ないため、縦方向の引っ張り更新を止める。
+   モノクロ表示（電子ペーパー等）ではリンクの色の違いが
+   消えて本文と見分けが付かないため、下線でも示す。
+   印刷ではページ番号が無く紙の順序が分からず、電話番号の
+   リンク先も紙に残らず、表の題名の位置も既定任せだったため、
+   ページ番号・電話リンクの併記・題名を表の上へそろえる。
+   ルビは読みの位置と配分が既定任せで、定義・出典・連絡先は
+   斜体を止めただけでは本文と見分けが付かず、見出しの字詰めと
+   欧文の行分割も既定任せだったため、ルビの上配置・太さと
+   補助文字色・字詰めとハイフネーションへそろえる（タスクDF）。 */
+@media(scripting:none){
+button,input,select,textarea{opacity:.55;cursor:not-allowed}
+}
+@media(display-mode:standalone),(display-mode:fullscreen){
+body{overscroll-behavior-y:none}
+}
+@media(monochrome){
+a{text-decoration:underline;text-underline-offset:.15em}
+}
+@media print{
+@page{@bottom-center{content:counter(page)" / "counter(pages);font-size:9pt;color:#333333}}
+a[href^="tel:"]::after{content:" (" attr(href) ")"}
+caption{caption-side:top}
+}
+@media screen{
+ruby{ruby-position:over;ruby-align:space-around}
+dfn{font-weight:650}
+cite,address{color:var(--muted)}
+h1,h2,h3,h4,h5,h6{font-kerning:normal;font-optical-sizing:auto}
+[lang^="en"]{hyphens:auto}
+}
 </style></head><body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
 <noscript><p class="noScript" role="alert">JavaScriptが無効なため、この画面は操作できません。ブラウザの設定でJavaScriptを有効にしてから再読み込みしてください。</p></noscript>
