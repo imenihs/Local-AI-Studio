@@ -105,12 +105,26 @@ function rememberProject(){
 // ならないよう無効化して理由を title で示す。
 function syncProjectButtons(){
     const selected=projects.find(p=>p.id===projectId);
+    // 追加・編集は生成中（projectDialog のガード）、削除は生成・添付・
+    // 読み込み・履歴読込中（削除ハンドラのガード）も押せる見た目で
+    // 無反応にならないよう、理由付きで止める（タスクAR）。
+    const add=$('addProject');
+    if(add){add.disabled=busy||deletingProject;
+        add.title=busy?'生成中はプロジェクトを作成できません。停止するか完了を待ってください'
+            :deletingProject?'プロジェクトを削除中です':'プロジェクトを追加'}
     for(const [id,label] of [['editProject','編集'],['deleteProject','削除']]){
         const button=$(id);
-        button.disabled=!selected||deletingProject;
-        button.title=selected
-            ? 'プロジェクト「'+selected.name+'」を'+label
-            : '未分類は'+label+'できません。プロジェクトを選んでください';
+        const reason=deletingProject?'プロジェクトを削除中です'
+            :busy?'生成中は使えません。停止するか完了を待ってください'
+            :id==='deleteProject'&&uploading?'添付をアップロード中は使えません'
+            :id==='deleteProject'&&importingChat?'チャットを読み込み中は使えません'
+            :id==='deleteProject'&&loadingHistory?'履歴を読み込み中は使えません':null;
+        button.disabled=!selected||!!reason;
+        button.title=!selected
+            ? '未分類は'+label+'できません。プロジェクトを選んでください'
+            : reason
+            ? 'プロジェクト「'+selected.name+'」を'+label+'できません（'+reason+'）'
+            : 'プロジェクト「'+selected.name+'」を'+label;
     }
 }
 async function loadProjects(){
@@ -183,7 +197,7 @@ function projectDialog(p){
         catch(err){alert('プロジェクト「'+name+'」は保存しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。再保存は不要です。')}
     },{trackUnsaved:true});
 }
-$('addProject').onclick=()=>{if(!deletingProject)projectDialog()};$('editProject').onclick=()=>{let p=projects.find(x=>x.id===projectId);if(p&&!deletingProject)projectDialog(p)};
+$('addProject').onclick=()=>{if(!busy&&!deletingProject)projectDialog()};$('editProject').onclick=()=>{let p=projects.find(x=>x.id===projectId);if(p&&!busy&&!deletingProject)projectDialog(p)};
 // 削除確認には対象名と移動するチャット件数・解除範囲を明示し、失敗理由も出す
 // （推論中・他所有者チャット混在の409を無言で握り潰さない）。
 $('deleteProject').onclick=async()=>{
@@ -217,8 +231,8 @@ $('deleteProject').onclick=async()=>{
     }
 };
 $('rules').onclick=async()=>{const ticket=beginModalOpen();try{let p=await api('/api/settings/rules');if(!modalOpenCurrent(ticket))return;let [a,r]=field('すべてのモデル・チャット・外部APIに適用','textarea',p.rules);show('グローバルルール',[a],()=>api('/api/settings/rules',{method:'PUT',body:JSON.stringify({rules:r.value})}),{trackUnsaved:true})}catch(e){if(modalOpenCurrent(ticket))alert('グローバルルールを取得できませんでした: '+e.message+'。もう一度押して再試行してください。')}};
-$('editChat').onclick=()=>{if(busy||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;const chatId=current;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name+'（チャット'+(z.chat_count??0)+'件）');p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+chatId,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;rememberProject();try{await loadProjects()}catch(err){alert('チャット「'+n.value+'」は保存しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。再保存は不要です。')}},{trackUnsaved:true})};
-$('links').onclick=async()=>{if(busy||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}const id=current,pid=projectId,ticket=beginModalOpen();let ids;try{ids=await api('/api/chats/'+id+'/links')}catch(e){if(modalOpenCurrent(ticket))alert('関連チャット参照を取得できませんでした: '+e.message+'。もう一度押して再試行してください。');return}if(!modalOpenCurrent(ticket)||current!==id||projectId!==pid)return;let choices=allChats.filter(x=>x.project_id===pid&&x.id!==id);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];if(!choices.length){let empty=document.createElement('p');empty.textContent='同じプロジェクトに参照できる他のチャットがまだありません。先にこのプロジェクトで別のチャットを作ると、ここで選べるようになります。';fields.push(empty)}for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+id+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}),{trackUnsaved:true})};
+$('editChat').onclick=()=>{if(busy||uploading||importingChat||loadingHistory||deletingProject||!current)return;let x=allChats.find(x=>x.id===current);if(!x)return;const chatId=current;let [a,n]=field('チャット名','input',x.title),[b,p]=field('移動先','select','');opt(p,'','未分類');for(let z of projects)opt(p,z.id,z.name+'（チャット'+(z.chat_count??0)+'件）');p.value=x.project_id||'';n.required=true;show('チャット整理',[a,b],async()=>{await api('/api/chats/'+chatId,{method:'PATCH',body:JSON.stringify({title:n.value,project_id:p.value||null})});projectId=p.value;rememberProject();try{await loadProjects()}catch(err){alert('チャット「'+n.value+'」は保存しましたが、一覧を更新できませんでした: '+err.message+'。ページを再読み込みしてください。再保存は不要です。')}},{trackUnsaved:true})};
+$('links').onclick=async()=>{if(busy||uploading||importingChat||loadingHistory||deletingProject||!current)return;if(!projectId){alert('先にプロジェクトへ移動してください');return}const id=current,pid=projectId,ticket=beginModalOpen();let ids;try{ids=await api('/api/chats/'+id+'/links')}catch(e){if(modalOpenCurrent(ticket))alert('関連チャット参照を取得できませんでした: '+e.message+'。もう一度押して再試行してください。');return}if(!modalOpenCurrent(ticket)||current!==id||projectId!==pid)return;let choices=allChats.filter(x=>x.project_id===pid&&x.id!==id);let note=document.createElement('p');note.textContent='選択したチャットの要約・最近の会話・関連する過去発言を参考情報として利用します（最大10件）。';let boxes=[];let fields=[note];if(!choices.length){let empty=document.createElement('p');empty.textContent='同じプロジェクトに参照できる他のチャットがまだありません。先にこのプロジェクトで別のチャットを作ると、ここで選べるようになります。';fields.push(empty)}for(let x of choices){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=ids.includes(x.id);c.value=x.id;l.append(c,document.createTextNode(' '+x.title));boxes.push(c);fields.push(l)}show('関連チャット参照',fields,()=>api('/api/chats/'+id+'/links',{method:'PUT',body:JSON.stringify({source_ids:boxes.filter(x=>x.checked).map(x=>x.value)})}),{trackUnsaved:true})};
 $('cancelModal').onclick=()=>{
     if(modalSaving)return;
     if(modalUnsaved()

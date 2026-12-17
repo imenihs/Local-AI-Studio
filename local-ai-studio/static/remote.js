@@ -1031,6 +1031,16 @@ $("github-branch-delete").onclick = () => ghExit(
 let backupConfigured = false;
 let backupRunning = false;
 let backupCreating = false;
+// 作成ボタンが押せない理由（未指定・作成中）を title で示す（タスクAR）。
+function syncBackupCreate() {
+  const button = $("backup-create");
+  button.disabled = !backupConfigured || backupRunning || backupCreating;
+  button.title = backupCreating ? "バックアップを作成中です"
+    : backupRunning ? "バックアップを作成中です（定期実行を含む）"
+    : !backupConfigured
+      ? "保存先が未指定です。下の「保存先・定期実行の設定方法」で指定してください"
+      : "今すぐバックアップを作成";
+}
 function backupWhen(value) {
   return value ? new Date(value).toLocaleString("ja-JP") : "—";
 }
@@ -1050,7 +1060,7 @@ async function loadBackup() {
   backupRunning = !!s.running;
   // 作成中に状態を再読み込みしても、サーバー側 running がまだ
   // 立っていない瞬間の応答で作成ボタンを再有効化しない（タスクAB）。
-  $("backup-create").disabled = !backupConfigured || backupRunning || backupCreating;
+  syncBackupCreate();
   if (!s.configured) {
     // 未指定・設定不正は理由と直し方をそのまま出す。作成はできない。
     $("backup-status").innerHTML =
@@ -1106,7 +1116,7 @@ $("backup-create").onclick = async () => {
   if (!backupConfigured || backupCreating) return;
   if (!confirm("今すぐバックアップを作成しますか？\n保持期限を過ぎた古いバックアップ（最新分を除く）は作成時に削除されます。")) return;
   backupCreating = true;
-  $("backup-create").disabled = true;
+  syncBackupCreate();
   $("backup-result").setAttribute("aria-busy", "true");
   show("backup-result", "作成中…");
   let created = false;
@@ -1140,7 +1150,7 @@ $("backup-create").onclick = async () => {
   } finally {
     backupCreating = false;
     $("backup-result").removeAttribute("aria-busy");
-    $("backup-create").disabled = !backupConfigured || backupRunning;
+    syncBackupCreate();
   }
 };
 window.addEventListener("hashchange", () => {
@@ -1165,14 +1175,24 @@ function auditLabel(labels, value) {
   if (value == null || value === "") return "—";
   return labels[value] ? labels[value] + "（" + value + "）" : value;
 }
+// ページ送りが押せない理由（検索中・端）を title で示す（タスクAR）。
+function syncAuditPaging() {
+  $("audit-prev").title = auditLoading ? "検索中です"
+    : $("audit-prev").disabled ? "これより新しい記録はありません" : "新しい50件へ";
+  $("audit-next").title = auditLoading ? "検索中です"
+    : $("audit-next").disabled ? "これより古い記録はありません" : "古い50件へ";
+}
 async function loadAudit() {
   if (auditLoading) return;
   auditLoading = true;
   const prevDisabled = $("audit-prev").disabled;
   const nextDisabled = $("audit-next").disabled;
+  const prevTitle = $("audit-prev").title;
+  const nextTitle = $("audit-next").title;
   $("audit-search").disabled = true;
   $("audit-prev").disabled = true;
   $("audit-next").disabled = true;
+  syncAuditPaging();
   // 検索中に条件を変えると、表示結果と画面上の条件・次ページの
   // 条件が食い違うため、完了まで条件欄も固定する。
   for (const id of ["audit-q", "audit-event", "audit-status",
@@ -1211,14 +1231,22 @@ async function loadAudit() {
       (r.truncated ? "。走査上限に達したため古い記録は検索対象外です" : "") + "。";
     $("audit-prev").disabled = r.offset <= 0;
     $("audit-next").disabled = to >= r.total;
+    syncAuditPaging();
   } catch (e) {
     // 失敗時はページ送りボタンの有効状態を検索前に戻す（位置の復旧は
     // runAudit 側）。古い一覧は残るため、失敗したことが分かる文言にする。
     $("audit-prev").disabled = prevDisabled;
     $("audit-next").disabled = nextDisabled;
+    $("audit-prev").title = prevTitle;
+    $("audit-next").title = nextTitle;
     throw e;
   } finally {
     auditLoading = false;
+    // 成功時は検索中の title のままなので、確定した有効状態で付け直す。
+    // 失敗時は復旧した title を上書きしないよう、disabled が復旧値と
+    // 一致する場合だけ付け直す判定はせず、成功・失敗を分ける。
+    if ($("audit-prev").title === "検索中です" ||
+        $("audit-next").title === "検索中です") syncAuditPaging();
     $("audit-search").disabled = false;
     for (const id of ["audit-q", "audit-event", "audit-status",
         "audit-operation"]) $(id).disabled = false;

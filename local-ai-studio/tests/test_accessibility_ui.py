@@ -271,7 +271,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 状態/差分取得を固定して実行中の編集や古い応答で上書き
         # しない（タスクAD）。
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
-        for marker in ('<button id="loadDiff" disabled>差分を取得</button>',
+        for marker in ('<button id="loadDiff" disabled title="ジョブを選ぶと使えます">差分を取得</button>',
                        "let diffTicket=0,diffLoadPromise=null,diffLoadingFor=null;",
                        "if(diffLoadPromise&&diffLoadingFor===id)return diffLoadPromise;",
                        "$('diffText').setAttribute('aria-busy','true');",
@@ -298,8 +298,8 @@ class AccessibilityUiTest(unittest.TestCase):
         # 状態で再開・中止を押せない。イベント未取得では保存・再読込を
         # 無効化する（タスクAE）。
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
-        for marker in ('<button id="reloadEvents" disabled>先頭から読み直す</button>',
-                       '<button id="saveEvents" disabled>表示ログを保存</button>',
+        for marker in ('<button id="reloadEvents" disabled title="ジョブを選ぶと使えます">先頭から読み直す</button>',
+                       '<button id="saveEvents" disabled title="イベントを取得すると保存できます">表示ログを保存</button>',
                        "$('saveEvents').disabled=eventsReloading||!events.length;",
                        "$('reloadEvents').disabled=eventsReloading||!selected;",
                        "for(const id of ['connect','key','refresh'])$(id).disabled=true;",
@@ -329,12 +329,12 @@ class AccessibilityUiTest(unittest.TestCase):
         # 未読込では中止・再試行・継承・前へ・次へを無効化し、件数表示は
         # 読み上げ通知にする（タスクAF）。
         dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
-        for marker in ('<button id="prev" disabled>前へ</button>',
+        for marker in ('<button id="prev" disabled title="最初のページです">前へ</button>',
                        '<span id="page" class="muted" aria-live="polite"></span>',
-                       '<button id="next" disabled>次へ</button>',
-                       '<button id="cancelJob" disabled>中止</button>',
-                       '<button id="retryJob" disabled>再試行設定</button>',
-                       '<button id="extendJob" disabled>候補を継承</button>',
+                       '<button id="next" disabled title="次のページはありません">次へ</button>',
+                       '<button id="cancelJob" disabled title="実行中・待機中のジョブのみ中止できます">中止</button>',
+                       '<button id="retryJob" disabled title="失敗・中止・中断したジョブのみ再試行できます">再試行設定</button>',
+                       '<button id="extendJob" disabled title="承認待ちの候補のみ継承できます">候補を継承</button>',
                        "catch(e){if(ticket!==jobsTicket)return;throw e}",
                        "catch(e){if(selected!==id||generation!==gen||ticket!==eventsTicket)return;throw e}",
                        "catch(e){if(gen!==generation)return;",
@@ -343,7 +343,7 @@ class AccessibilityUiTest(unittest.TestCase):
                        "let jobsPaging=false;",
                        "async function loadJobsPage(nextOffset){if(jobsPaging)return;",
                        "if(offset===nextOffset)offset=prevOffset;",
-                       "$('next').disabled=!jobsNextAvailable;",
+                       "$('next').disabled=jobsPaging||!jobsNextAvailable;",
                        "$('prev').onclick=()=>loadJobsPage(",
                        "$('next').onclick=()=>loadJobsPage(offset+pageSize)"):
             self.assertIn(marker, dev)
@@ -499,6 +499,33 @@ class AccessibilityUiTest(unittest.TestCase):
                        "'入力中のジョブ指示を破棄して開き直しますか？",
                        "$('formPanel').scrollIntoView({block:'start'});"
                        "$('goal').focus()}"):
+            self.assertIn(marker, dev)
+
+    def test_dev_disabled_reasons_and_focus_return(self):
+        # dev画面で状態により押せないボタンは理由を title で示し、
+        # パネル・通知を閉じた後はフォーカスを入口へ戻す（タスクAR）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ('<button id="promoteJob" disabled '
+                       'title="承認待ちの候補のみ正式反映できます">',
+                       '<button id="resumeWorkflow" disabled '
+                       'title="再開できる開発計画を選んでください',
+                       '<button id="saveDiff" disabled '
+                       'title="差分を取得すると保存できます">',
+                       "function syncPageButtons(pageOffset=offset){",
+                       "$('prev').title=jobsPaging?'ページを移動中です'",
+                       "$('next').title=jobsPaging?'ページを移動中です'",
+                       "const detailReason=cancelling?",
+                       "$('cancelJob').title=detailReason||",
+                       "$('promoteJob').title=detailReason||",
+                       "$('resumeWorkflow').title=workflowBusy?",
+                       "$('cancelWorkflow').title=workflowBusy?",
+                       "$('refresh').focus();loadJobs().catch(error)};",
+                       "$('formPanel').hidden=true;formRetry=null;"
+                       "$('newJob').focus()};",
+                       "$('workflowHeading').focus();",
+                       "$('workflowPanel').hidden=true;"
+                       "$('workflowList').focus()};",
+                       "await selectJob(r.id);$('jobTitle').focus();"):
             self.assertIn(marker, dev)
 
 

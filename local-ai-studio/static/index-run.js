@@ -125,7 +125,7 @@ async function runChat(v,open,text){
     const chat=current;
     historyControls();
     updateSendButton();
-    $('stop').disabled=false;
+    $('stop').disabled=false;$('stop').title='生成を停止';
     setProgress('AIが検討中…');
     try{
         await watchRun(v,open,chat);
@@ -144,7 +144,7 @@ async function runChat(v,open,text){
         busy=false;runId=null;streamCtl=null;
         historyControls();
         updateSendButton();
-        $('stop').disabled=true;
+        $('stop').disabled=true;$('stop').title='生成中のみ停止できます';
         finishWatch();
     }
 }
@@ -192,7 +192,7 @@ async function resumeRun(id){
 // 要求中の連打でキャンセルを二重送信しない。
 async function stopChat(){
     if(!busy||stopping)return;
-    stopping=true;stopRequested=true;$('stop').disabled=true;
+    stopping=true;stopRequested=true;$('stop').disabled=true;$('stop').title='停止を要求中です';
     setProgress('停止を要求中…');
     try{
         let id=runId;

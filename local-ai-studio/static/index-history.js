@@ -19,21 +19,39 @@ function updateSendButton(){
     document.querySelectorAll('#chips button').forEach(b=>{b.disabled=busy||uploading||importingChat||loadingHistory||deletingProject});
     // チャット未選択・生成中などでは対象が無いヘッダー操作を押しても
     // 無反応にならないよう、送信可否と同じ中央判定で止めて理由を
-    // title で示す。各操作の実行条件は従来のハンドラ側ガードとそろえ、
-    // VS Code連携はチャット未選択でも使えるため対象外（タスクAP）。
-    const chatActions=[['editChat',busy,'チャットを整理'],
-        ['exportChat',busy||uploading||importingChat||loadingHistory||deletingProject,'チャットを書き出し'],
-        ['links',busy||!projectId,'関連チャットを参照'],
-        ['summary',busy||uploading,'チャット要約を表示'],
-        ['files',busy||uploading,'資料を表示']];
-    for(const [id,blocked,label] of chatActions){
+    // title で示す。整理・参照・要約・資料も、読み込み・履歴読込・
+    // プロジェクト削除の完了で表示対象が切り替わる／消えるため同じ
+    // 条件で止める（従来は押せて、開いた画面の保存先が旧チャットや
+    // 削除済みプロジェクトを指す経路があった。タスクAR）。
+    const blockedReason=busy?'生成中は使えません。停止するか完了を待ってください'
+        :uploading?'添付をアップロード中は使えません'
+        :importingChat?'チャットを読み込み中は使えません'
+        :loadingHistory?'履歴を読み込み中は使えません'
+        :deletingProject?'プロジェクトを削除中は使えません':null;
+    const chatActions=[['editChat','チャットを整理'],
+        ['exportChat','チャットを書き出し'],
+        ['links','関連チャットを参照'],
+        ['summary','チャット要約を表示'],
+        ['files','資料を表示']];
+    for(const [id,label] of chatActions){
         const b=$(id);if(!b)continue;
-        b.disabled=!current||blocked;
+        b.disabled=!current||!!blockedReason||(id==='links'&&!projectId);
         b.title=!current?'チャットを開くと使えます'
-            :busy?'生成中は使えません。停止するか完了を待ってください'
-            :id==='links'&&!projectId?'先にプロジェクトへ移動してください'
-            :label;
+            :blockedReason||(id==='links'&&!projectId?'先にプロジェクトへ移動してください':label);
     }
+    // VS Code連携はチャット未選択でも使えるが、対象チャットが切り替わる
+    // 読み込み・履歴読込・プロジェクト削除中は同じ理由で止める。
+    // チャット読込も履歴読込・プロジェクト削除中は完了時の表示切替と
+    // 競合するため、ボタン自体を理由付きで止める（タスクAR）。
+    for(const [id,label] of [['ide','VS Code（Continue）連携'],['importChat','チャットを読み込み（JSON）']]){
+        const b=$(id);if(!b)continue;
+        b.disabled=!!blockedReason;
+        b.title=blockedReason||label;
+    }
+    // プロジェクト追加・編集・削除とチャット一覧の各行も、状態が変わる
+    // たびに同じ判定でそろえる（押せる見た目で無反応にしない）。
+    if(typeof syncProjectButtons==='function')syncProjectButtons();
+    if(typeof syncChatListButtons==='function')syncChatListButtons();
 }
 function historyControls(){
     $('older').hidden=older===null;

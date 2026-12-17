@@ -696,3 +696,32 @@ class RemoteUXTest(unittest.TestCase):
                        'if (focusName) n.focus();'):
             self.assertIn(marker, settings)
 
+    def test_backup_audit_grant_disabled_reasons(self):
+        # バックアップ作成・監査ページ送り・資源割当保存が押せない
+        # 理由（未指定・作成中・検索中・端・未読込）を title で示す
+        # （タスクAR）。
+        html = (ROOT / 'remote.html').read_text(encoding='utf-8')
+        for marker in ('id="backup-create" class="primary" disabled '
+                       'title="バックアップ状態を確認すると使えます"',
+                       'id="audit-prev" disabled title="検索すると使えます"',
+                       'id="audit-next" disabled title="検索すると使えます"',
+                       'title="対象ユーザーを読み込むと使えます'):
+            self.assertIn(marker, html)
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('function syncBackupCreate() {',
+                       '"保存先が未指定です。下の「保存先・定期実行の'
+                       '設定方法」で指定してください"',
+                       'function syncAuditPaging() {',
+                       '"これより新しい記録はありません"',
+                       '"これより古い記録はありません"',
+                       'const prevTitle = $("audit-prev").title;'):
+            self.assertIn(marker, js)
+        settings = (ROOT / 'remote-settings.js').read_text(
+            encoding='utf-8')
+        for marker in ('$("grant-save").title = savingGrants ? '
+                       '"資源割当を保存中です"',
+                       ': loadingGrants ? "資源割当を読み込み中です"',
+                       '$("grant-reload").title = busy ? '
+                       '"資源割当を処理中です"'):
+            self.assertIn(marker, settings)
+

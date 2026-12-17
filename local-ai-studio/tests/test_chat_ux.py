@@ -331,7 +331,7 @@ class ChatUxTest(unittest.TestCase):
                        "への名前変更は完了しましたが、一覧を更新できませんでした: ",
                        "let deleted=false,refreshed=false",
                        "の削除は完了しましたが、一覧を更新できませんでした: ",
-                       "else if(!deleted){del.disabled=false;ren.disabled=false"):
+                       "else if(!deleted){syncChatListButtons()}"):
             self.assertIn(marker, core)
 
 
@@ -475,7 +475,7 @@ class ChatUxTest(unittest.TestCase):
         # 切替順が逆転したり、開いている途中のチャットを名前変更・
         # 削除したりできないようにする（タスクAG）。
         core = self.js["index-core.js"]
-        for marker in ("b.disabled=true;try{await detachRun();await load(x.id)}finally{b.disabled=false}",
+        for marker in ("b.disabled=true;try{await detachRun();await load(x.id)}finally{syncChatListButtons()}",
                        "if(busy||uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||ren.disabled)return;",
                        "if(busy||uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||del.disabled||!confirm("):
             self.assertIn(marker, core)
@@ -512,9 +512,10 @@ class ChatUxTest(unittest.TestCase):
         # （タスクAJ）。
         core = self.js["index-core.js"]
         for marker in ("const busyChats=new Set();",
-                       "b.disabled=busyChats.has(x.id)||deletingProject;",
-                       "ren.disabled=busyChats.has(x.id)||deletingProject;",
-                       "del.disabled=busyChats.has(x.id)||deletingProject;",
+                       "b.dataset.action='open';",
+                       "ren.dataset.action='rename';",
+                       "del.dataset.action='delete';",
+                       "function syncChatListButtons(){",
                        "busyChats.add(x.id);b.disabled=true;"
                        "ren.disabled=true;del.disabled=true;",
                        "busyChats.add(x.id);del.disabled=true;"
@@ -610,7 +611,7 @@ class ChatUxTest(unittest.TestCase):
         run = self.js["index-run.js"]
         handlers = self.js["index-handlers.js"]
         self.assertIn("importingChat=false,deletingProject=false;", core)
-        for marker in ("button.disabled=!selected||deletingProject;",
+        for marker in ("button.disabled=!selected||!!reason;",
                        "switchingProject||deletingProject){"
                        "$('project').value=projectId;return}",
                        "function projectDialog(p){\n"
@@ -687,9 +688,10 @@ class ChatUxTest(unittest.TestCase):
                 f'id="{bid}" disabled title="チャットを開くと使えます"',
                 self.html)
         history = self.js["index-history.js"]
-        for marker in ("const chatActions=[['editChat',busy,",
-                       "['links',busy||!projectId,",
-                       "b.disabled=!current||blocked;",
+        for marker in ("const blockedReason=busy?",
+                       "const chatActions=[['editChat','チャットを整理'],",
+                       "b.disabled=!current||!!blockedReason||"
+                       "(id==='links'&&!projectId);",
                        "'チャットを開くと使えます'",
                        "'先にプロジェクトへ移動してください'",
                        "$('chatSearch').oninput=e=>{if(!e.isComposing)"
@@ -716,6 +718,58 @@ class ChatUxTest(unittest.TestCase):
                        "deletingProject?'プロジェクトを削除中です'"
                        ":'ファイルを添付'"):
             self.assertIn(marker, history)
+
+    def test_header_and_list_actions_wait_for_transitions(self):
+        # 整理・参照・要約・資料・VS Code・読込は、読み込み・履歴読込・
+        # プロジェクト削除の完了で表示対象が切り替わる／消えるため、
+        # 中央判定で理由付きで止める。一覧の名前変更・削除と
+        # プロジェクト追加・編集・削除も押せる見た目で無反応にしない
+        # （タスクAR）。
+        history = self.js["index-history.js"]
+        for marker in ("const blockedReason=busy?",
+                       "importingChat?'チャットを読み込み中は使えません'",
+                       "loadingHistory?'履歴を読み込み中は使えません'",
+                       "deletingProject?'プロジェクトを削除中は使えません':null;",
+                       "['ide','VS Code（Continue）連携']",
+                       "['importChat','チャットを読み込み（JSON）']",
+                       "if(typeof syncProjectButtons==='function')"
+                       "syncProjectButtons();",
+                       "if(typeof syncChatListButtons==='function')"
+                       "syncChatListButtons();"):
+            self.assertIn(marker, history)
+        core = self.js["index-core.js"]
+        for marker in ("function chatListBlockedReason(action){",
+                       "if(action!=='open'&&busy)return '生成中は使えません';",
+                       "if(b.dataset.stale){b.disabled=true;return}",
+                       "x.dataset.stale='1'"):
+            self.assertIn(marker, core)
+        ui = self.js["index-ui.js"]
+        for marker in ("add.disabled=busy||deletingProject;",
+                       "id==='deleteProject'&&loadingHistory?",
+                       "$('editChat').onclick=()=>{if(busy||uploading||"
+                       "importingChat||loadingHistory||deletingProject||"
+                       "!current)return;",
+                       "$('links').onclick=async()=>{if(busy||uploading||"
+                       "importingChat||loadingHistory||deletingProject||"
+                       "!current)return;"):
+            self.assertIn(marker, ui)
+        handlers = self.js["index-handlers.js"]
+        for marker in ("$('files').onclick=async()=>{if(busy||uploading||"
+                       "importingChat||loadingHistory||deletingProject||"
+                       "!current)return;",
+                       "$('summary').onclick=async()=>{if(busy||uploading||"
+                       "importingChat||loadingHistory||deletingProject||"
+                       "!current)return;",
+                       "if(busy||uploading||importingChat||loadingHistory||"
+                       "deletingProject)return;",
+                       "履歴を読み込み中はチャットを読み込めません",
+                       "プロジェクトを削除中はチャットを読み込めません",
+                       ".filter(b=>!b.disabled)}"):
+            self.assertIn(marker, handlers)
+        self.assertIn('id="stop" disabled title="生成中のみ停止できます"',
+                      self.html)
+        self.assertIn("$('stop').title='停止を要求中です';",
+                      self.js["index-run.js"])
 
 
 if __name__ == "__main__":

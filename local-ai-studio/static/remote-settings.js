@@ -771,9 +771,16 @@ function refreshGrantDirty() {
   // 保存・再読込中は対象ユーザーと選択も固定する。途中で切り替えると
   // 別ユーザーへ割当を保存しかねないため、ボタンだけ止めない。
   const busy = savingGrants || loadingGrants;
-  // 対象ユーザーがいない・未読込のときは、押しても無反応にせず無効化する。
+  // 対象ユーザーがいない・未読込のときは、押しても無反応にせず無効化し、
+  // 理由を title で示す（タスクAR）。
   $("grant-save").disabled = busy || !currentGrantUser();
+  $("grant-save").title = savingGrants ? "資源割当を保存中です"
+    : loadingGrants ? "資源割当を読み込み中です"
+    : !currentGrantUser()
+      ? "対象ユーザーを読み込むと使えます（上部の「設定を保存」とは別に、資源割当だけを保存します）"
+      : "上部の「設定を保存」とは別に、資源割当だけを保存します";
   $("grant-reload").disabled = busy;
+  $("grant-reload").title = busy ? "資源割当を処理中です" : "資源割当を再読み込み";
   $("grant-user").disabled = busy;
   document.querySelectorAll("[data-grant-resource]").forEach(
     (el) => { el.disabled = busy; });

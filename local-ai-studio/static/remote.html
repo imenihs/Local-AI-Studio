@@ -274,7 +274,7 @@
     <p id="grant-diagnostics" class="note"></p>
     <p id="grant-dirty" class="note" role="status" aria-live="polite" hidden>未保存の割当変更があります。「割当を保存」で確定します（上部の「設定を保存」の対象外で、ユーザーを切り替えると破棄されます）。</p>
     <button type="button" id="grant-reload">再読み込み</button>
-    <button type="button" id="grant-save" class="primary" disabled title="上部の「設定を保存」とは別に、資源割当だけを保存します" aria-label="割当を保存（資源割当だけを保存。上部の設定を保存とは別）">割当を保存</button>
+    <button type="button" id="grant-save" class="primary" disabled title="対象ユーザーを読み込むと使えます（上部の「設定を保存」とは別に、資源割当だけを保存します）" aria-label="割当を保存（資源割当だけを保存。上部の設定を保存とは別）">割当を保存</button>
     <pre id="grant-result" class="result" role="status" aria-live="polite"></pre>
   </div>
 </section>
@@ -285,7 +285,7 @@
   <div class="step">
     <div id="backup-status" aria-live="polite"><p class="note">読み込み中…</p></div>
     <button type="button" id="backup-reload">状態を再読み込み</button>
-    <button type="button" id="backup-create" class="primary" disabled>今すぐバックアップを作成</button>
+    <button type="button" id="backup-create" class="primary" disabled title="バックアップ状態を確認すると使えます">今すぐバックアップを作成</button>
     <pre id="backup-result" class="result" role="status" aria-live="polite"></pre>
     <details>
       <summary>保存先・定期実行の設定方法</summary>
@@ -330,8 +330,8 @@
       <label>操作 <input id="audit-operation" placeholder="例: probe"></label>
     </div>
     <button type="button" id="audit-search" class="primary">検索</button>
-    <button type="button" id="audit-prev" disabled>← 新しい50件</button>
-    <button type="button" id="audit-next" disabled>古い50件 →</button>
+    <button type="button" id="audit-prev" disabled title="検索すると使えます">← 新しい50件</button>
+    <button type="button" id="audit-next" disabled title="検索すると使えます">古い50件 →</button>
     <p id="audit-result" class="note" role="status" aria-live="polite">「検索」で直近の記録を表示します。</p>
     <div id="audit-entries" class="table-scroll" aria-live="polite"></div>
   </div>

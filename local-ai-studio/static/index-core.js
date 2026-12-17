@@ -78,6 +78,29 @@ function setChatSearchStatus(text){
 // 名前変更・削除の実行中チャット。再描画されても同じ行の切替・
 // 名前変更・削除を再有効化しない（タスクAJ）。
 const busyChats=new Set();
+// 一覧の行ボタンは、ハンドラ側で止める条件（生成・添付・読み込み・
+// 履歴読込・プロジェクト削除）と見た目をそろえる。従来は生成中でも
+// 名前変更・削除が押せる見た目で、押しても無反応だった（タスクAR）。
+// 切替（open）は生成中でも detach して移れるため生成中は止めない。
+function chatListBlockedReason(action){
+    if(action!=='open'&&busy)return '生成中は使えません';
+    if(uploading)return '添付をアップロード中は使えません';
+    if(importingChat)return 'チャットを読み込み中は使えません';
+    if(loadingHistory)return '履歴を読み込み中は使えません';
+    if(deletingProject)return 'プロジェクトを削除中は使えません';
+    return null;
+}
+function syncChatListButtons(){
+    document.querySelectorAll('#list .chatitem button').forEach(b=>{
+        // 再読込失敗で止めた旧行（stale）は同期で戻さない。
+        if(b.dataset.stale){b.disabled=true;return}
+        const reason=chatListBlockedReason(b.dataset.action);
+        const rowBusy=[...busyChats].some(v=>String(v)===b.dataset.chatId);
+        b.disabled=rowBusy||!!reason;
+        b.title=(b.dataset.label||b.textContent)
+            +(rowBusy?'（このチャットを処理中です）':reason?'（'+reason+'）':'');
+    });
+}
 function drawChatList(){
     const query=($('chatSearch')?.value||'').trim();
     const rows=allChats.filter(x=>(x.project_id||'')===projectId);
@@ -96,7 +119,8 @@ function drawChatList(){
             :'このプロジェクトのチャットはまだありません。「＋ 新規チャット」か、下の入力欄から送信すると始まります。';
         $('list').append(empty);return;
     }
-    for(let x of rows){let row=document.createElement('div');row.className='chatitem';let b=document.createElement('button');b.textContent=x.title+(x.owner_is_self?'':'［所有者: '+(x.owner_username||'なし')+'］');b.className=x.id===current?'active':'';if(x.id===current)b.setAttribute('aria-current','true');b.disabled=busyChats.has(x.id)||deletingProject;b.onclick=async()=>{if(uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||b.disabled)return;b.disabled=true;try{await detachRun();await load(x.id)}finally{b.disabled=false}};let ren=document.createElement('button');ren.textContent='✎';ren.ariaLabel='チャット「'+x.title+'」の名前を変更';ren.title=ren.ariaLabel;ren.disabled=busyChats.has(x.id)||deletingProject;ren.onclick=async()=>{if(busy||uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||ren.disabled)return;let title=prompt('チャット名',x.title);if(title===null||!title.trim()||title.trim()===x.title)return;busyChats.add(x.id);b.disabled=true;ren.disabled=true;del.disabled=true;let renamed=false,refreshed=false;try{await api('/api/chats/'+x.id,{method:'PATCH',body:JSON.stringify({title:title.trim(),project_id:x.project_id||null})});renamed=true;await refresh();refreshed=true}catch(e){alert(renamed?'チャット「'+title.trim()+'」への名前変更は完了しましたが、一覧を更新できませんでした: '+e.message+'。ページを再読み込みしてください。':'チャット「'+x.title+'」の名前を変更できませんでした: '+e.message+'。名前はそのままです。')}finally{busyChats.delete(x.id);if(refreshed)drawChatList();else if(!renamed){b.disabled=false;ren.disabled=false;del.disabled=false}else{b.disabled=true;ren.disabled=true;del.disabled=true}}};let del=document.createElement('button');del.textContent='×';del.ariaLabel='チャット「'+x.title+'」を削除';del.title=del.ariaLabel;del.disabled=busyChats.has(x.id)||deletingProject;del.onclick=async()=>{if(busy||uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||del.disabled||!confirm('チャット「'+x.title+'」を削除しますか？この操作は取り消せません。'))return;busyChats.add(x.id);del.disabled=true;ren.disabled=true;b.disabled=true;let deleted=false,refreshed=false;try{await api('/api/chats/'+x.id,{method:'DELETE'});deleted=true;if(current===x.id)resetChat();drafts.delete(x.id);await refresh();refreshed=true}catch(e){alert(deleted?'チャット「'+x.title+'」の削除は完了しましたが、一覧を更新できませんでした: '+e.message+'。ページを再読み込みしてください。':'チャット「'+x.title+'」を削除できませんでした: '+e.message+'。一覧はそのままです。')}finally{busyChats.delete(x.id);if(refreshed)drawChatList();else if(!deleted){del.disabled=false;ren.disabled=false;b.disabled=false}else{del.disabled=true;ren.disabled=true;b.disabled=true}}};row.append(b,ren,del);$('list').append(row);if(x.match_snippet){let sn=document.createElement('div');sn.className='chatSnippet';sn.textContent=x.match_snippet;$('list').append(sn)}}
+    for(let x of rows){let row=document.createElement('div');row.className='chatitem';let b=document.createElement('button');b.textContent=x.title+(x.owner_is_self?'':'［所有者: '+(x.owner_username||'なし')+'］');b.className=x.id===current?'active':'';if(x.id===current)b.setAttribute('aria-current','true');b.dataset.action='open';b.dataset.chatId=String(x.id);b.dataset.label='チャット「'+x.title+'」を開く';b.onclick=async()=>{if(uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||b.disabled)return;b.disabled=true;try{await detachRun();await load(x.id)}finally{syncChatListButtons()}};let ren=document.createElement('button');ren.textContent='✎';ren.ariaLabel='チャット「'+x.title+'」の名前を変更';ren.dataset.action='rename';ren.dataset.chatId=String(x.id);ren.dataset.label=ren.ariaLabel;ren.onclick=async()=>{if(busy||uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||ren.disabled)return;let title=prompt('チャット名',x.title);if(title===null||!title.trim()||title.trim()===x.title)return;busyChats.add(x.id);b.disabled=true;ren.disabled=true;del.disabled=true;let renamed=false,refreshed=false;try{await api('/api/chats/'+x.id,{method:'PATCH',body:JSON.stringify({title:title.trim(),project_id:x.project_id||null})});renamed=true;await refresh();refreshed=true}catch(e){alert(renamed?'チャット「'+title.trim()+'」への名前変更は完了しましたが、一覧を更新できませんでした: '+e.message+'。ページを再読み込みしてください。':'チャット「'+x.title+'」の名前を変更できませんでした: '+e.message+'。名前はそのままです。')}finally{busyChats.delete(x.id);if(refreshed)drawChatList();else if(!renamed){syncChatListButtons()}else{for(const x of [b,ren,del]){x.disabled=true;x.dataset.stale='1'}}}};let del=document.createElement('button');del.textContent='×';del.ariaLabel='チャット「'+x.title+'」を削除';del.dataset.action='delete';del.dataset.chatId=String(x.id);del.dataset.label=del.ariaLabel;del.onclick=async()=>{if(busy||uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||del.disabled||!confirm('チャット「'+x.title+'」を削除しますか？この操作は取り消せません。'))return;busyChats.add(x.id);del.disabled=true;ren.disabled=true;b.disabled=true;let deleted=false,refreshed=false;try{await api('/api/chats/'+x.id,{method:'DELETE'});deleted=true;if(current===x.id)resetChat();drafts.delete(x.id);await refresh();refreshed=true}catch(e){alert(deleted?'チャット「'+x.title+'」の削除は完了しましたが、一覧を更新できませんでした: '+e.message+'。ページを再読み込みしてください。':'チャット「'+x.title+'」を削除できませんでした: '+e.message+'。一覧はそのままです。')}finally{busyChats.delete(x.id);if(refreshed)drawChatList();else if(!deleted){syncChatListButtons()}else{for(const x of [b,ren,del]){x.disabled=true;x.dataset.stale='1'}}}};row.append(b,ren,del);$('list').append(row);if(x.match_snippet){let sn=document.createElement('div');sn.className='chatSnippet';sn.textContent=x.match_snippet;$('list').append(sn)}}
+    syncChatListButtons();
 }
 // 検索入力は300ms待ってからサーバへ問い合わせる（1文字ごとに叩かない）。
 // 世代番号で、遅れて返った古い検索結果が新しい表示を上書きしないようにする。
