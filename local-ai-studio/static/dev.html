@@ -163,6 +163,25 @@ h1,h2,h3,h4,h5,h6,p,li{line-break:strict}
 a{text-underline-offset:.18em;text-decoration-thickness:.08em}
 textarea{resize:vertical}
 }
+/* 表は行の区切りが罫線だけだと横に長い表で目がずれやすいため、
+   偶数行に薄い地色を付け、指している行を少し濃くする。
+   チェックボックス等の選択系部品は dev画面の広い画面や
+   remote画面の進捗バーで既定色のままだったため、アクセント色へ
+   そろえ、押せる範囲ではカーソルでも示す。図・埋め込みは
+   ブラウザ既定の左右余白や寸法で本文幅を超えたり、文字の
+   ベースライン分だけ下に隙間が空いたりするため、余白と
+   最大幅・縦位置をそろえる（タスクCQ）。 */
+@media screen{
+tbody tr:nth-child(even){background:rgba(127,127,127,.08)}
+tbody tr:hover{background:rgba(127,127,127,.16)}
+input[type=checkbox],input[type=radio],input[type=range],progress{accent-color:var(--accent)}
+input[type=checkbox]:not(:disabled),input[type=radio]:not(:disabled),label:has(>input[type=checkbox]:not(:disabled)),label:has(>input[type=radio]:not(:disabled)){cursor:pointer}
+figure{margin:1em 0}
+figcaption{color:var(--muted);font-size:.92em;margin-top:.4em}
+img,video,canvas,svg,iframe,audio{vertical-align:middle}
+canvas,iframe,audio{max-width:100%}
+iframe{border:0}
+}
 </style></head><body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
 <noscript><p class="noScript" role="alert">JavaScriptが無効なため、この画面は操作できません。ブラウザの設定でJavaScriptを有効にしてから再読み込みしてください。</p></noscript>

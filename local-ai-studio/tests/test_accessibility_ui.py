@@ -1683,6 +1683,55 @@ class AccessibilityUiTest(unittest.TestCase):
         for css in (self.css, dev, remote_css):
             self.assertIn("textarea{resize:vertical}", css)
 
+    def test_table_rows_are_striped_and_highlighted(self):
+        # 表は行の区切りが罫線だけだと横に長い表で目がずれやすい
+        # ため、偶数行に薄い地色を付け、指している行を少し濃く
+        # する（タスクCQ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("tbody tr:nth-child(even)"
+                          "{background:rgba(127,127,127,.08)}", css)
+            self.assertIn("tbody tr:hover"
+                          "{background:rgba(127,127,127,.16)}", css)
+
+    def test_choice_controls_use_accent_color_and_pointer(self):
+        # チェックボックス等の選択系部品は dev画面の広い画面や
+        # remote画面の進捗バーで既定色のままだったため、ラジオ・
+        # 範囲・進捗も含めアクセント色へそろえ、押せる範囲では
+        # カーソルでも示す（タスクCQ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("input[type=checkbox],input[type=radio],"
+                          "input[type=range],progress"
+                          "{accent-color:var(--accent)}", css)
+            self.assertIn("input[type=checkbox]:not(:disabled),"
+                          "input[type=radio]:not(:disabled),"
+                          "label:has(>input[type=checkbox]"
+                          ":not(:disabled)),"
+                          "label:has(>input[type=radio]"
+                          ":not(:disabled)){cursor:pointer}", css)
+
+    def test_figures_and_embeds_stay_within_text_width(self):
+        # 図はブラウザ既定の左右余白で本文幅を超え、埋め込み・
+        # 音声・描画領域も寸法指定が無いとはみ出し、画像等は
+        # ベースライン分だけ下に隙間が空くため、余白と最大幅・
+        # 枠・縦位置をそろえる（タスクCQ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("figure{margin:1em 0}", css)
+            self.assertIn("figcaption{color:var(--muted);"
+                          "font-size:.92em;margin-top:.4em}", css)
+            self.assertIn("img,video,canvas,svg,iframe,audio"
+                          "{vertical-align:middle}", css)
+            self.assertIn("canvas,iframe,audio{max-width:100%}", css)
+            self.assertIn("iframe{border:0}", css)
+
 
 if __name__ == "__main__":
     unittest.main()
