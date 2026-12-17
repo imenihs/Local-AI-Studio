@@ -1822,6 +1822,49 @@ class AccessibilityUiTest(unittest.TestCase):
                           css)
             self.assertIn("fieldset{min-width:0}", css)
 
+    def test_definition_list_indent_fits_text_width(self):
+        # 定義リストは説明文（dd）の既定の字下げ（40px）が広く、
+        # 見出し語（dt）も本文と同じ濃さで区切りが分かりにく
+        # かったため、字下げと太さ・上下余白をそろえる
+        # （タスクCT）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("dl{margin:.6em 0}", css)
+            self.assertIn("dt{font-weight:600}", css)
+            self.assertIn("dd{margin-inline-start:1.5em}", css)
+
+    def test_deleted_and_inserted_text_are_distinct(self):
+        # 削除・取消は打ち消し線だけで本文と同じ濃さのままで、
+        # 挿入・下線は下線が文字へ重なっていたため、補助文字色と
+        # 下線の位置・薄い地色でそろえる（タスクCT）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("del,s{color:var(--muted)}", css)
+            self.assertIn("ins{text-decoration:underline;"
+                          "text-underline-offset:.18em;"
+                          "background:rgba(127,127,127,.18)}", css)
+            self.assertIn("u{text-underline-offset:.18em;"
+                          "text-decoration-thickness:.08em}", css)
+
+    def test_number_and_search_fields_are_readable(self):
+        # 数値入力欄は数字の幅がそろわず桁が読み取りにくく、
+        # 検索欄の消去ボタンは押せることがカーソルで分から
+        # なかったため、等幅数字とカーソルでそろえる
+        # （タスクCT）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("input[type=number]"
+                          "{font-variant-numeric:tabular-nums}", css)
+            self.assertIn("input[type=search]"
+                          "::-webkit-search-cancel-button"
+                          "{cursor:pointer}", css)
+
 
 if __name__ == "__main__":
     unittest.main()

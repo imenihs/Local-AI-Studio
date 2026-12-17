@@ -260,4 +260,22 @@ address,cite,dfn{font-style:normal}
 input[readonly],textarea[readonly]{color:var(--muted);border-style:dashed}
 fieldset{min-width:0}
 }
+/* 定義リストは説明文（dd）の既定の字下げ（40px）が広く、見出し語
+   （dt）も本文と同じ濃さで区切りが分かりにくかったため、字下げと
+   太さ・上下余白をそろえる。削除・取消は打ち消し線だけで本文と
+   同じ濃さのままで、挿入・下線は下線が文字へ重なっていたため、
+   補助文字色と下線の位置・薄い地色でそろえる。数値入力欄は数字の
+   幅がそろわず桁が読み取りにくく、検索欄の消去ボタンは押せる
+   ことがカーソルで分からなかったため、等幅数字とカーソルで
+   そろえる（タスクCT）。 */
+@media screen{
+dl{margin:.6em 0}
+dt{font-weight:600}
+dd{margin-inline-start:1.5em}
+del,s{color:var(--muted)}
+ins{text-decoration:underline;text-underline-offset:.18em;background:rgba(127,127,127,.18)}
+u{text-underline-offset:.18em;text-decoration-thickness:.08em}
+input[type=number]{font-variant-numeric:tabular-nums}
+input[type=search]::-webkit-search-cancel-button{cursor:pointer}
+}
 
