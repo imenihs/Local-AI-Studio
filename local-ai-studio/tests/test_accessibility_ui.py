@@ -2580,6 +2580,62 @@ class AccessibilityUiTest(unittest.TestCase):
                           "font-optical-sizing:auto}", css)
             self.assertIn('[lang^="en"]{hyphens:auto}', css)
 
+    def test_less_contrast_and_landscape_short_height(self):
+        # コントラストを弱めるOS設定への配慮が無く境界線と
+        # 無効ボタンが通常の濃さのままで、横向きで高さの低い
+        # 画面ではダイアログとポップオーバーの上下余白が
+        # 相対的に大きく表示できる高さが削られていたため、
+        # 境界を地色へ寄せて無効ボタンを薄くし、余白を詰める
+        # （タスクDG）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("@media screen and "
+                          "(prefers-contrast:less){", css)
+            self.assertIn(":root{--border:#2e3034}", css)
+            self.assertIn("button:disabled{opacity:.35}", css)
+            self.assertIn("@media screen and "
+                          "(prefers-color-scheme:light) and "
+                          "(prefers-contrast:less){", css)
+            self.assertIn(":root{--border:#dde1e6}", css)
+            self.assertIn("@media screen and "
+                          "(orientation:landscape) and "
+                          "(max-height:500px){", css)
+            self.assertIn("dialog:modal,[popover]:popover-open"
+                          "{max-height:calc(100dvh - 16px)}", css)
+
+    def test_print_first_page_table_cells_and_svg(self):
+        # 印刷では1ページ目も他ページと同じ上余白で題名が
+        # 下がり、表のセル内の長い識別子が紙幅を超え、SVG
+        # 図版も紙幅を超えて切れ得たため、1ページ目の上余白・
+        # セル内の折り返し・図版の最大幅をそろえる（タスクDG）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("@page:first{margin-top:10mm}", css)
+            self.assertIn("th,td{overflow-wrap:anywhere}", css)
+            self.assertIn("svg{max-width:100%;height:auto}", css)
+
+    def test_empty_cells_heading_palt_and_svg_fit(self):
+        # 表の空セルは値が無いのか表示できていないのか
+        # 分からず、見出しの日本語の約物は等幅のままで
+        # 間延びし、SVG図版は寸法指定が無いと本文幅を超え
+        # 得たため、空セルの印・見出しの詰め字・図版の
+        # 収め方へそろえる（タスクDG）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("table{empty-cells:show}", css)
+            self.assertIn('td:empty::after{content:"—";'
+                          'color:var(--muted)}', css)
+            self.assertIn("h1,h2,h3,h4,h5,h6"
+                          '{font-feature-settings:"palt"}', css)
+            self.assertIn("svg{max-width:100%;height:auto;"
+                          "object-fit:contain}", css)
+
 
 if __name__ == "__main__":
     unittest.main()
