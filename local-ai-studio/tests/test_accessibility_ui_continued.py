@@ -1022,6 +1022,60 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 "{-webkit-print-color-adjust:exact;"
                 "print-color-adjust:exact}", css)
 
+    def test_search_text_highlight_is_visible(self):
+        # ページ内検索の一致箇所はブラウザ既定の
+        # 黄色地のままで、ダーク配色では文字色と
+        # 合わず、現在の一致と他の一致の区別も
+        # 付きにくかったため、対応ブラウザでは
+        # 画面の配色へそろえ、現在の一致は濃い色で
+        # 示す（強制カラーではHighlight色と下線）
+        # （タスクEM）。
+        for css in self.screens:
+            self.assertIn(
+                "::search-text{background:#f5c542;"
+                "color:#161719}", css)
+            self.assertIn(
+                "::search-text:current{"
+                "background:#ff8a3d;color:#161719}", css)
+            self.assertIn(
+                "::search-text{background:Highlight;"
+                "color:HighlightText}", css)
+            self.assertIn(
+                "::search-text:current{"
+                "background:Highlight;color:HighlightText;"
+                "text-decoration:underline}", css)
+
+    def test_autofill_buttons_show_pointer_and_hide_in_print(self):
+        # 強いパスワード・クレジットカードの
+        # 自動入力ボタンは連絡先・資格情報の
+        # ボタンと違い押せることがカーソルで
+        # 分からず、印刷でも紙に残り得たため、
+        # カーソルと印刷での非表示をそろえる
+        # （タスクEM）。
+        for css in self.screens:
+            self.assertIn(
+                "input::-webkit-strong-password-"
+                "auto-fill-button,"
+                "input::-webkit-credit-card-"
+                "auto-fill-button{cursor:pointer}", css)
+            self.assertIn(
+                "@media print{\n"
+                "input::-webkit-strong-password-"
+                "auto-fill-button,"
+                "input::-webkit-credit-card-"
+                "auto-fill-button{display:none}", css)
+
+    def test_print_undims_inert_and_disabled_regions(self):
+        # 印刷では操作できない領域・無効な
+        # 入力欄のまとまり・操作不可の要素が
+        # 画面の薄さのまま紙に出て値が読み取り
+        # にくかったため、薄さを解いて読み取れる
+        # 濃さにする（タスクEM）。
+        for css in self.screens:
+            self.assertIn(
+                "[inert],fieldset:disabled,"
+                "[aria-disabled=true]{opacity:1}", css)
+
 
 if __name__ == "__main__":
     unittest.main()

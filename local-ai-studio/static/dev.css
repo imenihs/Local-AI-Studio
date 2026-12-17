@@ -1353,3 +1353,29 @@ input[type=checkbox],input[type=radio]{width:1.15em;height:1.15em;vertical-align
 select[multiple],select[size]{height:auto!important;max-height:none;overflow:visible}
 select[multiple] option:checked,select[size] option:checked{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+/* ページ内検索（Ctrl+F）の一致箇所はブラウザ既定の
+   黄色地のままで、ダーク配色では文字色と合わず、
+   現在の一致と他の一致の区別も付きにくかったため、
+   対応ブラウザでは画面の配色へそろえ、現在の一致は
+   濃い色で示す（強制カラーではHighlight色と下線）。
+   強いパスワード・クレジットカードの自動入力ボタンは
+   連絡先・資格情報のボタンと違い押せることが
+   カーソルで分からず、印刷でも紙に残り得たため、
+   カーソルと印刷での非表示をそろえる。
+   印刷では操作できない領域・無効な入力欄のまとまり・
+   操作不可の要素が画面の薄さのまま紙に出て値が
+   読み取りにくかったため、薄さを解いて読み取れる
+   濃さにする（タスクEM）。 */
+@media screen{
+::search-text{background:#f5c542;color:#161719}
+::search-text:current{background:#ff8a3d;color:#161719}
+input::-webkit-strong-password-auto-fill-button,input::-webkit-credit-card-auto-fill-button{cursor:pointer}
+}
+@media(forced-colors:active){
+::search-text{background:Highlight;color:HighlightText}
+::search-text:current{background:Highlight;color:HighlightText;text-decoration:underline}
+}
+@media print{
+input::-webkit-strong-password-auto-fill-button,input::-webkit-credit-card-auto-fill-button{display:none}
+[inert],fieldset:disabled,[aria-disabled=true]{opacity:1}
+}
