@@ -842,6 +842,21 @@ thead th{position:sticky;top:0;z-index:1;background:var(--bg);box-shadow:inset 0
 @media print{
 button{display:none!important}
 }
+/* スクロールバーはWebKit系だけ10pxの細さへそろえており、
+   標準の太さ指定が無いFirefox等では太い既定のまま画面の
+   密度と合わなかったため、標準側でも細くする（強制カラー
+   ではシステム既定へ戻す）。長い表は合計行（tfoot）が
+   スクロールで消えると合計を確認しにくいため、画面では
+   下端へ固定する（印刷は従来どおり各ページへ繰り返す）。
+   Firefoxはボタン内側へ既定の枠・余白を足し、他ブラウザ
+   よりボタンが大きくフォーカス表示も二重に見えたため、
+   内側の枠・余白を外してそろえる（タスクDO）。 */
+@media screen{
+*{scrollbar-width:thin}
+@media(forced-colors:active){*{scrollbar-width:auto}}
+tfoot td,tfoot th{position:sticky;bottom:0;z-index:1;background:var(--bg);box-shadow:inset 0 2px 0 var(--border)}
+button::-moz-focus-inner{border:0;padding:0}
+}
 </style></head><body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
 <noscript><p class="noScript" role="alert">JavaScriptが無効なため、この画面は操作できません。ブラウザの設定でJavaScriptを有効にしてから再読み込みしてください。</p></noscript>

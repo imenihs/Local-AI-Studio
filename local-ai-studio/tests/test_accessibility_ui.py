@@ -3065,5 +3065,43 @@ class AccessibilityUiTest(unittest.TestCase):
                 "@media print{\nbutton{display:none!important}\n}",
                 css)
 
+    def test_scrollbar_width_is_thin_in_standard_browsers(self):
+        # スクロールバーはWebKit系だけ10pxの細さへそろえて
+        # おり、標準の太さ指定が無いFirefox等では太い既定の
+        # ままだったため、標準側でも細くする（強制カラーでは
+        # システム既定へ戻す）（タスクDO）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("*{scrollbar-width:thin}", css)
+            self.assertIn(
+                "@media(forced-colors:active)"
+                "{*{scrollbar-width:auto}}", css)
+
+    def test_table_footer_row_stays_visible_on_screen(self):
+        # 長い表は合計行（tfoot）がスクロールで消えると合計を
+        # 確認しにくいため、画面では下端へ固定する（印刷は
+        # 従来どおり各ページへ繰り返す）（タスクDO）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "tfoot td,tfoot th{position:sticky;bottom:0;"
+                "z-index:1;background:var(--bg);"
+                "box-shadow:inset 0 2px 0 var(--border)}", css)
+
+    def test_firefox_button_inner_border_is_removed(self):
+        # Firefoxはボタン内側へ既定の枠・余白を足し、他
+        # ブラウザよりボタンが大きくフォーカス表示も二重に
+        # 見えたため、内側の枠・余白を外す（タスクDO）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "button::-moz-focus-inner{border:0;padding:0}", css)
+
 if __name__ == "__main__":
     unittest.main()
