@@ -1250,3 +1250,27 @@ class RemoteUXTest(unittest.TestCase):
         self.assertLess(
             js.index('モデル一覧の応答を読み取れませんでした'),
             js.index('$("models-list").innerHTML'))
+
+    def test_status_and_agent_jobs_reject_broken(self):
+        # 状態の応答が壊れていると生の英語エラーや途中まで
+        # 描画された表示になり、lastStatus だけ壊れた値で
+        # 置き換わった。端末ジョブ一覧の jobs が無い応答は
+        # 「ジョブはまだありません」と誤表示し、取得済みの印
+        # だけ立った。代入・描画前に検証する（タスクBU）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('!Array.isArray(s.ssh_targets)',
+                       '!Array.isArray(s.github_sources)',
+                       '!Array.isArray(s.agents)',
+                       'typeof s.host_test_execution_enabled !== "boolean"',
+                       '状態の応答を読み取れませんでした',
+                       '!Array.isArray(response.jobs)',
+                       'typeof j.job_id !== "string"',
+                       'typeof j.agent_id !== "string"',
+                       '端末ジョブ一覧の応答を読み取れませんでした'):
+            self.assertIn(marker, js)
+        self.assertLess(js.index('状態の応答を読み取れませんでした'),
+                        js.index('lastStatus = s;'))
+        self.assertLess(
+            js.index('端末ジョブ一覧の応答を読み取れませんでした'),
+            js.index('agentJobsLoadedFor = selected;'))
+        self.assertNotIn('(response.jobs || [])', js)

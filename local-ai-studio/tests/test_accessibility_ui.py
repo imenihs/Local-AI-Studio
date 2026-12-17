@@ -981,6 +981,27 @@ class AccessibilityUiTest(unittest.TestCase):
             dev.index("Git状態の応答を読み取れませんでした"),
             dev.index("gitStatusLoaded=true;"))
 
+    def test_dev_health_and_git_diff_reject_broken(self):
+        # 稼働状況の応答が壊れていると undefined 表示や生の英語
+        # エラーになり、Git差分の text が無い応答は「差分なし」
+        # と誤表示してコミット判断を誤らせかねなかった。表示を
+        # 書き換える前に検証する（タスクBU）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("typeof h.version!=='string'",
+                       "!Number.isFinite(h.active_jobs)",
+                       "!Number.isFinite(h.active_workflows)",
+                       "typeof h.development_enabled!=='boolean'",
+                       "稼働状況の応答を読み取れませんでした",
+                       "typeof d.text!=='string'",
+                       "Git差分の応答を読み取れませんでした"):
+            self.assertIn(marker, dev)
+        self.assertLess(
+            dev.index("稼働状況の応答を読み取れませんでした"),
+            dev.index("text('healthText','接続済み / '+h.version);"))
+        self.assertLess(
+            dev.index("Git差分の応答を読み取れませんでした"),
+            dev.index("gitDiffLoadedLabel=label;"))
+
 
 if __name__ == "__main__":
     unittest.main()

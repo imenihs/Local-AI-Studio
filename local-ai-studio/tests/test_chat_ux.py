@@ -1288,6 +1288,40 @@ class ChatUxTest(unittest.TestCase):
         self.assertNotIn("body:JSON.stringify({page})});"
                          "attached.push(x);", handlers)
 
+    def test_history_status_and_create_reject_broken(self):
+        # 履歴ページの応答が壊れていると生の英語エラーや壊れた
+        # older/newer での誤動作になり、接続状態の応答が壊れて
+        # いると「Ollama 未接続」と誤表示した。新規チャット作成の
+        # 応答が壊れていると undefined のチャットを開こうとして
+        # 空チャットだけ増えた。表示・状態を書き換える前に検証
+        # する（タスクBU）。
+        history = self.js["index-history.js"]
+        for marker in ("!Array.isArray(page.messages)",
+                       "typeof (m.role==='assistant'?m.html:m.content)"
+                       "!=='string'",
+                       "Number.isFinite(page.older)",
+                       "Number.isFinite(page.newer)",
+                       "履歴の応答を読み取れませんでした",
+                       "typeof s.online!=='boolean'",
+                       "接続状態の応答を読み取れませんでした",
+                       "x.id==null||x.id===''",
+                       "新規チャットの応答を読み取れませんでした。"
+                       "チャットだけ作成されている可能性があるため、"
+                       "押し直す前に一覧で確認してください"):
+            self.assertIn(marker, history)
+        self.assertLess(history.index("履歴の応答を読み取れませんでした"),
+                        history.index("clearMessages();"))
+        self.assertNotIn("let s=await api('/api/status');\n"
+                         "        statusCheckFailed=false;", history)
+        run = self.js["index-run.js"]
+        for marker in ("created.id==null||created.id===''",
+                       "新規チャットの応答を読み取れませんでした。"
+                       "チャットだけ作成されている可能性があるため、"
+                       "再送信する前に一覧で確認してください",
+                       "current=created.id;"):
+            self.assertIn(marker, run)
+        self.assertNotIn("current=(await api('/api/chats'", run)
+
 
 if __name__ == "__main__":
     unittest.main()

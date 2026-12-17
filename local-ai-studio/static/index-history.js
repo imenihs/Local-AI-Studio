@@ -168,6 +168,18 @@ async function showHistory(query=''){
     try{
         const page=await api('/api/chats/'+current+'/messages'+query);
         if(ticket!==historyRequest)return;
+        // 応答が壊れていると生の英語エラーになったり、壊れた
+        // older/newer で履歴ナビが誤動作したりした。表示中の履歴を
+        // 消す前に検証する（タスクBU）。
+        if(!page||typeof page!=='object'||!Array.isArray(page.messages)
+            ||page.messages.some(m=>!m||typeof m!=='object'||m.id==null
+                ||typeof m.role!=='string'
+                ||typeof (m.role==='assistant'?m.html:m.content)!=='string'
+                ||(m.attachments!=null&&(!Array.isArray(m.attachments)
+                    ||m.attachments.some(x=>!x||typeof x.name!=='string'))))
+            ||!(page.older===null||Number.isFinite(page.older))
+            ||!(page.newer===null||Number.isFinite(page.newer)))
+            throw Error('履歴の応答を読み取れませんでした');
         const fragment=document.createDocumentFragment();
         for(const m of page.messages){
             const el=document.createElement('div');
@@ -227,7 +239,7 @@ async function load(id,keepDraft=false){
             ?'チャットの履歴は表示しましたが、一覧を更新できませんでした: '+err.message+'。表示中の一覧は前回取得したままで、最新とは限りません。ページを再読み込みするか、検索欄を操作して一覧を更新してください。チャットを選び直す必要はありません。'
             :'チャットの履歴は表示しましたが、生成中回答への再接続に失敗しました: '+err.message+'。回答はサーバーで生成を続けている可能性があります。再送信せず、チャットを開き直して確認してください。')}
 }
-async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});await load(x.id,true)}$('new').onclick=async()=>{if(creatingChat||uploading||importingChat||deletingProject||$('new').disabled)return;creatingChat=true;updateSendButton();$('new').disabled=true;try{await create()}catch(e){alert('新規チャットを作成できませんでした: '+e.message+'。入力中の下書きは残っています。')}finally{creatingChat=false;updateSendButton();if(document.activeElement===document.body)$('input').focus({preventScroll:true})}};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=e=>{if(!e.isComposing)scheduleChatSearch()};$('chatSearch').addEventListener('compositionend',()=>scheduleChatSearch());$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
+async function create(){await detachRun();let x=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});if(!x||typeof x!=='object'||x.id==null||x.id==='')throw Error('新規チャットの応答を読み取れませんでした。チャットだけ作成されている可能性があるため、押し直す前に一覧で確認してください');await load(x.id,true)}$('new').onclick=async()=>{if(creatingChat||uploading||importingChat||deletingProject||$('new').disabled)return;creatingChat=true;updateSendButton();$('new').disabled=true;try{await create()}catch(e){alert('新規チャットを作成できませんでした: '+e.message+'。入力中の下書きは残っています。')}finally{creatingChat=false;updateSendButton();if(document.activeElement===document.body)$('input').focus({preventScroll:true})}};$('toggle').onclick=()=>$('sidebar').classList.toggle('open');$('stop').onclick=()=>stopChat();$('input').oninput=()=>{saveDraft();updateSendButton()};$('chatSearch').oninput=e=>{if(!e.isComposing)scheduleChatSearch()};$('chatSearch').addEventListener('compositionend',()=>scheduleChatSearch());$('input').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&!matchMedia('(pointer: coarse)').matches){e.preventDefault();$('form').requestSubmit()}};// Touch screens have no Shift: Enter adds a line, the send button sends.
 // 接続確認とバージョン表示。取得失敗時も表示を壊さない。
 let statusCheckFailed=false,statusChecking=false;
 async function check(){
@@ -239,6 +251,11 @@ async function check(){
     $('status').setAttribute('aria-busy','true');
     try{
         let s=await api('/api/status');
+        // 壊れた応答を「Ollama 未接続」と誤表示したり生の英語
+        // エラーにしたりせず、接続エラーとして再試行へ回す（BU）。
+        if(!s||typeof s!=='object'||typeof s.online!=='boolean'
+            ||(s.version!=null&&typeof s.version!=='string'))
+            throw Error('接続状態の応答を読み取れませんでした');
         statusCheckFailed=false;
         $('status').textContent=s.online?'Ollama 接続中':'Ollama 未接続';
         $('status').title=JSON.stringify(s.installed);

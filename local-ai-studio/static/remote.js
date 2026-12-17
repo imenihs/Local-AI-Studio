@@ -334,6 +334,20 @@ async function loadStatus() {
   try { s = await api("/api/v1/remote/status"); }
   catch (e) { if (ticket !== statusLoadTicket) return null; throw e; }
   if (ticket !== statusLoadTicket) return null;
+  // 応答が壊れていると生の英語エラーや途中まで描画された状態に
+  // なり、lastStatus だけ壊れた値で置き換わった。代入前に
+  // 検証して前回分を残す（タスクBU）。
+  if (!s || typeof s !== "object" || !Array.isArray(s.ssh_targets)
+      || s.ssh_targets.some(n => typeof n !== "string")
+      || !Array.isArray(s.github_sources)
+      || s.github_sources.some(n => typeof n !== "string")
+      || !Array.isArray(s.agents)
+      || s.agents.some(a => !a || typeof a !== "object")
+      || typeof s.ssh_enabled !== "boolean"
+      || typeof s.agent_enabled !== "boolean"
+      || typeof s.github_enabled !== "boolean"
+      || typeof s.host_test_execution_enabled !== "boolean")
+    throw new Error("状態の応答を読み取れませんでした");
   lastStatus = s;
   const agents = (s.agents || []).filter(a => a.agent_id);
   const active = agents.filter(a => !a.revoked_at);
@@ -395,7 +409,17 @@ async function loadAgentJobs() {
   try { response = await api("/api/v1/remote/agent/jobs?limit=50"); }
   catch (e) { if (ticket !== agentJobsLoadTicket) return; throw e; }
   if (ticket !== agentJobsLoadTicket || $("agent-probe-target").value !== selected) return;
-  const jobs = (response.jobs || []).filter(j => j.agent_id === selected);
+  // jobs が無い応答を「ジョブはまだありません」と誤表示し、
+  // 取得済みの印だけ立てないよう検証する（タスクBU）。
+  if (!response || typeof response !== "object"
+      || !Array.isArray(response.jobs)
+      || response.jobs.some(j => !j || typeof j !== "object"
+          || typeof j.job_id !== "string"
+          || typeof j.operation !== "string"
+          || typeof j.status !== "string"
+          || typeof j.agent_id !== "string"))
+    throw new Error("端末ジョブ一覧の応答を読み取れませんでした");
+  const jobs = response.jobs.filter(j => j.agent_id === selected);
   const probe = jobs.find(j => j.operation === "probe" && j.agent_id === selected);
   agentProbeTarget = probe && probe.status === "done" && probe.result?.ok === true ? selected : null;
   updateStepBadges();

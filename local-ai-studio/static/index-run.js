@@ -180,7 +180,12 @@ $('form').onsubmit=async e=>{
     busy=true;updateSendButton();
     try{
         if(!current){
-            current=(await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})})).id;
+            const created=await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})});
+            // 壊れた応答で current=undefined のまま送信へ進んだり、
+            // 再送信で空チャットが増えたりしないよう止める（BU）。
+            if(!created||typeof created!=='object'||created.id==null||created.id==='')
+                throw Error('新規チャットの応答を読み取れませんでした。チャットだけ作成されている可能性があるため、再送信する前に一覧で確認してください');
+            current=created.id;
             connectionByChat.set(current,developmentConnection);
             connectionByChat.delete('new:'+projectId);
         }
