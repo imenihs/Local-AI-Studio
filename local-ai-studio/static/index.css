@@ -242,4 +242,22 @@ sub,sup{font-size:.75em;line-height:0;position:relative;vertical-align:baseline}
 sup{top:-.5em}
 sub{bottom:-.25em}
 }
+/* リストはブラウザ既定の字下げ（40px）が広く、狭い画面や
+   入れ子では本文幅を圧迫していたため、字下げと入れ子の
+   上下余白をそろえる。引用は既定の欧文引用符のままで、
+   略語は説明があることが分からず、住所・出典・定義は斜体で
+   日本語が読みにくかったため、日本語の引用符・点線の下線・
+   斜体なしへそろえる。読み取り専用の入力欄は remote画面
+   以外では編集できる欄と見分けが付かず、fieldsetは既定の
+   最小幅で格子・横並びの中で中身を押し広げ得たため、
+   破線の枠と補助文字色、最小幅の解除でそろえる（タスクCS）。 */
+@media screen{
+ul,ol{padding-inline-start:1.5em}
+li>ul,li>ol{margin:.25em 0}
+q{quotes:"「" "」" "『" "』"}
+abbr[title]{text-decoration:underline dotted;text-underline-offset:.18em;cursor:help}
+address,cite,dfn{font-style:normal}
+input[readonly],textarea[readonly]{color:var(--muted);border-style:dashed}
+fieldset{min-width:0}
+}
 

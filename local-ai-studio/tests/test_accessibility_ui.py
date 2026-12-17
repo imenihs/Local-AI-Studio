@@ -1782,6 +1782,46 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn("sup{top:-.5em}", css)
             self.assertIn("sub{bottom:-.25em}", css)
 
+    def test_list_indent_fits_text_width(self):
+        # リストはブラウザ既定の字下げ（40px）が広く、狭い画面や
+        # 入れ子では本文幅を圧迫していたため、字下げと入れ子の
+        # 上下余白をそろえる（タスクCS）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("ul,ol{padding-inline-start:1.5em}", css)
+            self.assertIn("li>ul,li>ol{margin:.25em 0}", css)
+
+    def test_quote_abbreviation_and_italic_match_japanese(self):
+        # 引用は既定の欧文引用符のままで、略語は説明があることが
+        # 分からず、住所・出典・定義は斜体で日本語が読みにく
+        # かったため、日本語の引用符・点線の下線・斜体なしへ
+        # そろえる（タスクCS）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn('q{quotes:"「" "」" "『" "』"}', css)
+            self.assertIn("abbr[title]{text-decoration:underline dotted;"
+                          "text-underline-offset:.18em;cursor:help}",
+                          css)
+            self.assertIn("address,cite,dfn{font-style:normal}", css)
+
+    def test_readonly_fields_and_fieldset_are_distinct(self):
+        # 読み取り専用の入力欄は remote画面以外では編集できる欄と
+        # 見分けが付かず、fieldsetは既定の最小幅で格子・横並びの
+        # 中で中身を押し広げ得たため、破線の枠と補助文字色、
+        # 最小幅の解除でそろえる（タスクCS）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("input[readonly],textarea[readonly]"
+                          "{color:var(--muted);border-style:dashed}",
+                          css)
+            self.assertIn("fieldset{min-width:0}", css)
+
 
 if __name__ == "__main__":
     unittest.main()
