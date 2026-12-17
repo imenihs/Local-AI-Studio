@@ -41,7 +41,7 @@ class AttachmentUxTest(unittest.TestCase):
         self.assertIn("attachFiles(files);", self.handlers)
         self.assertIn("attachFiles(files,{imagesOnly:true});", self.handlers)
         self.assertIn("if(files.length)attachFiles(files);", self.handlers)
-        self.assertIn("attached.push(await r.json());done++;drawChips();", self.handlers)
+        self.assertIn("attached.push(uploaded);done++;drawChips();", self.handlers)
         # テキストのみの貼り付けは preventDefault せず通常貼り付けのまま。
         paste = self.handlers.split("$('input').addEventListener('paste'", 1)[1].split("});", 1)[0]
         self.assertLess(paste.index("if(!files.length)return;"), paste.index("e.preventDefault();"))

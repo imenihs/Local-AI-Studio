@@ -1266,6 +1266,28 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, ui)
         self.assertNotIn("projects=await api('/api/projects');", ui)
 
+    def test_attachment_upload_and_page_image_reject_broken(self):
+        # 添付・ページ画像化の応答が壊れていると、壊れた値が
+        # attached に入ってチップ描画や送信で落ちたり、生の構文
+        # エラーだけが出たりした。入れる前に検証し、保存だけ
+        # 完了している可能性と確認手順を示す（タスクBT）。
+        handlers = self.js["index-handlers.js"]
+        for marker in ("function validAttachment(x){",
+                       "x.id!=null&&typeof x.name==='string'",
+                       "let uploaded;try{uploaded=await r.json()}catch{",
+                       "if(!validAttachment(uploaded))throw Error(",
+                       "'添付の応答を読み取れませんでした。保存だけ"
+                       "完了している可能性があるため、再添付する前に"
+                       "「資料」で同名ファイルがあるか確認してください。'",
+                       "attached.push(uploaded);done++;drawChips();",
+                       "if(!validAttachment(x)){alert(",
+                       "ページ画像化の応答を読み取れませんでした。"
+                       "添付だけ完了している可能性があるため"):
+            self.assertIn(marker, handlers)
+        self.assertNotIn("attached.push(await r.json())", handlers)
+        self.assertNotIn("body:JSON.stringify({page})});"
+                         "attached.push(x);", handlers)
+
 
 if __name__ == "__main__":
     unittest.main()

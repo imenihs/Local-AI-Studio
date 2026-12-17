@@ -953,6 +953,34 @@ class AccessibilityUiTest(unittest.TestCase):
             dev.index("ジョブ一覧の応答を読み取れませんでした"),
             dev.index("jobsLoaded=true;detectJobTransitions(rows);"))
 
+    def test_dev_workflows_and_git_reject_broken_responses(self):
+        # 開発計画一覧・詳細とGit状態の応答が壊れていると、生の
+        # 英語エラーや undefined 表示になり、取得済みの印だけ
+        # 立って前回分と誤案内した。描画・状態書き換え前に
+        # 検証する（タスクBT）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("!Array.isArray(rows)||rows.some(r=>!r||"
+                       "typeof r!=='object'||typeof r.id!=='string'||"
+                       "typeof r.title!=='string'",
+                       "開発計画一覧の応答を読み取れませんでした",
+                       "!Array.isArray(w.steps)||"
+                       "w.steps.some(s=>!s||typeof s!=='object')",
+                       "開発計画詳細の応答を読み取れませんでした",
+                       "Array.isArray(state?.attempts)?state.attempts:[]",
+                       "!Array.isArray(g.changed)||"
+                       "g.changed.some(c=>!c||"
+                       "typeof c.status!=='string'||"
+                       "typeof c.path!=='string')",
+                       "!Array.isArray(g.commits)",
+                       "Git状態の応答を読み取れませんでした"):
+            self.assertIn(marker, dev)
+        self.assertLess(
+            dev.index("開発計画一覧の応答を読み取れませんでした"),
+            dev.index("workflowsLoaded=true;"))
+        self.assertLess(
+            dev.index("Git状態の応答を読み取れませんでした"),
+            dev.index("gitStatusLoaded=true;"))
+
 
 if __name__ == "__main__":
     unittest.main()

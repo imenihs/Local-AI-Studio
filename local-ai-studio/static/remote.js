@@ -1617,6 +1617,20 @@ async function loadModels(check) {
   try {
   const r = await api("/api/v1/admin/models/status" + (check ? "?check=1" : ""));
   if (ticket !== modelsLoadTicket) return null;
+  // 一覧応答が壊れていると生の英語エラーや undefined 表示になり、
+  // 表示中の一覧まで壊れた内容で置き換わりかねなかった。描画前に
+  // 検証し、失敗として前回分を残す（タスクBT）。
+  if (!r || typeof r !== "object" || !Array.isArray(r.models) ||
+      r.models.some((m) => !m || typeof m !== "object" ||
+        typeof m.alias !== "string" || typeof m.model !== "string" ||
+        (m.local_digest != null && typeof m.local_digest !== "string") ||
+        (m.registry_digest != null &&
+          typeof m.registry_digest !== "string") ||
+        (m.size_bytes != null && !Number.isFinite(m.size_bytes)) ||
+        (m.error != null && typeof m.error !== "string") ||
+        (m.check_error != null && typeof m.check_error !== "string")) ||
+      (r.busy_reason != null && typeof r.busy_reason !== "string"))
+    throw new Error("モデル一覧の応答を読み取れませんでした");
   const rows = (r.models || []).map((m) => {
     let state;
     if (m.error) state = "<span class='fail'>" + htmlText(m.error) + "</span>";

@@ -1233,3 +1233,20 @@ class RemoteUXTest(unittest.TestCase):
         self.assertLess(
             js.index('バックアップ状態の応答を読み取れませんでした'),
             js.index('backupLoaded = true;'))
+
+    def test_models_reject_broken_response(self):
+        # モデル一覧の応答が壊れていると生の英語エラーや
+        # undefined 表示になり、表示中の一覧まで壊れた内容で
+        # 置き換わりかねなかった。描画前に検証し、失敗として
+        # 前回分を残す（タスクBT）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('!Array.isArray(r.models)',
+                       'typeof m.alias !== "string"',
+                       'typeof m.model !== "string"',
+                       'typeof m.local_digest !== "string"',
+                       '!Number.isFinite(m.size_bytes)',
+                       'モデル一覧の応答を読み取れませんでした'):
+            self.assertIn(marker, js)
+        self.assertLess(
+            js.index('モデル一覧の応答を読み取れませんでした'),
+            js.index('$("models-list").innerHTML'))

@@ -119,7 +119,7 @@ class JobListUxTest(unittest.TestCase):
         # 工程の状態記録が欠けても工程表全体を落とさず、その工程
         # だけ状態未確認・未実行と出す（タスクBM）。
         self.assertIn("||s||'状態未確認'", html)
-        self.assertIn('(w.state?.stages||[])[i]||{}', html)
+        self.assertIn('(Array.isArray(w.state?.stages)?w.state.stages:[])[i]||{}', html)
         self.assertIn('子ジョブIDが記録されていないため開けません', html)
 
 
