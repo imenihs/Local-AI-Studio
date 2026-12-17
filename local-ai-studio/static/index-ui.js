@@ -68,7 +68,11 @@ function show(title,fields,save,options={}){
         const frozen=[...$('modalBody').querySelectorAll('input,select,textarea,button')].filter(el=>!el.disabled);
         for(const el of frozen)el.disabled=true;
         $('modal').setAttribute('aria-busy','true');
-        try{await save();modalTrackUnsaved=false;modalInitialHash=null;$('modal').close()}
+        // 保存が関数を返した場合は、閉じて保存ロックを解いた後に実行する。
+        // 保存中に別モーダルを開くと、完了処理の close でその画面まで
+        // 閉じてしまうため（ユーザー一覧の再表示等。タスクBQ）。
+        let afterClose=null;
+        try{const result=await save();if(typeof result==='function')afterClose=result;modalTrackUnsaved=false;modalInitialHash=null;$('modal').close()}
         catch(err){const reason=(err.message||'原因不明のエラー').replace(/。$/,'');feedback.textContent=reason.endsWith('取り消しました')?reason+'。入力内容は残っています。':'「'+modalBaseTitle+'」を保存できませんでした: '+reason+'。'+'入力内容は残っています。内容を確認して、もう一度「保存」を押してください。';feedback.hidden=false}
         finally{
             modalSaving=false;
@@ -80,6 +84,7 @@ function show(title,fields,save,options={}){
             // されていたため、凍結解除後のここで移す（タスクAY）。
             if(!feedback.hidden){const invalid=$('modalBody').querySelector('[aria-invalid="true"]');if(invalid)invalid.focus({preventScroll:true});else feedback.focus({preventScroll:true})}
         }
+        if(afterClose)afterClose();
     };
     // 非同期で開く画面の二重押しでは、2回目の show() が開いたままの
     // dialog へ showModal() して例外になり「取得失敗」と誤表示していた。
@@ -529,7 +534,7 @@ $('accountLogout').onclick=async()=>{
 // システム設定（他PC設定）画面への唯一の入口。戻る導線は遷移先の
 // 「← Local AI Studio」リンクが担う。
 $('accountSystem').onclick=()=>{if(busy||uploading||$('accountSystem').disabled)return;location.href=appPath('/remote')};
-async function openAccountUsers(deletedName=''){
+async function openAccountUsers(deletedName='',savedName=''){
     if(busy||uploading||$('accountUsers').disabled)return;
     $('accountUsers').dataset.accountBusy='1';$('accountUsers').disabled=true;if(typeof updateSendButton==='function')updateSendButton();
     const ticket=beginModalOpen();
@@ -566,7 +571,10 @@ async function openAccountUsers(deletedName=''){
                 await api('/api/auth/users'+(user?'/'+encodeURIComponent(user.username):''),{method:user?'PATCH':'POST',body:JSON.stringify(body)});
                 password.value='';
                 if(user?.username===me.username){location.reload();return}
-                $('accountNotice').textContent='ユーザー設定を保存しました。';
+                // 削除時と同様に一覧へ戻る。閉じたままだと結果確認と
+                // 続けての管理に「ユーザー管理」の開き直しが要る（タスクBQ）。
+                const savedName=name.value;
+                return async()=>{if(await openAccountUsers('',savedName))$('accountNotice').textContent='ユーザー「'+savedName+'」を保存しました。'};
             },{trackUnsaved:true});
         };
         for(const u of data.users||[]){
@@ -589,8 +597,12 @@ async function openAccountUsers(deletedName=''){
         if(!(data.users||[]).length)list.append(accountText('登録済みユーザーはまだいません。「＋ ユーザー登録」から追加してください。'));
         const registerUser=accountButton('＋ ユーザー登録',()=>openEdit(null),'新しいユーザーを登録');
         userActionButtons.push(registerUser);
-        accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,registerUser]);return true;
-    }catch(e){if(modalOpenCurrent(ticket))$('accountNotice').textContent=deletedName?'ユーザー「'+deletedName+'」の削除は完了しましたが、ユーザー一覧を再表示できませんでした: '+e.message+'。削除を押し直す必要はありません。接続とログインを確認して、「ユーザー管理」をもう一度開いてください。':'ユーザー管理を開けませんでした: '+e.message+'。もう一度押して再試行してください。';return false}finally{delete $('accountUsers').dataset.accountBusy;if(typeof updateSendButton==='function')updateSendButton();else $('accountUsers').disabled=false}
+        accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,registerUser]);
+        // 保存直後は対象ユーザーの行へフォーカスを移し、結果をその場で
+        // 確認して続けて管理できるようにする（タスクBQ）。
+        if(savedName){const target=[...list.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='ユーザー「'+savedName+'」を編集');if(target)target.focus({preventScroll:true})}
+        return true;
+    }catch(e){if(modalOpenCurrent(ticket))$('accountNotice').textContent=deletedName?'ユーザー「'+deletedName+'」の削除は完了しましたが、ユーザー一覧を再表示できませんでした: '+e.message+'。削除を押し直す必要はありません。接続とログインを確認して、「ユーザー管理」をもう一度開いてください。':savedName?'ユーザー「'+savedName+'」の保存は完了しましたが、ユーザー一覧を再表示できませんでした: '+e.message+'。保存を押し直す必要はありません。接続とログインを確認して、「ユーザー管理」をもう一度開いてください。':'ユーザー管理を開けませんでした: '+e.message+'。もう一度押して再試行してください。';return false}finally{delete $('accountUsers').dataset.accountBusy;if(typeof updateSendButton==='function')updateSendButton();else $('accountUsers').disabled=false}
 }
 $('accountUsers').onclick=openAccountUsers;
 $('login').onclick=()=>{

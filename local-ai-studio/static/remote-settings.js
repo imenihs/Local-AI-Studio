@@ -430,6 +430,15 @@ function renderSettings(syncFields = true) {
   refreshDirty();
 }
 
+// 名前変更・失効の後は一覧を作り直す（失効では失効ボタン自体が消える）
+// ため、押したボタンへフォーカスが戻らず body へ落ちていた。同じ
+// エージェントの「名前を変更」ボタンへ移す（タスクBQ）。
+function focusSettingsAgentButton(agentId) {
+  const target = [...document.querySelectorAll("[data-agent-edit]")]
+    .find((b) => b.dataset.agentEdit === agentId && !b.disabled);
+  if (target) target.focus({ preventScroll: true });
+}
+
 function renderSettingsAgents(agents) {
   $("settings-agents").innerHTML = agents.length
     ? "<table><caption>登録済みエージェント</caption><tr><th scope=\"col\">名前 / ID</th><th scope=\"col\">接続状態</th><th scope=\"col\">最終通信</th><th scope=\"col\">管理</th></tr>" +
@@ -451,6 +460,7 @@ function renderSettingsAgents(agents) {
         "エージェント名を入力してください（空白のみは使えません）。名前は変更されていません。")); return; }
       if (name.trim() === b.dataset.agentName) { show("settings-result",
         "同じ名前のため変更していません。"); return; }
+      const hadFocus = document.activeElement === b;
       busyAgents.add(b.dataset.agentEdit);
       refreshDirty();
       b.disabled = true;
@@ -490,6 +500,7 @@ function renderSettingsAgents(agents) {
           b.disabled = false;
           b.title = b.getAttribute("aria-label") || "";
         }
+        if (hadFocus) focusSettingsAgentButton(b.dataset.agentEdit);
       }
     };
   });
@@ -497,6 +508,7 @@ function renderSettingsAgents(agents) {
     b.onclick = async () => {
       if (b.disabled || busyAgents.has(b.dataset.revoke) || savingSettings || discardingSettings || registeringAgent) return;
       if (!confirm(`エージェント「${b.dataset.agentName || ""}」（${b.dataset.revoke}）を失効しますか？その端末は接続できなくなり、再び使うには再登録が必要です。`)) return;
+      const hadFocus = document.activeElement === b;
       busyAgents.add(b.dataset.revoke);
       refreshDirty();
       b.disabled = true;
@@ -534,6 +546,7 @@ function renderSettingsAgents(agents) {
           b.disabled = false;
           b.title = b.getAttribute("aria-label") || "";
         }
+        if (hadFocus) focusSettingsAgentButton(b.dataset.revoke);
       }
     };
   });

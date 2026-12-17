@@ -276,7 +276,7 @@ class ChatUxTest(unittest.TestCase):
         core = self.js["index-core.js"]
         self.assertIn("if(busy||uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||ren.disabled)return", core)
         # 名前変更成功後の再読込失敗では古い行を再操作させない（タスクU）。
-        self.assertIn("busyChats.delete(x.id);if(refreshed)drawChatList()", core)
+        self.assertIn("busyChats.delete(x.id);if(refreshed){drawChatList();", core)
 
 
     def test_send_prepare_double_guard_and_named_failure(self):
@@ -520,7 +520,7 @@ class ChatUxTest(unittest.TestCase):
                        "ren.disabled=true;del.disabled=true;",
                        "busyChats.add(x.id);del.disabled=true;"
                        "ren.disabled=true;b.disabled=true;",
-                       "busyChats.delete(x.id);if(refreshed)drawChatList()"):
+                       "busyChats.delete(x.id);if(refreshed){drawChatList();"):
             self.assertIn(marker, core)
 
     def test_attach_blocked_during_import_and_history_load(self):
@@ -1166,7 +1166,7 @@ class ChatUxTest(unittest.TestCase):
         # ユーザー削除後の一覧再表示失敗を削除失敗と取り違えさせず、
         # 成功時は削除完了を通知する（タスクBO）。
         ui = self.js["index-ui.js"]
-        for marker in ("async function openAccountUsers(deletedName=''){",
+        for marker in ("async function openAccountUsers(deletedName='',savedName=''){",
                        "の削除は完了しましたが、ユーザー一覧を再表示"
                        "できませんでした: ",
                        "削除を押し直す必要はありません。",
@@ -1194,6 +1194,33 @@ class ChatUxTest(unittest.TestCase):
                      "index-ui.js"):
             self.assertIn("await directFetch(", self.js[name], name)
             self.assertNotIn("await fetch(", self.js[name], name)
+
+    def test_chat_rename_delete_and_user_save_restore_focus(self):
+        # 名前変更・削除の成功後は一覧再描画で押したボタンが消え、
+        # フォーカスが body へ落ちていた。同じチャット（削除時は
+        # 残った先頭）へ移す。ユーザー編集・登録の保存後は削除時と
+        # 同様に一覧へ戻り、対象行へフォーカスを移し、再表示失敗は
+        # 保存失敗と区別する（タスクBQ）。
+        core = self.js["index-core.js"]
+        for marker in ("function focusChatListButton(chatId,action){",
+                       "const hadFocus=document.activeElement===ren;",
+                       "if(hadFocus)focusChatListButton(x.id,'rename')",
+                       "const hadFocus=document.activeElement===del;",
+                       "if(hadFocus)focusChatListButton(null,'open')"):
+            self.assertIn(marker, core)
+        ui = self.js["index-ui.js"]
+        for marker in ("let afterClose=null;",
+                       "if(typeof result==='function')afterClose=result;",
+                       "if(afterClose)afterClose();",
+                       "async function openAccountUsers(deletedName='',"
+                       "savedName=''){",
+                       "の保存は完了しましたが、ユーザー一覧を再表示"
+                       "できませんでした: ",
+                       "保存を押し直す必要はありません。",
+                       "return async()=>{if(await openAccountUsers('',"
+                       "savedName))",
+                       "'ユーザー「'+savedName+'」を保存しました。'"):
+            self.assertIn(marker, ui)
 
 
 if __name__ == "__main__":

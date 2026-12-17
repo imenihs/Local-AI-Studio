@@ -1187,6 +1187,19 @@ class RemoteUXTest(unittest.TestCase):
                        '$("gh-editor-summary").focus();'):
             self.assertIn(marker, settings)
 
+    def test_agent_rename_revoke_restore_focus(self):
+        # 名前変更・失効の後は一覧再描画（失効ではボタン自体が消える）
+        # でフォーカスが body へ落ちていた。同じエージェントの
+        # 「名前を変更」ボタンへ移す（タスクBQ）。
+        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('function focusSettingsAgentButton(agentId) {',
+                       'const hadFocus = document.activeElement === b;',
+                       'if (hadFocus) focusSettingsAgentButton('
+                       'b.dataset.agentEdit);',
+                       'if (hadFocus) focusSettingsAgentButton('
+                       'b.dataset.revoke);'):
+            self.assertIn(marker, settings)
+
 
 
 
