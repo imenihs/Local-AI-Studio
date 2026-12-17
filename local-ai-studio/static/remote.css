@@ -96,7 +96,7 @@ input[readonly]{background:#eef0f3}
 @page{margin:15mm}
 :root{color-scheme:light;--bg:#ffffff;--side:#ffffff;--surface:#ffffff;--border:#999999;--text:#000000;--muted:#333333;--accent:#000000;--good:#000000;--warn:#000000;--bad:#000000}
 body{background:#ffffff;color:#000000;font-size:12pt}
-.remote-sidebar,button{display:none!important}
+.remote-sidebar,button,.skipLink{display:none!important}
 .workspace{display:block;min-height:auto}
 .content{max-width:none;padding:0}
 .feedback-area{position:static}
@@ -112,3 +112,6 @@ button,select,input,textarea,.card,.step,.badge{border:1px solid CanvasText}
 }
 /* 動きを減らす設定では遷移・アニメーション・滑らかなスクロールを止める。 */
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+/* スキップリンク: 通常は画面外に置き、キーボードフォーカス時だけ表示する。 */
+.skipLink{position:absolute;left:8px;top:-48px;z-index:20;background:var(--surface,#222);color:var(--text,#eee);padding:8px 12px;border:1px solid var(--accent);border-radius:6px}
+.skipLink:focus-visible{top:8px}

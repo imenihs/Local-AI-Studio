@@ -34,6 +34,7 @@ class PrintThemeUiTest(unittest.TestCase):
     def setUp(self):
         self.index = (ROOT / "static" / "index.css").read_text(encoding="utf-8")
         self.remote = (ROOT / "static" / "remote.css").read_text(encoding="utf-8")
+        self.dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
 
     def test_dark_remains_the_default(self):
         # ライト化は OS 設定追随のみで、既定のダーク配色は変えない。
@@ -62,8 +63,8 @@ class PrintThemeUiTest(unittest.TestCase):
     def test_print_expands_chat_without_operation_ui(self):
         printed = _media_block(self.index, "@media print")
         # サイドバー・ヘッダー・入力欄・履歴ナビ・ダイアログは印刷しない。
-        self.assertIn("aside,header,.composer,#historyNav,dialog,.codeTools"
-                      "{display:none!important}", printed)
+        self.assertIn("aside,header,.composer,#historyNav,dialog,.codeTools,"
+                      ".skipLink{display:none!important}", printed)
         # 画面用の高さ・スクロール制限を外し本文を全展開する。
         self.assertIn("height:auto", printed)
         self.assertIn("#scroll{overflow:visible}", printed)
@@ -75,7 +76,8 @@ class PrintThemeUiTest(unittest.TestCase):
 
     def test_print_expands_remote_settings_without_navigation(self):
         printed = _media_block(self.remote, "@media print")
-        self.assertIn(".remote-sidebar,button{display:none!important}", printed)
+        self.assertIn(".remote-sidebar,button,.skipLink"
+                      "{display:none!important}", printed)
         self.assertIn(".workspace{display:block;min-height:auto}", printed)
         self.assertIn(".result{max-height:none;overflow:visible}", printed)
 
@@ -85,6 +87,21 @@ class PrintThemeUiTest(unittest.TestCase):
             self.assertIn("border:1px solid CanvasText", forced)
             self.assertIn("outline-color:Highlight", forced)
 
+
+    def test_print_expands_dev_without_operation_ui(self):
+        # dev画面だけ印刷用スタイルが無く、ダーク配色のまま操作UI
+        # ごと印刷され、差分・検証結果が切れていた（タスクCF）。
+        printed = _media_block(self.dev, "@media print")
+        self.assertIn("header,.sidebar,button,.skipLink,#globalError,"
+                      "#jobNotify{display:none!important}", printed)
+        self.assertIn(".layout{display:block;max-width:none;padding:0}",
+                      printed)
+        self.assertIn("pre{max-height:none;overflow:visible", printed)
+        self.assertIn("background:#ffffff;color:#000000", printed)
+        # 差分の色分けは白地では読めないため黒へそろえる。
+        self.assertIn("#diffText .diff-add,#diffText .diff-del,"
+                      "#diffText .diff-hunk,#diffText .diff-meta"
+                      "{color:#000000}", printed)
 
 if __name__ == "__main__":
     unittest.main()

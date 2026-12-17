@@ -7,6 +7,7 @@
 <link rel="stylesheet" href="static/remote.css">
 </head>
 <body>
+<a class="skipLink" href="#mainContent">本文へスキップ</a>
 <div class="workspace">
   <aside class="remote-sidebar">
     <a class="back" href="./">← Local AI Studio</a>
@@ -26,7 +27,7 @@
     </nav>
     <p class="sidebar-note">固定操作のみ。任意シェルは実行できません。</p>
   </aside>
-  <main class="remote-main">
+  <main class="remote-main" id="mainContent" tabindex="-1">
     <header class="topbar">
       <div><h1>外部プロジェクト開発</h1><p id="settings-body" class="sub" role="status">設定の操作権限を確認中…</p></div>
       <div class="topbar-actions"><span id="accountBadge" class="account-badge" role="timer" aria-live="off" title="ログイン主体・ロール・セッション期限">主体を確認中…</span><button type="button" id="refresh">状態を更新</button></div>

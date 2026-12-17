@@ -1184,5 +1184,41 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertIn("dialog h2{font-size:1.17em}", self.css)
         self.assertNotIn("aside h2{", self.css)
 
+    def test_skip_links_and_dev_forced_colors(self):
+        # 各画面ともサイドバー／ヘッダーの操作をすべてたどらないと
+        # 本文へ届かなかったため、フォーカス時だけ表示される
+        # スキップリンクを先頭へ付けた（タスクCF）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote = (ROOT / "static" / "remote.html").read_text(
+            encoding="utf-8")
+        remote_js = (ROOT / "static" / "remote.js").read_text(
+            encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for page in (self.html, dev, remote):
+            self.assertIn('<a class="skipLink" href="#mainContent">'
+                          '本文へスキップ</a>', page)
+            self.assertIn('id="mainContent" tabindex="-1"', page)
+            # スキップリンクは本文より前に置く。
+            self.assertLess(page.index('class="skipLink"'),
+                            page.index('id="mainContent"'))
+        for css in (self.css, dev, remote_css):
+            self.assertIn(".skipLink{position:absolute", css)
+            self.assertIn(".skipLink:focus-visible{top:8px}", css)
+        # remote画面ではハッシュ遷移にすると表示中パネルが概要へ
+        # 戻るため、ハッシュを変えずフォーカスだけ移す。
+        self.assertIn('document.querySelector(".skipLink")'
+                      '?.addEventListener("click"', remote_js)
+        self.assertIn('$("mainContent")?.focus()', remote_js)
+        # dev画面だけ強制カラーモードへの配慮が無く、リンク・
+        # summary・tabindex要素のフォーカス表示も欠けていた。
+        self.assertIn("@media(forced-colors:active)", dev)
+        self.assertIn("border:1px solid CanvasText", dev)
+        self.assertIn(".job.selected,.tabs button[aria-selected=true]"
+                      "{outline:2px solid Highlight}", dev)
+        self.assertIn("a:focus-visible,button:focus-visible", dev)
+        self.assertIn("summary:focus-visible,[tabindex]:focus-visible",
+                      dev)
+
 if __name__ == "__main__":
     unittest.main()

@@ -17,6 +17,12 @@ function activateRemotePanel() {
 }
 window.addEventListener("hashchange", () => { activateRemotePanel(); window.scrollTo(0,0); });
 activateRemotePanel();
+// スキップリンクをハッシュ遷移にすると表示中パネルが概要へ戻って
+// しまうため、ハッシュを変えずに本文へフォーカスだけ移す。
+document.querySelector(".skipLink")?.addEventListener("click", e => {
+  e.preventDefault();
+  $("mainContent")?.focus();
+});
 const htmlText = value => String(value ?? "").replace(/[&<>"']/g, c =>
   ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function fillSelect(id, entries) {
