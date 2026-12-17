@@ -1246,5 +1246,30 @@ iframe:not([width]):not([height]){display:block;width:100%;aspect-ratio:16/9;hei
 @media(forced-colors:active){
 select[multiple] option:checked,select[size] option:checked{background:Highlight;color:HighlightText}
 }
+/* ルビの読み仮名は通常の仮名字形のままで小さな
+   文字がつぶれて読みにくく、略語の英字も本文と
+   同じ大きさの大文字で目立ちすぎていたため、
+   ルビ用字形と小さい大文字（字間少し広め）へ
+   そろえる。
+   引用・図版・箇条書き・表のセル・折りたたみ・
+   ダイアログ・ポップオーバーは、先頭・末尾の
+   子要素（段落・見出し等）の余白が内側へ残り、
+   上下の間隔がそろわなかったため、端の余白を
+   切り取る。
+   候補一覧付き入力欄（datalist）の候補ボタンは
+   日時欄のボタンと違い押せることがカーソルで
+   分からず、印刷では候補・日時のボタンまで
+   紙に残っていたため、カーソルと薄さをそろえ、
+   印刷では隠す（タスクED）。 */
+@media screen{
+rt{font-variant-east-asian:ruby}
+abbr{font-variant-caps:all-small-caps;letter-spacing:.03em}
+blockquote,figure,li,td,th,details,dialog,[popover]{margin-trim:block}
+input[list]::-webkit-calendar-picker-indicator{cursor:pointer;opacity:.7}
+input[list]::-webkit-calendar-picker-indicator:hover{opacity:1}
+}
+@media print{
+input[list]::-webkit-calendar-picker-indicator,input[type=date]::-webkit-calendar-picker-indicator,input[type=time]::-webkit-calendar-picker-indicator,input[type=datetime-local]::-webkit-calendar-picker-indicator,input[type=month]::-webkit-calendar-picker-indicator,input[type=week]::-webkit-calendar-picker-indicator{display:none}
+}
 
 

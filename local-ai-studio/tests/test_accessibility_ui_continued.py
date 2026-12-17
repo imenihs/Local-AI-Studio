@@ -608,6 +608,62 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 "aspect-ratio:16/9;height:auto;"
                 "max-height:80dvh}", css)
 
+    def test_ruby_and_abbreviation_use_fitted_glyphs(self):
+        # ルビの読み仮名は通常の仮名字形のままで
+        # 小さな文字がつぶれて読みにくく、略語の
+        # 英字も本文と同じ大きさの大文字で目立ち
+        # すぎていたため、ルビ用字形と小さい
+        # 大文字へそろえる（タスクED）。
+        for css in self.screens:
+            self.assertIn(
+                "rt{font-variant-east-asian:ruby}", css)
+            self.assertIn(
+                "abbr{font-variant-caps:all-small-caps;"
+                "letter-spacing:.03em}", css)
+
+    def test_container_edge_margins_are_trimmed(self):
+        # 引用・図版・箇条書き・表のセル・
+        # 折りたたみ・ダイアログ・ポップオーバーは
+        # 先頭・末尾の子要素の余白が内側へ残り
+        # 上下の間隔がそろわなかったため、端の
+        # 余白を切り取る（タスクED）。
+        for css in self.screens:
+            self.assertIn(
+                "blockquote,figure,li,td,th,details,"
+                "dialog,[popover]{margin-trim:block}",
+                css)
+
+    def test_datalist_picker_indicator_matches_datetime(self):
+        # 候補一覧付き入力欄（datalist）の候補
+        # ボタンは日時欄のボタンと違い押せることが
+        # カーソルで分からず、印刷では候補・日時の
+        # ボタンまで紙に残っていたため、カーソルと
+        # 薄さをそろえ、印刷では隠す（タスクED）。
+        for css in self.screens:
+            self.assertIn(
+                "input[list]"
+                "::-webkit-calendar-picker-indicator"
+                "{cursor:pointer;opacity:.7}", css)
+            self.assertIn(
+                "input[list]"
+                "::-webkit-calendar-picker-indicator:hover"
+                "{opacity:1}", css)
+            self.assertIn(
+                "@media print{\n"
+                "input[list]"
+                "::-webkit-calendar-picker-indicator,"
+                "input[type=date]"
+                "::-webkit-calendar-picker-indicator,"
+                "input[type=time]"
+                "::-webkit-calendar-picker-indicator,"
+                "input[type=datetime-local]"
+                "::-webkit-calendar-picker-indicator,"
+                "input[type=month]"
+                "::-webkit-calendar-picker-indicator,"
+                "input[type=week]"
+                "::-webkit-calendar-picker-indicator"
+                "{display:none}", css)
+
 
 
 
