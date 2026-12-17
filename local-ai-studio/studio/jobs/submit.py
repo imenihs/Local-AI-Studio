@@ -119,7 +119,13 @@ class JobSubmitMixin:
             base_hashes[name]=None
         for name in files:
             p=base_path(name)
-            require_editable_file(p,name)
+            # 決定的パッチで上限以下へ縮小する編集（アーカイブ移動等）は
+            # 現行サイズが上限超過でも受け付ける。縮小後のサイズが
+            # 上限以下であることは下のパッチ事前検証で確認する。
+            require_editable_file(
+                p,name,
+                allow_oversized=deterministic
+                and name in request.get('patches',{}))
             # 自プロジェクトの既存回帰テスト編集は、明示許可が無い限り拒否する。
             # 親候補で新規作成されたテストだけは引き継ぎ編集を許す例外扱い。
             if root==self.base.resolve() and is_regression_test(name) and (name not in inherited or inherited[name] is not None) and not cfg.get('allow_existing_test_edits',False):raise ValueError('Existing regression tests protected: '+name)

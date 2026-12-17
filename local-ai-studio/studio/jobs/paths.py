@@ -25,12 +25,17 @@ MAX_FILE=200_000
 # （例: project側docs/をself側で読む）を「肥大化」と誤認する事故になる
 # （2026-12-17タスクJで実際に発生）。判定をここに集約し、原因と次アクションを
 # 分けて返す。上限そのものは維持し、docsは分割して上限未満に保つ運用とする。
-def require_editable_file(path,name):
+def require_editable_file(path,name,allow_oversized=False):
     if not path.is_file():
         raise ValueError('File not found in this workspace: '+name
             +' (check the workspace: app files use self, project-root files such as docs/ use project)')
     size=path.stat().st_size
-    if size>MAX_FILE:
+    # 上限超過ファイルのアーカイブ移動は、移動そのものが上限以下への
+    # 縮小編集なのに現行サイズで拒否され実行できなかった。決定的
+    # パッチで上限以下へ縮小する場合だけ受付を許し（縮小後の
+    # サイズ確認は投入側のパッチ事前検証が行う）、際限なく大きな
+    # ファイルの読み込みを避けるため許容は上限の5倍までとする。
+    if size>MAX_FILE and not (allow_oversized and size<=MAX_FILE*5):
         raise ValueError(f'File too large: {name} is {size} bytes, limit is {MAX_FILE} bytes; split the file or archive old sections')
     return size
 
