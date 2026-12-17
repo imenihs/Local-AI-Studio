@@ -353,13 +353,21 @@ function syncDevelopmentConnection(blockedReason=null){
     if(area){if(connectionLoading)area.setAttribute('aria-busy','true');
         else area.removeAttribute('aria-busy')}
 }
+// SSHでは送信ごとに対象プロジェクトのルート指示書を自動取得し、
+// 確認できないターンは中断する。選択直後にその前提を
+// 示し、送信して初めて中断理由に気付く形にしない（タスクBF）。
+function developmentConnectionNotice(method,target){
+    if(method!=='none'&&!target)
+        return '対象プロジェクトを選択してください。選択するまで送信できません。';
+    if(method==='ssh')
+        return '選択した対象だけ操作します。次の送信から適用。送信ごとに「'+target+'」のルート指示書を自動取得し、確認できない場合はそのターンを中断します。';
+    return '選択した対象だけ操作します。次の送信から適用。';
+}
 function rememberDevelopmentConnection(){
     const method=$('connectionMethod').value,target=$('connectionTarget').value;
     connectionByChat.set(developmentChatKey(),{method,target});
     // 対象未選択ではまだ送信できないため、適用済みと案内しない。
-    $('connectionNotice').textContent=method!=='none'&&!target
-        ?'対象プロジェクトを選択してください。選択するまで送信できません。'
-        :'選択した対象だけ操作します。次の送信から適用。';
+    $('connectionNotice').textContent=developmentConnectionNotice(method,target);
 }
 $('connectionMethod').onchange=()=>{showDevelopmentTargets();rememberDevelopmentConnection();syncDevelopmentConnection();
     // 方式を選んだら次の入力である対象欄へ移し、未選択のまま
@@ -412,8 +420,11 @@ async function refreshDevelopmentConnections(me){
         if(ticket!==connectionTicket)return;
         connectionLoading=false;
         if(!data.can_develop){area.hidden=true;connectionByChat.clear();connectionOptions={local:[],ssh:[]};return}
-        $('connectionNotice').textContent='選択した対象だけ操作します。次の送信から適用。';
         setConnectionChoices(data);
+        // 復元できなかった接続先の警告は、通常の適用案内で上書きしない。
+        if(!$('connectionNotice').textContent.startsWith('以前の接続先'))
+            $('connectionNotice').textContent=developmentConnectionNotice(
+                $('connectionMethod').value,$('connectionTarget').value);
     }catch(err){
         if(ticket!==connectionTicket)return;
         connectionLoading=false;

@@ -958,3 +958,25 @@ class RemoteUXTest(unittest.TestCase):
                        'const hasRows = $("audit-entries")'
                        '.textContent.trim() !== "";'):
             self.assertIn(marker, js)
+
+    def test_backup_load_failure_explains_stale_status_and_retry(self):
+        # バックアップ状態の取得失敗は生エラーだけにせず、表示中が
+        # 前回取得分か初回未表示かと、権限確認・再読込を示す。
+        # 再読込・hash遷移・初回表示の全経路で同じ案内にする（タスクBF）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('let backupLoaded = false;',
+                       'backupLoaded = true;',
+                       'function showBackupLoadError(e) {',
+                       'バックアップ状態を取得できませんでした: ',
+                       '表示中の状態は前回取得したままで、'
+                       '最新とは限りません。',
+                       '状態はまだ表示できていません。',
+                       'admin権限と接続を確認して、'
+                       '「状態を再読み込み」を',
+                       'catch (e) { showBackupLoadError(e); }',
+                       'loadBackup().catch(showBackupLoadError);'):
+            self.assertIn(marker, js)
+        # 状態取得経路に生エラーだけの表示を残さない（作成失敗経路は
+        # 保存先・再確認手順を後段で添えるため対象外）。
+        self.assertNotIn('loadBackup().catch((e) => '
+                         'showError("backup-result", e))', js)

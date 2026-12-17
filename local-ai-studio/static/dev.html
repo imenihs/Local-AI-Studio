@@ -121,6 +121,71 @@ function lines(id){return $(id).value.split(/\r?\n/).map(x=>x.trim()).filter(Boo
 // fallback=null の欄は空欄（空白のみ含む）も具体的に止める。
 function jsonField(id,label,fallback={}){let el=$(id),s=el.value.trim();if(!s){if(fallback===null){el.setAttribute('aria-invalid','true');el.focus();throw new Error(label+'が空です。JSONを入力してください。')}return fallback}try{let v=JSON.parse(s);el.removeAttribute('aria-invalid');return v}catch(e){el.setAttribute('aria-invalid','true');el.focus();throw new Error(label+'のJSONが正しくありません: '+e.message+'。括弧・カンマ・引用符を確認してください。入力内容は残っています。')}}
 for(const id of ['ranges','patches','workflowJson'])$(id).addEventListener('input',e=>e.target.removeAttribute('aria-invalid'));
+
+// 開発計画JSONは投入（フォーム無効化）前に構造まで検証する。従来は
+// 無効化後にJSON構文だけ見ており、aria-invalid／フォーカスが効かず、
+// 構造不足はサーバーの汎用英語エラーでしか分からなかった（タスクBF）。
+function workflowFieldError(message){const el=$('workflowJson');el.setAttribute('aria-invalid','true');el.focus();throw new Error(message)}
+function validateWorkflowRequest(){
+    const req=jsonField('workflowJson','計画・工程',null);
+    if(!req||typeof req!=='object'||Array.isArray(req))
+        workflowFieldError('計画・工程は title と steps を持つJSONオブジェクトで入力してください。');
+    const unknown=Object.keys(req).filter(k=>!['title','steps','parent_job_id'].includes(k));
+    if(unknown.length)workflowFieldError('計画・工程に使えない項目があります: '+unknown.join('、')+'。title・steps・parent_job_id だけ使えます。');
+    if(typeof req.title!=='string'||!req.title.trim()||req.title.length>200)
+        workflowFieldError('title は空白でない200文字以内で入力してください。');
+    if(!Array.isArray(req.steps)||req.steps.length<1||req.steps.length>12)
+        workflowFieldError('steps は1〜12件の配列で入力してください（現在: '+(Array.isArray(req.steps)?req.steps.length+'件':'配列ではありません')+'）。');
+    if(req.parent_job_id!=null&&(typeof req.parent_job_id!=='string'||!req.parent_job_id.trim()||req.parent_job_id.length>128))
+        workflowFieldError('parent_job_id は空白でない128文字以内の文字列で入力してください。');
+    const stageKeys=['goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','test_profile','remote','fallback'];
+    let workspace=null;
+    req.steps.forEach((step,i)=>{
+        const at='工程'+(i+1)+'（steps['+i+']）';
+        if(!step||typeof step!=='object'||Array.isArray(step))
+            workflowFieldError(at+'はJSONオブジェクトで入力してください。');
+        const bad=Object.keys(step).filter(k=>!stageKeys.includes(k));
+        if(bad.length)workflowFieldError(at+'に使えない項目があります: '+bad.join('、')+'。');
+        if(typeof step.goal!=='string'||!step.goal.trim()||step.goal.length>8000)
+            workflowFieldError(at+'の goal は空白でない8000文字以内で入力してください。');
+        const files=step.files??[],news=step.new_files??[];
+        if(!Array.isArray(files)||!Array.isArray(news)||files.length+news.length<1||files.length+news.length>8)
+            workflowFieldError(at+'の files と new_files は合わせて1〜8件の配列で入力してください。');
+        if([...files,...news].some(n=>typeof n!=='string'||!n.trim()))
+            workflowFieldError(at+'の files・new_files には空白でないパスだけを入れてください。');
+        const names=[...files,...news].map(n=>n.toLowerCase());
+        if(new Set(names).size!==names.length)
+            workflowFieldError(at+'の対象ファイルが重複しています（大文字小文字違いも同じ扱い）。');
+        const mode=step.mode??'auto';
+        if(!['auto','direct','patch'].includes(mode))
+            workflowFieldError(at+'の mode は auto・direct・patch のいずれかです（現在: '+mode+'）。');
+        if(mode!=='auto')for(const k of ['plan','acceptance'])
+            if(typeof step[k]!=='string'||!step[k].trim()||step[k].length>8000)
+                workflowFieldError(at+'は '+mode+' 方式のため '+k+' が必須です。空白でない8000文字以内で入力してください。');
+        if(mode==='patch'){
+            const keys=step.patches&&typeof step.patches==='object'&&!Array.isArray(step.patches)?Object.keys(step.patches):null;
+            if(!keys||keys.length!==files.length+news.length||keys.some(k=>![...files,...news].includes(k)))
+                workflowFieldError(at+'の patches の対象が files・new_files と一致しません。宣言した全ファイル分を入れてください。');
+        }
+        const ws=step.workspace??'self';
+        if(typeof ws!=='string'||!ws.trim()||ws.length>64)
+            workflowFieldError(at+'の workspace は空白でない64文字以内で入力してください。');
+        if(workspace===null)workspace=ws;
+        else if(ws!==workspace)
+            workflowFieldError('開発計画の全工程は同じ workspace にしてください（工程1: '+workspace+'、'+at+': '+ws+'）。');
+        if(step.fallback!=null){
+            const fb=step.fallback;
+            if(!fb||typeof fb!=='object'||Array.isArray(fb))
+                workflowFieldError(at+'の fallback はJSONオブジェクトで入力してください。');
+            const fbBad=Object.keys(fb).filter(k=>!['mode','plan','acceptance','ranges','patches','local_review'].includes(k));
+            if(fbBad.length)workflowFieldError(at+'の fallback に使えない項目があります: '+fbBad.join('、')+'。goal・workspace・対象ファイルは変更できません。');
+            if(!['direct','patch'].includes(fb.mode))
+                workflowFieldError(at+'の fallback.mode は direct か patch で入力してください（auto へは戻れません）。');
+        }
+    });
+    $('workflowJson').removeAttribute('aria-invalid');
+    return req;
+}
 // モデル入出力ログの表示文。本文記録 OFF・取得不能・保存上限による抜粋を区別して示す。
 function logText(p){if(!p)return '未取得';if(p.capture==='disabled')return '本文記録OFF（'+value(p.chars)+'文字）';if(p.text==null)return '取得不能';return p.text+(p.truncated?'\n[保存上限による抜粋]':'')}
 function switchTab(name){document.querySelectorAll('[data-tab]').forEach(b=>{const on=b.dataset.tab===name;b.setAttribute('aria-selected',String(on));b.tabIndex=on?0:-1});document.querySelectorAll('.tab').forEach(t=>t.hidden=t.id!=='tab-'+name)}
@@ -428,7 +493,7 @@ function syncWorkflowButtons(){
     $('cancelWorkflow').disabled=workflowBusy||!workflowData||!['queued','running'].includes(workflowData.status);
     $('cancelWorkflow').title=workflowBusy?'開発計画を操作中です':!workflowData?'中止できる開発計画を選んでください':['queued','running'].includes(workflowData.status)?'選択した計画を中止':'中止できるのは待機中・実行中の計画のみです';
 }
-const setWorkflowBusy=v=>{workflowBusy=v;for(const id of ['submitWorkflow','workflowJson','workflowExample','refreshWorkflows','closeWorkflow','workflowList'])$(id).disabled=v;syncWorkflowButtons();syncHeaderButtons();$('workflowJson').title=v?'開発計画を操作中は編集できません。完了を待ってください':'';$('workflows').querySelectorAll('button').forEach(b=>{b.disabled=v;b.title=v?'開発計画を操作中です。完了を待ってください':b.dataset.label||''});$('workflowStages').querySelectorAll('button').forEach(b=>{b.disabled=v;b.title=v?'開発計画を操作中です。完了を待ってください':b.dataset.label||''});if(v)$('workflowPanel').setAttribute('aria-busy','true');else $('workflowPanel').removeAttribute('aria-busy')};$('workflowForm').onsubmit=async e=>{e.preventDefault();if(workflowBusy)return;setWorkflowBusy(true);let submitted=null;try{let w=await post(apiBase+'/workflows',jsonField('workflowJson','計画・工程',null));submitted=w;selectedWorkflow=w.id;await loadWorkflows();await refresh()}catch(e){error(new Error(submitted?'開発計画は登録済みです（ID: '+submitted.id.slice(0,8)+'）が、一覧を更新できませんでした: '+e.message+'。「一覧更新」を押して確認してください。再登録は不要です。':'開発計画を登録できませんでした: '+e.message+'。入力内容は残っています。JSONと工程を確認して再実行してください。'))}finally{setWorkflowBusy(false)}};$('resumeWorkflow').onclick=async()=>{if(workflowBusy||!selectedWorkflow)return;let name=workflowData?.title||selectedWorkflow;setWorkflowBusy(true);let resumed=false;try{await post(apiBase+'/workflows/'+selectedWorkflow+'/resume',{});resumed=true;await loadWorkflows()}catch(e){error(new Error(resumed?'開発計画「'+name+'」の再開は完了しましたが、一覧を更新できませんでした: '+e.message+'。「一覧更新」を押して確認してください。再実行は不要です。':'開発計画「'+name+'」を再開できませんでした: '+e.message+'。一覧を更新して状態を確認してください。'))}finally{setWorkflowBusy(false)}};$('cancelWorkflow').onclick=async()=>{if(workflowBusy||!selectedWorkflow)return;let name=workflowData?.title||selectedWorkflow;if(!confirm('開発計画「'+name+'」を中止しますか？実行中の子ジョブも中止され、稼働版には反映されません。'))return;setWorkflowBusy(true);let cancelled=false;try{await api(apiBase+'/workflows/'+selectedWorkflow,{method:'DELETE'});cancelled=true;await loadWorkflows()}catch(e){error(new Error(cancelled?'開発計画「'+name+'」の中止は完了しましたが、一覧を更新できませんでした: '+e.message+'。「一覧更新」を押して確認してください。再中止は不要です。':'開発計画「'+name+'」を中止できませんでした: '+e.message+'。一覧を更新して状態を確認してください。'))}finally{setWorkflowBusy(false)}};
+const setWorkflowBusy=v=>{workflowBusy=v;for(const id of ['submitWorkflow','workflowJson','workflowExample','refreshWorkflows','closeWorkflow','workflowList'])$(id).disabled=v;syncWorkflowButtons();syncHeaderButtons();$('workflowJson').title=v?'開発計画を操作中は編集できません。完了を待ってください':'';$('workflows').querySelectorAll('button').forEach(b=>{b.disabled=v;b.title=v?'開発計画を操作中です。完了を待ってください':b.dataset.label||''});$('workflowStages').querySelectorAll('button').forEach(b=>{b.disabled=v;b.title=v?'開発計画を操作中です。完了を待ってください':b.dataset.label||''});if(v)$('workflowPanel').setAttribute('aria-busy','true');else $('workflowPanel').removeAttribute('aria-busy')};$('workflowForm').onsubmit=async e=>{e.preventDefault();if(workflowBusy)return;let req;try{req=validateWorkflowRequest()}catch(err){error(new Error('開発計画を登録できませんでした: '+err.message+'。入力内容は残っています。'));return}setWorkflowBusy(true);let submitted=null;try{let w=await post(apiBase+'/workflows',req);submitted=w;selectedWorkflow=w.id;await loadWorkflows();await refresh()}catch(e){error(new Error(submitted?'開発計画は登録済みです（ID: '+submitted.id.slice(0,8)+'）が、一覧を更新できませんでした: '+e.message+'。「一覧更新」を押して確認してください。再登録は不要です。':'開発計画を登録できませんでした: '+e.message+'。入力内容は残っています。JSONと工程を確認して再実行してください。'))}finally{setWorkflowBusy(false)}};$('resumeWorkflow').onclick=async()=>{if(workflowBusy||!selectedWorkflow)return;let name=workflowData?.title||selectedWorkflow;setWorkflowBusy(true);let resumed=false;try{await post(apiBase+'/workflows/'+selectedWorkflow+'/resume',{});resumed=true;await loadWorkflows()}catch(e){error(new Error(resumed?'開発計画「'+name+'」の再開は完了しましたが、一覧を更新できませんでした: '+e.message+'。「一覧更新」を押して確認してください。再実行は不要です。':'開発計画「'+name+'」を再開できませんでした: '+e.message+'。一覧を更新して状態を確認してください。'))}finally{setWorkflowBusy(false)}};$('cancelWorkflow').onclick=async()=>{if(workflowBusy||!selectedWorkflow)return;let name=workflowData?.title||selectedWorkflow;if(!confirm('開発計画「'+name+'」を中止しますか？実行中の子ジョブも中止され、稼働版には反映されません。'))return;setWorkflowBusy(true);let cancelled=false;try{await api(apiBase+'/workflows/'+selectedWorkflow,{method:'DELETE'});cancelled=true;await loadWorkflows()}catch(e){error(new Error(cancelled?'開発計画「'+name+'」の中止は完了しましたが、一覧を更新できませんでした: '+e.message+'。「一覧更新」を押して確認してください。再中止は不要です。':'開発計画「'+name+'」を中止できませんでした: '+e.message+'。一覧を更新して状態を確認してください。'))}finally{setWorkflowBusy(false)}};
 
 // Gitパネル。固定操作APIだけを呼ぶ。コミット/revertは確認ダイアログ必須。
 let gitBusy=false;

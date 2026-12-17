@@ -1037,5 +1037,21 @@ class ChatUxTest(unittest.TestCase):
         self.assertNotIn("if(id)await api('/api/chat/runs/'+id,"
                          "{method:'DELETE'});", run)
 
+
+    def test_ssh_connection_notice_explains_instruction_autoload(self):
+        # SSH選択時は、送信ごとにルート指示書を自動取得し確認できない
+        # ターンは中断する前提を選択直後と一覧再取得後に示す。
+        # 復元できなかった接続先の警告は適用案内で上書きしない（タスクBF）。
+        ui = self.js["index-ui.js"]
+        for marker in ("function developmentConnectionNotice(method,target){",
+                       "if(method==='ssh')",
+                       "のルート指示書を自動取得し、確認できない場合は"
+                       "そのターンを中断します。",
+                       "$('connectionNotice').textContent="
+                       "developmentConnectionNotice(method,target);",
+                       "if(!$('connectionNotice').textContent."
+                       "startsWith('以前の接続先'))"):
+            self.assertIn(marker, ui)
+
 if __name__ == "__main__":
     unittest.main()

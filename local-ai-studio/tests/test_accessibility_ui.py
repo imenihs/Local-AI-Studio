@@ -733,5 +733,31 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertLess(dev.index("req=validateJobForm()"),
                         dev.index("jobSubmitting=true;setJobFormDisabled(true)"))
 
+
+    def test_dev_workflow_form_validation_before_disable(self):
+        # 開発計画JSONは無効化前に構造まで検証し、工程番号と項目名で
+        # 直し方を示して対象欄へ aria-invalid とフォーカスを付ける。
+        # 構造不足がサーバーの汎用英語エラーだけにならない（タスクBF）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("function validateWorkflowRequest(){",
+                       "function workflowFieldError(message){",
+                       "title は空白でない200文字以内で入力してください",
+                       "steps は1〜12件の配列で入力してください",
+                       "の対象ファイルが重複しています"
+                       "（大文字小文字違いも同じ扱い）",
+                       "方式のため '+k+' が必須です",
+                       "の patches の対象が files・new_files と"
+                       "一致しません",
+                       "開発計画の全工程は同じ workspace に"
+                       "してください",
+                       "の fallback.mode は direct か patch で"
+                       "入力してください",
+                       "let req;try{req=validateWorkflowRequest()}"
+                       "catch(err){"):
+            self.assertIn(marker, dev)
+        # 検証は無効化より前に完了する（無効化後の focus は効かない）。
+        self.assertLess(dev.index("req=validateWorkflowRequest()"),
+                        dev.index("setWorkflowBusy(true);let submitted=null"))
+
 if __name__ == "__main__":
     unittest.main()

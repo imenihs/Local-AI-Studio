@@ -1108,6 +1108,9 @@ let backupCreating = false;
 // 直近の状態取得で分かった保存先。作成失敗時に「どこへ作ろうとして
 // 失敗したか」を結果欄へ出すために保持する（タスクAW）。
 let backupDestination = "";
+// 一度でも状態を表示できたか。再読込失敗時に「表示中は前回分」と
+// 「まだ何も表示できていない」を区別するため（タスクBF）。
+let backupLoaded = false;
 // 作成ボタンが押せない理由（未指定・作成中）を title で示す（タスクAR）。
 function syncBackupCreate() {
   const button = $("backup-create");
@@ -1133,6 +1136,7 @@ async function loadBackup() {
   try { s = await api("/api/v1/admin/backup/status"); }
   catch (e) { if (ticket !== backupLoadTicket) return; throw e; }
   if (ticket !== backupLoadTicket) return;
+  backupLoaded = true;
   backupConfigured = !!s.configured;
   backupRunning = !!s.running;
   backupDestination = s.destination || "";
@@ -1183,6 +1187,18 @@ async function loadBackup() {
         "<th scope='col'>保持期限</th><th scope='col'>サイズ</th><th scope='col'>備考</th></tr>" + rows + "</table></div>"
       : "<p class='note'>バックアップはまだありません。「今すぐバックアップを作成」か、次回の定期実行で作られます。</p>");
 }
+
+// バックアップ状態の取得失敗は生エラーだけにせず、表示中が前回取得分
+// か初回未表示かと、権限確認・再読込の次アクションを示す（タスクBF）。
+function showBackupLoadError(e) {
+  showError("backup-result", new Error(
+    "バックアップ状態を取得できませんでした: " + e.message + "。" +
+    (backupLoaded
+      ? "表示中の状態は前回取得したままで、最新とは限りません。"
+      : "状態はまだ表示できていません。") +
+    "admin権限と接続を確認して、「状態を再読み込み」を" +
+    "もう一度押してください。"));
+}
 // バックアップ状態の手動再読込は連打で重ねず、再読込中は状態欄へ
 // aria-busy を付ける。作成中でも再読込はでき、作成ボタンの再有効化は
 // loadBackup 側の backupCreating ガードが防ぐ（タスクAG）。
@@ -1194,7 +1210,7 @@ $("backup-reload").onclick = async () => {
   $("backup-reload").title = "バックアップ状態を再読み込み中です";
   $("backup-status").setAttribute("aria-busy", "true");
   try { await loadBackup(); }
-  catch (e) { showError("backup-result", e); }
+  catch (e) { showBackupLoadError(e); }
   finally {
     backupReloading = false;
     $("backup-reload").disabled = false;
@@ -1251,10 +1267,10 @@ $("backup-create").onclick = async () => {
 };
 window.addEventListener("hashchange", () => {
   if (location.hash === "#backup")
-    loadBackup().catch((e) => showError("backup-result", e));
+    loadBackup().catch(showBackupLoadError);
 });
 
-if (location.hash === "#backup") loadBackup().catch((e) => showError("backup-result", e));
+if (location.hash === "#backup") loadBackup().catch(showBackupLoadError);
 
 // 監査ログ検索（担当AN）。admin向けAPIの結果を新しい順に表示する。
 // 記録本文は必ず htmlText でエスケープしてから innerHTML へ入れる。
