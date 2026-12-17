@@ -904,6 +904,35 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 "-webkit-print-color-adjust:exact;"
                 "print-color-adjust:exact}", css)
 
+    def test_form_controls_can_shrink_in_rows(self):
+        # 入力欄・選択欄・複数行欄は横並びの中で
+        # 既定の最小幅より狭くなれず、器を押し
+        # 広げて横へはみ出し得たため、器に合わせて
+        # 縮めるようにする（タスクEK）。
+        for css in self.screens:
+            self.assertIn(
+                "input,select,textarea{min-width:0}", css)
+
+    def test_summary_and_image_map_area_show_pointer(self):
+        # 折りたたみ見出しは画面によって指カーソル
+        # が付く範囲が違い、画像マップの領域は
+        # リンク先があるのに通常カーソルのまま
+        # だったため、指カーソルへそろえる
+        # （タスクEK）。
+        for css in self.screens:
+            self.assertIn(
+                "summary,area[href]{cursor:pointer}", css)
+
+    def test_print_keeps_label_with_its_field(self):
+        # 印刷ではラベルだけが前ページの末尾に
+        # 残り、対応する入力欄が次ページへ離れて
+        # どの欄の説明か分からなくなり得たため、
+        # 直後での改ページを避ける（タスクEK）。
+        for css in self.screens:
+            self.assertIn(
+                "@media print{\n"
+                "label{break-after:avoid}", css)
+
 
 if __name__ == "__main__":
     unittest.main()

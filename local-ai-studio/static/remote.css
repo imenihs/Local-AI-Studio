@@ -1407,5 +1407,31 @@ p:target,li:target,dt:target,dd:target,figure:target,blockquote:target,tr:target
 @media print{
 img,video,canvas,svg,input[type=range],input[type=color],input[type=color]::-webkit-color-swatch,input[type=color]::-moz-color-swatch{-webkit-print-color-adjust:exact;print-color-adjust:exact}
 }
+/* 入力欄・選択欄・複数行欄は、横並び（flex・
+   grid）の中で既定の最小幅（文字数指定等）より
+   狭くなれず、器を押し広げて横へはみ出し得た
+   ため、器に合わせて縮めるようにする（枠の
+   fieldsetは対応済みで、部品自体が未対応。
+   チェックボックス・ラジオ・色選択の最小幅は
+   属性指定の方が優先されるため保たれる）。
+   折りたたみ見出しはremote・dev画面では指
+   カーソルなのに、チャット画面では工程表示と
+   アカウントメニューだけに付いており、本文中の
+   折りたたみは押せることが分からなかった。
+   画像マップの領域もリンク先があるのに通常
+   カーソルのままだったため、どちらも指
+   カーソルへそろえる。
+   印刷ではラベルだけが前ページの末尾に残り、
+   対応する入力欄が次ページへ離れて、どの欄の
+   説明か分からなくなり得たため、見出し・用語・
+   表題・凡例と同じく直後での改ページを避ける
+   （タスクEK）。 */
+@media screen{
+input,select,textarea{min-width:0}
+summary,area[href]{cursor:pointer}
+}
+@media print{
+label{break-after:avoid}
+}
 
 
