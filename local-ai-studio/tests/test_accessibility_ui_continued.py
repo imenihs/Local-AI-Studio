@@ -698,6 +698,25 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 "summary,hgroup{break-after:avoid}\n"
                 "figcaption{break-before:avoid}", css)
 
+    def test_dev_stylesheet_is_external_and_served(self):
+        # dev.htmlはインラインstyleで候補編集上限
+        # （200,000バイト）近傍まで膨らみ、CSS追加の
+        # たびにコメント短縮が要っていたため、規則を
+        # static/dev.cssへ分離した（タスクEF）。読み込み
+        # linkと配信ルート・公開許可リストの登録が
+        # そろっていることを固定する。
+        dev_html = (ROOT / "static" / "dev.html").read_text(
+            encoding="utf-8")
+        self.assertIn(
+            '<link rel="stylesheet" href="static/dev.css">', dev_html)
+        self.assertNotIn("<style>", dev_html)
+        integration = (ROOT / "studio" / "integration.py").read_text(
+            encoding="utf-8")
+        self.assertIn("@app.get('/static/dev.css')", integration)
+        for name in ("app.py", "mcp_gateway.py"):
+            text = (ROOT / name).read_text(encoding="utf-8")
+            self.assertIn("'/static/dev.css'", text, name)
+
 
 
 
