@@ -15,7 +15,7 @@ import json
 import re
 import uuid
 from contextlib import closing
-from .ssh_research import investigation_terms, select_sources, excerpts
+from .ssh_research import investigation_terms, select_sources, excerpts, blade_report
 
 import httpx
 from fastapi import HTTPException
@@ -266,6 +266,7 @@ def install(S):
                 tool_records.append({'name':'ssh_operation','status':'ok'})
                 ssh_rules='\n\n'.join(f'【{name}】\n'+entry['content']
                                       for name,entry in ssh_files.items())
+            direct_report=''
             terms=investigation_terms(p.text) if ssh_selected and not instruction_file else []
             if terms:
                 try:
@@ -289,6 +290,7 @@ def install(S):
                             limits={key:data.get(key) for key in ('scanned','truncated','skipped')}
                         else:
                             evidence=excerpts(data,paths,terms)
+                            direct_report=blade_report(data,paths,terms)
                         yield S.event('tool',phase='ok',name='ssh_operation',text=op+' 完了',
                                       detail=json.dumps({'paths':paths,**limits},ensure_ascii=False))
                         tool_records.append({'name':'ssh_operation','status':'ok'})
@@ -421,7 +423,10 @@ def install(S):
                                 tools=[]
                             executed_reads=set()
                             tool_calls_done=0
-                            for round_no in range(agent_cfg['max_rounds']+1):
+                            if direct_report:
+                                answer=direct_report
+                                yield S.event('token',text=answer)
+                            for round_no in range(0 if direct_report else agent_cfg['max_rounds']+1):
                                 use_tools=tools if round_no<agent_cfg['max_rounds'] and tool_calls_done<agent_cfg['max_tool_calls'] else []
                                 round_content='';round_calls=[];seen_calls=set()
                                 stream=S.checked(h,final_model,messages,'integration' if mode in ('detail','review','code') else 'answer',final_policy,allow_length=True,generation_cap=generation_cap,**({'tools':use_tools} if use_tools else {}))

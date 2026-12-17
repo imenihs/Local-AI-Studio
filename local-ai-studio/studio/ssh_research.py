@@ -28,13 +28,63 @@ def select_sources(data):
         raise ValueError('接続先が文字列検索に対応していません。')
     paths = list(dict.fromkeys(data['files']))
     def rank(path):
-        return (not any(x in path.lower() for x in ('views/', 'templates/', 'components/', '.vue', '.tsx')),
+        return (path not in data.get('controls', []), not any(x in path.lower() for x in ('views/', 'templates/', 'components/', '.vue', '.tsx')),
                 '/test' in '/'+path.lower(), len(path))
     docs = [p for p in paths if p.lower().endswith('.md')]
     sources = sorted((p for p in paths if p not in docs), key=rank)
     if not sources:
         raise ValueError('対象ソースが検索範囲内に見つかりません。表示名を確認してください。')
     return sources[:6] + sorted(docs, key=lambda p: ('spec' not in p, len(p)))[:1]
+
+
+def blade_report(data, paths, terms):
+    """Report direct Blade guards only for simple, unambiguous standalone controls."""
+    results = []
+    for item in data['files']:
+        path = item['path']
+        if path not in paths or not path.endswith('.blade.php') or not item.get('exists') or item.get('truncated'):
+            continue
+        body = re.sub(r'{{--.*?--}}', lambda m: '\n'*m.group().count('\n'), item['content'], flags=re.S)
+        lines = body.splitlines()
+        stack = []
+        for line_no, line in enumerate(lines, 1):
+            for token in re.finditer(r'@(if|elseif|else|endif|unless|endunless|can|endcan|isset|endisset|auth|endauth|switch|endswitch)\b', line):
+                kind = token.group(1)
+                if kind.startswith('end'):
+                    if not stack or stack[-1][0] != kind[3:]:
+                        return ''
+                    stack.pop()
+                elif kind in ('else','elseif'):
+                    if not stack:
+                        return ''
+                    stack[-1] = (stack[-1][0], line_no, '')
+                else:
+                    stack.append((kind, line_no, line.strip()))
+            control = re.fullmatch(r'<(a|button)\s+.*?>([^<>]+)</\1>', line.strip())
+            if not control or control[2].strip() not in terms or len(stack)!=1:
+                continue
+            kind, start, guard = stack[0]
+            match = re.fullmatch(r'@if\s*\(\s*(\$\w+)\s*\)', guard)
+            if kind!='if' or not match:
+                continue
+            var = match[1]
+            definitions = [(n,s.strip()) for n,s in enumerate(lines[:start-1],1)
+                           if re.match(re.escape(var)+r'\s*=(?!=)', s.strip())]
+            if len(definitions)!=1:
+                continue
+            n, definition = definitions[0]
+            if not re.fullmatch(re.escape(var)+r'\s*=\s*auth\(\)->user\(\)\?->\w+\(\)\s*\?\?\s*false;', definition):
+                continue
+            results.append((path, control[2], line_no, start, guard, n, definition))
+    if not results:
+        return ''
+    out = ['調査した画面では、次のボタンはログインユーザーの権限判定が真のときに表示されます。'
+           'この表示条件には、個々のレコードの紐づきの有無を調べる判定がありません。']
+    for path,label,line_no,start,guard,n,definition in results:
+        out.append(f'「{label}」 {path} の{line_no}行目\n'
+                   f'表示条件（{start}行目） {guard}\n判定の定義（{n}行目） {definition}')
+    out.append('確認したのは画面の表示条件です。リンク先で実際に登録できるか、意図した仕様かは未確認です。')
+    return '\n\n'.join(out)
 
 
 def excerpts(data, paths, terms):

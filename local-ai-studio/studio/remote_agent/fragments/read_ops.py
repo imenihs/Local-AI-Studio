@@ -123,11 +123,12 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
         if not base.is_dir():
             raise Refused("Directory does not exist", "validation")
         hits, scanned, total, skipped = [], 0, 0, 0
+        controls = []
         ignored = DENY_PARTS | {"vendor", "dist", "build", "storage", "coverage", ".next"}
         def done(limit):
             return result("list_files", "succeeded", exit_code=0, data={
                 "files": hits, "truncated": limit, "scanned": scanned, "skipped": skipped,
-                "literal_search": True})
+                "literal_search": True, "controls": controls})
         for dirname, dirs, names in os.walk(base, followlinks=False):
             dirs[:] = sorted((d for d in dirs if d.lower() not in ignored
                               and not d.startswith(".") and not (Path(dirname)/d).is_symlink()),
@@ -153,6 +154,8 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
                     body = raw.decode("utf-8")
                     if len(raw) <= MAX_FILE_BYTES and any(t in body for t in terms):
                         hits.append(rel)
+                        if any(">"+term+"</a>" in body or ">"+term+"</button>" in body for term in terms):
+                            controls.append(rel)
                 except (OSError, UnicodeError, Refused):
                     skipped += 1
         return done(False)

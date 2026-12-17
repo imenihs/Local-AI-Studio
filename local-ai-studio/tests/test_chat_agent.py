@@ -257,6 +257,24 @@ class ChatLoopTest(AppCopyCase):
         self.assertEqual(len(self.calls),3)
         self.assertNotIn('tools', self.calls[-1][1])
 
+    def test_blade_guard_excludes_closed_sibling_and_prefers_control(self):
+        from studio.ssh_research import blade_report, select_sources
+        path='views/deep/partials/row.blade.php'
+        files=[f'views/{i}.php' for i in range(10)]+[path]
+        paths=select_sources({'literal_search':True,'files':files,'controls':[path]})
+        self.assertEqual(paths[0],path)
+        body=('$allowed = auth()->user()?->canEdit() ?? false;\n@if ($allowed)\n'
+              '@if ($other && ! $deleted)\n<button class="btn">変更</button>\n@endif\n'
+              '<a href="/create">新規</a>\n@endif')
+        item={'path':path,'exists':True,'content':body}
+        report=blade_report({'files':[item]}, paths, ['新規'])
+        self.assertIn('6行目',report)
+        self.assertIn('2行目',report)
+        self.assertIn('canEdit()',report)
+        self.assertNotIn('$deleted',report)
+        item['content']=body.replace('@if ($allowed)','@if ($allowed && $record)')
+        self.assertEqual(blade_report({'files':[item]}, paths, ['新規']),'')
+
     def test_bounded_ssh_research(self):
         remote = self.m.dev_jobs.chat_agent.remote
         remote.remote.update(allow_ssh=True, ssh_targets={'fixture-ssh': {'allowed': True}})
