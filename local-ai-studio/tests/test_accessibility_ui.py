@@ -934,6 +934,25 @@ class AccessibilityUiTest(unittest.TestCase):
                        "差分の応答を読み取れませんでした"):
             self.assertIn(marker, dev)
 
+    def test_dev_job_list_and_detail_reject_broken_responses(self):
+        # ジョブ一覧・詳細の応答が壊れていると、生の英語エラーや
+        # 読み込み中のまま残る表示になり、jobsLoaded だけ立って
+        # 前回分と誤案内するため、描画前に検証する（タスクBS）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("!Array.isArray(rows)||rows.some(r=>!r||"
+                       "typeof r!=='object'||typeof r.id!=='string')",
+                       "ジョブ一覧の応答を読み取れませんでした",
+                       "!r.request||typeof r.request!=='object'||"
+                       "!Array.isArray(r.steps)",
+                       "ジョブ詳細の応答を読み取れませんでした"):
+            self.assertIn(marker, dev)
+        self.assertEqual(
+            dev.count("ジョブ詳細の応答を読み取れませんでした"), 2)
+        # 一覧検証は jobsLoaded を立てる前に置く。
+        self.assertLess(
+            dev.index("ジョブ一覧の応答を読み取れませんでした"),
+            dev.index("jobsLoaded=true;detectJobTransitions(rows);"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -141,6 +141,15 @@ function drawChatList(){
 // 一度でも一覧を表示できたか。検索失敗時に「直前の結果」と
 // 「まだ表示できていない」を区別するため（タスクBI）。
 let chatSearchTimer=null,chatSearchTicket=0,chatListLoaded=false;
+// チャット一覧の応答が壊れていると、allChats へ入れた後に描画で
+// 生の英語エラーになり、壊れた値が残って以後の操作も落ちる。
+// 代入前に検証し、表示中の一覧をそのまま残す（タスクBS）。
+function validChatRows(rows){
+    if(!Array.isArray(rows)||rows.some(x=>!x||typeof x!=='object'
+        ||x.id==null||typeof x.title!=='string'))
+        throw Error('チャット一覧の応答を読み取れませんでした');
+    return rows;
+}
 function chatListUrl(){const query=($('chatSearch')?.value||'').trim();return '/api/chats'+(query?'?q='+encodeURIComponent(query):'')}
 function scheduleChatSearch(){
     clearTimeout(chatSearchTimer);
@@ -150,7 +159,7 @@ function scheduleChatSearch(){
     chatSearchTimer=setTimeout(async()=>{
         const ticket=++chatSearchTicket;
         try{
-            const rows=await api(chatListUrl());
+            const rows=validChatRows(await api(chatListUrl()));
             if(ticket!==chatSearchTicket)return;
             allChats=rows;chatListLoaded=true;drawChatList();
         }catch(e){
@@ -166,7 +175,7 @@ async function refresh(){
     const ticket=++chatSearchTicket;
     $('list').setAttribute('aria-busy','true');
     try{
-        const rows=await api(chatListUrl());
+        const rows=validChatRows(await api(chatListUrl()));
         if(ticket!==chatSearchTicket)return;
         allChats=rows;chatListLoaded=true;drawChatList();
     }finally{

@@ -1213,3 +1213,23 @@ class RemoteUXTest(unittest.TestCase):
                        'typeof e.detail === "string" ? e.detail',
                        'JSON.stringify(e.detail)'):
             self.assertIn(marker, js)
+
+    def test_backup_rejects_broken_responses(self):
+        # バックアップ状態の応答が壊れていると「undefined日」等の
+        # 表示や生の英語エラーになり、backupLoaded だけ立って
+        # 前回分と誤案内する。作成応答が壊れていると再作成を招く
+        # ため、状態を書き換える前に検証する（タスクBS）。
+        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        for marker in ('typeof s.configured !== "boolean"',
+                       '!Number.isFinite(s.retention_days)',
+                       '!Number.isFinite(s.keep_min)',
+                       '!Array.isArray(s.backups)',
+                       'バックアップ状態の応答を読み取れませんでした',
+                       'typeof r.backup !== "string"',
+                       '!Array.isArray(r.pruned)',
+                       'バックアップ作成の応答を読み取れませんでした',
+                       '再作成せず下の一覧で'):
+            self.assertIn(marker, js)
+        self.assertLess(
+            js.index('バックアップ状態の応答を読み取れませんでした'),
+            js.index('backupLoaded = true;'))

@@ -1238,6 +1238,34 @@ class ChatUxTest(unittest.TestCase):
                        "'要約更新の応答を読み取れませんでした')"):
             self.assertIn(marker, handlers)
 
+    def test_lists_rules_and_links_reject_broken_responses(self):
+        # チャット・プロジェクト一覧の応答が壊れていると、状態へ
+        # 入れた後に生の英語エラーになり壊れた値が残る。グローバル
+        # ルールは空欄で開いて保存すると消せてしまい、関連参照は
+        # 無言で開かなかったため、開く前に理由付きで止める（BS）。
+        core = self.js["index-core.js"]
+        for marker in ("function validChatRows(rows){",
+                       "!Array.isArray(rows)||rows.some(x=>!x||"
+                       "typeof x!=='object'",
+                       "x.id==null||typeof x.title!=='string')",
+                       "チャット一覧の応答を読み取れませんでした",
+                       "const rows=validChatRows(await api(chatListUrl()));"):
+            self.assertIn(marker, core)
+        self.assertEqual(
+            core.count("validChatRows(await api(chatListUrl()))"), 2)
+        ui = self.js["index-ui.js"]
+        for marker in ("const rows=await api('/api/projects');",
+                       "p.id==null||typeof p.name!=='string')",
+                       "プロジェクト一覧の応答を読み取れませんでした",
+                       "projects=rows;",
+                       "if(!p||typeof p.rules!=='string')throw Error("
+                       "'グローバルルールの応答を読み取れませんでした。"
+                       "ルールは変更していません')",
+                       "if(!Array.isArray(ids)){alert("
+                       "'関連チャット参照の応答を読み取れませんでした。"):
+            self.assertIn(marker, ui)
+        self.assertNotIn("projects=await api('/api/projects');", ui)
+
 
 if __name__ == "__main__":
     unittest.main()

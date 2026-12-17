@@ -1222,6 +1222,18 @@ async function loadBackup() {
   try { s = await api("/api/v1/admin/backup/status"); }
   catch (e) { if (ticket !== backupLoadTicket) return; throw e; }
   if (ticket !== backupLoadTicket) return;
+  // 応答が壊れていると「undefined日」等の表示や生の英語エラーに
+  // なり、backupLoaded だけ立って前回分と誤案内する。状態を
+  // 書き換える前に検証し、表示中の状態をそのまま残す（タスクBS）。
+  if (!s || typeof s !== "object" || typeof s.configured !== "boolean" ||
+      (s.configured &&
+       (typeof s.destination !== "string" ||
+        !Number.isFinite(s.retention_days) ||
+        !Number.isFinite(s.keep_min) ||
+        !Array.isArray(s.backups) ||
+        s.backups.some((b) => !b || typeof b !== "object" ||
+                              typeof b.name !== "string"))))
+    throw new Error("バックアップ状態の応答を読み取れませんでした");
   backupLoaded = true;
   backupConfigured = !!s.configured;
   backupRunning = !!s.running;
@@ -1315,8 +1327,18 @@ $("backup-create").onclick = async () => {
   try {
     const r = await post("/api/v1/admin/backup/create", { confirm: true });
     created = true;
-    show("backup-result", "作成しました: " + r.backup +
-      ((r.pruned || []).length ? "\n期限切れを削除: " + r.pruned.join("、") : ""));
+    // 作成応答が壊れていると「作成しました: undefined」や生の英語
+    // エラーで再作成を招く。作成済みの可能性を示して一覧で確認
+    // させる（タスクBS）。
+    if (!r || typeof r.backup !== "string" ||
+        (r.pruned != null && !Array.isArray(r.pruned)))
+      show("backup-result",
+        "バックアップ作成の応答を読み取れませんでした。" +
+        "作成済みの可能性があるため、再作成せず下の一覧で" +
+        "今の時刻のバックアップがあるか確認してください。");
+    else
+      show("backup-result", "作成しました: " + r.backup +
+        ((r.pruned || []).length ? "\n期限切れを削除: " + r.pruned.join("、") : ""));
     await loadBackup();
   } catch (e) {
     // 作成成功後の一覧再読込失敗は、作成の成否不明として扱わない。
