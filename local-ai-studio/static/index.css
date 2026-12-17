@@ -132,4 +132,25 @@ html{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 #scroll,aside,#sidebar #list{scrollbar-gutter:stable;overscroll-behavior:contain}
 .rendered pre,.rendered table{overscroll-behavior-x:contain}
 }
+/* 自動入力された欄はブラウザが明るい地色を上書きし、ダーク配色では
+   入力欄だけ浮いて文字色も地と合わなかったため、画面の入力欄の地色・
+   文字色へそろえる。押下時の反応が無く、タップ時の既定ハイライトと
+   ダブルタップ拡大の待ちも残っていたため、ホバー（ダーク配色の
+   チャット画面だけ無かった）・押下・タッチ操作をそろえる。
+   送信ボタンと選択中チャットは地色が異なるため上書きしない（タスクCL）。 */
+@media screen{
+input:-webkit-autofill{-webkit-text-fill-color:#eee;box-shadow:0 0 0 1000px #303236 inset;transition:background-color 9999s ease-in-out 0s}
+button,select,summary{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button:hover:not(:disabled):not(.send){background:#3a3d42}
+.send:hover:not(:disabled){background:#ffffff}
+button.active:hover:not(:disabled){background:#444850}
+button:active:not(:disabled){filter:brightness(1.18)}
+@media(prefers-color-scheme:light){
+input:-webkit-autofill{-webkit-text-fill-color:#1a1c1e;box-shadow:0 0 0 1000px #ffffff inset}
+button:hover:not(:disabled):not(.send){background:#e2e6eb}
+.send:hover:not(:disabled){background:#1e40af}
+button.active:hover:not(:disabled){background:#d7e3fb}
+button:active:not(:disabled){filter:brightness(.94)}
+}
+}
 

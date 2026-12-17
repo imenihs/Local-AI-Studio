@@ -1446,6 +1446,89 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertIn(".table-scroll{overscroll-behavior-x:contain}",
                       remote_css)
 
+    def test_autofill_matches_field_colors(self):
+        # ブラウザの自動入力は明るい地色を上書きするため、ダーク配色
+        # では入力欄だけ浮き、文字色も地と合わなかった。全画面で
+        # 入力欄の地色・文字色へそろえ、ライト配色では白地へ替える
+        # （タスクCL）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        self.assertIn("input:-webkit-autofill{"
+                      "-webkit-text-fill-color:#eee;"
+                      "box-shadow:0 0 0 1000px #303236 inset", self.css)
+        self.assertIn("input:-webkit-autofill{"
+                      "-webkit-text-fill-color:#1a1c1e;"
+                      "box-shadow:0 0 0 1000px #ffffff inset", self.css)
+        self.assertIn("input:-webkit-autofill{"
+                      "-webkit-text-fill-color:var(--text);"
+                      "box-shadow:0 0 0 1000px #2b2b2b inset", dev)
+        self.assertIn("input:-webkit-autofill{"
+                      "-webkit-text-fill-color:var(--text);"
+                      "box-shadow:0 0 0 1000px #303236 inset", remote_css)
+        for css in (dev, remote_css):
+            self.assertIn("input:-webkit-autofill{"
+                          "box-shadow:0 0 0 1000px #ffffff inset", css)
+        # 自動入力後の文字と地のコントラスト（両テーマ）。
+        for fg, bg in (("#eeeeee", "#303236"), ("#1a1c1e", "#ffffff"),
+                       ("#e4e4e4", "#2b2b2b")):
+            self.assertGreaterEqual(_contrast(fg, bg), 4.5, (fg, bg))
+
+    def test_press_feedback_and_touch_action(self):
+        # 押下時の反応が無く、タップ時の既定ハイライトとダブルタップ
+        # 拡大の待ちも残っていた。チャット画面だけダーク配色の
+        # ホバーも無く、remote画面の主要ボタンのホバー色は汎用
+        # ボタンの規則に詳細度で負けて効いていなかった（タスクCL）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev):
+            self.assertIn("button,select,summary{"
+                          "touch-action:manipulation;"
+                          "-webkit-tap-highlight-color:transparent}", css)
+        self.assertIn("button,select,summary,.remote-sidebar nav a{"
+                      "touch-action:manipulation;"
+                      "-webkit-tap-highlight-color:transparent}",
+                      remote_css)
+        for css in (self.css, dev, remote_css):
+            self.assertIn("button:active:not(:disabled){"
+                          "filter:brightness(1.18)}", css)
+            self.assertIn("button:active:not(:disabled){"
+                          "filter:brightness(.94)}", css)
+        # 送信ボタンと選択中チャットは地色が異なるため、汎用ホバーで
+        # 上書きしない。ライト配色ではホバー色を明るい地へ替える。
+        self.assertIn("button:hover:not(:disabled):not(.send){"
+                      "background:#3a3d42}", self.css)
+        self.assertIn("button:hover:not(:disabled):not(.send){"
+                      "background:#e2e6eb}", self.css)
+        self.assertIn(".send:hover:not(:disabled){"
+                      "background:#ffffff}", self.css)
+        self.assertIn("button.active:hover:not(:disabled){"
+                      "background:#444850}", self.css)
+        # 主要ボタンのホバーは詳細度を上げて汎用規則に勝たせる。
+        self.assertIn("button.primary:hover:not(:disabled){"
+                      "background:#c3d5f6}", remote_css)
+        self.assertIn("button.primary:hover:not(:disabled){"
+                      "background:#1e40af}", remote_css)
+
+    def test_viewport_keyboard_and_color_scheme_meta(self):
+        # ソフトウェアキーボード表示時にレイアウトが縮まないと、
+        # 入力欄や送信ボタンがキーボードの下へ隠れる。対応ブラウザ
+        # では interactive-widget=resizes-content で縮める。CSS読み込み
+        # 前の地色・部品色も、color-scheme メタで両テーマ対応を
+        # 先に伝える（タスクCL）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_html = (ROOT / "static" / "remote.html").read_text(
+            encoding="utf-8")
+        for html in (self.html, dev):
+            self.assertIn("viewport-fit=cover,"
+                          "interactive-widget=resizes-content", html)
+        self.assertIn("viewport-fit=cover, "
+                      "interactive-widget=resizes-content", remote_html)
+        for html in (self.html, dev, remote_html):
+            self.assertIn('<meta name="color-scheme" '
+                          'content="dark light">', html)
+
 
 if __name__ == "__main__":
     unittest.main()
