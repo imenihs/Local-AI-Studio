@@ -318,7 +318,7 @@ class AccessibilityUiTest(unittest.TestCase):
                        "$('resumeWorkflow').disabled=workflowBusy||",
                        "$('cancelWorkflow').disabled=workflowBusy||",
                        "'workflowJson','workflowExample','refreshWorkflows','closeWorkflow'",
-                       "$('workflows').querySelectorAll('button').forEach(b=>b.disabled=v);",
+                       "$('workflows').querySelectorAll('button').forEach(b=>{b.disabled=v;",
                        "$('workflowPanel').setAttribute('aria-busy','true');"):
             self.assertIn(marker, dev)
         self.assertNotIn("jobSubmitting=true;$('submitJob').disabled=true;", dev)
@@ -404,7 +404,7 @@ class AccessibilityUiTest(unittest.TestCase):
                        "b.ariaLabel='子ジョブ '+a.id.slice(0,8)",
                        "b.onclick=()=>{if(workflowBusy)return;selectJob(a.id)",
                        "$('workflowStages').querySelectorAll('button')"
-                       ".forEach(b=>b.disabled=v);"):
+                       ".forEach(b=>{b.disabled=v;"):
             self.assertIn(marker, dev)
 
     def test_dev_cancel_promote_block_retry_extend(self):
@@ -647,6 +647,22 @@ class AccessibilityUiTest(unittest.TestCase):
                        "'開発計画を読み込み中')",
                        "'開発計画を取得できませんでした。"
                        "「一覧更新」を押して再試行してください。'"):
+            self.assertIn(marker, dev)
+
+
+    def test_dev_workflow_buttons_show_busy_reason_and_current(self):
+        # 開発計画一覧・子ジョブボタンは計画操作中は理由を title で
+        # 示し、完了後は対象名へ戻す。選択中の計画は aria-current
+        # でも分かる（タスクAY）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("b.dataset.label='開発計画「'+r.title+'」を表示';",
+                       "if(selectedWorkflow===r.id)"
+                       "b.setAttribute('aria-current','true');",
+                       "b.title=workflowBusy?'開発計画を操作中です。"
+                       "完了を待ってください':b.dataset.label;",
+                       "b.dataset.label=b.ariaLabel;",
+                       "$('workflowJson').title=v?'開発計画を操作中は"
+                       "編集できません。完了を待ってください':'';"):
             self.assertIn(marker, dev)
 
 if __name__ == "__main__":

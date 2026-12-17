@@ -55,6 +55,16 @@ function refreshDirty() {
     b.disabled = !!editorReason;
     b.title = editorReason || b.dataset.enabledTitle || "";
   });
+  // 一覧行の編集・削除・名前変更・失効も同じ理由でそろえる。従来は
+  // 再描画時に無効化されるだけで理由が無く、操作開始時は押せる
+  // 見た目のままハンドラ側で無反応になっていた（タスクAY）。
+  document.querySelectorAll(
+    "[data-ssh-edit],[data-ssh-del],[data-gh-edit],[data-gh-del],"
+    + "[data-agent-edit],[data-revoke]"
+  ).forEach((b) => {
+    b.disabled = !!busyReason;
+    b.title = busyReason || b.getAttribute("aria-label") || "";
+  });
 }
 function setDirty(dirty) {
   settingsDirty = dirty; refreshDirty();
@@ -356,6 +366,7 @@ function renderSettings(syncFields = true) {
   $("settings-body").textContent =
     "現在の設定を読み込み済み。変更は「設定を保存」で反映されます。";
   updateStepBadges();
+  refreshDirty();
 }
 
 function renderSettingsAgents(agents) {
@@ -393,9 +404,17 @@ function renderSettingsAgents(agents) {
         // 現在の行を対象に戻す（タスクAJ）。
         document.querySelectorAll("[data-agent-edit],[data-revoke]").forEach((x) => {
           if ((x.dataset.agentEdit || x.dataset.revoke) === b.dataset.agentEdit &&
-              !savingSettings && !discardingSettings && !registeringAgent) x.disabled = false;
+              !savingSettings && !discardingSettings && !registeringAgent &&
+              !busyAgents.size) {
+            x.disabled = false;
+            x.title = x.getAttribute("aria-label") || "";
+          }
         });
-        if (!savingSettings && !discardingSettings && !registeringAgent) b.disabled = false;
+        if (!savingSettings && !discardingSettings && !registeringAgent &&
+            !busyAgents.size) {
+          b.disabled = false;
+          b.title = b.getAttribute("aria-label") || "";
+        }
       }
     };
   });
@@ -421,12 +440,21 @@ function renderSettingsAgents(agents) {
         refreshDirty();
         document.querySelectorAll("[data-agent-edit],[data-revoke]").forEach((x) => {
           if ((x.dataset.agentEdit || x.dataset.revoke) === b.dataset.revoke &&
-              !savingSettings && !discardingSettings && !registeringAgent) x.disabled = false;
+              !savingSettings && !discardingSettings && !registeringAgent &&
+              !busyAgents.size) {
+            x.disabled = false;
+            x.title = x.getAttribute("aria-label") || "";
+          }
         });
-        if (!savingSettings && !discardingSettings && !registeringAgent) b.disabled = false;
+        if (!savingSettings && !discardingSettings && !registeringAgent &&
+            !busyAgents.size) {
+          b.disabled = false;
+          b.title = b.getAttribute("aria-label") || "";
+        }
       }
     };
   });
+  refreshDirty();
 }
 
 let settingsLoadTicket = 0;

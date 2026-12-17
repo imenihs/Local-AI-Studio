@@ -76,6 +76,9 @@ function show(title,fields,save,options={}){
             if(submit){submit.disabled=false;submit.title='保存'}
             $('cancelModal').disabled=false;$('cancelModal').title='閉じる';
             $('modal').removeAttribute('aria-busy');
+            // 保存失敗時は検証で止まった欄へ戻す。本文は保存中凍結
+            // されていたため、凍結解除後のここで移す（タスクAY）。
+            if(!feedback.hidden){const invalid=$('modalBody').querySelector('[aria-invalid="true"]');if(invalid)invalid.focus({preventScroll:true})}
         }
     };
     // 非同期で開く画面の二重押しでは、2回目の show() が開いたままの
@@ -95,6 +98,9 @@ $('modal').addEventListener('close',()=>{
     $('modal').removeAttribute('aria-busy');
 });
 function field(title,tag,value){let label=document.createElement('label');label.textContent=title;let el=document.createElement(tag);el.value=value||'';label.append(el);return [label,el]}
+// 入力検証はブラウザ既定文言任せにせず、直し方を具体的に示して
+// aria-invalid で対象欄も分かるようにする（タスクAY）。
+function setFieldValidity(el,message){el.setCustomValidity(message||'');if(message)el.setAttribute('aria-invalid','true');else el.removeAttribute('aria-invalid')}
 function opt(select,value,text){let o=document.createElement('option');o.value=value;o.textContent=text;select.append(o)}
 // プロジェクト一覧と選択状態の同期。消えたプロジェクトが選択中なら未分類へ戻す。
 // 選択は sessionStorage にだけ保持し、再読込では復元するがタブを閉じれば消える
@@ -365,8 +371,10 @@ $('accountSettings').onclick=async()=>{
         const [a,currentPassword]=field('現在のパスワード','input',''),[b,newPassword]=field('新しいパスワード（8〜256文字）','input',''),[c,again]=field('新しいパスワード（確認）','input','');
         for(const [el,auto] of [[currentPassword,'current-password'],[newPassword,'new-password'],[again,'new-password']]){el.type='password';el.autocomplete=auto;el.required=true;el.maxLength=256}
         newPassword.minLength=again.minLength=8;
+        const checkNewPassword=()=>{setFieldValidity(newPassword,newPassword.value&&newPassword.value.length<8?'新しいパスワードは8〜256文字です（現在'+newPassword.value.length+'文字）':'');setFieldValidity(again,again.value&&again.value!==newPassword.value?'新しいパスワード（確認）が一致しません。確認欄を入力し直してください':'')};
+        newPassword.oninput=checkNewPassword;again.oninput=checkNewPassword;
         show('アカウント設定',[...detail,a,b,c,accountText('保存すると他端末のセッションは失効します。')],async()=>{
-            if(newPassword.value!==again.value)throw Error('新しいパスワードが一致しません。');
+            if(newPassword.value!==again.value){again.setAttribute('aria-invalid','true');throw Error('新しいパスワード（確認）が一致しません。確認欄を入力し直してください。')}again.removeAttribute('aria-invalid');
             if(!confirm('パスワードを変更しますか？'))throw Error('変更を取り消しました。');
             updateSessionExpiry(await api('/api/auth/password',{method:'POST',body:JSON.stringify({current_password:currentPassword.value,new_password:newPassword.value})}));
             currentPassword.value=newPassword.value=again.value='';$('accountNotice').textContent='パスワードを変更しました。';
@@ -413,6 +421,8 @@ async function openAccountUsers(){
             name.required=true;name.readOnly=!!user;name.maxLength=64;name.pattern='[A-Za-z0-9][A-Za-z0-9._-]{0,63}';
             for(const r of roles)opt(role,r,accountRoleLabel(r)+' ('+r+')');role.value=user?.role||'chat';
             password.type='password';password.autocomplete='new-password';password.minLength=8;password.maxLength=256;password.required=!user;
+            name.oninput=()=>setFieldValidity(name,name.value&&!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name.value)?'ユーザー名は英数字で開始し、英数字・.・_・-で64文字以内にしてください':'');
+            password.oninput=()=>setFieldValidity(password,password.value&&password.value.length<8?'パスワードは8〜256文字です（現在'+password.value.length+'文字）':'');
             const fields=[a,b,c];
             let disabled=null;
             if(user){const label=document.createElement('label');disabled=document.createElement('input');disabled.type='checkbox';disabled.checked=!!user.disabled;label.append(disabled,document.createTextNode(' 無効化'));fields.push(label)}

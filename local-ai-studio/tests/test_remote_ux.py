@@ -830,3 +830,18 @@ class RemoteUXTest(unittest.TestCase):
                        'probeジョブは投入されていません。',
                        '登録が失効していないかを確認してから'):
             self.assertIn(marker, js)
+
+    def test_settings_list_buttons_show_busy_reason(self):
+        # 一覧行の編集・削除・名前変更・失効は、保存・破棄・登録・
+        # エージェント操作中は理由付きで止め、完了後は対象名へ戻す。
+        # 他エージェント操作中の復旧で再有効化しない（タスクAY）。
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('"[data-ssh-edit],[data-ssh-del],[data-gh-edit],'
+                       '[data-gh-del],"',
+                       'b.title = busyReason || '
+                       'b.getAttribute("aria-label") || "";',
+                       '!busyAgents.size) {',
+                       'x.title = x.getAttribute("aria-label") || "";'):
+            self.assertIn(marker, js)
+        # 再描画直後も同期する（renderSettings / renderSettingsAgents）。
+        self.assertGreaterEqual(js.count('refreshDirty();'), 3)

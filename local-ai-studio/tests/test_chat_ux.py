@@ -895,5 +895,25 @@ class ChatUxTest(unittest.TestCase):
                        "else send.removeAttribute('aria-busy');"):
             self.assertIn(marker, history)
 
+
+    def test_account_validation_is_specific_and_focuses_field(self):
+        # アカウント設定・ユーザー登録/編集の検証は既定文言任せに
+        # せず直し方を示し、aria-invalid の欄へ保存失敗後に戻す
+        # （タスクAY）。
+        ui = self.js["index-ui.js"]
+        for marker in ("function setFieldValidity(el,message)",
+                       "el.setCustomValidity(message||'');",
+                       "el.setAttribute('aria-invalid','true')",
+                       "新しいパスワードは8〜256文字です（現在'",
+                       "新しいパスワード（確認）が一致しません。"
+                       "確認欄を入力し直してください",
+                       "ユーザー名は英数字で開始し、英数字・.・_・-で"
+                       "64文字以内にしてください",
+                       "パスワードは8〜256文字です（現在'",
+                       "querySelector('[aria-invalid=\"true\"]')",
+                       "invalid.focus({preventScroll:true})"):
+            self.assertIn(marker, ui)
+        self.assertIn('dialog input[aria-invalid="true"]', self.css)
+
 if __name__ == "__main__":
     unittest.main()
