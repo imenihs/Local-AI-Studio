@@ -921,5 +921,28 @@ a,input:not([type=range]),textarea,label,[role=button]{touch-action:manipulation
 button,summary,label,[role=button]{-webkit-touch-callout:none}
 dialog,[popover]:popover-open,textarea,pre{overscroll-behavior:contain}
 }
+/* WebKit系では検索欄の内側装飾が余白を足して他の
+   入力欄と高さ・字下げがずれ、ファイル選択ボタンも
+   旧来の疑似要素しか効かないブラウザでは既定の書体・
+   カーソルのまま画面のボタンと合わなかった。日時欄の
+   値はiOS等で中央寄せになり他の入力欄と字の開始位置が
+   そろわなかったため、内部部品もそろえる。必須・
+   読み取り専用は属性で示した欄だけ左辺の線・破線の枠が
+   付き、aria-required・aria-readonlyで読み上げへだけ
+   伝わる欄は見た目が通常のままだったため、同じ示し方へ
+   そろえる。印刷ではリンク先・略語の説明は紙へ併記
+   されるのに、引用ブロックの引用元URLだけ紙に残らず
+   出典をたどれなかったため、引用の後に併記する
+   （タスクDQ）。 */
+@media screen{
+input[type=search]::-webkit-search-decoration{-webkit-appearance:none}
+input[type=file]::-webkit-file-upload-button{font:inherit;color:inherit;cursor:pointer}
+input::-webkit-date-and-time-value{text-align:left}
+input[aria-required=true],select[aria-required=true],textarea[aria-required=true]{border-inline-start:3px solid var(--accent)}
+input[aria-readonly=true],textarea[aria-readonly=true]{color:var(--muted);border-style:dashed}
+}
+@media print{
+blockquote[cite]::after{content:" (" attr(cite) ")";overflow-wrap:anywhere}
+}
 
 

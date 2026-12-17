@@ -3156,5 +3156,59 @@ class AccessibilityUiTest(unittest.TestCase):
                 "dialog,[popover]:popover-open,textarea,pre"
                 "{overscroll-behavior:contain}", css)
 
+    def test_webkit_inner_parts_match_other_fields(self):
+        # WebKit系では検索欄の内側装飾が余白を足して他の
+        # 入力欄とずれ、ファイル選択ボタンも旧来の疑似要素
+        # しか効かないブラウザでは既定の書体・カーソルの
+        # ままだった。日時欄の値はiOS等で中央寄せになり
+        # 字の開始位置がそろわなかったため、内部部品も
+        # そろえる（タスクDQ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "input[type=search]::-webkit-search-decoration"
+                "{-webkit-appearance:none}", css)
+            self.assertIn(
+                "input[type=file]::-webkit-file-upload-button"
+                "{font:inherit;color:inherit;cursor:pointer}", css)
+            self.assertIn(
+                "input::-webkit-date-and-time-value"
+                "{text-align:left}", css)
+
+    def test_aria_required_and_readonly_match_attributes(self):
+        # 必須・読み取り専用は属性で示した欄だけ左辺の線・
+        # 破線の枠が付き、aria-required・aria-readonlyで
+        # 読み上げへだけ伝わる欄は見た目が通常のまま
+        # だったため、同じ示し方へそろえる（タスクDQ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "input[aria-required=true],"
+                "select[aria-required=true],"
+                "textarea[aria-required=true]"
+                "{border-inline-start:3px solid var(--accent)}", css)
+            self.assertIn(
+                "input[aria-readonly=true],"
+                "textarea[aria-readonly=true]"
+                "{color:var(--muted);border-style:dashed}", css)
+
+    def test_print_shows_blockquote_source(self):
+        # 印刷ではリンク先・略語の説明は紙へ併記されるのに、
+        # 引用ブロックの引用元URLだけ紙に残らず出典を
+        # たどれなかったため、引用の後に併記する
+        # （タスクDQ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                'blockquote[cite]::after{content:" (" attr(cite) ")";'
+                "overflow-wrap:anywhere}", css)
+
+
 if __name__ == "__main__":
     unittest.main()
