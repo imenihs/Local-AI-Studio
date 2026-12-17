@@ -1279,6 +1279,27 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertIn('<pre id="ssh-result" class="result" tabindex="0"',
                       remote)
 
+    def test_noscript_guidance_on_all_screens(self):
+        # JavaScript 無効時は操作ボタンだけ並んで無反応に見えるため、
+        # 理由と有効化・再読み込みの手順を各画面の先頭で示す（CI）。
+        pages = [self.html]
+        for name in ("dev.html", "remote.html"):
+            pages.append((ROOT / "static" / name).read_text(
+                encoding="utf-8"))
+        for page in pages:
+            self.assertIn('<noscript><p class="noScript" role="alert">'
+                          'JavaScriptが無効なため、この画面は操作'
+                          'できません。', page)
+            self.assertIn('JavaScriptを有効にしてから再読み込みして'
+                          'ください。</p></noscript>', page)
+            # スキップリンクの直後（本文より前）に置く。
+            self.assertLess(page.index('class="skipLink"'),
+                            page.index('<noscript>'))
+        # 案内文の見た目は各画面のスタイルで確保する。
+        for name in ("index.css", "remote.css", "dev.html"):
+            css = (ROOT / "static" / name).read_text(encoding="utf-8")
+            self.assertIn(".noScript{margin:16px;", css)
+
 
 if __name__ == "__main__":
     unittest.main()

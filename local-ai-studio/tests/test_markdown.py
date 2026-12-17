@@ -177,7 +177,9 @@ class MarkdownDisplayTest(unittest.TestCase):
     def test_table_rendered_with_alignment(self):
         out = html('| 名前 | 値 |\n| --- | ---: |\n| a | 1 |')
         self.assertIn('<table>', out)
-        self.assertIn('<th>名前</th>', out)
+        self.assertIn('<th scope="col">名前</th>', out)
+        # 整列指定のある見出しセルも列見出しとして示す。
+        self.assertEqual(out.count('scope="col"'), 2)
         self.assertIn('text-align:right', out)
         self.assertIn('>1</td>', out)
 

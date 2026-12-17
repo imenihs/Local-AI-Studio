@@ -52,5 +52,8 @@ def render_markdown(p:dict):
     demoted=re.sub(r'<(/?)h([1-6])>',
                    lambda m:f"<{m.group(1)}h{min(6,int(m.group(2))+2)}>",
                    rendered)
+    # 表の見出しセルは列見出しであることを示し、読み上げで列と
+    # 結び付けられるようにする（整列指定の style はそのまま残す）。
+    demoted=re.sub(r'<th(?=[\s>])','<th scope="col"',demoted)
     return {'html':demoted}
 

@@ -97,3 +97,17 @@ button,select,form,dialog,.user,.chip{border:1px solid CanvasText}
 .rendered hr{border:0;border-top:1px solid var(--border);margin:1em 0}
 .codeLang{margin-right:auto;align-self:center;font-size:12px;color:var(--muted);font-family:Consolas,monospace}
 }
+/* コントラストを強めるOS設定では、補助文字と境界を濃くし、
+   リンクは色だけでなく下線でも示し、無効ボタンの薄さも緩める。
+   ライト配色のときは下の上書きで明るい地に合う濃さへ替える。 */
+@media(prefers-contrast:more){
+:root{--muted:#d6d8dc;--border:#9aa0a8}
+a{text-decoration:underline}
+button:disabled{opacity:.75}
+:focus-visible{outline-width:3px}
+}
+@media(prefers-color-scheme:light) and (prefers-contrast:more){
+:root{--muted:#1f2937;--border:#4b5563}
+}
+.noScript{margin:16px;padding:12px 16px;border:2px solid var(--accent);border-radius:8px;font-weight:650}
+

@@ -149,6 +149,24 @@ class PrintThemeUiTest(unittest.TestCase):
             self.assertIn('<link rel="icon" href="data:image/svg+xml,',
                           page)
 
+    def test_prefers_contrast_strengthens_all_screens(self):
+        # コントラストを強めるOS設定（強制カラーモードとは別）では、
+        # 補助文字・境界を濃くし、リンクは下線でも示し、無効ボタン
+        # の薄さを緩める。ライト配色では明るい地向けへ上書きする。
+        for css in (self.index, self.remote, self.dev):
+            block = _media_block(css, "@media(prefers-contrast:more)")
+            self.assertIn("--muted:#d6d8dc;--border:#9aa0a8", block)
+            self.assertIn("a{text-decoration:underline}", block)
+            self.assertIn("button:disabled{opacity:.75}", block)
+            light = _media_block(
+                css,
+                "@media(prefers-color-scheme:light) and "
+                "(prefers-contrast:more)")
+            self.assertIn("--muted:#1f2937;--border:#4b5563", light)
+            # ライト上書きはダーク向けブロックより後に置く。
+            self.assertLess(css.index("@media(prefers-contrast:more)"),
+                            css.index("and (prefers-contrast:more)"))
+
 
 if __name__ == "__main__":
     unittest.main()
