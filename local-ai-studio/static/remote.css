@@ -834,4 +834,40 @@ th,td{border-bottom-width:.5px}
 @media screen{
 h1,h2,h3,h4,h5,h6{text-rendering:optimizeLegibility;text-box-trim:trim-both;text-box-edge:cap alphabetic}
 }
+/* ダイアログとポップオーバーは開閉が瞬時に切り替わり、
+   開いたこと・閉じたことが目で追いにくかったため、
+   動きを減らす設定が無い環境では薄く浮かぶ遷移で示す
+   （閉じる遷移も表示・重なりを保って行う）。
+   印刷では未入力欄の案内文（placeholder）が入力値のように
+   紙へ残り、定義の見出し語・表の題名・入力欄のまとまりの
+   見出しだけがページ末尾へ残って説明が次ページへ送られ
+   得たため、案内文を消し、見出しと中身を離さない。
+   入れ子のリストは階層が深くなっても行頭記号・番号の
+   形式が同じで階層を判別しにくかったため、階層ごとに
+   記号・番号形式を替え、番号は等幅数字でそろえる
+   （タスクDL）。 */
+@media screen and (prefers-reduced-motion:no-preference){
+dialog,[popover]{transition:opacity .18s ease,transform .18s ease,overlay .18s allow-discrete,display .18s allow-discrete}
+dialog:not(:open),[popover]:not(:popover-open){opacity:0;transform:translateY(8px)}
+@starting-style{
+dialog:open,[popover]:popover-open{opacity:0;transform:translateY(8px)}
+}
+dialog::backdrop{transition:opacity .18s ease,overlay .18s allow-discrete,display .18s allow-discrete}
+dialog:not(:open)::backdrop{opacity:0}
+@starting-style{
+dialog:open::backdrop{opacity:0}
+}
+}
+@media print{
+input::placeholder,textarea::placeholder{color:transparent}
+dt,caption,legend{break-after:avoid}
+dd{break-before:avoid}
+}
+@media screen{
+li>ul,li>menu{list-style-type:circle}
+li>ul ul,li>menu menu{list-style-type:square}
+li>ol{list-style-type:lower-alpha}
+li>ol ol{list-style-type:lower-roman}
+li::marker{font-variant-numeric:tabular-nums}
+}
 

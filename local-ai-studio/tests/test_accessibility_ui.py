@@ -2904,5 +2904,69 @@ class AccessibilityUiTest(unittest.TestCase):
                 "text-box-trim:trim-both;"
                 "text-box-edge:cap alphabetic}", css)
 
+    def test_dialog_popover_open_close_transition(self):
+        # ダイアログとポップオーバーは開閉が瞬時に切り替わり、
+        # 開いたこと・閉じたことが目で追いにくかったため、
+        # 動きを減らす設定が無い環境では薄く浮かぶ遷移で示す
+        # （閉じる遷移も表示・重なりを保って行う）（タスクDL）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "@media screen and "
+                "(prefers-reduced-motion:no-preference){\n"
+                "dialog,[popover]{transition:opacity .18s ease,"
+                "transform .18s ease,overlay .18s allow-discrete,"
+                "display .18s allow-discrete}", css)
+            self.assertIn(
+                "dialog:not(:open),[popover]:not(:popover-open)"
+                "{opacity:0;transform:translateY(8px)}", css)
+            self.assertIn(
+                "@starting-style{\n"
+                "dialog:open,[popover]:popover-open{opacity:0;"
+                "transform:translateY(8px)}", css)
+            self.assertIn(
+                "dialog::backdrop{transition:opacity .18s ease,"
+                "overlay .18s allow-discrete,"
+                "display .18s allow-discrete}", css)
+            self.assertIn(
+                "@starting-style{\ndialog:open::backdrop{opacity:0}",
+                css)
+
+    def test_print_placeholder_and_heading_breaks(self):
+        # 印刷では未入力欄の案内文（placeholder）が入力値の
+        # ように紙へ残り、定義の見出し語・表の題名・入力欄の
+        # まとまりの見出しだけがページ末尾へ残って説明が
+        # 次ページへ送られ得たため、案内文を消し、見出しと
+        # 中身を離さない（タスクDL）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "@media print{\n"
+                "input::placeholder,textarea::placeholder"
+                "{color:transparent}", css)
+            self.assertIn("dt,caption,legend{break-after:avoid}", css)
+            self.assertIn("dd{break-before:avoid}", css)
+
+    def test_nested_list_marker_types(self):
+        # 入れ子のリストは階層が深くなっても行頭記号・番号の
+        # 形式が同じで階層を判別しにくかったため、階層ごとに
+        # 記号・番号形式を替え、番号は等幅数字でそろえる
+        # （タスクDL）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("li>ul,li>menu{list-style-type:circle}", css)
+            self.assertIn(
+                "li>ul ul,li>menu menu{list-style-type:square}", css)
+            self.assertIn("li>ol{list-style-type:lower-alpha}", css)
+            self.assertIn("li>ol ol{list-style-type:lower-roman}", css)
+            self.assertIn(
+                "li::marker{font-variant-numeric:tabular-nums}", css)
+
 if __name__ == "__main__":
     unittest.main()
