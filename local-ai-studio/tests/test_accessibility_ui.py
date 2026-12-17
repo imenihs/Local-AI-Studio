@@ -36,7 +36,7 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertIn('<dialog id="modal" aria-labelledby="modalTitle">', self.html)
 
     def test_keyboard_focus_is_visible(self):
-        # dev.html / remote.css にはある :focus-visible が index.css だけ欠けていた。
+        # dev.css / remote.css にある :focus-visible が index.css に欠けていた。
         self.assertIn(":focus-visible{outline:2px solid var(--accent)", self.css)
         # 入力欄自体は outline:0 のため、枠側の focus-within で位置を示す。
         self.assertIn("form:focus-within{border-color:var(--accent)}", self.css)
@@ -1296,7 +1296,7 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertLess(page.index('class="skipLink"'),
                             page.index('<noscript>'))
         # 案内文の見た目は各画面のスタイルで確保する。
-        for name in ("index.css", "remote.css", "dev.html"):
+        for name in ("index.css", "remote.css", "dev.css"):
             css = (ROOT / "static" / name).read_text(encoding="utf-8")
             self.assertIn(".noScript{margin:16px;", css)
 
@@ -1404,7 +1404,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # プレースホルダはブラウザ既定の薄い色に任せず、補助文字色
         # （入力欄の地に対してWCAG AA以上）で全画面そろえる。
         # 選択範囲・入力カーソルもアクセント色へそろえる（タスクCK）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1426,7 +1426,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 本文幅が揺れないよう溝を確保し、内側スクロールの勢いが
         # 外側（ページの再読み込み等）へ伝わらないようにする
         # （タスクCK）。印刷規則は上書きしない。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1451,7 +1451,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # では入力欄だけ浮き、文字色も地と合わなかった。全画面で
         # 入力欄の地色・文字色へそろえ、ライト配色では白地へ替える
         # （タスクCL）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         self.assertIn("input:-webkit-autofill{"
@@ -1479,7 +1479,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 拡大の待ちも残っていた。チャット画面だけダーク配色の
         # ホバーも無く、remote画面の主要ボタンのホバー色は汎用
         # ボタンの規則に詳細度で負けて効いていなかった（タスクCL）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev):
@@ -1533,7 +1533,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # スクロールバーはOS既定の明るい色のままだとダーク配色で
         # 浮くため、補助文字色へそろえる。強制カラーモードでは
         # システム色へ戻す（タスクCM）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1547,7 +1547,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 短い断片だけ残ったりしていたため、対応ブラウザでは
         # 見出しを balance、本文・リストを pretty で折り返す
         # （タスクCM）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1558,7 +1558,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # キーボード時のフォーカス輪郭はあるが、マウスで選んだ
         # 入力欄は枠色が変わらず現在位置が分かりにくかったため、
         # フォーカス中の欄の枠をアクセント色にする（タスクCM）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         self.assertIn("dialog input:not([type=checkbox]):focus,"
@@ -1573,7 +1573,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 画像・動画に寸法指定が無いと本文幅を超えてはみ出し、
         # 横スクロールやレイアウト崩れを招くため、本文幅へ収めて
         # 縦横比を保つ（タスクCN）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1583,7 +1583,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # タブを含むコード・ログ・入力欄は既定のタブ幅8で
         # 字下げが過大になるため4へそろえる。remote画面の
         # 結果欄も対象にする（タスクCN）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev):
@@ -1595,7 +1595,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 見出しが読みにくく、remote画面では上部に張り付く
         # 結果・未保存表示の下へ隠れるため、上に余白を残して
         # 止める（タスクCN）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         self.assertIn("html,#scroll{scroll-padding-top:"
@@ -1611,7 +1611,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 反転し操作の邪魔になるため選択を止める。内容を持つ
         # チャット／ジョブ一覧のボタンはコピーできるよう戻す
         # （タスクCO）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev):
@@ -1629,7 +1629,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # コード・ログは合字で記号が1文字に見えたり 0 と O を
         # 見分けにくかったりするため、合字を止めて斜線付きゼロと
         # 等幅数字にする。remote画面の結果欄も対象（タスクCO）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         glyphs = ("{font-variant-ligatures:none;"
@@ -1643,7 +1643,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 見た目が変わらなかったため、枠をエラー色にする。
         # 未操作の欄には出さない :user-invalid を使い、ライト
         # 配色では明るい地に合う濃さへ替える（タスクCO）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         selector = ("input:user-invalid,select:user-invalid,"
@@ -1656,7 +1656,7 @@ class AccessibilityUiTest(unittest.TestCase):
     def test_japanese_line_break_is_strict(self):
         # 日本語の本文・見出しは小書き仮名や長音符が行頭へ来ると
         # 読みにくいため、禁則処理を厳しくする（タスクCP）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1666,7 +1666,7 @@ class AccessibilityUiTest(unittest.TestCase):
     def test_link_underline_clears_text(self):
         # リンクの下線は文字の下部へ重なって読みにくいため、
         # 少し離して太さをそろえる（タスクCP）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1677,7 +1677,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 複数行入力欄は横へ広げるとレイアウトが崩れるため、
         # 縦方向だけへそろえる。remote画面では一部の欄だけ
         # 指定されていた（タスクCP）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1687,7 +1687,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 表は行の区切りが罫線だけだと横に長い表で目がずれやすい
         # ため、偶数行に薄い地色を付け、指している行を少し濃く
         # する（タスクCQ）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1701,7 +1701,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # remote画面の進捗バーで既定色のままだったため、ラジオ・
         # 範囲・進捗も含めアクセント色へそろえ、押せる範囲では
         # カーソルでも示す（タスクCQ）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1720,7 +1720,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 音声・描画領域も寸法指定が無いとはみ出し、画像等は
         # ベースライン分だけ下に隙間が空くため、余白と最大幅・
         # 枠・縦位置をそろえる（タスクCQ）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1736,7 +1736,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 無効な操作部品は薄さだけで示していたため、押せない
         # ことをカーソルでも示し、無効な入力欄を含むラベルも
         # 補助文字色へ落とす（タスクCR）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1751,7 +1751,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # リストの行頭記号と折りたたみの三角は本文と同じ濃さで
         # 目立っていたため、記号は補助文字色、開閉の三角は
         # アクセント色へそろえる（タスクCR）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1762,7 +1762,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # キー表示・強調・上付き下付きはブラウザ既定のままだと
         # 地色が浮いたり行の高さが崩れたりするため、画面の
         # 配色と行間へそろえる（タスクCR）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1786,7 +1786,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # リストはブラウザ既定の字下げ（40px）が広く、狭い画面や
         # 入れ子では本文幅を圧迫していたため、字下げと入れ子の
         # 上下余白をそろえる（タスクCS）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1798,7 +1798,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 分からず、住所・出典・定義は斜体で日本語が読みにく
         # かったため、日本語の引用符・点線の下線・斜体なしへ
         # そろえる（タスクCS）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1813,7 +1813,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 見分けが付かず、fieldsetは既定の最小幅で格子・横並びの
         # 中で中身を押し広げ得たため、破線の枠と補助文字色、
         # 最小幅の解除でそろえる（タスクCS）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1827,7 +1827,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 見出し語（dt）も本文と同じ濃さで区切りが分かりにく
         # かったため、字下げと太さ・上下余白をそろえる
         # （タスクCT）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1839,7 +1839,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 削除・取消は打ち消し線だけで本文と同じ濃さのままで、
         # 挿入・下線は下線が文字へ重なっていたため、補助文字色と
         # 下線の位置・薄い地色でそろえる（タスクCT）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1855,7 +1855,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 検索欄の消去ボタンは押せることがカーソルで分から
         # なかったため、等幅数字とカーソルでそろえる
         # （タスクCT）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1869,7 +1869,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 表の題名は既定で中央寄せになり、見出し行・合計行も
         # 通常行と区別が付かなかったため、左寄せと補助文字色、
         # 太い区切り線でそろえる（タスクCU）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1884,7 +1884,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 引用ブロック・区切り線・補足文字はチャット回答内以外
         # ではブラウザ既定の余白・色のままだったため、画面の
         # 配色と余白へそろえる（タスクCU）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1899,7 +1899,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # ファイル選択のボタン・色選択・メーターは既定の見た目で
         # 画面のボタンやアクセント色と合わなかったため、枠・
         # 地色・カーソルをそろえる（タスクCU）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1919,7 +1919,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 本文と同じ濃さ・余白なしで、選択肢のまとまりと選べない
         # 選択肢も既定のままだったため、太さ・余白・斜体なし・
         # 補助文字色でそろえる（タスクCV）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1931,7 +1931,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 日付・時刻の入力欄は数字の幅がそろわず、カレンダーを
         # 開くボタンも押せることがカーソルで分からなかったため、
         # 等幅数字とカーソルでそろえる（タスクCV）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1951,7 +1951,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 大きさ・斜体・数字幅のままで日本語や桁が読みにくかった
         # ため、大きさ・色・等幅書体・等幅数字へそろえる
         # （タスクCV）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1967,7 +1967,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 読み上げへ伝わっても見た目が通常のままで、待つべきか
         # 押せないのか分からなかったため、カーソルと薄さでも
         # 示す（タスクCW）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1979,7 +1979,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # ページ内リンクの移動先は画面上端へ張り付いて見出しが
         # 欠けたり、どこへ移動したか分からなかったため、移動先の
         # 上余白と枠線で示す（タスクCW）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -1995,7 +1995,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 代替括弧はブラウザ既定の字下げ・余白・表示のままで、
         # リストや本文とそろっていなかったため、字下げ・余白・
         # 補助文字色へそろえる（タスクCW）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2014,7 +2014,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 見た目が通常のままで、どのボタンが効いているか・
         # 開いているか分からなかったため、枠線と太さ・色でも
         # 示す（タスクCX）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2032,7 +2032,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 値や一部だけ選択されたチェックボックスも見た目で
         # 区別できなかったため、左辺の線・破線の枠・
         # アクセント色で示す（タスクCX）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2051,7 +2051,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 値や双方向テキストはブラウザ既定の色・数字幅のまま
         # だったため、画面の配色と等幅数字へそろえる
         # （タスクCX）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2074,7 +2074,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # ナビ以外では見た目が通常のままで、どこにいるか・
         # どの列で並んでいるか分からなかったため、太さと下線・
         # アクセント色でも示す（タスクCY）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2097,7 +2097,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # ダイアログが画面からはみ出して操作部品へ届かなかった
         # ため、見出しの色・太さと最大高さ・スクロール・
         # 背景の暗さで示す（タスクCY）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2115,7 +2115,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # カーソルで分からず、テキスト断片リンクの移動先の
         # 強調もブラウザ既定色のままで画面の配色と合わなかった
         # ため、カーソルと強調色へそろえる（タスクCY）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2137,7 +2137,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 伝わっても、dev画面のタブの地色や一部の入力欄以外では
         # 見た目が通常のままで分からなかったため、太さと下辺の
         # 線・輪郭・枠の色でも示す（タスクCZ）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2156,7 +2156,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # リンク、まだ未入力の欄は、Enterで送られるボタンや
         # 押下・未入力の状態が見た目で区別できなかったため、
         # 太さと枠の色・下線の太さ・破線の枠で示す（タスクCZ）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2176,7 +2176,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 背の低い画面では操作部品へ届かなかったり字幕が
         # 読みにくかったりしたため、背景色・最大高さと
         # スクロール・字幕の地色へそろえる（タスクCZ）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2194,7 +2194,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 選んだ選択肢のラベルも同じ濃さで、不正な入力を含む
         # まとまりも欄単位でしか分からなかったため、枠の色と
         # ラベルの太さでも示す（タスクDA）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2211,7 +2211,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 手がかりが無く、開けること・つかめること・書き換え
         # られることが分からなかったため、三角印とカーソル・
         # 入力カーソルの色でも示す（タスクDA）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2232,7 +2232,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 範囲スライダーのつまみもつかめることがカーソルで
         # 分からなかったため、内部部品の地色・進み具合の色と
         # つまみのカーソルへそろえる（タスクDA）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2258,7 +2258,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # Firefoxの疑似要素）には届かず既定色・既定の枠のままで、
         # 画面の配色と合わなかったため、内部部品の地色・値の色と
         # 見本の枠・溝の色へそろえる（タスクDB）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2297,7 +2297,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 閉じた状態や通常配置と見分けが付かず、今開いている
         # ものがどれか分からなかったため、枠の色と輪郭でも
         # 示す（タスクDB）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2314,7 +2314,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # では既定の太さ・色のままで画面の配色と合わなかった
         # ため、つまみの色と太さ・重ねたときの濃さへそろえる
         # （タスクDB）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2336,7 +2336,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # そろえてもブラウザ内部の部品には届かず既定色のままで、
         # 注意すべき状態かどうか見分けが付かなかったため、
         # 警告色・危険色と補助文字色へそろえる（タスクDC）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2357,7 +2357,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 手がかりが無く、押せないこと・未完成であること・
         # 別窓で開くことが分からなかったため、薄さ・補助文字色・
         # 非表示・矢印印でも示す（タスクDC）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2374,7 +2374,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 押した状態はブラウザ既定の見た目・カーソルのままで、
         # つかめること・押せることが分からなかったため、地色と
         # カーソル・枠の色へそろえる（タスクDC）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2397,7 +2397,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 等ではタップ領域が小さいままだったりしたため、背景の
         # 濃さ・媒体の再反転・ホバー色の解除・タップ領域で示す
         # （タスクDD）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2422,7 +2422,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 表の行・図・引用がページ境界で割れ、長い表では見出し
         # 行が次ページに出なかったため、改ページ位置と見出し行・
         # 合計行の繰り返しをそろえる（タスクDD）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2440,7 +2440,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # こと・今どの区画を編集しているか・大文字入力中かが
         # 分からなかったため、カーソルと区画の強調色・警告色へ
         # そろえる（タスクDD）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2470,7 +2470,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # データ節約設定では装飾の背景画像まで取得していたため、
         # 動きの停止・タップ領域・背景画像の省略で示す
         # （タスクDE）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2489,7 +2489,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # メーターの色も省かれて意味が伝わらず、閉じた折りたたみ
         # の中身も紙に出なかったため、リンク先と説明の併記・色の
         # 保持・折りたたみの展開をそろえる（タスクDE）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2511,7 +2511,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 機械的に傾け・太らせた文字になっていたため、字間の
         # 自動調整と合成なしへそろえる（コード・入力欄は字位置が
         # ずれるため自動調整の対象外）（タスクDE）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
@@ -2532,7 +2532,7 @@ class AccessibilityUiTest(unittest.TestCase):
         # 色の違いが消えて本文と見分けが付かなかったため、
         # JS依存部品の薄さと押せないカーソル・引っ張り更新の
         # 停止・リンクの下線で示す（タスクDF）。
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
         remote_css = (ROOT / "static" / "remote.css").read_text(
             encoding="utf-8")
         for css in (self.css, dev, remote_css):
