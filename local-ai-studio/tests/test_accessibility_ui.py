@@ -2068,6 +2068,68 @@ class AccessibilityUiTest(unittest.TestCase):
                           css)
             self.assertIn("bdi{unicode-bidi:isolate}", css)
 
+    def test_current_sort_and_checked_option_are_visible(self):
+        # 現在位置・並び順・選択済みの選択肢はaria-current・
+        # aria-sortや選択状態で読み上げへ伝わっても、remote画面の
+        # ナビ以外では見た目が通常のままで、どこにいるか・
+        # どの列で並んでいるか分からなかったため、太さと下線・
+        # アクセント色でも示す（タスクCY）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("[aria-current]"
+                          ":not([aria-current=false])"
+                          "{font-weight:600;"
+                          "text-decoration:underline;"
+                          "text-underline-offset:.18em}", css)
+            self.assertIn("[aria-sort=ascending],"
+                          "[aria-sort=descending]"
+                          "{color:var(--accent);"
+                          "font-weight:600}", css)
+            self.assertIn("option:checked"
+                          "{color:var(--accent);"
+                          "font-weight:600}", css)
+
+    def test_open_details_and_modal_dialog_are_visible(self):
+        # 開いている折りたたみとモーダル表示のダイアログは、
+        # 閉じた状態や通常配置と見分けが付かず、背の低い画面では
+        # ダイアログが画面からはみ出して操作部品へ届かなかった
+        # ため、見出しの色・太さと最大高さ・スクロール・
+        # 背景の暗さで示す（タスクCY）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("details[open]>summary"
+                          "{color:var(--accent);"
+                          "font-weight:600}", css)
+            self.assertIn("dialog:modal"
+                          "{max-height:calc(100dvh - 32px);"
+                          "overflow:auto}", css)
+            self.assertIn("dialog::backdrop"
+                          "{background:rgba(0,0,0,.55)}", css)
+
+    def test_spin_range_and_target_text_match_theme(self):
+        # 数値入力欄の増減ボタンと範囲スライダーは押せることが
+        # カーソルで分からず、テキスト断片リンクの移動先の
+        # 強調もブラウザ既定色のままで画面の配色と合わなかった
+        # ため、カーソルと強調色へそろえる（タスクCY）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("input[type=number]"
+                          "::-webkit-inner-spin-button,"
+                          "input[type=number]"
+                          "::-webkit-outer-spin-button"
+                          "{cursor:pointer}", css)
+            self.assertIn("input[type=range]:not(:disabled)"
+                          "{cursor:pointer}", css)
+            self.assertIn("::target-text"
+                          "{background:rgba(245,197,66,.35);"
+                          "color:inherit}", css)
+
 
 if __name__ == "__main__":
     unittest.main()

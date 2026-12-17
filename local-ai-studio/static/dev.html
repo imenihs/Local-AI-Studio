@@ -319,6 +319,29 @@ a:visited{color:var(--muted)}
 data{font-variant-numeric:tabular-nums}
 bdi{unicode-bidi:isolate}
 }
+/* 現在位置・並び順・選択済みの選択肢はaria-current・aria-sortや
+   選択状態で読み上げへは伝わっても、remote画面のナビ以外では
+   見た目が通常のままで、どこにいるか・どの列で並んでいるか
+   分からなかったため、太さと下線・アクセント色でも示す。
+   開いている折りたたみとモーダル表示のダイアログは、閉じた
+   状態や通常配置と見分けが付かず、背の低い画面では
+   ダイアログが画面からはみ出して操作部品へ届かなかったため、
+   見出しの色・太さと最大高さ・スクロール・背景の暗さで示す。
+   数値入力欄の増減ボタンと範囲スライダーは押せることが
+   カーソルで分からず、テキスト断片リンクの移動先の強調も
+   ブラウザ既定色のままで画面の配色と合わなかったため、
+   カーソルと強調色へそろえる（タスクCY）。 */
+@media screen{
+[aria-current]:not([aria-current=false]){font-weight:600;text-decoration:underline;text-underline-offset:.18em}
+[aria-sort=ascending],[aria-sort=descending]{color:var(--accent);font-weight:600}
+option:checked{color:var(--accent);font-weight:600}
+details[open]>summary{color:var(--accent);font-weight:600}
+dialog:modal{max-height:calc(100dvh - 32px);overflow:auto}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+input[type=number]::-webkit-inner-spin-button,input[type=number]::-webkit-outer-spin-button{cursor:pointer}
+input[type=range]:not(:disabled){cursor:pointer}
+::target-text{background:rgba(245,197,66,.35);color:inherit}
+}
 </style></head><body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
 <noscript><p class="noScript" role="alert">JavaScriptが無効なため、この画面は操作できません。ブラウザの設定でJavaScriptを有効にしてから再読み込みしてください。</p></noscript>
