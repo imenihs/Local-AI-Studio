@@ -2968,5 +2968,64 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(
                 "li::marker{font-variant-numeric:tabular-nums}", css)
 
+
+    def test_cross_document_view_transition(self):
+        # チャット・dev・remote画面の間を移動すると画面が瞬時に
+        # 切り替わり、どこへ移ったか目で追いにくかったため、
+        # 対応ブラウザでは薄く切り替わる遷移で示す（動きを
+        # 減らす設定や更新の遅い表示では遷移しない）
+        # （タスクDM）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("@view-transition{navigation:auto}", css)
+            self.assertIn(
+                "::view-transition-old(root),"
+                "::view-transition-new(root)"
+                "{animation-duration:.18s}", css)
+            self.assertIn(
+                "@media(prefers-reduced-motion:reduce),"
+                "(update:slow),(update:none){\n"
+                "::view-transition-group(*),"
+                "::view-transition-old(*),"
+                "::view-transition-new(*)"
+                "{animation:none!important}", css)
+
+    def test_details_open_close_transition(self):
+        # 折りたたみ（details）は開閉が瞬時に切り替わり、
+        # 中身がどこから現れたか分かりにくかったため、動きを
+        # 減らす設定が無い環境では高さの遷移で示す（印刷では
+        # 従来どおり展開した状態で出す）（タスクDM）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "@media screen and "
+                "(prefers-reduced-motion:no-preference){\n"
+                ":root{interpolate-size:allow-keywords}", css)
+            self.assertIn(
+                "details::details-content{height:0;overflow:clip;"
+                "transition:height .18s ease,"
+                "content-visibility .18s allow-discrete}", css)
+            self.assertIn(
+                "details[open]::details-content{height:auto}", css)
+
+    def test_print_drops_screen_effects(self):
+        # 印刷では色反転設定の画像・動画の反転や、画面用の
+        # 影・背景画像が紙へ持ち込まれて読みにくくインクも
+        # 使うため、紙ではそれらを外す（タスクDM）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn(
+                "@media print{\nimg,video{filter:none}", css)
+            self.assertIn(
+                "*{box-shadow:none!important;"
+                "text-shadow:none!important;"
+                "background-image:none!important}", css)
+
 if __name__ == "__main__":
     unittest.main()

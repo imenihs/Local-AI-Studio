@@ -802,6 +802,31 @@ li>ol{list-style-type:lower-alpha}
 li>ol ol{list-style-type:lower-roman}
 li::marker{font-variant-numeric:tabular-nums}
 }
+/* チャット・dev・remote画面の間を移動すると画面が瞬時に
+   切り替わり、どこへ移ったか目で追いにくかったため、
+   対応ブラウザでは薄く切り替わる遷移で示す（動きを減らす
+   設定や更新の遅い表示では遷移しない）。
+   折りたたみ（details）は開閉が瞬時に切り替わり、中身が
+   どこから現れたか分かりにくかったため、動きを減らす
+   設定が無い環境では高さの遷移で示す（印刷では従来どおり
+   展開した状態で出す）。
+   印刷では色反転設定の画像・動画の反転や、画面用の影・
+   背景画像が紙へ持ち込まれて読みにくくインクも使うため、
+   紙ではそれらを外す（タスクDM）。 */
+@view-transition{navigation:auto}
+::view-transition-old(root),::view-transition-new(root){animation-duration:.18s}
+@media(prefers-reduced-motion:reduce),(update:slow),(update:none){
+::view-transition-group(*),::view-transition-old(*),::view-transition-new(*){animation:none!important}
+}
+@media screen and (prefers-reduced-motion:no-preference){
+:root{interpolate-size:allow-keywords}
+details::details-content{height:0;overflow:clip;transition:height .18s ease,content-visibility .18s allow-discrete}
+details[open]::details-content{height:auto}
+}
+@media print{
+img,video{filter:none}
+*{box-shadow:none!important;text-shadow:none!important;background-image:none!important}
+}
 </style></head><body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
 <noscript><p class="noScript" role="alert">JavaScriptが無効なため、この画面は操作できません。ブラウザの設定でJavaScriptを有効にしてから再読み込みしてください。</p></noscript>
