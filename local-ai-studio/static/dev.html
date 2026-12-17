@@ -1153,6 +1153,34 @@ dialog::backdrop,[popover]::backdrop{-webkit-backdrop-filter:blur(2px);backdrop-
 @media(prefers-reduced-transparency:reduce),(forced-colors:active),(update:slow),(update:none){
 dialog::backdrop,[popover]::backdrop{-webkit-backdrop-filter:none;backdrop-filter:none}
 }
+/* 複数選択・一覧表示の選択欄（select[multiple]・
+   size指定）は選択肢の余白がブラウザ既定の狭さで、
+   行が詰まって読みにくく、タッチ操作では隣の
+   選択肢を押し間違えやすかったため、余白を広げ、
+   粗いポインタではさらに広げる。
+   チェックボックス・ラジオボタンはキーボード
+   フォーカスが小さな四角・丸だけに付き、どの
+   項目を選ぼうとしているか見失いやすかったため、
+   ラベル全体へも輪郭を付ける（強制カラーでは
+   Highlight色）。
+   印刷では追記・削除の日時（ins・delのdatetime）と
+   機械可読値（dataのvalue）が紙に残らず、いつ
+   直したか・正確な値が分からなかったため、
+   リンク先や引用元と同じく併記する（タスクEB）。 */
+@media screen{
+select[multiple] option,select[size] option{padding:.3em .5em}
+label:has(>input[type=checkbox]:focus-visible),label:has(>input[type=radio]:focus-visible){outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+}
+@media(pointer:coarse),(any-pointer:coarse){
+select[multiple] option,select[size] option{padding:.55em .6em}
+}
+@media(forced-colors:active){
+label:has(>input[type=checkbox]:focus-visible),label:has(>input[type=radio]:focus-visible){outline:2px solid Highlight;outline-offset:2px}
+}
+@media print{
+ins[datetime]::after,del[datetime]::after{content:" (" attr(datetime) ")";font-size:.85em;color:#333333}
+data[value]::after{content:" (" attr(value) ")";font-size:.85em;color:#333333}
+}
 </style></head><body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
 <noscript><p class="noScript" role="alert">JavaScriptが無効なため、この画面は操作できません。ブラウザの設定でJavaScriptを有効にしてから再読み込みしてください。</p></noscript>

@@ -498,5 +498,69 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 "backdrop-filter:none}", css)
 
 
+    def test_listbox_options_have_room(self):
+        # 複数選択・一覧表示の選択欄
+        # （select[multiple]・size指定）は選択肢の
+        # 余白がブラウザ既定の狭さで、行が詰まって
+        # 読みにくく、タッチ操作では隣の選択肢を
+        # 押し間違えやすかったため、余白を広げ、
+        # 粗いポインタではさらに広げる
+        # （タスクEB）。
+        for css in self.screens:
+            self.assertIn(
+                "select[multiple] option,"
+                "select[size] option"
+                "{padding:.3em .5em}", css)
+            self.assertIn(
+                "@media(pointer:coarse),"
+                "(any-pointer:coarse){\n"
+                "select[multiple] option,"
+                "select[size] option"
+                "{padding:.55em .6em}", css)
+
+    def test_choice_label_shows_keyboard_focus(self):
+        # チェックボックス・ラジオボタンは
+        # キーボードフォーカスが小さな四角・丸
+        # だけに付き、どの項目を選ぼうとしている
+        # か見失いやすかったため、ラベル全体へも
+        # 輪郭を付ける（強制カラーではHighlight色）
+        # （タスクEB）。
+        for css in self.screens:
+            self.assertIn(
+                "label:has(>input[type=checkbox]"
+                ":focus-visible),"
+                "label:has(>input[type=radio]"
+                ":focus-visible)"
+                "{outline:2px solid var(--accent);"
+                "outline-offset:2px;"
+                "border-radius:4px}", css)
+            self.assertIn(
+                "@media(forced-colors:active){\n"
+                "label:has(>input[type=checkbox]"
+                ":focus-visible),"
+                "label:has(>input[type=radio]"
+                ":focus-visible)"
+                "{outline:2px solid Highlight;"
+                "outline-offset:2px}", css)
+
+    def test_print_shows_edit_dates_and_data_values(self):
+        # 印刷では追記・削除の日時（ins・delの
+        # datetime）と機械可読値（dataのvalue）が
+        # 紙に残らず、いつ直したか・正確な値が
+        # 分からなかったため、リンク先や引用元と
+        # 同じく併記する（タスクEB）。
+        for css in self.screens:
+            self.assertIn(
+                "ins[datetime]::after,"
+                "del[datetime]::after"
+                '{content:" (" attr(datetime) ")";'
+                "font-size:.85em;color:#333333}", css)
+            self.assertIn(
+                "data[value]::after"
+                '{content:" (" attr(value) ")";'
+                "font-size:.85em;color:#333333}", css)
+
+
+
 if __name__ == "__main__":
     unittest.main()
