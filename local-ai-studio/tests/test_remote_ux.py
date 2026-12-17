@@ -1143,5 +1143,23 @@ class RemoteUXTest(unittest.TestCase):
         self.assertNotIn('else showError("settings-result", e);',
                          settings)
 
+    def test_agent_rename_revoke_failure_explains_unknown_state(self):
+        # 名前変更・失効の失敗は生エラーだけにせず、接続切断時は
+        # 完了済みの可能性があるため押し直す前に状態確認させる
+        # （タスクBO）。
+        settings = (ROOT / "remote-settings.js").read_text(
+            encoding="utf-8")
+        for marker in ('"」の名前を変更できませんでした: " + e.message +',
+                       '"。接続が切れた場合は変更済みの可能性があるため、'
+                       '押し直す前に"',
+                       '"「状態を更新」で現在の名前を確認してください。'
+                       '変わっていなければ、"',
+                       '"」を失効できませんでした: " + e.message +',
+                       '"。接続が切れた場合は失効済みの可能性があるため、'
+                       '押し直す前に"',
+                       '"「状態を更新」で失効状態を確認してください。'
+                       '失効していなければ、"'):
+            self.assertIn(marker, settings)
+
 
 

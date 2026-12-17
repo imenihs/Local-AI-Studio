@@ -575,7 +575,7 @@ class ChatUxTest(unittest.TestCase):
                        "for(const x of userActionButtons)"
                        "{x.disabled=true;",
                        "setModalActionBusy(false);$('modal').close();"
-                       "await openAccountUsers()",
+                       "if(await openAccountUsers(u.username))",
                        "phone.disabled=true;setModalActionBusy(true);",
                        "finally{phone.disabled=false;"
                        "setModalActionBusy(false)}"):
@@ -1161,6 +1161,21 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, ui)
         self.assertNotIn("$('status').textContent=e.status===401?"
                          "'認証が必要':e.message;", ui)
+
+    def test_user_delete_reopen_failure_distinguishes_stage(self):
+        # ユーザー削除後の一覧再表示失敗を削除失敗と取り違えさせず、
+        # 成功時は削除完了を通知する（タスクBO）。
+        ui = self.js["index-ui.js"]
+        for marker in ("async function openAccountUsers(deletedName=''){",
+                       "の削除は完了しましたが、ユーザー一覧を再表示"
+                       "できませんでした: ",
+                       "削除を押し直す必要はありません。",
+                       "「ユーザー管理」をもう一度開いてください。",
+                       "if(await openAccountUsers(u.username))"
+                       "$('accountNotice').textContent="
+                       "'ユーザー「'+u.username+'」を削除しました。'"):
+            self.assertIn(marker, ui)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -888,5 +888,20 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn(marker, dev)
         self.assertNotIn("accountLabel='主体表示の取得失敗';", dev)
 
+    def test_git_commit_validation_focuses_missing_field(self):
+        # Gitコミットの入力不足は対象欄へaria-invalidとフォーカスを
+        # 付け、入力し直しで解く（タスクBO）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("for(const id of ['gitPaths','gitMessage'])"
+                       "$(id).addEventListener('input',"
+                       "()=>$(id).removeAttribute('aria-invalid'));",
+                       "const field=$(!paths.length?'gitPaths':'gitMessage');"
+                       "field.setAttribute('aria-invalid','true');",
+                       "field.focus();return}",
+                       "$('gitPaths').removeAttribute('aria-invalid');"
+                       "$('gitMessage').removeAttribute('aria-invalid');"):
+            self.assertIn(marker, dev)
+
+
 if __name__ == "__main__":
     unittest.main()

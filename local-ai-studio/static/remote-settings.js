@@ -449,8 +449,16 @@ function renderSettingsAgents(agents) {
         try { await loadSettings(); await loadStatus(); }
         catch (_) { $("settings-result").textContent +=
           "\n\n名前は変更しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
-      } catch (e) { showError("settings-result", new Error(
-        "エージェント「" + (b.dataset.agentName || "") + "」の名前を変更できませんでした: " + e.message)); }
+      } catch (e) {
+        // 接続切断時は変更だけ完了している可能性があるため、押し直す
+        // 前に現在の名前を確認させる（タスクBO）。
+        showError("settings-result", new Error(
+          "エージェント「" + (b.dataset.agentName || "") +
+          "」の名前を変更できませんでした: " + e.message +
+          "。接続が切れた場合は変更済みの可能性があるため、押し直す前に" +
+          "「状態を更新」で現在の名前を確認してください。変わっていなければ、" +
+          "接続とadmin権限を確認してからもう一度変更してください。"));
+      }
       finally {
         busyAgents.delete(b.dataset.agentEdit);
         refreshDirty();
@@ -487,8 +495,16 @@ function renderSettingsAgents(agents) {
         try { await loadSettings(); await loadStatus(); }
         catch (_) { $("settings-result").textContent +=
           "\n\n失効は完了しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
-      } catch (e) { showError("settings-result", new Error(
-        "エージェント「" + (b.dataset.agentName || "") + "」を失効できませんでした: " + e.message)); }
+      } catch (e) {
+        // 接続切断時は失効だけ完了している可能性があるため、押し直す
+        // 前に失効状態を確認させる（タスクBO）。
+        showError("settings-result", new Error(
+          "エージェント「" + (b.dataset.agentName || "") +
+          "」を失効できませんでした: " + e.message +
+          "。接続が切れた場合は失効済みの可能性があるため、押し直す前に" +
+          "「状態を更新」で失効状態を確認してください。失効していなければ、" +
+          "接続とadmin権限を確認してからもう一度失効してください。"));
+      }
       finally {
         busyAgents.delete(b.dataset.revoke);
         refreshDirty();

@@ -529,7 +529,7 @@ $('accountLogout').onclick=async()=>{
 // システム設定（他PC設定）画面への唯一の入口。戻る導線は遷移先の
 // 「← Local AI Studio」リンクが担う。
 $('accountSystem').onclick=()=>{if(busy||uploading||$('accountSystem').disabled)return;location.href=appPath('/remote')};
-async function openAccountUsers(){
+async function openAccountUsers(deletedName=''){
     if(busy||uploading||$('accountUsers').disabled)return;
     $('accountUsers').dataset.accountBusy='1';$('accountUsers').disabled=true;if(typeof updateSendButton==='function')updateSendButton();
     const ticket=beginModalOpen();
@@ -537,7 +537,7 @@ async function openAccountUsers(){
         const me=await refreshRemoteLink();
         if(!modalOpenCurrent(ticket))return;
         if(!accountIndividual(me)||me.role!=='admin')throw Error('管理者権限が必要です。');
-        if(me.kind!=='user'){accountReadonly('ユーザー管理',[accountText('ユーザー管理は許可ネットワークからの直接接続専用です。設置PC側のLocal AI Studioを開いてください。')]);return}
+        if(me.kind!=='user'){accountReadonly('ユーザー管理',[accountText('ユーザー管理は許可ネットワークからの直接接続専用です。設置PC側のLocal AI Studioを開いてください。')]);return true}
         const data=await api('/api/auth/users');
         if(!modalOpenCurrent(ticket))return;
         const roles=(data.roles||[]).filter(r=>['admin','operator','chat'].includes(r));
@@ -582,15 +582,15 @@ async function openAccountUsers(){
                 for(const x of userActionButtons){x.disabled=true;x.dataset.userBusyTitle=x.title;x.title='ユーザー「'+u.username+'」を削除中です。完了を待ってください'}
                 list.setAttribute('aria-busy','true');
                 setModalActionBusy(true);
-                try{await api('/api/auth/users/'+encodeURIComponent(u.username),{method:'DELETE'});if(u.username===me.username){location.reload();return}setModalActionBusy(false);$('modal').close();await openAccountUsers()}
+                try{await api('/api/auth/users/'+encodeURIComponent(u.username),{method:'DELETE'});if(u.username===me.username){location.reload();return}setModalActionBusy(false);$('modal').close();if(await openAccountUsers(u.username))$('accountNotice').textContent='ユーザー「'+u.username+'」を削除しました。'}
                 catch(e){for(const x of userActionButtons){x.disabled=false;x.title=x.dataset.userBusyTitle||'';delete x.dataset.userBusyTitle}list.removeAttribute('aria-busy');setModalActionBusy(false);$('modalBody').querySelector('[role=alert]').textContent='ユーザー「'+u.username+'」を削除できませんでした: '+e.message+'。ユーザーは削除されていません。';$('modalBody').querySelector('[role=alert]').hidden=false}
             },'ユーザー「'+u.username+'」を削除');userActionButtons.push(edit,del);row.append(info,edit,del);list.append(row)
         }
         if(!(data.users||[]).length)list.append(accountText('登録済みユーザーはまだいません。「＋ ユーザー登録」から追加してください。'));
         const registerUser=accountButton('＋ ユーザー登録',()=>openEdit(null),'新しいユーザーを登録');
         userActionButtons.push(registerUser);
-        accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,registerUser]);
-    }catch(e){if(modalOpenCurrent(ticket))$('accountNotice').textContent='ユーザー管理を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{delete $('accountUsers').dataset.accountBusy;if(typeof updateSendButton==='function')updateSendButton();else $('accountUsers').disabled=false}
+        accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,registerUser]);return true;
+    }catch(e){if(modalOpenCurrent(ticket))$('accountNotice').textContent=deletedName?'ユーザー「'+deletedName+'」の削除は完了しましたが、ユーザー一覧を再表示できませんでした: '+e.message+'。削除を押し直す必要はありません。接続とログインを確認して、「ユーザー管理」をもう一度開いてください。':'ユーザー管理を開けませんでした: '+e.message+'。もう一度押して再試行してください。';return false}finally{delete $('accountUsers').dataset.accountBusy;if(typeof updateSendButton==='function')updateSendButton();else $('accountUsers').disabled=false}
 }
 $('accountUsers').onclick=openAccountUsers;
 $('login').onclick=()=>{
