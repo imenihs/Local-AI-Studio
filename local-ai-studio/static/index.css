@@ -1,3 +1,8 @@
+/* 開発接続選択：入力欄の直前に置き、狭幅では折り返す。 */
+#developmentConnection{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center;margin:0 0 8px;font-size:13px}
+#developmentConnection[hidden],#developmentConnection [hidden]{display:none!important}
+#developmentConnection select{max-width:100%;min-width:0}
+#connectionNotice{flex-basis:100%;color:var(--muted);overflow-wrap:anywhere}
 /* Local AI Studio チャット画面のレイアウト・部品スタイル。
    コードブロックのシンタックスハイライトは index-highlight.css に分離。
    index.html から相対パス assets/index.css で読み込む（中継経由の

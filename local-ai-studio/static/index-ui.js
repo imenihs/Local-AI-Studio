@@ -310,8 +310,101 @@ function updateSessionExpiry(source){
 }
 // 背景タブではタイマーが間引かれるため、戻った時点で即時再描画する。
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)renderSessionExpiry()});
+// 開発接続先はチャット整理用プロジェクトとは別。タブ内でチャット単位に保持する。
+let connectionOptions={local:[],ssh:[]},connectionTicket=0,connectionKey=null;
+let connectionIdentity=null,connectionLoading=false;
+const connectionByChat=new Map();
+function developmentChatKey(){return current||'new:'+projectId}
+function showDevelopmentTargets(){
+    const method=$('connectionMethod').value,target=$('connectionTarget');
+    target.replaceChildren();
+    if(method!=='none'){
+        opt(target,'','対象プロジェクトを選択');
+        for(const name of connectionOptions[method]||[])opt(target,name,name);
+    }
+    target.hidden=$('connectionTargetLabel').hidden=method==='none';
+}
+function syncDevelopmentConnection(blockedReason=null){
+    const method=$('connectionMethod'),target=$('connectionTarget');
+    if(!method||!target)return;
+    const k=developmentChatKey();
+    if(k!==connectionKey){
+        connectionKey=k;
+        const saved=connectionByChat.get(k)||{method:'none',target:''};
+        method.value=[...method.options].some(o=>o.value===saved.method)?saved.method:'none';
+        showDevelopmentTargets();
+        target.value=[...target.options].some(o=>o.value===saved.target)?saved.target:'';
+        if(saved.method!=='none'&&(method.value!==saved.method||!target.value)){
+            $('connectionNotice').textContent='以前の接続先を利用できません。接続先またはチャットのみを選び直してください。';
+        }
+    }
+    const reason=blockedReason||(connectionLoading?'接続先を取得中です':null);
+    method.disabled=!!reason;
+    target.disabled=!!reason||method.value==='none';
+    method.title=reason||'開発接続方式を選択';
+    target.title=reason||'接続先プロジェクトを選択';
+}
+function rememberDevelopmentConnection(){
+    connectionByChat.set(developmentChatKey(),{method:$('connectionMethod').value,target:$('connectionTarget').value});
+    $('connectionNotice').textContent='選択した対象だけ操作します。次の送信から適用。';
+}
+$('connectionMethod').onchange=()=>{showDevelopmentTargets();rememberDevelopmentConnection();syncDevelopmentConnection()};
+$('connectionTarget').onchange=rememberDevelopmentConnection;
+function selectedDevelopmentConnection(){
+    if(connectionLoading)throw Error('接続先を取得中です');
+    if($('developmentConnection').hidden)return {method:'none',target:null};
+    const method=$('connectionMethod').value,target=$('connectionTarget').value;
+    if(method==='none'){
+        const saved=connectionByChat.get(developmentChatKey());
+        if(saved&&saved.method!=='none')throw Error('以前の接続先を利用できません。接続方式を選び直してください');
+        return {method:'none',target:null};
+    }
+    if(!target||!(connectionOptions[method]||[]).includes(target))throw Error('対象プロジェクトを選択してください。');
+    return {method,target};
+}
+function setConnectionChoices(data){
+    connectionOptions=data;
+    const method=$('connectionMethod');method.replaceChildren();
+    opt(method,'none','チャットのみ（接続なし）');
+    for(const [value,label] of [['local','ローカル'],['ssh','SSH']]){
+        opt(method,value,label+((data[value]||[]).length?'':'（利用可能な対象なし）'));
+        method.lastElementChild.disabled=!(data[value]||[]).length;
+    }
+    for(const label of ['エージェント','GitHub']){
+        opt(method,label,label+'（チャット連携未対応）');method.lastElementChild.disabled=true;
+    }
+    connectionKey=null;
+    syncDevelopmentConnection();
+}
+async function refreshDevelopmentConnections(me){
+    const ticket=++connectionTicket;
+    const identity=me?JSON.stringify([me.kind,me.username,me.role]):null;
+    if(identity!==connectionIdentity){connectionByChat.clear();connectionKey=null;connectionIdentity=identity}
+    const area=$('developmentConnection');
+    if(!Array.isArray(me?.categories)||!me.categories.includes('dev')){
+        area.hidden=true;connectionLoading=false;connectionByChat.clear();connectionOptions={local:[],ssh:[]};connectionKey=null;return;
+    }
+    area.hidden=false;connectionLoading=true;
+    $('connectionNotice').textContent='利用可能な接続先を取得中…';
+    syncDevelopmentConnection();
+    try{
+        const data=await api('/api/chats/development-targets');
+        if(ticket!==connectionTicket)return;
+        connectionLoading=false;
+        if(!data.can_develop){area.hidden=true;connectionByChat.clear();connectionOptions={local:[],ssh:[]};return}
+        $('connectionNotice').textContent='選択した対象だけ操作します。次の送信から適用。';
+        setConnectionChoices(data);
+    }catch(err){
+        if(ticket!==connectionTicket)return;
+        connectionLoading=false;
+        setConnectionChoices({local:[],ssh:[]});
+        $('connectionNotice').textContent='接続先一覧を取得できません。再読み込みするかチャットのみを選択してください。';
+    }
+    if(typeof updateSendButton==='function')updateSendButton();
+}
 function renderAccount(me,notice=''){
     accountMe=me;
+    refreshDevelopmentConnections(me);
     const individual=accountIndividual(me),admin=individual&&me.role==='admin';
     const categories=Array.isArray(me?.categories)?me.categories:[];
     const kind=me?.kind;

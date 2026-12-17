@@ -104,6 +104,10 @@ SYSTEM_GUIDANCE = (
     '前ジョブの差分・結果・決定事項は履歴のツール実行記録と前ジョブ要約、'
     'get_development_job / get_development_diff で参照できる。'
     'SSH は ssh_operation（既存の固定操作のみ。任意コマンドは無い）で、'
+    'SSH target は登録済みリモートプロジェクトを指し、ローカルworkspaceとは別である。'
+    'probe成功は接続確認にすぎない。repo_state/read_instructions/list_files/read_filesで直接調査し、'
+    'ローカル未登録を理由にgit fetch/clone/登録を要求しない。書込は隔離worktreeと明示承認に限定する。'
+    '取得結果のstatusと実際の内容を確認し、未実行・未確認を成功と報告しない。'
     '読み取り系（probe/repo_state/read_instructions/list_files/'
     'read_files/collect_diff）は即時、実行系（create_worktree/'
     'apply_files/run_checks/remove_worktree/cancel_checks/'
@@ -401,6 +405,89 @@ class ChatAgentTools:
     def definitions(self, scope):
         return tool_definitions(allowed_tool_names(scope, self.config))
 
+    def connection_options(self, scope):
+        """選択可能な登録名だけ返す。パス、資格情報は返さない。"""
+        level = access_level(scope)
+        result = {'can_develop': bool(level), 'local': [], 'ssh': []}
+        if not allowed_tool_names(scope, self.config):
+            return result
+        roots = self.config.get('development', {}).get('workspaces', {})
+        names = self.grants.list_for(scope.owner_id) if level == 'operator' else (
+            set(roots if isinstance(roots, dict) else ()) | {'self', 'project'})
+        for name in sorted(n for n in names if isinstance(n, str) and n):
+            try:
+                if Path(self.jobs.workspace_root(name)).is_dir():
+                    result['local'].append(name)
+            except (OSError, ValueError, KeyError):
+                continue
+        if level == 'admin':
+            remote = getattr(self.remote, 'remote', {})
+            if isinstance(remote, dict) and remote.get('allow_ssh'):
+                targets = remote.get('ssh_targets', {})
+                if isinstance(targets, dict):
+                    result['ssh'] = sorted(n for n, v in targets.items()
+                                           if isinstance(n, str) and isinstance(v, dict)
+                                           and v.get('allowed') is True)
+        return result
+
+    def validate_connection(self, scope, connection):
+        method, target = connection.get('method'), connection.get('target')
+        if method == 'none' and target is None:
+            return
+        if method not in ('local', 'ssh') or not isinstance(target, str) or not target:
+            raise ValueError('接続方式と対象プロジェクトを選択してください')
+        if target not in self.connection_options(scope)[method]:
+            raise ValueError('RESOURCE_NOT_AVAILABLE')
+
+    def connection_definitions(self, scope, connection):
+        self.validate_connection(scope, connection)
+        method = connection['method']
+        if method == 'none':
+            return []
+        ssh = {'ssh_operation', 'ssh_plan', 'get_execution_result'}
+        excluded = {'ssh_operation', 'ssh_plan', 'remote_status',
+                    'get_development_health', 'list_development_jobs'}
+        names = [n for n in allowed_tool_names(scope, self.config)
+                 if (n in ssh if method == 'ssh' else n not in excluded)]
+        definitions = json.loads(json.dumps(tool_definitions(names)))
+        for definition in definitions:
+            props = definition['function']['parameters']['properties']
+            for key in ('workspace', 'target'):
+                if key in props:
+                    props[key]['enum'] = [connection['target']]
+        return definitions
+
+    def _connection_args(self, scope, level, name, args, connection):
+        # モデルの指定で対象を変更させず、ID指定も同じ対象に限定する。
+        names = {d['function']['name'] for d in self.connection_definitions(scope, connection)}
+        if name not in names:
+            raise ValueError('選択中の接続方式ではこの操作を利用できません')
+        method, target = connection['method'], connection['target']
+        args = dict(args)
+        key = 'workspace' if method == 'local' else 'target'
+        if key in TOOL_DEFINITIONS[name][1]['properties']:
+            if key in args and args[key] != target:
+                raise ValueError('選択中のプロジェクトと操作対象が一致しません')
+            args[key] = target
+        if method == 'local':
+            for key in ('id', 'parent_job_id'):
+                if args.get(key) is not None:
+                    self._require_own_job(scope, level, args[key])
+                    if self.jobs.raw_request(args[key]).get('workspace', 'self') != target:
+                        raise ValueError('選択中のプロジェクトのジョブではありません')
+            if name == 'get_candidate_test_result':
+                with self._test_lock:
+                    record = self._test_runs.get(args.get('test_run_id'))
+                    if not record or record.get('workspace') != target:
+                        raise ValueError('選択中のプロジェクトのテストではありません')
+        if name == 'get_execution_result':
+            with self._execution_lock:
+                record = self._executions.get(args.get('execution_id'))
+                summary = (record or {}).get('summary') or {}
+                if summary.get('workspace' if method == 'local' else 'target') != target:
+                    raise ValueError('選択中のプロジェクトの実行ではありません')
+        return args
+
     # --- 権限の実判定（定義を渡した後でも毎回ここで判定する） ---
     def _require_workspace(self, scope, level, workspace):
         if level == 'operator':
@@ -501,6 +588,10 @@ class ChatAgentTools:
         # 保留記録の所有者キー。チャット単位を基本にし、チャット不明
         # なら主体単位へ倒す（他人の保留を確認に使わせない）。
         if isinstance(turn, dict) and turn.get('chat_id'):
+            connection = turn.get('development_connection')
+            if connection is not None:
+                return ('chat', str(turn['chat_id']), getattr(scope, 'owner_id', None),
+                        connection.get('method'), connection.get('target'))
             return ('chat', str(turn['chat_id']))
         owner = getattr(scope, 'owner_id', None)
         return ('owner', owner or getattr(scope, 'kind', 'unknown'))
@@ -567,8 +658,11 @@ class ChatAgentTools:
                 raise ValueError('Tool not available for this account: %s' % (name,))
             if not isinstance(args, dict):
                 raise ValueError('tool arguments must be an object')
-            self._check_args(name, args)
             level = access_level(scope)
+            connection = turn.get('development_connection') if isinstance(turn, dict) else None
+            if connection is not None:
+                args = self._connection_args(scope, level, name, args, connection)
+            self._check_args(name, args)
             return self._dispatch(scope, level, name, args, turn)
         except Exception as e:  # モデルへ戻して説明・再試行させるため握る
             return {'error': (str(e) or type(e).__name__)[:1000]}

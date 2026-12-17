@@ -49,6 +49,7 @@ function updateSendButton(){
         :importingChat?'チャットを読み込み中は使えません'
         :loadingHistory?'履歴を読み込み中は使えません'
         :deletingProject?'プロジェクトを削除中は使えません':null;
+    if(typeof syncDevelopmentConnection==='function')syncDevelopmentConnection(blockedReason);
     const chatActions=[['editChat','チャットを整理'],
         ['exportChat','チャットを書き出し'],
         ['links','関連チャットを参照'],

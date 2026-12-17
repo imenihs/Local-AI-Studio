@@ -5,6 +5,7 @@
 VRAM 枯渇や文脈溢れを入口で防ぐ。allow_cloud の既定は False で、
 外部送信は明示許可がある場合のみ。
 """
+from typing import Literal
 from pydantic import BaseModel, Field
 
 
@@ -18,6 +19,11 @@ class Policy(BaseModel):
     include_project_context: bool=False
 
 
+class DevelopmentConnection(BaseModel):
+    method: Literal['none', 'local', 'ssh']
+    target: str | None = Field(default=None, max_length=128)
+
+
 class Chat(BaseModel):
     chat_id:str
     text:str=Field(min_length=1,max_length=30000)
@@ -25,6 +31,7 @@ class Chat(BaseModel):
     reasoning_effort:str|None=None
     localai:Policy=Field(default_factory=Policy)
     attachment_ids:list[str]=Field(default_factory=list,max_length=8)
+    development_connection: DevelopmentConnection | None = None
 
 
 class Project(BaseModel):

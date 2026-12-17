@@ -173,6 +173,13 @@ def install(S):
                 result.append(item)
             return result
 
+    @S.app.get('/api/chats/development-targets')
+    def development_targets(request: Request):
+        agent = getattr(getattr(S, 'dev_jobs', None), 'chat_agent', None)
+        if agent is None:
+            return {'can_develop': False, 'local': [], 'ssh': []}
+        return agent.connection_options(request_scope(request))
+
     @S.app.post('/api/chats')
     def create(request: Request, p: dict = None):
         scope = request_scope(request)
@@ -384,6 +391,18 @@ def install(S):
         with closing(S.db()) as c:
             row = S.get_chat(c, p.chat_id, scope)
             S.selected(c, p, scope)
+        if p.development_connection is not None:
+            connection = p.development_connection.model_dump()
+            if connection != {'method': 'none', 'target': None}:
+                if p.mode == 'cloud':
+                    raise HTTPException(400, 'クラウドモードでは開発接続を利用できません')
+                agent = getattr(getattr(S, 'dev_jobs', None), 'chat_agent', None)
+                if agent is None:
+                    raise HTTPException(403, '開発接続を利用できません')
+                try:
+                    agent.validate_connection(scope, connection)
+                except ValueError as exc:
+                    raise HTTPException(403, str(exc)) from None
         if S.CHAT_RUNS.active_for(p.chat_id):
             raise HTTPException(
                 409, 'このチャットはまだ回答を生成中です。'

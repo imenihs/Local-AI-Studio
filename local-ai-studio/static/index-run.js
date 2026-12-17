@@ -163,19 +163,28 @@ $('form').onsubmit=async e=>{
     const text=$('input').value.trim();
     if(!text)return;
     const mode=$('mode').value,effort=$('effort').value||null,cloud=mode==='cloud';
+    let developmentConnection;
+    try{
+        developmentConnection=selectedDevelopmentConnection();
+        if(cloud&&developmentConnection.method!=='none')throw Error('クラウドモードでは開発接続できません。チャットのみを選んでください。');
+    }catch(err){$('connectionNotice').textContent='送信できませんでした: '+err.message+'。接続先を確認してください。入力内容はそのままです。';return}
     if(cloud&&!confirm('入力した文章'+(attached.length?'と添付ファイル（'+attached.map(x=>x.name).join(', ')+'）':'')+'をOpenAIへ送信します。機密情報がないことを確認してください。続行しますか？'))return;
     // チャット作成・履歴読み直しの間も busy にして二重送信を防ぐ
     // （busy は通常 runChat で立つため、この準備区間が穴だった）。
     busy=true;updateSendButton();
     try{
-        if(!current)current=(await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})})).id;
+        if(!current){
+            current=(await api('/api/chats',{method:'POST',body:JSON.stringify({project_id:projectId||null})})).id;
+            connectionByChat.set(current,developmentConnection);
+            connectionByChat.delete('new:'+projectId);
+        }
         if(newer!==null)await showHistory();
     }catch(err){busy=false;updateSendButton();alert('送信できませんでした: '+err.message+'。入力内容と添付はそのままです。もう一度送信してください。');return}
     const sentIds=attached.map(x=>x.id),chat=current;
     $('input').value='';drafts.delete(chat);drafts.delete('new:'+projectId);updateSendButton();
     const v=liveView(text+(attached.length?'\n添付: '+attached.map(x=>x.name).join(', '):''));
     await runChat(v,signal=>fetch(appPath('/api/chat'),{method:'POST',headers:auth(),signal,
-        body:JSON.stringify({chat_id:chat,text,mode,reasoning_effort:effort,localai:{allow_cloud:cloud},attachment_ids:sentIds})}),text);
+        body:JSON.stringify({chat_id:chat,text,mode,reasoning_effort:effort,localai:{allow_cloud:cloud},attachment_ids:sentIds,development_connection:developmentConnection})}),text);
 };
 async function resumeRun(id){
     // Show a reply that is still being generated (after a reload, from another device, ...).

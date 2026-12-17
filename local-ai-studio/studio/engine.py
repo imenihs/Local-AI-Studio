@@ -253,22 +253,36 @@ def install(S):
                             agent=getattr(getattr(S,'dev_jobs',None),'chat_agent',None)
                             agent_cfg=chat_agent_config(S.CONFIG)
                             tools=[]
+                            selected_connection=getattr(p,'development_connection',None)
+                            connection=selected_connection.model_dump() if selected_connection is not None else None
                             if web_progress and agent is not None and final_model in agent_cfg['models']:
-                                tools=agent.definitions(scope)
+                                if connection is None:
+                                    tools=agent.definitions(scope)
+                                elif connection['method']!='none':
+                                    tools=agent.connection_definitions(scope,connection)
+                            if connection and connection['method']!='none' and not tools:
+                                yield S.event('warning',text='選択された開発接続は現在のモデル・設定では利用できません。ツールなしで回答します。')
                             # 実行前確認の自己確認防止用ターン文脈。確認提示と
                             # confirm が同一ターンなら chat_agent 側で拒否する。
                             turn={'chat_id':p.chat_id,'user_text':p.text,'turn_id':uuid.uuid4().hex}
+                            if connection is not None:turn['development_connection']=connection
                             # turn 引数を受けない差し替え実行器（旧シグネチャの
                             # テストダブル等）でも壊れないよう事前に判定する。
                             try:agent_accepts_turn='turn' in inspect.signature(agent.execute).parameters if agent is not None else False
                             except (TypeError,ValueError):agent_accepts_turn=False
                             messages=final_context
+                            if connection is not None and not tools:
+                                # 過去の会話に開発操作があっても今回の成功を捏造しない。
+                                messages=[{'role':'system','content':'今回の応答では開発ツールは利用できません。接続・読取・変更を実行したと報告しないでください。'}]+[dict(m) for m in final_context]
                             if tools:
                                 messages=[dict(m) for m in final_context]
                                 # 前ジョブ差分・結果・決定事項の現在状態を
                                 # 履歴のジョブIDから引き直して渡す（文脈引き継ぎ）。
-                                try:guidance=SYSTEM_GUIDANCE+agent.context_summary(scope,messages)
-                                except Exception:guidance=SYSTEM_GUIDANCE
+                                if connection is not None:
+                                    guidance=SYSTEM_GUIDANCE+'\n開発接続は '+connection['method']+' / '+connection['target']+' に限定されます。別対象へ変更できません。'
+                                else:
+                                    try:guidance=SYSTEM_GUIDANCE+agent.context_summary(scope,messages)
+                                    except Exception:guidance=SYSTEM_GUIDANCE
                                 for m in messages:
                                     if m.get('role')=='system':
                                         m['content']=m.get('content','')+guidance;break
