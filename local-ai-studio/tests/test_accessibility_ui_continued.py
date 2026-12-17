@@ -117,6 +117,48 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 "rgba(127,127,127,.16),"
                 "rgba(127,127,127,.16))}", css)
 
+    def test_pdf_link_mark(self):
+        # PDFへのリンクは通常のリンクと見分けが
+        # 付かず、押して初めてPDF表示へ移ることが
+        # 分からなかったため、別窓・ダウンロード・
+        # ポップアップ・言語の印と重なる場合を除き
+        # 種別の印を付ける（タスクDV）。
+        for css in self.screens:
+            self.assertIn(
+                'a[href$=".pdf" i]:not([target=_blank])'
+                ':not([download]):not([aria-haspopup])'
+                ':not([hreflang])::after,'
+                'a[type="application/pdf"]'
+                ':not([target=_blank]):not([download])'
+                ':not([aria-haspopup]):not([hreflang])'
+                '::after{content:" [PDF]";'
+                'font-size:.85em;color:var(--muted)}', css)
+
+    def test_field_max_width_and_select_ellipsis(self):
+        # 入力欄・選択欄・複数行欄は既定の幅や
+        # 長い選択肢で親の幅を超えて格子・横並びを
+        # 押し広げ得たため、親幅へ収め、選択欄で
+        # 切れた選択肢は省略記号で示す（タスクDV）。
+        for css in self.screens:
+            self.assertIn(
+                "input,select,textarea{max-width:100%}",
+                css)
+            self.assertIn(
+                "select{text-overflow:ellipsis}", css)
+
+    def test_heading_like_long_identifier_wraps(self):
+        # 見出し・折りたたみの見出し・入力欄の
+        # まとまりの見出し・表の題名・図の説明・
+        # 定義の見出し語は、長いURLや識別子が
+        # 入ると折り返せずに画面・紙幅を超え得た
+        # ため、途中で折り返せるようにする
+        # （タスクDV）。
+        for css in self.screens:
+            self.assertIn(
+                "h1,h2,h3,h4,h5,h6,summary,legend,"
+                "caption,figcaption,dt{"
+                "overflow-wrap:anywhere}", css)
+
 
 if __name__ == "__main__":
     unittest.main()

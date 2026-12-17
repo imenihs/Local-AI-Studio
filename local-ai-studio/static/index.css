@@ -1038,5 +1038,22 @@ tbody tr:hover>:first-child,tbody tr:focus-within>:first-child{background-image:
 tbody tr:focus-within{outline:2px solid Highlight;outline-offset:-2px}
 input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]):not([type=file]):disabled,select:disabled,textarea:disabled{color:GrayText;-webkit-text-fill-color:GrayText}
 }
+/* PDFへのリンクは通常のリンクと見分けが付かず、押して
+   初めてPDF表示へ移ることが分からなかったため、種別の
+   印でも示す（別窓・ダウンロード・ポップアップ・言語の
+   印と重なる場合はそちらを優先する）。入力欄・選択欄・
+   複数行欄は既定の幅や長い選択肢で親の幅を超えて
+   格子・横並びを押し広げ得たため、親幅へ収め、選択欄で
+   切れた選択肢は省略記号で示す。見出し・折りたたみの
+   見出し・入力欄のまとまりの見出し・表の題名・図の
+   説明・定義の見出し語は、長いURLや識別子が入ると
+   折り返せずに画面・紙幅を超え得たため、途中で
+   折り返せるようにする（タスクDV）。 */
+@media screen{
+a[href$=".pdf" i]:not([target=_blank]):not([download]):not([aria-haspopup]):not([hreflang])::after,a[type="application/pdf"]:not([target=_blank]):not([download]):not([aria-haspopup]):not([hreflang])::after{content:" [PDF]";font-size:.85em;color:var(--muted)}
+input,select,textarea{max-width:100%}
+select{text-overflow:ellipsis}
+}
+h1,h2,h3,h4,h5,h6,summary,legend,caption,figcaption,dt{overflow-wrap:anywhere}
 
 
