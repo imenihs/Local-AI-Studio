@@ -2008,6 +2008,66 @@ class AccessibilityUiTest(unittest.TestCase):
             self.assertIn("picture{display:block;max-width:100%}", css)
             self.assertIn("rp{color:var(--muted)}", css)
 
+    def test_pressed_expanded_and_checked_states_are_visible(self):
+        # 押下中・展開中・選択中の状態はaria-pressed・
+        # aria-expanded・aria-checkedで読み上げへ伝わっても
+        # 見た目が通常のままで、どのボタンが効いているか・
+        # 開いているか分からなかったため、枠線と太さ・色でも
+        # 示す（タスクCX）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("[aria-pressed=true]"
+                          "{outline:2px solid var(--accent);"
+                          "outline-offset:-2px;font-weight:600}", css)
+            self.assertIn("[aria-expanded=true]"
+                          "{border-color:var(--accent);"
+                          "font-weight:600}", css)
+            self.assertIn("[aria-checked=true]"
+                          "{color:var(--accent);font-weight:600}", css)
+
+    def test_required_out_of_range_and_indeterminate_are_visible(self):
+        # 必須の入力欄はラベルの文言だけが手がかりで、範囲外の
+        # 値や一部だけ選択されたチェックボックスも見た目で
+        # 区別できなかったため、左辺の線・破線の枠・
+        # アクセント色で示す（タスクCX）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("input:required,select:required,"
+                          "textarea:required"
+                          "{border-inline-start:3px solid "
+                          "var(--accent)}", css)
+            self.assertIn("input:out-of-range"
+                          "{outline:2px dashed var(--accent);"
+                          "outline-offset:1px}", css)
+            self.assertIn("input[type=checkbox]:indeterminate"
+                          "{accent-color:var(--accent)}", css)
+
+    def test_spelling_grammar_visited_data_and_bdi_match_theme(self):
+        # 綴り・文法の誤りの下線、訪問済みリンク、機械可読な
+        # 値や双方向テキストはブラウザ既定の色・数字幅のまま
+        # だったため、画面の配色と等幅数字へそろえる
+        # （タスクCX）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("::spelling-error"
+                          "{text-decoration:underline wavy "
+                          "var(--accent) 1px;"
+                          "text-underline-offset:3px}", css)
+            self.assertIn("::grammar-error"
+                          "{text-decoration:underline dotted "
+                          "var(--muted) 1px;"
+                          "text-underline-offset:3px}", css)
+            self.assertIn("a:visited{color:var(--muted)}", css)
+            self.assertIn("data{font-variant-numeric:tabular-nums}",
+                          css)
+            self.assertIn("bdi{unicode-bidi:isolate}", css)
+
 
 if __name__ == "__main__":
     unittest.main()

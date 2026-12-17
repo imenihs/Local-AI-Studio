@@ -365,4 +365,26 @@ search{display:block}
 picture{display:block;max-width:100%}
 rp{color:var(--muted)}
 }
+/* 押下中・展開中・選択中の状態はaria-pressed・aria-expanded・
+   aria-checkedで読み上げへは伝わっても見た目が通常のままで、
+   どのボタンが効いているか・開いているか分からなかったため、
+   枠線と太さ・色でも示す。必須の入力欄はラベルの文言だけが
+   手がかりで、範囲外の値や一部だけ選択されたチェックボックスも
+   見た目で区別できなかったため、左辺の線・破線の枠・アクセント色で
+   示す。綴り・文法の誤りの下線、訪問済みリンク、機械可読な値や
+   双方向テキストはブラウザ既定の色・数字幅のままだったため、
+   画面の配色と等幅数字へそろえる（タスクCX）。 */
+@media screen{
+[aria-pressed=true]{outline:2px solid var(--accent);outline-offset:-2px;font-weight:600}
+[aria-expanded=true]{border-color:var(--accent);font-weight:600}
+[aria-checked=true]{color:var(--accent);font-weight:600}
+input:required,select:required,textarea:required{border-inline-start:3px solid var(--accent)}
+input:out-of-range{outline:2px dashed var(--accent);outline-offset:1px}
+input[type=checkbox]:indeterminate{accent-color:var(--accent)}
+::spelling-error{text-decoration:underline wavy var(--accent) 1px;text-underline-offset:3px}
+::grammar-error{text-decoration:underline dotted var(--muted) 1px;text-underline-offset:3px}
+a:visited{color:var(--muted)}
+data{font-variant-numeric:tabular-nums}
+bdi{unicode-bidi:isolate}
+}
 
