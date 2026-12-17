@@ -236,7 +236,7 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("チャット要約を取得できませんでした: ", handlers)
         self.assertIn("未要約分を更新できませんでした: ", handlers)
         self.assertIn("表示中の要約はそのままです。", handlers)
-        self.assertIn("if(fileActionRunning)return;let page=", handlers)
+        self.assertIn("if(fileActionRunning)return;let pageText=", handlers)
         self.assertIn("ページを画像化できませんでした: ", handlers)
 
     def test_project_user_logout_double_guard_and_named_failure(self):
@@ -914,6 +914,21 @@ class ChatUxTest(unittest.TestCase):
                        "invalid.focus({preventScroll:true})"):
             self.assertIn(marker, ui)
         self.assertIn('dialog input[aria-invalid="true"]', self.css)
+
+
+    def test_prompt_validation_does_not_return_silently(self):
+        # チャット名変更・PDFページ指定の prompt は、取消と
+        # 不正入力を区別し、不正入力は理由を示して無言で戻らない
+        # （タスクAZ）。
+        core = self.js["index-core.js"]
+        handlers = self.js["index-handlers.js"]
+        self.assertIn("if(title===null)return;", core)
+        self.assertIn("チャット名を入力してください（空白のみは使えません）。"
+                      "名前はそのままです。", core)
+        self.assertIn("if(pageText===null)return;", handlers)
+        self.assertIn("PDFページ番号は1以上の整数で入力してください",
+                      handlers)
+        self.assertIn("資料は添付されていません。", handlers)
 
 if __name__ == "__main__":
     unittest.main()

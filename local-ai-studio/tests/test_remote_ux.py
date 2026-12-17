@@ -845,3 +845,36 @@ class RemoteUXTest(unittest.TestCase):
             self.assertIn(marker, js)
         # 再描画直後も同期する（renderSettings / renderSettingsAgents）。
         self.assertGreaterEqual(js.count('refreshDirty();'), 3)
+
+    def test_settings_form_validation_marks_and_focuses_field(self):
+        # 登録フォームの検証は対象欄へ aria-invalid とフォーカスを
+        # 付け、入力し直すと解除する。数値欄は範囲外・非整数を
+        # 送信前に止め、NaN が null になって汎用エラーになる
+        # 経路を塞ぐ（タスクAZ）。
+        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        for marker in ('function markFieldInvalid(el) {',
+                       'el.setAttribute("aria-invalid", "true");',
+                       'el.removeAttribute("aria-invalid");',
+                       'function requireIntField(id, label, min, max, fallback) {',
+                       'requireIntField("set-ssh-port", "SSHポート", 1, 65535, 22)',
+                       '"set-ssh-retention", "worktree保持日数", 1, 3650, null',
+                       '"set-agent-lease", "エージェントのリース秒数", 10, 3600, 120',
+                       '"set-audit-retention", "監査ログ保持日数", 1, 3650, 14',
+                       '"set-worktree-retention", "worktree保持日数", 1, 3650, 7',
+                       'markFieldInvalid(nameEl);',
+                       'markFieldInvalid(cmdEl);',
+                       'markFieldInvalid(!name ? nameEl : pathEl);',
+                       'markFieldInvalid($("set-agent-name"));',
+                       'markFieldInvalid($("set-agent-server-url"));',
+                       'markFieldInvalid($("set-ssh-name"));',
+                       'markFieldInvalid($("set-gh-name"));'):
+            self.assertIn(marker, js)
+        # 数値検証は currentRemote を書き換える前に済ませる。
+        self.assertLess(js.index('leaseSeconds = requireIntField('),
+                        js.index('currentRemote.allow_ssh ='))
+        # NaN をそのまま送る旧経路が残っていないこと。
+        for stale in ('Number($("set-ssh-port").value',
+                      'Number($("set-agent-lease").value',
+                      'Number($("set-audit-retention").value',
+                      'Number($("set-worktree-retention").value'):
+            self.assertNotIn(stale, js)

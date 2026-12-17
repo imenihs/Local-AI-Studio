@@ -665,5 +665,21 @@ class AccessibilityUiTest(unittest.TestCase):
                        "編集できません。完了を待ってください':'';"):
             self.assertIn(marker, dev)
 
+
+    def test_dev_json_fields_name_the_field_on_parse_error(self):
+        # dev画面のJSON欄は構文エラー時に欄名と直し方を示し、
+        # aria-invalid とフォーカスで対象欄を明示する。空白のみの
+        # 計画JSONも空として具体的に止める（タスクAZ）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        for marker in ("function jsonField(id,label,fallback={})",
+                       "label+'のJSONが正しくありません: '",
+                       "括弧・カンマ・引用符を確認してください。",
+                       "label+'が空です。JSONを入力してください。'",
+                       "jsonField('ranges','編集行範囲')",
+                       "jsonField('patches','厳密な編集内容')",
+                       "jsonField('workflowJson','計画・工程',null)",
+                       "e.target.removeAttribute('aria-invalid')"):
+            self.assertIn(marker, dev)
+
 if __name__ == "__main__":
     unittest.main()

@@ -84,6 +84,13 @@ function setConfigEditable(value) {
 setConfigEditable(false);
 function editorChanged(e) {
   const el = e.target;
+  // 検証で止めた欄は、入力し直したら赤枠と aria-invalid を解く。
+  // 残すと直した後もエラー表示のままに見える（タスクAZ）。
+  if (el.classList && el.classList.contains("invalid") &&
+      el.value && el.value.trim()) {
+    el.classList.remove("invalid");
+    el.removeAttribute("aria-invalid");
+  }
   // テストプロファイル行の入力欄にはidが無いため、編集フォーム内かどうかで判定する。
   const editor = el.closest("#ssh-editor, #gh-editor");
   if (editor) { pendingEditors.add(editor.id); refreshDirty(); }
@@ -101,6 +108,7 @@ function resetEditor(kind) {
     else el.value = el.defaultValue;
     el.readOnly = false;
     el.classList.remove("invalid");
+    el.removeAttribute("aria-invalid");
   });
   // テストプロファイル行は動的生成のため、空の1行へ戻す。
   renderProfileRows("set-" + kind + "-profile-rows", {});
@@ -125,6 +133,13 @@ document.querySelectorAll("[data-discard-editor]").forEach(b => {
   };
 });
 
+// 検証で止めた欄は赤枠と aria-invalid で示し、フォーカスを移す。
+// 入力し直すと editorChanged が解除する（タスクAZ）。
+function markFieldInvalid(el) {
+  el.classList.add("invalid");
+  el.setAttribute("aria-invalid", "true");
+  el.focus();
+}
 // 必須項目の不足をまとめて示し、最初の不足欄へフォーカスする。
 function requireFields(fields) {
   const missing = [];
@@ -132,13 +147,32 @@ function requireFields(fields) {
     const el = $(id);
     const empty = !el.value.trim();
     el.classList.toggle("invalid", empty);
-    if (empty) missing.push(label);
+    if (empty) {
+      el.setAttribute("aria-invalid", "true");
+      missing.push(label);
+    } else el.removeAttribute("aria-invalid");
   }
   if (missing.length) {
     const first = fields.find(([id]) => !$(id).value.trim());
     if (first) $(first[0]).focus();
     throw new Error("未入力: " + missing.join("、"));
   }
+}
+// 数値欄は範囲外・非整数を送信前に止める。Number() の NaN は
+// JSON では null になり、サーバーの汎用エラーで原因が分からなく
+// なっていた（タスクAZ）。空欄で既定値を使う欄だけ fallback を渡す。
+function requireIntField(id, label, min, max, fallback) {
+  const raw = $(id).value.trim();
+  if (!raw && fallback != null) return fallback;
+  const value = Number(raw);
+  if (!Number.isInteger(value) || value < min || value > max) {
+    markFieldInvalid($(id));
+    throw new Error(label + "は" + min + "〜" + max +
+      "の整数で入力してください（現在: " + (raw || "空欄") + "）");
+  }
+  $(id).classList.remove("invalid");
+  $(id).removeAttribute("aria-invalid");
+  return value;
 }
 
 function esc(value) {
@@ -231,17 +265,31 @@ function renderProfileRows(containerId, profiles) {
 function collectProfiles(containerId) {
   const result = Object.create(null);
   for (const row of $(containerId).querySelectorAll(".profile-row")) {
-    const name = row.querySelector("[data-profile-name]").value.trim();
-    const lines = row.querySelector("[data-profile-commands]").value
+    const nameEl = row.querySelector("[data-profile-name]");
+    const cmdEl = row.querySelector("[data-profile-commands]");
+    const name = nameEl.value.trim();
+    const lines = cmdEl.value
       .split("\n").map((line) => line.trim()).filter(Boolean);
     if (!name && !lines.length) continue;
-    if (!name) throw new Error("テストプロファイル名を入力してください");
+    if (!name) {
+      markFieldInvalid(nameEl);
+      throw new Error("テストプロファイル名を入力してください");
+    }
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
+      markFieldInvalid(nameEl);
       throw new Error("テストプロファイル名は英数字で開始し、英数字・.・_・-で64文字以内にしてください: " + name);
     }
-    if (Object.hasOwn(result, name)) throw new Error("テストプロファイル名が重複しています: " + name);
-    if (!lines.length) throw new Error("テストプロファイル「" + name + "」のコマンドを1行以上入力してください");
-    result[name] = { commands: lines.map(parseCommandLine) };
+    if (Object.hasOwn(result, name)) {
+      markFieldInvalid(nameEl);
+      throw new Error("テストプロファイル名が重複しています: " + name);
+    }
+    if (!lines.length) {
+      markFieldInvalid(cmdEl);
+      throw new Error("テストプロファイル「" + name + "」のコマンドを1行以上入力してください");
+    }
+    try {
+      result[name] = { commands: lines.map(parseCommandLine) };
+    } catch (e) { markFieldInvalid(cmdEl); throw e; }
   }
   return result;
 }
@@ -493,12 +541,19 @@ $("set-ssh-add").onclick = async () => {
       ["set-ssh-user", "ユーザー"], ["set-ssh-key", "鍵ファイルパス"],
       ["set-ssh-root", "プロジェクトルート"]]);
     const name = $("set-ssh-name").value.trim();
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) throw new Error("名前は英数字で開始し、英数字・.・_・-で64文字以内にしてください");
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
+      markFieldInvalid($("set-ssh-name"));
+      throw new Error("名前は英数字で開始し、英数字・.・_・-で64文字以内にしてください");
+    }
+    const port = requireIntField("set-ssh-port", "SSHポート", 1, 65535, 22);
+    const retentionRaw = $("set-ssh-retention").value.trim();
+    const retentionDays = retentionRaw === "" ? null :
+      requireIntField("set-ssh-retention", "worktree保持日数", 1, 3650, null);
     if (!$("set-ssh-name").readOnly && Object.hasOwn(currentRemote.ssh_targets, name) && !confirm("同名の接続先を更新しますか？")) return;
     const target = {
       ...(Object.hasOwn(currentRemote.ssh_targets, name) ? currentRemote.ssh_targets[name] : {}),
       host: $("set-ssh-host").value.trim(),
-      port: Number($("set-ssh-port").value || 22),
+      port,
       user: $("set-ssh-user").value.trim(),
       // バックスラッシュ区切りのまま保存すると \.ssh の \ が消える経路があったため、
       // Windowsでも有効な / 区切りへ正規化してから保存する（サーバー側でも同じ変換をする）。
@@ -509,8 +564,7 @@ $("set-ssh-add").onclick = async () => {
     };
     // 保持日数は空欄なら個別指定なし（全体設定が効く）。不正値は
     // サーバー側検証で明示エラーになり、部分保存はされない。
-    const retention = $("set-ssh-retention").value.trim();
-    if (retention !== "") target.worktree_retention_days = Number(retention);
+    if (retentionDays !== null) target.worktree_retention_days = retentionDays;
     else delete target.worktree_retention_days;
     currentRemote.ssh_targets[name] = target;
     setDirty(true);
@@ -529,7 +583,10 @@ $("set-gh-add").onclick = async () => {
     requireFields([["set-gh-name", "名前"], ["set-gh-repo", "リポジトリルート"],
       ["set-gh-worktree", "worktreeルート"], ["set-gh-branch", "固定作業ブランチ"]]);
     const name = $("set-gh-name").value.trim();
-    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) throw new Error("名前は英数字で開始し、英数字・.・_・-で64文字以内にしてください");
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)) {
+      markFieldInvalid($("set-gh-name"));
+      throw new Error("名前は英数字で開始し、英数字・.・_・-で64文字以内にしてください");
+    }
     if (!$("set-gh-name").readOnly && Object.hasOwn(currentRemote.github_sources, name) && !confirm("同名のリポジトリを更新しますか？")) return;
     currentRemote.github_sources[name] = {
       ...(Object.hasOwn(currentRemote.github_sources, name) ? currentRemote.github_sources[name] : {}),
@@ -602,10 +659,22 @@ function collectAgentWorkspaces() {
   const result = Object.create(null);
   const rows = $("agent-workspace-rows").querySelectorAll(".workspace-row");
   for (const row of rows) {
-    const name = row.querySelector("[data-workspace-name]").value.trim();
-    const path = row.querySelector("[data-workspace-path]").value.trim();
-    if (!name || !path) throw new Error("作業名と対象PC上の絶対パスを入力してください");
-    if (!/^[A-Za-z0-9_-]+$/.test(name) || Object.hasOwn(result, name)) throw new Error("作業名は英数字・-・_で重複しない名前を指定してください");
+    const nameEl = row.querySelector("[data-workspace-name]");
+    const pathEl = row.querySelector("[data-workspace-path]");
+    const name = nameEl.value.trim();
+    const path = pathEl.value.trim();
+    if (!name || !path) {
+      markFieldInvalid(!name ? nameEl : pathEl);
+      throw new Error("作業名と対象PC上の絶対パスを入力してください");
+    }
+    if (!/^[A-Za-z0-9_-]+$/.test(name)) {
+      markFieldInvalid(nameEl);
+      throw new Error("作業名は英数字・-・_で指定してください: " + name);
+    }
+    if (Object.hasOwn(result, name)) {
+      markFieldInvalid(nameEl);
+      throw new Error("作業名が重複しています: " + name);
+    }
     result[name] = path;
   }
   if (!Object.keys(result).length) throw new Error("作業フォルダーを1件以上登録してください");
@@ -622,7 +691,11 @@ updateAgentBundleFields();
 $("set-agent-register").onclick = async () => {
   if (!configEditable || savingSettings || discardingSettings || registeringAgent || busyAgents.size || $("set-agent-register").disabled) return;
   const name = $("set-agent-name").value.trim();
-  if (!name) { showError("settings-result", new Error("登録名が未入力です")); return; }
+  if (!name) {
+    markFieldInvalid($("set-agent-name"));
+    showError("settings-result", new Error("エージェント登録名を入力してください"));
+    return;
+  }
   const wantBundle = $("set-agent-bundle").checked;
   let bundle = null;
   if (wantBundle) {
@@ -637,7 +710,10 @@ $("set-agent-register").onclick = async () => {
       return;
     }
     if (!bundle.server_url) {
-      showError("settings-result", new Error("サーバーURLが未入力です")); return;
+      markFieldInvalid($("set-agent-server-url"));
+      showError("settings-result",
+        new Error("サーバーURLを入力してください（対象PCから届くURL）"));
+      return;
     }
   }
   if (!confirm(`エージェント「${name}」を登録し、トークンを発行しますか？` +
@@ -730,15 +806,26 @@ async function saveSettings() {
   if (registeringAgent || busyAgents.size) { showError("settings-result", new Error("エージェント操作の実行中は設定を保存できません。完了してからもう一度押してください")); return; }
   if (pendingEditors.size) { showError("settings-result", new Error("登録・編集フォームの入力を先に一覧へ反映してください")); return; }
   if (!currentRemote) { showError("settings-result", new Error("設定が読み込めていません")); return; }
+  // 数値欄の検証は currentRemote を書き換える前に済ませる。
+  // 検証失敗でメモリ上の設定だけが壊れた値になるのを防ぐ。
+  let leaseSeconds, auditDays, worktreeDays;
+  try {
+    leaseSeconds = requireIntField(
+      "set-agent-lease", "エージェントのリース秒数", 10, 3600, 120);
+    auditDays = requireIntField(
+      "set-audit-retention", "監査ログ保持日数", 1, 3650, 14);
+    worktreeDays = requireIntField(
+      "set-worktree-retention", "worktree保持日数", 1, 3650, 7);
+  } catch (e) { showError("settings-result", e); return; }
   currentRemote.allow_ssh = $("set-allow-ssh").checked;
   currentRemote.agent = {
     ...(currentRemote.agent || {}),
     enabled: $("set-agent-enabled").checked,
-    lease_seconds: Number($("set-agent-lease").value || 120),
+    lease_seconds: leaseSeconds,
   };
   currentRemote.allow_github_source = $("set-allow-github").checked;
-  currentRemote.audit_retention_days = Number($("set-audit-retention").value || 14);
-  currentRemote.worktree_retention_days = Number($("set-worktree-retention").value || 7);
+  currentRemote.audit_retention_days = auditDays;
+  currentRemote.worktree_retention_days = worktreeDays;
   // 変更前確認: 保存内容の要約を見せてから送る。
   const summary =
     `SSH: ${currentRemote.allow_ssh ? "有効" : "無効"} / ターゲット ${Object.keys(currentRemote.ssh_targets).join(", ") || "なし"}\n` +
