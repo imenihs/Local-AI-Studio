@@ -573,4 +573,40 @@ input::-webkit-contacts-auto-fill-button{cursor:pointer}
 input::-webkit-credentials-auto-fill-button{cursor:pointer}
 input::-webkit-caps-lock-indicator{color:var(--warn,#e5c17a)}
 }
+/* 画面の更新が遅い端末（電子ペーパー等）ではアニメーションや
+   遷移が残像・ちらつきになり、指でも触れるハイブリッド端末
+   （タッチ対応ノート等）では主入力がマウスのため粗いポインタ
+   向けのタップ領域が効かず、データ節約設定では装飾の背景画像
+   まで取得していたため、動きの停止・タップ領域・背景画像の
+   省略で示す。
+   印刷ではリンク先や略語の説明が紙に残らず、強調・進捗・
+   メーターの色も省かれて意味が伝わらず、閉じた折りたたみの
+   中身も紙に出なかったため、リンク先と説明の併記・色の保持・
+   折りたたみの展開をそろえる。
+   日本語と英数字の境目や行頭の約物はブラウザ既定の間隔の
+   ままで詰まって読みにくく、斜体や太字の無い書体では機械的に
+   傾け・太らせた文字になっていたため、字間の自動調整と
+   合成なしへそろえる（コード・入力欄は字位置がずれるため
+   自動調整の対象外）（タスクDE）。 */
+@media(update:slow){
+*{animation:none!important;transition:none!important}
+}
+@media(any-pointer:coarse){
+input[type=checkbox],input[type=radio]{min-width:24px;min-height:24px}
+summary{min-height:40px}
+}
+@media(prefers-reduced-data:reduce){
+*{background-image:none!important}
+}
+@media print{
+a[href^="http"]::after,a[href^="mailto:"]::after{content:" (" attr(href) ")";overflow-wrap:anywhere}
+abbr[title]::after{content:" (" attr(title) ")"}
+mark,progress,meter{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+details::details-content{content-visibility:visible}
+}
+@media screen{
+body{text-autospace:normal;text-spacing-trim:trim-start;hanging-punctuation:first allow-end;font-synthesis:none}
+pre,code,kbd,samp,var{text-autospace:no-autospace}
+input,textarea,select{text-autospace:no-autospace}
+}
 

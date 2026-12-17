@@ -2463,5 +2463,67 @@ class AccessibilityUiTest(unittest.TestCase):
 
 
 
+    def test_slow_update_hybrid_pointer_and_reduced_data(self):
+        # 画面の更新が遅い端末ではアニメーションや遷移が残像・
+        # ちらつきになり、指でも触れるハイブリッド端末では主入力
+        # がマウスのため粗いポインタ向けのタップ領域が効かず、
+        # データ節約設定では装飾の背景画像まで取得していたため、
+        # 動きの停止・タップ領域・背景画像の省略で示す
+        # （タスクDE）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("@media(update:slow){", css)
+            self.assertIn("*{animation:none!important;"
+                          "transition:none!important}", css)
+            self.assertIn("@media(any-pointer:coarse){", css)
+            self.assertIn("input[type=checkbox],input[type=radio]"
+                          "{min-width:24px;min-height:24px}", css)
+            self.assertIn("summary{min-height:40px}", css)
+            self.assertIn("@media(prefers-reduced-data:reduce){", css)
+            self.assertIn("*{background-image:none!important}", css)
+
+    def test_print_expands_targets_and_keeps_meaning_colors(self):
+        # 印刷ではリンク先や略語の説明が紙に残らず、強調・進捗・
+        # メーターの色も省かれて意味が伝わらず、閉じた折りたたみ
+        # の中身も紙に出なかったため、リンク先と説明の併記・色の
+        # 保持・折りたたみの展開をそろえる（タスクDE）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn('a[href^="http"]::after,'
+                          'a[href^="mailto:"]::after', css)
+            self.assertIn('{content:" (" attr(href) ")";'
+                          'overflow-wrap:anywhere}', css)
+            self.assertIn('abbr[title]::after'
+                          '{content:" (" attr(title) ")"}', css)
+            self.assertIn("mark,progress,meter"
+                          "{-webkit-print-color-adjust:exact;"
+                          "print-color-adjust:exact}", css)
+            self.assertIn("details::details-content"
+                          "{content-visibility:visible}", css)
+
+    def test_japanese_typesetting_spacing_without_synthesis(self):
+        # 日本語と英数字の境目や行頭の約物はブラウザ既定の間隔の
+        # ままで詰まって読みにくく、斜体や太字の無い書体では
+        # 機械的に傾け・太らせた文字になっていたため、字間の
+        # 自動調整と合成なしへそろえる（コード・入力欄は字位置が
+        # ずれるため自動調整の対象外）（タスクDE）。
+        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        remote_css = (ROOT / "static" / "remote.css").read_text(
+            encoding="utf-8")
+        for css in (self.css, dev, remote_css):
+            self.assertIn("body{text-autospace:normal;"
+                          "text-spacing-trim:trim-start;"
+                          "hanging-punctuation:first allow-end;"
+                          "font-synthesis:none}", css)
+            self.assertIn("pre,code,kbd,samp,var"
+                          "{text-autospace:no-autospace}", css)
+            self.assertIn("input,textarea,select"
+                          "{text-autospace:no-autospace}", css)
+
+
 if __name__ == "__main__":
     unittest.main()
