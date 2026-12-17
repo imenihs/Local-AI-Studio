@@ -62,6 +62,79 @@ class TestV061(unittest.TestCase):
         self.assertEqual([f['text'] for f in frames if f['type']=='token'],['answer'])
         self.assertEqual(frames[-1]['type'],'done')
         self.assertEqual(self.c.get('/api/chats/'+self.id).json()[-1]['content'],'answer')
+    def staged_chat(self, size, history=False, fail='', mode='review'):
+        self.m.CONFIG.update(max_context=32768,model_context_limits={'qwen':32768,'gemma':16384})
+        context=[{'role':'system','content':'必須規約'+'規'*size}]
+        if history:
+            context.extend([{'role':'user','content':'旧'*14000},{'role':'assistant','content':'old'}])
+        context.append({'role':'user','content':'今回の依頼'})
+        self.m.build_context=lambda *args,**kwargs: context
+        async def infer(h,model,messages,stream=False,**extra):
+            self.calls.append((model,messages,extra))
+            self.assertIn('必須規約',messages[0]['content'])
+            self.assertTrue(any(m['content']=='今回の依頼' for m in messages))
+            if len(self.calls)==1:
+                text='一次案の内容'
+            elif model=='gemma':
+                if fail=='specialist':raise RuntimeError('offline')
+                text='専'*30000 if fail=='huge' else '専門案の内容'
+            else:
+                if fail=='final':raise RuntimeError('offline')
+                if fail=='stream':
+                    yield {'message':{'content':'途中の本文'}}
+                    raise RuntimeError('offline')
+                text='最終回答の内容'
+            yield {'message':{'content':text}}
+            yield {'done':True,'done_reason':'stop'}
+        self.m.infer=infer
+        r=self.c.post('/api/chat',json={'chat_id':self.id,'mode':mode,'text':'今回の依頼'})
+        events=[json.loads(line) for line in r.text.splitlines()]
+        self.assertEqual(events[-1]['type'],'done',events[-1])
+        saved=self.c.get('/api/chats/'+self.id).json()[-1]['content']
+        self.assertEqual(saved,''.join(f['text'] for f in events if f['type']=='token'))
+        return saved
+
+    def test_stage_history_repacked(self):
+        self.assertEqual(self.staged_chat(1500,history=True),'最終回答の内容')
+        self.assertEqual([x[0] for x in self.calls],['qwen','gemma','qwen'])
+        self.assertFalse(any(m['content']=='old' for m in self.calls[1][1]))
+        self.assertIn('専門案の内容',self.calls[2][1][-1]['content'])
+
+    def test_stage_oversized_rules_keep_final(self):
+        saved=self.staged_chat(16300)
+        self.assertEqual([x[0] for x in self.calls],['qwen','qwen'])
+        self.assertIn('容量不足',saved)
+        self.assertIn('一次案の内容',self.calls[-1][1][-1]['content'])
+        self.assertIn('最終回答の内容',saved)
+
+    def test_stage_specialist_offline(self):
+        saved=self.staged_chat(250,fail='specialist',mode='detail')
+        self.assertIn('応答エラー',saved)
+        self.assertIn('最終回答の内容',saved)
+
+    def test_stage_final_failure_saves_drafts(self):
+        saved=self.staged_chat(250,fail='final')
+        for token in ('最終回答未完了','一次案の内容','専門案の内容'):
+            self.assertIn(token,saved)
+
+    def test_stage_interrupted_stream_saved_once(self):
+        saved=self.staged_chat(250,fail='stream')
+        self.assertIn('最終回答未完了',saved)
+        self.assertEqual(saved.count('途中の本文'),1)
+
+    def test_stage_final_reference_fitted(self):
+        saved=self.staged_chat(3400,fail='huge')
+        self.assertEqual(saved,'最終回答の内容')
+        self.assertIn('…(抜粋)',self.calls[-1][1][-1]['content'])
+        self.assertIn('必須規約',self.calls[-1][1][0]['content'])
+
+    def test_stage_generation_adjusted(self):
+        saved=self.staged_chat(14000)
+        self.assertEqual(saved,'最終回答の内容')
+        self.assertEqual(self.calls[1][0],'gemma')
+        self.assertLess(self.calls[1][2]['options']['num_predict'],2400)
+        self.assertFalse(self.calls[1][2]['think'])
+
     def test_title(self):
         self.assertEqual(self.c.get('/api/chats/old/ide').json()['title'],'CLAUDE.md 設計 "rule"')
         self.c.patch('/api/chats/'+self.id,json={'title':'  new\n title\t"ok"  ','project_id':None}).raise_for_status()
