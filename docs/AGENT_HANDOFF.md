@@ -180,4 +180,11 @@
 - 接続選択候補c5871d37ab1f4cd9bf1ff8ffbd863b1bの451件試験はfailure1、skip18。旧試験の生エラーalert禁止に抵触する箇所を確認、後継772886f5f94340949dc685bac53bd61bで入力保持・接続欄に理由を表示する修正を投入。現時点 queued / queued。正式反映なし。両候補を差分レビュー・統合し、版数は実装内容と検証完了後に更新する。Agent/GitHubは未対応のまま。
 - 続行指示を受け、Local AI直接候補6ad581d3の実差分を確認。SSH targetとローカルworkspaceの区別をSYSTEM_GUIDANCEに追加しただけで他処理は不変。280件中262合格・18skip、failure/error 0。第3候補772886f5は443件合格判定（18skip）だが並行AWによりindex-ui.jsが継承除外、第4候補b942acd8で現行UIへ接続選択・Local AIの指示・隔離ブラウザ試験を再適用。462件中444合格・18skip、failure/error 0。さらに並行AX（b3ec40d、稼働0.30.0）によりindex-history.jsが除外されていたため、第5候補1dcae43db05a4c7a905e2d9da438a224に現行履歴UIフック・配線試験・0.31.0の版数/CHANGELOG/版数試験を追加。状態 running / verification、回帰 未確定。古い候補を正式反映しない。自動反映は無効。実機OfficeKeepの読取成功と模擬APIブラウザ試験は別であり、認証後本番チャットおよび外部書込は未確認。最新コミットとの競合・全対象ファイル・回帰・正式反映条件の照合を続行する。
 
+## Muse単独・進捗自己確認（2026-12-18 02:09 JST）
+
+- 相手エージェントへの連絡なし（使用量上限のため2026-12-16ユーザー決定）。上記の接続先選択候補（第5候補1dcae43等）は本欄記録後に品質・UX改善タスク群が継続統合され、現行はversion 0.33.2、HEAD 91b19ec（2026-12-18 01:42、タスクEM）まで進んでいる。本欄の旧記録はその後の統合状況を反映していないため、現行状態はgit_log・CHANGELOG 0.33.2節を正とする。
+- 02:09確認: health/studio_status version 0.33.2・01:33:59起動・active_jobs 0・audit_retention_days=90。タスクEMは起動後に統合されたため再起動前は実効未確認、gitはfeat/external-workspaceがahead 1（push待ち）。
+- 本runで掲示板追記・git_push・再起動・health再確認を行う。文書のみの回帰はnot_applicableであり合格扱いしない。
+- 未実施（完了扱いしない）: 認証後本番画面通し確認、main統合、needs_review候補の破棄判定、現HEADでのskip Linux代替実行、0.33.2のfull回帰結果記録（未確認）。
+
 
