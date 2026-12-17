@@ -267,5 +267,115 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
                 "outline-offset:2px}", css)
 
 
+    def test_link_and_state_marker_alt_text(self):
+        # リンク・状態の印（↗・↓・✉・☎・▾・
+        # ▲▼）は見た目だけの記号で、読み上げ
+        # では記号名が読まれたり、aria-haspopup・
+        # aria-sortで既に伝わる状態が二重に
+        # なったりしたため、生成コンテンツの
+        # 代替テキストで意味を伝える（状態と
+        # 重複する印は空にする）（タスクDY）。
+        for css in self.screens:
+            self.assertIn(
+                'a[target=_blank]::after'
+                '{content:" ↗" / "（別窓）"}', css)
+            self.assertIn(
+                'a[download]:not([target=_blank])'
+                ':not([aria-haspopup])::after'
+                '{content:" ↓" / "（ダウンロード）"}',
+                css)
+            self.assertIn(
+                'a[href^="mailto:"]:not([download])'
+                ':not([target=_blank])'
+                ':not([aria-haspopup])::after'
+                '{content:" ✉" / "（メール）"}', css)
+            self.assertIn(
+                'a[href^="tel:"]:not([download])'
+                ':not([target=_blank])'
+                ':not([aria-haspopup])::after'
+                '{content:" ☎" / "（電話）"}', css)
+            self.assertIn(
+                '[aria-haspopup]'
+                ':not([aria-haspopup=false])::after'
+                '{content:" ▾" / ""}', css)
+            self.assertIn(
+                '[aria-sort=ascending]::after'
+                '{content:" ▲" / ""}', css)
+            self.assertIn(
+                '[aria-sort=descending]::after'
+                '{content:" ▼" / ""}', css)
+
+    def test_rtl_direction_reverses_start_side(self):
+        # 右から左へ読む言語（dir=rtl）では引用
+        # の線・表の題名・先頭列の固定・スキップ
+        # リンク等が左側に残って行頭と合わな
+        # かったため、行頭側へ反転する
+        # （タスクDY）。
+        for css in self.screens:
+            self.assertIn(
+                "blockquote:dir(rtl){border-left:0;"
+                "padding-left:0;"
+                "border-right:3px solid var(--border);"
+                "padding-right:12px}", css)
+            self.assertIn(
+                "caption:dir(rtl){text-align:right}",
+                css)
+            self.assertIn(
+                ".skipLink:dir(rtl){left:auto;"
+                "right:calc(8px + "
+                "env(safe-area-inset-right))}", css)
+            self.assertIn(
+                "input[type=file]:dir(rtl)"
+                "::file-selector-button"
+                "{margin-right:0;margin-left:.6em}",
+                css)
+            self.assertIn(
+                "input:dir(rtl)"
+                "::-webkit-date-and-time-value"
+                "{text-align:right}", css)
+            self.assertIn(
+                "@media screen and (min-width:701px){\n"
+                "thead th:first-child:dir(rtl),"
+                "tbody th:first-child:dir(rtl),"
+                "tbody td:first-child:dir(rtl),"
+                "tfoot th:first-child:dir(rtl),"
+                "tfoot td:first-child:dir(rtl)"
+                "{left:auto;right:0;"
+                "box-shadow:inset 1px 0 0 "
+                "var(--border)}", css)
+
+    def test_browser_inner_parts_and_readonly_cursor(self):
+        # 量の目盛り（meter）の注意・危険の域は
+        # WebKit系の内部部品だけ色をそろえて
+        # おり、Firefoxでは通常の色のままだった
+        # ためそろえ、折りたたみの三角・入力欄
+        # の内側枠・読み取り専用欄のカーソルも
+        # ブラウザ・状態でそろえる（タスクDY）。
+        for css in self.screens:
+            self.assertIn(
+                "meter:-moz-meter-sub-optimum"
+                "::-moz-meter-bar"
+                "{background:var(--warn,#e5c17a)}",
+                css)
+            self.assertIn(
+                "meter:-moz-meter-sub-sub-optimum"
+                "::-moz-meter-bar"
+                "{background:var(--bad,#ff9b9b)}",
+                css)
+            self.assertIn(
+                "summary::-webkit-details-marker"
+                "{color:var(--accent)}", css)
+            self.assertIn(
+                "input::-moz-focus-inner"
+                "{border:0;padding:0}", css)
+            self.assertIn(
+                "input[readonly]:not(:disabled),"
+                "textarea[readonly]:not(:disabled),"
+                "input[aria-readonly=true]"
+                ":not(:disabled),"
+                "textarea[aria-readonly=true]"
+                ":not(:disabled){cursor:text}", css)
+
+
 if __name__ == "__main__":
     unittest.main()

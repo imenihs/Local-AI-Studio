@@ -1106,5 +1106,42 @@ li:target-within:not(:target){outline:1px dashed var(--accent);outline-offset:2p
 }
 th[scope=row],th[scope=rowgroup]{text-align:start}
 th[scope=col],th[scope=colgroup]{text-align:center}
+/* リンク・状態の印（↗・↓・✉・☎・▾・▲▼）は
+   見た目だけの記号で、読み上げでは記号名が
+   読まれたり、aria-haspopup・aria-sortで既に
+   伝わる状態が二重になったりしたため、生成
+   コンテンツの代替テキストで意味を伝える
+   （状態と重複する印は空にする）。右から左へ
+   読む言語（dir=rtl）では引用の線・表の題名・
+   先頭列の固定・スキップリンク等が左側に残って
+   行頭と合わなかったため、行頭側へ反転する。
+   量の目盛り（meter）の注意・危険の域は
+   WebKit系の内部部品だけ色をそろえており、
+   Firefoxでは通常の色のままだったためそろえ、
+   折りたたみの三角・入力欄の内側枠・読み取り
+   専用欄のカーソルもブラウザ・状態で
+   そろえる（タスクDY）。 */
+@media screen{
+a[target=_blank]::after{content:" ↗" / "（別窓）"}
+a[download]:not([target=_blank]):not([aria-haspopup])::after{content:" ↓" / "（ダウンロード）"}
+a[href^="mailto:"]:not([download]):not([target=_blank]):not([aria-haspopup])::after{content:" ✉" / "（メール）"}
+a[href^="tel:"]:not([download]):not([target=_blank]):not([aria-haspopup])::after{content:" ☎" / "（電話）"}
+[aria-haspopup]:not([aria-haspopup=false])::after{content:" ▾" / ""}
+[aria-sort=ascending]::after{content:" ▲" / ""}
+[aria-sort=descending]::after{content:" ▼" / ""}
+blockquote:dir(rtl){border-left:0;padding-left:0;border-right:3px solid var(--border);padding-right:12px}
+caption:dir(rtl){text-align:right}
+.skipLink:dir(rtl){left:auto;right:calc(8px + env(safe-area-inset-right))}
+input[type=file]:dir(rtl)::file-selector-button{margin-right:0;margin-left:.6em}
+input:dir(rtl)::-webkit-date-and-time-value{text-align:right}
+meter:-moz-meter-sub-optimum::-moz-meter-bar{background:var(--warn,#e5c17a)}
+meter:-moz-meter-sub-sub-optimum::-moz-meter-bar{background:var(--bad,#ff9b9b)}
+summary::-webkit-details-marker{color:var(--accent)}
+input::-moz-focus-inner{border:0;padding:0}
+input[readonly]:not(:disabled),textarea[readonly]:not(:disabled),input[aria-readonly=true]:not(:disabled),textarea[aria-readonly=true]:not(:disabled){cursor:text}
+}
+@media screen and (min-width:701px){
+thead th:first-child:dir(rtl),tbody th:first-child:dir(rtl),tbody td:first-child:dir(rtl),tfoot th:first-child:dir(rtl),tfoot td:first-child:dir(rtl){left:auto;right:0;box-shadow:inset 1px 0 0 var(--border)}
+}
 
 
