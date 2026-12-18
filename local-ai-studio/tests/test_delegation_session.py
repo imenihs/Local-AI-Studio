@@ -641,3 +641,56 @@ class Draft7Test(unittest.TestCase):
             self.assertTrue(result['cancel_requested'])
             listed = service.list_delegation_sessions(limit=5)
             self.assertTrue(listed['sessions'][0]['cancel_requested'])
+
+    def test_thinking_progress_and_phase_history(self):
+        # §34: thinking本文は保存せず文字数だけを進展として出し、
+        # phase遷移履歴が時刻付きで辿れること。
+        import asyncio
+        from studio.delegation import record_phase, record_thinking
+
+        async def ask(role, prompt, partial_sink=None, phase_sink=None):
+            record_thinking(phase_sink, 120)
+            record_thinking(phase_sink, 80)
+            record_phase(phase_sink, 'generating')
+            return '回答'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            service = self._service(tmp, ask=ask)
+            result = asyncio.run(service.specialist(
+                'review', '答えて', fetch_urls=False,
+                budget_class='quick'))
+            self.assertEqual(result['status'], 'complete')
+            self.assertEqual(result['thinking_chars'], 200)
+            phases = [h['phase'] for h in result['phase_history']]
+            self.assertEqual(phases[0], 'waiting_resource')
+            self.assertIn('thinking', phases)
+            self.assertEqual(phases[-1], 'done')
+            self.assertTrue(all('at' in h
+                                for h in result['phase_history']))
+            listed = service.list_delegation_sessions(limit=5)
+            self.assertEqual(listed['sessions'][0]['thinking_chars'], 200)
+            self.assertTrue(listed['sessions'][0]['phase_history'])
+
+    def test_quarantine_retention_exceeded_is_explicit(self):
+        # §34: 保持目安超過が整理判断材料として明示されること。
+        import os as _os
+        import time as _time
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'sessions.json'
+            path.write_text('{broken', encoding='utf-8')
+            store = SessionStore(path)
+            store.list()
+            health = store.record_health()
+            self.assertEqual(health['quarantine_cleanup_candidates'], 0)
+            self.assertFalse(
+                health['corrupt_quarantined_details'][0]
+                ['retention_exceeded'])
+            quarantined = Path(tmp) / health['corrupt_quarantined'][0]
+            old = _time.time() - 100 * 86400
+            _os.utime(quarantined, (old, old))
+            health = store.record_health()
+            self.assertEqual(health['quarantine_cleanup_candidates'], 1)
+            self.assertTrue(
+                health['corrupt_quarantined_details'][0]
+                ['retention_exceeded'])
+            self.assertGreater(health['quarantine_oldest_age_days'], 90)
