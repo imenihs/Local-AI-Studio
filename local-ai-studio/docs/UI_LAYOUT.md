@@ -1,5 +1,7 @@
 # UIボタン配置の分類
 
+> 役割: UI入口と操作配置の詳細設計。参照体系は [INDEX.md](../../docs/INDEX.md)。認可・接続方式・実装状況はそれぞれの所管文書が正本。
+
 ボタン・入口の棚卸しと再配置の記録（2026-12-17）。新しいボタンを足すときは
 まずこの分類のどれかに当てはめ、同じ遷移先・同じ操作の入口を2つ作らない。
 入口を寄せるときは、遷移先から戻る導線（戻るリンク）を必ず残す。
@@ -88,5 +90,4 @@ GitHub各パネルの登録・接続確認・実行、資源割当の保存、�
 配布物（static/・studio/・agent/・tools/・tests/・ルートのソース・
 config.json 等）へ実環境の値がプレースホルダ・例示・既定値として
 再混入しないよう、tests/test_no_real_values.py が検出する。
-CHANGELOG.md と docs/ は作業記録のため対象外、config.local.json は
-実設定そのもののため対象外とする判断をテスト側にも明記した。
+現行テストの検査範囲として CHANGELOG.md と docs/、config.local.json は対象外。検査対象外であることは実値の公開許可を意味しない。公開物の規約は [DEVELOPMENT_PROCESS.md](../../docs/DEVELOPMENT_PROCESS.md) を正とする。
