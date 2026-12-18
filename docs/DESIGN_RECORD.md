@@ -5,9 +5,11 @@
 > 実装の状態は [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)、動作確認は [VERIFICATION.md](VERIFICATION.md) で別に管理する。
 > 既存の実装済み設計・節番号・出典は保持する。採番・移行は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) に従う。
 
-初期記録（2026-12-13）として稼働版 v0.7.3 の確定設計を要約し、その後実装・統合された設計（§7〜§12）を追記してきた。現行稼働版は v0.10.0（2026-12-16 health確認）。各項目に出典を添える。コードと文書で確認できないことは書かない。
+初期記録（2026-12-13）は v0.7.3 時点、§7〜§12はその後の設計記録。v0.10.0 は2026-12-16の当時のhealth確認であり、現行版を示さない。各項目に出典を添える。コードと文書で確認できないことは書かない。
 
 ## 1. 候補ソース方式（稼働版を書き換えない）
+
+**設計ID: A**
 
 - 開発ジョブは稼働版を直接書き換えず、`.localai-work/JOB_ID/candidate/` に候補ソースを作って編集する。候補版には本番 DB や API キーをコピーしない。
 - `manifest.json` に変更対象と元ファイルの SHA-256 を記録し、`changes.diff` に全差分を保存する。編集は投入時点のソースに束縛され、元ファイルが変わっていたら中止する。
@@ -20,6 +22,8 @@
 
 ## 2. ジョブ状態管理
 
+**設計ID: B**
+
 - ジョブ状態は SQLite の `dev_jobs` テーブルで永続化する。状態は `queued` / `running` / `needs_review` / `failed` / `cancelled` / `interrupted`。段階（stage）とエラー、要求、結果を保持する。
 - 同時に複数ジョブを登録しても候補開発処理は順次実行する。キュー上限、段階別制限時間、ストリーム無応答の上限、全体時間制限、GPU ロック、キャンセルを持つ。重複投入防止に `client_request_id` を使う。
 - サーバー再起動時は `queued` / `running` のジョブを `interrupted` 扱いにし、自動で再開・再適用しない。再試行は明示的な要求でのみ行い、対象は `failed` / `cancelled` / `interrupted` のジョブに限る。
@@ -29,6 +33,8 @@
 出典: `local-ai-studio/studio/jobs.py`（`Jobs.__init__`、`list`、`retry`、`run_timed`）、`local-ai-studio/studio/workflows.py`、`docs/archive/RELEASE_073.md`
 
 ## 3. 役割分担
+
+**設計ID: C**
 
 - 外部監督 AI（ChatGPT / Codex / Muse 等）は要件・設計・監査・難問を担当する。
 - Qwen は計画、編集対象・修正範囲の選択、原因候補の整理を担当する（role: `planning`、`general`）。
@@ -43,6 +49,8 @@
 
 ## 4. MCP 公開範囲
 
+**設計ID: D**
+
 - `/mcp` は `initialize`、`ping`、`tools/list`、`tools/call` を実装した Streamable HTTP の簡易アダプタ。ローカル MCP クライアント用に標準入出力ブリッジ `mcp_bridge.py` を同梱する。
 - 公開ツールは大きく次の範囲。専門モデルへの委任（`delegate_planning` / `delegate_code` / `delegate_design` / `delegate_review` / `delegate_test_design`）、開発ジョブの投入・状態・差分・キャンセル・再試行・イベント・候補ソース取得、決定的パッチ（`submit_supervisor_patch`、§8）、開発計画（workflow）の投入・一覧・状態・再開・中止、ワークスペースのファイル一覧・ソース読み（ローカルで明示許可した場合のみ）、非実行の構文検査（`verify_code`）、git ツール（§7）、Web ページ取得・要約（`read_web_page` / `summarize_web_page`）、VRAM 状態・履歴・ポリシー・ベンチマーク、開発基盤の健全性（`get_development_health`）、IDE 診断メタデータ。リモート開発方式 A/C/B のツール（`remote_status`、`ssh_operation` / `ssh_plan`、`agent_submit_operation` / `agent_list_jobs` / `agent_cancel_job`、`github_verify_sha` / `github_exit_status` / `github_create_work_branch` / `github_create_pull_request` / `github_merge_pull_request` / `github_delete_work_branch`）、`studio_status` / `studio_restart`（再起動はローカル設定 `allow_mcp_restart` の明示有効化時のみ）、git の commit / fetch / pull / push（push は `allow_git_push` 明示有効化と `confirm=true` が必要）も実装済みである。A/C/B の実効可否は対象登録とローカル設定に依存し、`get_development_health` で確認する（2026-12-16 時点では ssh/agent/github とも未有効化）。
 - MCP から任意シェル実行はできない。本番反映は §1 の auto_promote 例外を除き MCP からはできない。実行許可（ホスト試験実行など）をリモート API から変更することもできない。
@@ -53,6 +61,8 @@
 
 ## 5. ワークスペース登録方式
 
+**設計ID: E**
+
 - 開発対象は `config.json` の `development.workspaces` に、名前とローカルパスの対応で登録する。未指定なら `self` が自分自身のプロジェクトルートになる。別プロジェクトは、ローカル設定で必要なルートだけを指定して登録する。
 - ジョブ投入時はワークスペース名で対象を指定する。未登録の名前、存在しないパス、開発機能が無効な場合はエラーにする。リモートからワークスペースを登録・変更する手段はない。
 - ソース一覧・読み取りは `development.allow_source_read` をローカルで明示許可した場合のみ可能。一覧は最大 500 件、読み取りは最大 400 行・24,000 文字。隠しフォルダ、除外対象、シンボリックリンク経由の外部参照は対象外。
@@ -62,11 +72,15 @@
 
 ## 6. ソース構成
 
+**設計ID: F**
+
 - `studio/` 内でコンテキスト計画、Ollama 転送、IDE 変換、旧互換アダプタ、SQLite 初期化、資料抽出、RAG 検索、Markdown 変換、開発ジョブ、ワークフロー、実測評価、イベント保存、検証、Git 履歴を分離している。`app.py` は既存 API・チャットのオーケストレーションを保持する。ディレクトリ名は v0.7 由来の `studio07` から `studio` へ改名した（2026-12-13）。互換シムは置かないため、改名前に作られた候補（旧パスを参照する manifest を持つもの）は改名後に正式反映しないこと。全面リファクタリングはしていない。
 
 出典: `docs/archive/RELEASE_073.md`、`docs/DEVELOPMENT.md` §1
 
 ## 7. 外部プロジェクト汎用化（実装済み）
+
+**設計ID: G**
 
 - Local AI Studio は自己改修専用ではない。`development.workspaces` に登録した他プロジェクトも同じ候補方式で対象になる。対象プロジェクトの `CLAUDE.md` / `AGENTS.md` / `Agents.md`（ルートと編集対象の親ディレクトリ）を読み、計画・実装・レビューのプロンプトへ注入し、SHA-256 を manifest と結果に記録する。見つからない場合はその旨を明示する。Local AI Studio 専用の文書を対象プロジェクトへ生成せず、指示ファイルは安全原則を上書きできない。
 - 編集対象は PHP・TypeScript・SQL・Makefile 等の一般的なテキストソースに対応する（`EXTS` / `SPECIAL_NAMES`）。秘密ファイル等の除外は従来どおり。
@@ -78,6 +92,8 @@
 
 ## 8. 監督 AI 決定的パッチ（実装済み）
 
+**設計ID: H**
+
 - 監督 AI の正確な編集（完全一致アンカー置換／新規ファイル全文）をローカルモデルを介さず候補へ適用し、構文検査と設定済み回帰試験まで回す経路。原則 `needs_review` で止まるが、`allow_auto_promote` 明示有効化時は `verification_level` が `none` / `related` の場合に限り承認なしで正式反映＋git commit する（§1）。`submit_supervisor_patch` または `mode: "deterministic_patch"`。v0.7.3 の `patch` モードとは別経路。
 - 有効化は `development.allow_deterministic_patch`（初期値無効）の明示許可制。ファイル数上限は `supervisor_patch_max_files`（初期値 32、1〜64）、1 ファイルの編集は最大 64 件。`local_review: true` は拒否し、結果の `model_used` は `false`。
 - `parent_job_id` は `needs_review` 候補に加え、候補が残っている `failed` ジョブも指定できる。基準ずれ時は編集対象を現在の実ソースへ適用（アンカー完全一致 1 回が条件、満たさなければ明示エラー）、編集対象でない継承は落として巻き戻さない。結果は `parent_reconciliation` に記録する。
@@ -87,6 +103,8 @@
 
 ## 9. タイムアウト・待機・失敗分類とバージョン管理（実装済み）
 
+**設計ID: I**
+
 - Ollama ストリームの無通信タイムアウトを 90 秒に一元化し、モデル状態（GPU 待ち／準備・入力処理／生成中／無応答）と最終活動からの経過を表示する。GPU 待ちをモデル無応答と誤分類しない。
 - 失敗原因を `model_idle_timeout` / `step_timeout` / `job_timeout` / `step_error` に分類し、原因と手動復旧の案内を日本語で表示する。自動再試行・再起動後の自動再開はしない。
 - バージョンは `studio/version.py` の `APP_VERSION` を唯一の定義とし、変更履歴は `local-ai-studio/CHANGELOG.md` に候補・未リリースを明記して残す。現行稼働版は v0.10.0（2026-12-16 health確認）。
@@ -94,6 +112,8 @@
 出典: `docs/DEVELOPMENT.md` §11、`local-ai-studio/studio/inference.py`（`MODEL_IDLE_TIMEOUT_SECONDS`）、`local-ai-studio/studio/jobs.py`、`local-ai-studio/studio/version.py`、`local-ai-studio/CHANGELOG.md`
 
 ## 10. 外部プロジェクト開発 A（SSH）・C（エージェント）と Web UI 設定（実装済み、2026-12-13）
+
+**設計ID: J**
 
 - 本来の意図は自己改修専用ではなく、指定した他プロジェクトにも `CLAUDE.md` / `AGENTS.md` を読んでそのプロジェクトに合ったコーディング・テスト・実行をすること（2026-12-13 ユーザ指示）。構築順は A（SSH）→ C（エージェント）→ B（GitHub）。B は同日のユーザ判断で一旦保留されたが、その後再開され実装済みである: GitHub 上の SHA 検証・出口状態確認、プロジェクトごとに固定した作業ブランチの作成、プルリクエスト作成・マージ・作業ブランチ削除を固定操作として提供する（main へ直接開発しない）。実効可否はローカル設定での GitHub ソース登録・有効化に依存し、未有効化時は使えない（2026-12-16 healthでは `github_enabled: false`）。
 - A/C 共通: 固定操作のみ（SSHは期限切れworktree掃除を含む12種）、任意シェル禁止、既存作業ツリー不変の独立 worktree、基準SHA固定と不一致時の適用拒否、固定テストプロファイルのみ実行、結果は succeeded / failed / refused / not_executed / timeout / cancelled を区別し未実施を成功扱いしない、dry-run計画、監査ログ（秘密は記録しない）。開発ジョブ本体へもSSH/エージェントの固定操作列を組み込み、結果をジョブへ束縛する。
@@ -108,6 +128,8 @@
 
 ## 11. 指示矛盾検出とデータ所有者分離（実装済み、2026-12-13）
 
+**設計ID: K**
+
 - 指示ファイルの肯定/否定・必須/禁止・数値・形式の決定的な矛盾を機械検出し、ジョブ/delegate/リモート検証はモデル呼び出し・適用前に停止する。同義語や文脈依存の意味的矛盾は検出保証の対象外として明示する。
 - チャット/プロジェクト/タスクはユーザ不変IDで所有者を記録し、非adminは自分のデータだけにアクセスできる。他人のIDは404、所有者なし既存データはadmin/共有資格のみ。引き継ぎはローカル管理CLIの明示操作のみで、ユーザ管理のadminプロキシ経由可否は従来どおりローカルのみ。
 
@@ -115,11 +137,95 @@
 
 ## 12. 運用の当たり前品質（2026-12-13 ユーザ指示）
 
+**設計ID: L**
+
 - `start.bat` 実行時にウインドウを開かない（Ollama・uvicorn・MCPゲートウェイとも非表示起動、ログは `runtime/logs`、エラー時だけ原因とログ場所が分かる）。
 - ログには日時情報を必須とし追跡可能にする。起動のたびに前回ログを消さない。
 - バージョン表記は実態と一致させ、表示側にハードコードしない。`APP_VERSION` を唯一の定義とし UI はサーバ応答から表示する。
 
 出典: `start.bat`、`local-ai-studio/start.bat`、`local-ai-studio/tools/start-studio.ps1`、`start-ollama.ps1`、`local-ai-studio/studio/version.py`
+
+## 13. マルチユーザー情報空間
+
+**設計ID: M**
+
+- 管理者・開発者・チャット利用は独立した複数選択権限。管理者は他ユーザーの内容を自動的に閲覧できない。
+- 所有者の不変 user_id を情報分離の単位とし、同一所有者のチャット・開発・資料・プロジェクトを必要に応じ横断参照する。別ユーザーの情報を検索・推論・候補・ログへ混入させない。
+- 既存の admin / operator / chat はそれぞれ全3権限 / 開発＋チャット / チャットへ互換移行する。旧データの所有者は推測で割り当てない。
+詳細設計: [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md)。候補履歴・検証結果は VERIFICATION.md に移管。
+
+## 14. 外部プロジェクト開発画面のUX
+
+**設計ID: N**
+
+確定詳細設計は [REMOTE_UX_DESIGN.md](REMOTE_UX_DESIGN.md)（登録済み対象の管理・日常操作を優先する情報構造、バックエンドAPI・権限・固定操作の確認条件を維持）。進捗・候補履歴・実機確認は実装管理と動作確認管理を参照する。
+
+## 15. GitHub直接編集方式の出口設計
+
+**設計ID: O**
+
+Web UI から git 状態・差分・コミット・revert を操作できるようになった
+ことを前提に、出口を次の固定手順とする。機械可読な計画は
+`GitHubSource.exit_plan(branch, base_sha, job_id)` が dry-run で返す
+（実行はしない）。
+
+1. **ブランチ作成**: 基底SHAを固定し、プロジェクト固定の作業ブランチ
+   1本（ソース設定 `branch`、例 `feat/work`）を作る。機能ごとに
+   ブランチを切らない。基底ブランチ（main等）への直接編集はしない。
+   同名ブランチがあれば上書きせず停止する。
+2. **編集**: 決定的パッチで編集し、機能ごとにコミットする。コミット
+   メッセージにジョブIDと検証範囲を記録する。戻し方はコミット単位の
+   revert とする。
+3. **検証**: 先端SHAを `fetch_sha` で取得・一致検証し、独立worktreeで
+   固定テストを実行する。検証記録はSHA+job_idに束縛し、not_run を
+   合格と扱わない。不合格SHAはPRに進めない。
+4. **PR**: 作業ブランチから基底ブランチへのPRを作成し、検証記録を
+   添付する。PR作成に失敗したらブランチを残したまま明示エラーにする。
+5. **レビュー**: 差分と検証範囲（none/related/full）を確認する。
+   形式承認にしないため、未実行の検証は未実行と明示する。
+6. **マージ**: レビュー後に人がマージする。**競合は自動解決しない**。
+   競合したら停止して人の判断を仰ぎ、解消後のSHAを再検証してから
+   マージする。
+7. **ブランチ削除**: マージ完了後に作業ブランチを削除する。削除失敗は
+   明示し、残存ブランチを確認できるようにする。
+8. **再検証**: マージ後SHAを再取得して独立worktreeで再検証する。
+   対象PCへの反映（デプロイ）はマージと分離し、別途承認する。
+   再検証不合格なら revert PR で戻す。
+
+## 16. 監査ログ保持
+
+**設計ID: P**
+
+監査ログに日時を記録する。日次分割と保持期間90日、期限切れ自動削除。旧形式ファイルは保全する。長期の実効確認は VERIFICATION.md。
+
+## 17. ソース・文書サイズ境界
+
+**設計ID: V**
+
+
+- 判断: `MAX_FILE=200,000` バイト（`studio/jobs/paths.py`）は引き上げず維持する。docsは分割して上限未満に保つ運用とする。
+- 単純引き上げを採らない理由: 上限は候補生成・差分・検証・モデル提示の全経路の境界であり、上げると候補サイズと検証時間が際限なく増え、docs肥大化そのものも再発する。候補スナップショット側の別上限（5MB）とは役割が違う。
+- 一時引き上げ→分割→戻す案も採らなかった。理由は前提が誤認で、対象2ファイルは上限未満でMCP編集可能だったため、一時的に境界を緩める必要がなかったこと。真に上限超過した場合はこの案が候補になるが、その際は引き上げ幅を実サイズ直上までとし、分割完了と同じ変更で上限を戻し、期間中は決定的パッチのみに限ること。
+- git経由（MCP外）で直接分割・pushする案も採らない。候補検証・正式反映・監査の経路を迂回し、古いローカル複製からの上書き事故を招くため。
+- 再発防止: 読み取り・投入時のエラーを「存在しない（workspace取り違えの可能性を含む）」と「上限超過（実サイズと上限を明示）」に分離した。docsは本体が上限の半分（約100,000バイト）を超えたら旧節を `docs/archive/` へ原文のまま移す目安とする（今回AGENT_HANDOFFが該当）。
+
+## 18. 設定・公開物の分離
+
+**設計ID: W**
+
+利用環境固有の値はローカル設定で管理する。配布物や公開文書に転記しない。設定変更の権限・許可ネットワークは実際のローカル設定を正とし、文書中の旧実値を運用根拠にしない。具体的な手順は DEVELOPMENT_PROCESS.md と所管設計を参照。
+
+## 19. 文書運用・実装規約
+
+**設計ID: Q / R / S**
+
+日本語コメントと機能単位の分割、文書体系の確定規約は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) を正とする。既存ソース・既存文書への適用進捗は IMPLEMENTATION_STATUS.md を参照する。
+
+## 20. バックアップ、モデル更新、添付、チャット、IDE、回帰
+
+**設計ID: AA / AB / AC / AD / AE / AF**
+
+所管設計は [BACKUP_RESTORE.md](BACKUP_RESTORE.md)、[STUDIO.md](STUDIO.md)、[VSCODE.md](VSCODE.md)、[DEVELOPMENT.md](DEVELOPMENT.md)。個別機能の詳細は所管文書を正とし、本節は関連設計IDとの参照を管理する。
 
 ## 旧文書の扱い
 

@@ -72,19 +72,6 @@ Local AI Studio は、ローカルで稼働する AI を活用し、人の知的
 表面的な現象だけを修正して原因を残さず、同じ原因が他の機能にも存在する場合は影響範囲を調べる。
 本書は個別の実装方式や採用技術を固定しない。採用理由、検討案、検証結果は根拠と実態に基づいて更新する。
 
-## 文書体系
+## 文書参照
 
-文書間で同じ事項を二重に正本化しない。資料の選択は調査目的と必要な根拠によって決める。
-
-| 文書 | 管理する内容 |
-| --- | --- |
-| 本書（PRODUCT_PRINCIPLES.md） | 製品の目的・価値・設計原則 |
-| [USAGE_SCENARIOS.md](USAGE_SCENARIOS.md) | 利用目的・ワークフロー・達成条件 |
-| [CLAUDE.md](../CLAUDE.md) | 開発手順・コーディング規約・Git運用 |
-| [DESIGN_RECORD.md](DESIGN_RECORD.md) | 確定詳細設計・採用理由・受入条件 |
-| [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) | ドラフト設計・課題・検討内容 |
-| [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | 実装チェックリスト・進捗 |
-| [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) | 却下設計・理由・再検討条件 |
-| [VERIFICATION.md](VERIFICATION.md) | 検証方法・結果・未確認事項 |
-
-詳細な開発手順は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md)、その他の文書の位置づけは [README.md](README.md) を参照する。
+文書の役割・正本・参照先は [INDEX.md](INDEX.md) に集約する。製品原則と利用要求は不足・変更時にのみ更新する。
