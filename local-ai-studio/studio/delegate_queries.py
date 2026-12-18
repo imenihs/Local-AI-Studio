@@ -6,6 +6,7 @@ import asyncio
 import json
 import time
 
+from .budget_guidance import outcome_prompt
 from .delegation import ROLES as DELEGATION_ROLES
 
 
@@ -34,7 +35,9 @@ class DelegateQueriesMixin:
     async def continue_work_session(self, work_session_id, prompt, role=None,
                                     workspace=None, files=None, model=None,
                                     thinking=None, budget_class=None,
-                                    budget_seconds=None, output_format='prose'):
+                                    budget_seconds=None, output_format='prose',
+                                    previous_outcome=None,
+                                    previous_outcome_reason=None):
         """checkpointから作業を継続する入口（第二スライス）。
 
         元の目標・受入条件・checkpointの未達条件・統合証拠参照を
@@ -47,6 +50,21 @@ class DelegateQueriesMixin:
             raise ValueError('Unknown work session: ' + str(work_session_id))
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError('prompt is required for continuation')
+        # 継続時の前回採否同時記録（§42）。任意であり、指定なしでも
+        # 継続できる。記録先が無い指定は黙って捨てず明示エラーにする。
+        if previous_outcome is not None:
+            if previous_outcome not in ('adopted', 'partial', 'rejected'):
+                raise ValueError(
+                    'previous_outcome must be adopted, partial or rejected')
+            if previous_outcome_reason is not None and (
+                    not isinstance(previous_outcome_reason, str)
+                    or len(previous_outcome_reason) > 4000):
+                raise ValueError(
+                    'previous_outcome_reason must be a string up to '
+                    '4000 chars')
+            if not (work.get('delegation_ids') or []):
+                raise ValueError(
+                    'previous_outcome requires a previous delegation')
         role = role or work.get('role') or 'review'
         if role not in DELEGATION_ROLES:
             raise ValueError('Unknown role: ' + str(role))
@@ -82,6 +100,12 @@ class DelegateQueriesMixin:
         if claim_token == 'not_applicable':
             claim_token = None
         delegation_ids = work.get('delegation_ids') or []
+        previous_recorded = None
+        if previous_outcome is not None:
+            # 到達状態は変えず採否だけを残す（§41・§42）。
+            previous_recorded = self.record_delegation_outcome(
+                delegation_ids[-1], previous_outcome,
+                previous_outcome_reason)
         try:
             result = await self.specialist(
                 role, prompt, workspace=workspace, files=files, model=model,
@@ -97,6 +121,8 @@ class DelegateQueriesMixin:
                 self._work_sessions.release_continuation_claim(
                     work_session_id, 'work_session_id', claim_token)
             raise
+        if previous_recorded is not None and isinstance(result, dict):
+            result['previous_outcome_recorded'] = previous_recorded
         if claim_token is not None and isinstance(result, dict) and \
                 result.get('work_session_id'):
             self._work_sessions.bind_continuation_claim(
@@ -108,7 +134,12 @@ class DelegateQueriesMixin:
         found = self._sessions.get(session_id)
         if found is None:
             raise ValueError('Unknown delegation session: ' + str(session_id))
-        return found
+        # 回収応答へ未記録案内を付ける（§42）。記録自体は変えない。
+        result = dict(found)
+        result['outcome_prompt'] = outcome_prompt(
+            session_id, found.get('status'),
+            (found.get('outcome') or {}).get('outcome'))
+        return result
 
     async def cancel_delegation_session(self, session_id,
                                         wait_seconds=10):

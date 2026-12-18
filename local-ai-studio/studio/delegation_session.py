@@ -5,7 +5,7 @@
 import hashlib, json, os, re, threading, time, uuid
 from pathlib import Path
 
-from .budget_guidance import summarize_budget_history
+from .budget_guidance import FINISHED_STATUSES, summarize_budget_history
 from .record_store import JsonRecordStore
 from .textutil import estimate, fit_text
 
@@ -681,6 +681,12 @@ class SessionStore(JsonRecordStore):
                 'rejections': len(s.get('rejections') or []),
                 # 最新の採否（§41）。未記録はNoneで不採用と区別する。
                 'outcome': (s.get('outcome') or {}).get('outcome'),
+                # 付け忘れ防止（§42）。一覧は密度を下げないよう
+                # 真偽だけを出し、案内本文は回収応答側に置く。
+                'outcome_unrecorded': (
+                    s.get('status') in FINISHED_STATUSES
+                    and (s.get('outcome') or {}).get('outcome')
+                    not in ('adopted', 'partial', 'rejected')),
             })
         return {'sessions': out, 'total': len(sessions),
                 'reserve_summary': reserve_summary,

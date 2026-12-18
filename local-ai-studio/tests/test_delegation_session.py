@@ -638,8 +638,25 @@ class SessionStoreConcurrencyTest(unittest.TestCase):
             self.assertEqual(listed[a['session_id']]['outcome'],
                              'adopted')
             self.assertIsNone(listed[c['session_id']]['outcome'])
+            # §42: 一覧は未記録の真偽だけを出し、記録済みはFalse。
+            self.assertFalse(
+                listed[a['session_id']]['outcome_unrecorded'])
+            self.assertTrue(
+                listed[c['session_id']]['outcome_unrecorded'])
             with self.assertRaises(ValueError):
                 store.record_outcome(a['session_id'], 'unknown')
+
+    def test_outcome_prompt_only_unrecorded_finished(self):
+        # §42: 案内は未記録の終了済みだけ。記録済み・実行中・
+        # 集計対象外の状態では出さず、必須化もしない。
+        from studio.budget_guidance import outcome_prompt
+        prompt = outcome_prompt('sid1', 'complete', None)
+        self.assertTrue(prompt['unrecorded'])
+        self.assertIn('record_delegation_outcome', prompt['how'])
+        self.assertIn('必須ではなく', prompt['how'])
+        self.assertIsNone(outcome_prompt('sid1', 'complete', 'adopted'))
+        self.assertIsNone(outcome_prompt('sid1', 'running', None))
+        self.assertIsNone(outcome_prompt('sid1', 'cancelled', None))
 
     def test_update_if_status_guards_final_state(self):
         with tempfile.TemporaryDirectory() as tmp:

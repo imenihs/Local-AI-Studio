@@ -588,7 +588,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 elif name=='get_delegation_session':result=get_delegation_session(args.get('session_id'))
                 elif name=='list_work_sessions':result=list_work_sessions(args.get('limit',20),args.get('status'))
                 elif name=='get_work_session':result=get_work_session(args.get('work_session_id'))
-                elif name=='continue_work_session':result=await continue_work_session(args.get('work_session_id'),args.get('prompt'),role=args.get('role'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),output_format=args.get('output_format','prose'))
+                elif name=='continue_work_session':result=await continue_work_session(args.get('work_session_id'),args.get('prompt'),role=args.get('role'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),output_format=args.get('output_format','prose'),previous_outcome=args.get('previous_outcome'),previous_outcome_reason=args.get('previous_outcome_reason'))
                 elif name=='reject_delegation_session':result=reject_delegation_session(args.get('session_id'),args.get('category'),args.get('text'))
                 elif name=='record_delegation_outcome':result=record_delegation_outcome(args.get('session_id'),args.get('outcome'),args.get('reason'))
                 elif name=='cancel_delegation_session':result=await cancel_delegation_session(args.get('session_id'))

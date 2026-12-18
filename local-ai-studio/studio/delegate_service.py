@@ -22,6 +22,7 @@ from .delegation_session import (EXTENSION_RATIO, ResourceWaitTimeout,
                                  parse_file_spec, resource_wait_limit,
                                  resolve_budget, validate_coverage)
 from .project_instructions import collect_instructions, require_instructions
+from .budget_guidance import outcome_prompt
 from .delegate_context import DelegateContextMixin
 from .delegate_loop import DelegateLoopMixin
 from .delegate_queries import DelegateQueriesMixin
@@ -528,6 +529,10 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             'continuation': ({'session_id': sid,
                               'how': 'delegate_* に session_id を指定して継続'}
                              if final_status != 'complete' else None),
+            # 採否未記録の案内（§42）。未記録のときだけ出し、
+            # 記録を必須化しない。
+            'outcome': None,
+            'outcome_prompt': outcome_prompt(sid, final_status, None),
             **({'web_sources': status} if status else {}),
         }
         if instructions is not None:
@@ -556,6 +561,10 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 current.get('cancel_requested_at'))
             envelope['cancel_requested_at'] = current.get(
                 'cancel_requested_at')
+            envelope['outcome'] = (current.get('outcome') or {}).get(
+                'outcome')
+            envelope['outcome_prompt'] = outcome_prompt(
+                sid, envelope['status'], envelope['outcome'])
             return envelope
         # 作業セッションへ到達点・未達条件・継続入口を残す（checkpoint）。
         # 追加取得分の証拠参照も実取得分だけを足す。

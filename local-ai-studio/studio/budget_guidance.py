@@ -4,6 +4,7 @@
 # §39: 全体のモデル×thinking内訳と実測カバレッジ要約を先頭に出す。
 # §40: 直近20件のカバレッジを併記し、古い欠測と現在の記録品質を分ける。
 # §41: 委任成果の採否（採用/一部採用/不採用）をモデル×役割別に併記する。
+# §42: 未記録の終了済み委任へ記録案内を出し、付け忘れを防ぐ（必須化しない）。
 """Budget guidance aggregated from past delegation sessions."""
 from collections import Counter
 
@@ -101,6 +102,25 @@ def _coverage_summary(rows):
 
 # 採否の区分（§41）。到達状態とは別軸で、監督側の採否だけを表す。
 OUTCOMES = ('adopted', 'partial', 'rejected')
+
+
+def outcome_prompt(session_id, status, outcome):
+    """採否未記録の案内（§42）。
+
+    終了済みで未記録のときだけ返す。記録済み・実行中・集計対象外の
+    状態では出さない。記録は必須ではなく、未記録でも回収・継続は
+    止めない。未記録を不採用と数えない（§41）。
+    """
+    if status not in FINISHED_STATUSES or outcome in OUTCOMES:
+        return None
+    return {
+        'unrecorded': True,
+        'session_id': session_id,
+        'how': ('record_delegation_outcome に session_id と '
+                'outcome=adopted/partial/rejected（reason任意）を'
+                '指定して記録。必須ではなく、未記録でも回収・継続は'
+                '止まらない。未記録は不採用と数えない'),
+    }
 
 
 def _outcome_of(session):
