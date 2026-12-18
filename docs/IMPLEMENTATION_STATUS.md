@@ -11,10 +11,10 @@
 
 | 完了 | 設計ID | 対象・項目 | 詳細設計への参照 | 状態・根拠・残作業 | 動作確認への引継ぎ |
 | --- | --- | --- | --- | --- | --- |
-| 未照合 | A-01 | MCP候補方式維持、正式反映はローカル承認 | A（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18現行照合: 候補方式は実働。ただしauto_promote有効化により「正式反映はローカル承認」の旧記述と実態に差異があり、設計側の記述更新要否の判断が残る | VERIFICATION.md |
+| 部分確認 | A-01 | MCP候補方式維持、正式反映はローカル承認 | A（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18現行照合・同日更新: 候補方式は実働。auto_promote有効化（config.local.json）により、related/none検証の候補は承認なしで正式反映・コミットされるのが現行の確定運用。full検証はneeds_reviewで止まりローカル承認が要る。旧記述「正式反映はローカル承認」はfull分にのみ当てはまる | VERIFICATION.md |
 | 未照合 | C-01 | 修正はどんどん、操作を止めない、Claude主導、委任時のみ細かい確認 | C（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：完了（運用ルール）／現行再照合未実施；CLAUDE.md、DEVELOPMENT_PROCESS §7；旧#11、2026-12-13の照合。残: なし（継続運用） | VERIFICATION.md |
 | 確認済み | G-01 | 他プロジェクトにもCLAUDE.md/AGENTS.mdを読んで開発 | G（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：実装済み／現行再照合未実施；`studio/project_instructions.py`、jobs経路とdelegate_*経路へ注入、test_external_workspace・test_delegate_workspace；旧#1、2026-12-13の照合。残: なし | VERIFICATION.md |
-| 未照合 | G-02 | delegate_*ワークスペース引数 | G（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18現行照合: files引数は指示書探索用でファイル本文はモデルへ渡らないことを実測。指示書注入・SHA記録は確認。ファイル文脈注入は残作業（T-03と連動） | VERIFICATION.md |
+| 確認済み | G-02 | delegate_*ワークスペース引数 | G（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18更新: T-03でfiles本文供給・manifest・追加取得ループを実装し実機確認済み。指示書注入・SHA記録も確認。残: なし | VERIFICATION.md T-03 |
 | 確認済み | H-01 | GitHub経由不要、MCP直接 | H（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：実装済み／現行再照合未実施；deterministic_patch / git_pull、git_commitパス解決修正（test_git_tools）；旧#13、2026-12-13の照合。残: なし | VERIFICATION.md |
 | 未照合 | I-01 | バージョン表記一致（UI含む） | I（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：実装済み／現行再照合未実施；version.py APP_VERSION=0.9.0、index.htmlは/api/statusから取得、check()コメント化バグ修正；旧#16、2026-12-13の照合。残: なし | VERIFICATION.md |
 | 未照合 | I-02 | 候補管理・回帰・失敗原因特定、バージョン番号再考 | I（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：実装済み／現行再照合未実施；v0.9.0候補リベース、回帰288件、失敗原因特定済み；旧#17、2026-12-13の照合。残: バージョン番号再考、安定候補保全と採用判断 | VERIFICATION.md |
@@ -46,7 +46,7 @@
 | 未照合 | X-01 | ブランチ1本、分かれたら合流 | X（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：実装済み／現行再照合未実施；feat/external-workspaceへ合流済み、CLAUDE.md・DEVELOPMENT_PROCESS §8に明記；旧#10、2026-12-13の照合。残: PR #1クローズ、mainへの合流判断 | VERIFICATION.md |
 | 未照合 | X-02 | main統合・PR #1の処理 | X（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧棚卸し：判断待ち；mainに自動反映しない。 | 統合後回帰 |
 | 確認済み | Y-01 | 固定テストプロファイルの実効確認 | Y（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18確定: 固定テストプロファイルは外部プロジェクト用で仕組みは実装済み。外部ワークスペース未登録のためhealthのtest_profilesが空なのが正常な状態であり、不具合ではない。未設定時はskippedと理由を明示し合格と偽らない。自己ワークスペースは固定コマンド経路で成立し、全回帰1361件・skip49と無関係。ダミープロファイル定義は自己検証を弱めるため行わない。外部プロジェクト登録時は登録手順の一部としてconfig.local.jsonへプロファイル定義し実ジョブで確認する（DEVELOPMENT.md §9）。OfficeKeepはSSH改修で外部プロジェクト登録に当たらない | VERIFICATION.md Y-01 |
-| 未照合 | Z-01 | CHANGELOG版順序・候補番号管理 | Z（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18照合: CHANGELOG冒頭に旧候補節が現行節より前に残存。版順序・候補番号運用の整理が残る |
+| 確認済み | Z-01 | CHANGELOG版順序・候補番号管理 | Z（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18実施（v0.34.6）: 旧候補節0.7.4・0.8.0を末尾アーカイブ直前へ版数降順で移動し、版運用注記を実態へ合わせた。履歴削除なし。関係248件合格・skip18 | VERIFICATION.md Z-01 |
 | 未照合 | AA-01 | バックアップ・復元 | AA（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 既存所管設計あり／実装範囲再照合要；DESIGN_RECORD.md §20、VERIFICATION.md既存項目 | 該当する設計IDの動作確認 |
 | 未照合 | AB-01 | モデル更新 | AB（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 既存所管設計あり／実装範囲再照合要；DESIGN_RECORD.md §20、VERIFICATION.md既存項目 | 該当する設計IDの動作確認 |
 | 未照合 | AC-01 | 画像・ファイル添付 | AC（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 既存所管設計あり／実装範囲再照合要；DESIGN_RECORD.md §20、VERIFICATION.md既存項目 | 該当する設計IDの動作確認 |
@@ -64,6 +64,11 @@
 | 実装済み | T-09 | 結果エンベロープ（根拠参照・未確認・試行履歴） | T（DESIGN_RECORD.md §21） | 2026-12-18設計確定 | T-09 |
 | 実装済み | T-10 | 意味判断代行の棚卸し表確定とdelegate経路の撤去 | T（DESIGN_RECORD.md §21） | 2026-12-18設計確定。チャット経路は第2段階 | T-10 |
 | 実装済み | T-11 | 比較試験（課題10件以上・現行/改善経路・ベースライン実測） | T（DESIGN_RECORD.md §21） | 2026-12-18設計確定。品質基準数値は実測後確定 | T-11 |
+
+| 未実装 | T-12 | チャットSSH調査経路の意味判断代行撤去（正規表現分類・固定資料選択・Blade直接回答・追加ツール封鎖・mode/thinking/生成上限固定） | T（DESIGN_RECORD.md §22） | 2026-12-18設計確定。棚卸しは§22。認証後本番画面の通し確認とセット | T-12 |
+| 未実装 | T-13 | auto固定工程（一次案→専門案→最終統合）の既定値化と専門モデル自律委譲 | T（DESIGN_RECORD.md §22） | 2026-12-18設計確定。品質比較実測が未決事項 | T-13 |
+| 未実装 | T-14 | SSH取得基盤拡張（バイト単位ページ取得・全文検索・取得範囲/続き位置明示・SHA互換） | T（DESIGN_RECORD.md §22） | 2026-12-18設計確定 | T-14 |
+| 未実装 | T-15 | 読取専用コマンド環境（隔離実証後に確定） | T（DESIGN_RECORD.md §22未決事項） | OS隔離の実機実証と隔離範囲のユーザ判断待ち。実証まで任意コマンド禁止を解除しない | T-15 |
 
 設計確定時と実装完了時の登録は同じ変更に含める。
 
