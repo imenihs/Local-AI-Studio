@@ -150,6 +150,9 @@ class CorrectionTest(unittest.TestCase):
                                           {'CLAUDE.md'}))
         self.assertEqual(evidence_refs('[根拠: a.py] と [根拠: b.py]'),
                          ['a.py', 'b.py'])
+        # 行範囲付き根拠参照はパス部分で照合され、未知参照にならない。
+        self.assertIsNone(validate_answer(
+            '本文 [根拠: a.py (128-136)]', 'prose', {'a.py'}))
 
     def test_fetch_requests_parsed(self):
         reqs = parse_fetch_requests(

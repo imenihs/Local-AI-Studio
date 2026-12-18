@@ -395,8 +395,11 @@ def validate_answer(answer, output_format, manifest_paths):
         if not isinstance(obj, dict):
             return ('JSONオブジェクトではない', 'オブジェクト形式で返すこと')
     refs = evidence_refs(answer)
+    # [根拠: path (128-136)] のような行範囲付き表記は、パス部分で
+    # 照合する。行範囲の妥当性は意味判断になるため判定しない。
     unknown = [r for r in refs
-               if r.split(':')[0].strip() not in manifest_paths]
+               if re.sub(r'\s*\([^)]*\)\s*$', '',
+                         r.split(':')[0]).strip() not in manifest_paths]
     if unknown:
         allowed = ', '.join(sorted(manifest_paths)) or '（引用可能なファイルなし。根拠参照を付けないこと）'
         return ('根拠参照が文脈manifestに存在しない: ' + ', '.join(unknown),
