@@ -498,6 +498,62 @@ class SessionStoreConcurrencyTest(unittest.TestCase):
                 bands['gte_6000']['by_budget_class']['standard']
                 ['statuses'], {'partial': 1})
 
+    def test_budget_guidance_coverage_and_composition(self):
+        # §39: 全体内訳と実測カバレッジ要約。合計は対象件数と一致。
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            store.create({
+                'role': 'review', 'model': 'gemma', 'thinking': False,
+                'status': 'complete', 'elapsed_seconds': 10.0,
+                'manifest': {'budget_class': 'quick',
+                             'input_breakdown': {
+                                 'full_prompt_tokens': 500}},
+                'progress_summary': {'budget_used_percent': 10.0,
+                                     'budget_extended': False,
+                                     'thinking_chars_per_minute': 0.0}})
+            # thinking未指定・モデル未記録・実測なしの古い記録。
+            store.create({'role': 'review', 'status': 'partial',
+                          'manifest': {'budget_class': 'quick'}})
+            store.create({
+                'role': 'design', 'model': 'gemma', 'thinking': True,
+                'status': 'partial', 'elapsed_seconds': 300.0,
+                'manifest': {'budget_class': 'standard',
+                             'input_breakdown': {
+                                 'full_prompt_tokens': 7000}},
+                'progress_summary': {'budget_used_percent': 100.0,
+                                     'budget_extended': True,
+                                     'thinking_chars_per_minute': 1500.0}})
+            guidance = store.list(limit=10)['budget_guidance']
+            self.assertEqual(list(guidance)[:6],
+                             ['basis', 'model', 'thinking', 'records',
+                              'coverage', 'composition'])
+            coverage = guidance['coverage']
+            self.assertEqual(coverage['records'], 3)
+            self.assertEqual(coverage['request_tokens'],
+                             {'measured': 2, 'missing': 1,
+                              'coverage_rate': 0.667})
+            self.assertEqual(coverage['extended']['measured'], 2)
+            self.assertEqual(coverage['elapsed_seconds']['missing'], 1)
+            composition = guidance['composition']
+            total = sum(bucket['records']
+                        for by_thinking in composition.values()
+                        for bucket in by_thinking.values())
+            self.assertEqual(total, guidance['records'])
+            self.assertEqual(
+                composition['gemma']['no_thinking']['complete_rate'],
+                1.0)
+            self.assertEqual(
+                composition['gemma']['thinking']['statuses'],
+                {'partial': 1})
+            self.assertEqual(
+                composition['unknown']['default']['records'], 1)
+            # 対象0件では件数0とカバレッジ率nullを明示する。
+            none = store.budget_guidance(model='qwen', thinking=False)
+            self.assertEqual(none['coverage']['records'], 0)
+            self.assertIsNone(
+                none['coverage']['request_tokens']['coverage_rate'])
+            self.assertEqual(none['composition'], {})
+
     def test_update_if_status_guards_final_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = SessionStore(Path(tmp) / 'sessions.json')

@@ -1,6 +1,7 @@
-# 投入時の予算クラス目安（§37・§38）。過去の委任実績を集計して判断
-# 材料だけを出す。自動で予算を変えず、推奨クラスの自動判定もしない。
+# 投入時の予算クラス目安（§37・§38・§39）。過去の委任実績を集計して
+# 判断材料だけを出す。自動で予算を変えず、推奨判定もしない。
 # §38: 依頼量帯で層別し、欠測は分母から除いて件数を明示する。
+# §39: 全体のモデル×thinking内訳と実測カバレッジ要約を先頭に出す。
 """Budget guidance aggregated from past delegation sessions."""
 from collections import Counter
 
@@ -52,6 +53,14 @@ def _measured(values):
     numeric = [v for v in values if isinstance(v, (int, float))]
     return {'avg': _avg(numeric), 'measured': len(numeric),
             'missing': len(values) - len(numeric)}
+
+
+def _coverage_item(measured, total):
+    # §39: 実測・欠測・カバレッジ率。対象0件では率をnullにして
+    # 「未実測」と「実測0%」を混同しない。
+    return {'measured': measured, 'missing': total - measured,
+            'coverage_rate': (round(measured / total, 3)
+                              if total else None)}
 
 
 def summarize_budget_history(sessions, model=None, thinking=None):
@@ -136,17 +145,72 @@ def summarize_budget_history(sessions, model=None, thinking=None):
             }
         bands[band] = {'records': len(band_rows),
                        'by_budget_class': band_classes}
+    # 実測カバレッジ要約（§39）。薄い実測に基づく率を厚い実績と
+    # 混同しないよう、目安の先頭で対象件数と各項目の実測割合を
+    # 一目で読める形にする。集計は提示時に保持記録から計算する。
+    progress_all = [s.get('progress_summary') or {} for s in rows]
+    coverage = {
+        'records': len(rows),
+        'request_tokens': _coverage_item(
+            sum(1 for s in rows if _request_tokens(s) is not None),
+            len(rows)),
+        'extended': _coverage_item(
+            sum(1 for p in progress_all
+                if isinstance(p.get('budget_extended'), bool)),
+            len(rows)),
+        'budget_used_percent': _coverage_item(
+            sum(1 for p in progress_all
+                if isinstance(p.get('budget_used_percent'),
+                              (int, float))),
+            len(rows)),
+        'thinking_chars_per_minute': _coverage_item(
+            sum(1 for p in progress_all
+                if isinstance(p.get('thinking_chars_per_minute'),
+                              (int, float))),
+            len(rows)),
+        'elapsed_seconds': _coverage_item(
+            sum(1 for s in rows
+                if isinstance(s.get('elapsed_seconds'), (int, float))),
+            len(rows)),
+    }
+    # モデル×thinking内訳（§39）。全体集計の混在を内訳で読める形に
+    # し、クラス集計全体の層別複製による細分化はしない。defaultは
+    # thinking未指定、モデル未記録はunknownとして区別する。
+    composition = {}
+    for s in rows:
+        model_name = s.get('model') or 'unknown'
+        key = _thinking_key(s.get('thinking'))
+        bucket = composition.setdefault(model_name, {}).setdefault(
+            key, [])
+        bucket.append(s)
+    composition = {
+        model_name: {
+            key: {
+                'records': len(group),
+                'statuses': dict(Counter(
+                    s.get('status') for s in group)),
+                'complete_rate': round(
+                    sum(1 for s in group
+                        if s.get('status') == 'complete')
+                    / len(group), 3),
+            } for key, group in sorted(by_thinking.items())
+        } for model_name, by_thinking in sorted(composition.items())
+    }
     return {
         'basis': 'past_delegation_sessions',
         'model': model,
         'thinking': thinking,
         'records': len(rows),
+        'coverage': coverage,
+        'composition': composition,
         'by_budget_class': classes,
         'by_request_band': bands,
         'note': ('過去実績の集計であり、自動で予算は変更しない。'
                  '推奨クラスの自動判定もしない。件数が少ない'
-                 '組み合わせの目安は信頼度が低い。クラス間の完了率の'
-                 '差は依頼量帯（by_request_band）と平均依頼量'
+                 '組み合わせの目安は信頼度が低い。まずcoverageで'
+                 '実測の薄さと、compositionでモデル・thinkingの'
+                 '混在を確認すること。クラス間の完了率の差は依頼量帯'
+                 '（by_request_band）と平均依頼量'
                  '（avg_request_tokens）を併せて読むこと。欠測項目は'
                  '分母から除き、欠測件数を明示する。'),
     }
