@@ -1,22 +1,7 @@
 # 外部プロジェクト開発方式 設計書（A: SSH / C: クライアントエージェント / B: GitHub SHA 検証）
 
-> 役割: リモート開発方式 A/C/B の詳細設計。実装の進捗は
-> [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md)、使い方は
-> [DEVELOPMENT.md](DEVELOPMENT.md) §12、文書一覧は
-> [README.md](README.md) を参照。実機確認は本書では扱わず
-> [VERIFICATION.md](VERIFICATION.md) で管理する。
-> §1 は設計時点（v0.7.3）の現行構造の記録であり、その後の汎用化で
-> 解消した課題には注記を付けた。
-
-状態: A/C は実装済み（2026-12-13）。作業ツリーに A（`studio/remote_ops.py` /
-`ssh_executor.py` / `remote_agent.py`）、C（`studio/agent_server.py` /
-`agent/client_agent.py`）、B（`studio/github_source.py`、運用方式は一旦保留）と
-MCP 入口（`studio/remote_service.py`）が入っている。
-本書は Local AI Studio プロジェクト内の設計資料であり、外部プロジェクトへは配布・生成しない。
-対象: Local AI Studio が外部プロジェクト（例: OfficeKeep）を開発するときの実行方式。
-構築順: A（SSH方式）→ C（クライアントエージェント方式）→ B（GitHub直接編集方式）。
-B の境界は §3.5 に定める。
-
+> 役割: 設計ID Jの接続・隔離・実行詳細設計。操作仕様は [DEVELOPMENT.md](DEVELOPMENT.md)、現在の実装状態は [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)、確認は [VERIFICATION.md](VERIFICATION.md)。文書一覧は [INDEX.md](INDEX.md)。
+> §1 はv0.7.3設計時点の記録であり、現在状態ではない。対象は Local AI Studio が登録した外部プロジェクト。構築順は §0、Bの出口設計は設計ID O。
 ## 0. 確定事項（前提）
 
 1. 開発方式は A → C → B の順に構築する。3方式を別々の開発システムとして作らず、共通基盤の上に接続方式・ソース取得方式として追加する。
@@ -388,14 +373,22 @@ Aの実行機構を共通化してから開発する。LAN外のPCや Windows PC
 | C3 | Linux対象PC対応（Aと同じ固定操作をエージェント経由で実行） |
 | C4 | Windows対応（起動・常駐・更新・キャンセル・復旧） |
 
-A0〜A4・C1〜C3 は実装済み。C4 のうち Windows 常駐化とプロセスツリー停止は
-未実装であり、[DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) で管理する。
-B の再開判断は同ファイルで管理する。各工程の実機確認項目は
-[VERIFICATION.md](VERIFICATION.md) に置く。
+各工程の状態は [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)、実機確認は [VERIFICATION.md](VERIFICATION.md) を参照する。C4の配布構成は、機能分割した標準ライブラリのみの `client_agent.pyz` とし、登録時の配置バンドル（設定・install/start/stop/status・README・チェックサム）を生成する。トークンは設定外へ出さない。WindowsはJob Objectでプロセスツリーを停止し、タスクスケジューラへユーザ権限で常駐登録する。
+
+### 確定時の追加契約
+
+- A/C 共通: 固定操作のみ（SSHは期限切れworktree掃除を含む12種）、任意シェル禁止、既存作業ツリー不変の独立 worktree、基準SHA固定と不一致時の適用拒否、固定テストプロファイルのみ実行、結果は succeeded / failed / refused / not_executed / timeout / cancelled を区別し未実施を成功扱いしない、dry-run計画、監査ログ（秘密は記録しない）。開発ジョブ本体へもSSH/エージェントの固定操作列を組み込み、結果をジョブへ束縛する。
+- A: 鍵認証のみ・LAN内限定・厳密ホスト鍵。鍵ファイル不在・権限過大・known_hosts不在は接続前に拒否。apply部分失敗はロールバック、検査プロセスは SIGTERM→SIGKILL で停止確認、cancel は実行中検査のロックを迂回できる。
+- C: 外向きHTTPS pollingのみ、受信ポートなし。Agent単位トークン（ハッシュ保存・個別失効）、leaseで二重実行防止（再貸出試行上限あり）、操作ID冪等性、heartbeat途絶検出、再起動後は実行中だった操作を再実行せず unknown 報告、失効後もlease済みジョブの結果記録だけ受け付けて終端化、トークン失効時はpollingを明示停止。
+- 監査ログ書込失敗時は実行せず拒否する（fail-closed）。
+
+設定保存・認可・ワークフローの操作仕様は [DEVELOPMENT.md](DEVELOPMENT.md) §12 および [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md) を参照する。
 
 各工程の実装は、既存の開発ジョブ運用（候補隔離、差分監査、ローカル承認）または通常のGit運用のどちらで行うかを工程ごとに決める。いずれの場合も、対象プロジェクト側へ Local AI Studio の文書体系を持ち込まない。
 
-## 8. 未決事項
+## 8. 当初の検討事項（設計時点の記録）
+
+以下は起草時点の検討項目であり、現在の未決一覧ではない。決定済み事項は本書の各節・設計ID O等を参照する。なお未決のものはドラフト設計で管理する。
 
 1. **Aの固定操作の実装方式**: forced command＋対象PC側スクリプト（A-1）か、Local AI Studio 側からの固定コマンド組み立て（A-2）か。対象PC側にファイルを置くことの可否、更新方法と合わせて A0 で決める。
 2. **テストプロファイルの定義場所と内容**: 対象PC側設定か Local AI Studio 側設定か。OfficeKeep 向けの初期プロファイル（PHP構文検査、テストランナー、DBを使うテストの接続先確認方法）を含め A3 で決める。

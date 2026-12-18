@@ -1,11 +1,6 @@
 # 自宅サーバー経由の Local AI Studio（外部接続）
 
-> 役割: HTTPS リバースプロキシ＋自宅 PC 中継による外部接続（Web UI / MCP / IDE）の
-> 構成・手順・キー管理の正本。**現行仕様**。本体仕様は [STUDIO.md](STUDIO.md)、
-> 開発ジョブ・MCP ツールは [DEVELOPMENT.md](DEVELOPMENT.md)、VS Code 連携は
-> [VSCODE.md](VSCODE.md)、文書一覧は [README.md](README.md) を参照。
-> 稼働版は v0.7.3。作業ツリー候補を反映した場合はバージョン表示が変わる
-> （バージョン番号は再考前提。[DEVELOPMENT.md](DEVELOPMENT.md)「現在の状態」）。
+> 役割: HTTPS リバースプロキシ・中継と外部接続手順・キー管理の正本。認可と所有者分離は [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md)、IDEクライアント設定は [VSCODE.md](VSCODE.md)。文書一覧は [INDEX.md](INDEX.md)。稼働版・実効権限は実状態で確認する。
 
 外部（スマホ・外出先の PC・ChatGPT など）から使うための構成。Studio 本体は `127.0.0.1` だけで待ち受け、HTTPS のリバースプロキシ（Apache など）→ 自宅PCの中継（`mcp_gateway.py`）を経由して接続する。以下の `<公開ホスト>` は自分のドメインに読み替える。
 
@@ -47,7 +42,7 @@
 1. クライアントの MCP 設定で、既存の **Local AI Studio** の接続を開く。
 2. トランスポートを **Streamable HTTP** にし、URL を `https://<公開ホスト>/local-ai-studio/mcp` に変更する。
 3. `Authorization` ヘッダーを `Bearer <MCP 接続用キー>` にする。以前の HTTPS MCP で同じキーを使っていた場合は、そのまま使える。
-4. 保存して再接続する。`get_development_health` が利用でき、実行結果のバージョンが稼働版（`0.7.3`）と一致することを確認する。
+4. 保存して再接続する。`get_development_health` が利用でき、実行結果のバージョンが稼働版と一致することを確認する。
 
 接続用キーは各 MCP クライアントのシークレット設定から指定する。HTTP に任意の認証ヘッダーを付けられるクライアントで使える。固定キーを送れないクライアント（ChatGPT のカスタムコネクタなど）は、次の節の OAuth で接続する。
 
@@ -75,7 +70,7 @@ ChatGPT のカスタムコネクタは固定キーを送れないため、OAuth�
    - ボタンを押すたびに新しいコードが出る。各コードは5分間有効で、1回だけ使える。前に出したコードも期限まで使える。同じ送信元で誤りが10分間に10回続くと、その送信元からの受け付けを10分ほど停止する（全送信元の合計で100回でも停止）。全角数字・空白・ハイフンが混ざっていてもよい。
    - コードは中継（`mcp_gateway.py` と `login_code.py`）が乱数で発行してメモリにだけ保持する（中継を再起動すると消える）。発行には Web UI 接続用キーかログインセッションが必要（`/local-ai-studio/session/code`。無認証は 401）。自宅PCの `http://127.0.0.1:8765/` で押した場合は、Studio の `/api/remote-login-code` が公開 URL 経由で中継に発行を頼む（この API 自体は中継を通さない）。
 
-ユーザ別ログインも使える: 「APIキー設定」でユーザ名とパスワードを入れると、そのユーザのロール（chat=AIチャットのみ、operator=開発+他PC操作、admin=全部）の範囲で中継される。adminでログインしていれば、プロキシ経由でも `/local-ai-studio/remote` の設定変更、開発管理画面の正式反映・git操作ができる。operator/chatと、キー／ログインコードのセッションではプロキシ経由の設定変更・正式反映・git操作はできない（許可ネットワーク直接アクセスのみ）。ユーザ登録はローカル管理のみ（設置PCのCLI `python -m studio.user_auth add`、または許可ネットワーク直接接続のadmin API）で、自己登録は無い。ログインコードの発行とOAuth承認はWeb UIキーかadminのみ。
+ユーザー別ログインはユーザー名とパスワードで認証する。機能権限・共有資格の閉鎖範囲・所有者adminの特則・ユーザー管理の操作条件は [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md) を正とする。以前の固定ロール説明は適用しない。 ログインコード・OAuth・個別アカウント管理の発行操作についても同詳細設計に従う。
 
 認証済みのブラウザーには有効期間30日のログインセッションを発行する（キーでもログインコードでもユーザログインでも同じ）。自宅PCの Web UI は、入力した api-key.txt の値をブラウザーに記憶する（「APIキー設定」→「このPCに記憶したキーを消す」で削除）。タブを閉じてもセッションは使える。共有端末では **APIキー設定 → ログアウト** で終了する。開発管理は同じセッションで `https://<公開ホスト>/local-ai-studio/dev` を使える。MCP キーと Web UI キーは別々に管理する。
 
@@ -104,23 +99,8 @@ amend はできない。詳細は [DEVELOPMENT.md](DEVELOPMENT.md) §9。
 
 ## VS Code / Continue での利用
 
-Continue から OpenAI 互換 API（MCP ではない）を自宅サーバー経由で使う。自宅でも外出先でも同じ設定ファイルを使い、全アプリで共通にする。
-
-| 接続項目 | 設定 |
-| --- | --- |
-| apiBase | `https://<公開ホスト>/local-ai-studio/ide/auto/v1` |
-| apiKey | `runtime/keys/ide-connection-key.txt` の **IDE 接続用キー**（ダウンロードした設定に入っている） |
-| 使うチャット | 開いているフォルダの `.continue/rules/local-ai-studio.md` に書いた `LocalAI-Chat: <チャットID>` |
-
-1. **PCごとに1回:** Web UI の「VS Code」→「Continue 設定をダウンロード」で `local-ai-studio.yaml` を取得し、`%USERPROFILE%\.continue\configs\` に置く。Continue の設定切り替えで「Local AI Studio」を選ぶ。
-2. **アプリごとに1回:** Web UI でそのアプリ用のチャットを開き、「VS Code」→「ルールファイルをダウンロード」（または「内容をコピー」）。アプリのフォルダに `.continue/rules/local-ai-studio.md` として置く。中身はチャット ID だけなので、アプリのリポジトリに登録してよい。
-
-- Continue は `.continue/rules/` のルールを毎回システムメッセージに入れる。Studio はそこから `LocalAI-Chat:` を読み、そのチャットのプロジェクトルール・要約・参照チャットを使う。ルールファイルが無いフォルダでは、置き方を案内するエラーを返す。
-- 設定ファイルの `contextLength` は、Studio が足すシステムプロンプト（最も長いプロジェクトルールを含む）と、Studio と Continue のトークン数の数え方の差（約1.4倍と仮定）を見込んで計算する。プロジェクトルールを大きく増やしたときは設定を取り直す。
-- 以前の `/ide/<チャットID>/v1` 形式の設定もそのまま使える。自宅PCの `http://127.0.0.1:8765/ide/<チャットID>/v1` と `api-key.txt` の設定は、自宅サーバーが止まったときの予備として残してよい。
-- 自宅PCの `api-key.txt`（Studio 本体のキー）は Continue の設定に入れない。
-
-中継が通すのは `GET .../v1/models` と `POST .../v1/chat/completions` だけで、IDE 接続用キーでは MCP や Web UI の API は使えない。要求本文の上限は Studio と同じ 2 MiB。IDE 接続用キーのファイルが無いときは、この経路だけが無効になり、MCP と Web UI はそのまま動く。
+クライアントの設定・チャット選択手順は [VSCODE.md](VSCODE.md) を参照する。
+中継が通すのは `GET .../v1/models` と `POST .../v1/chat/completions` だけで、IDE接続用キーでは MCP や Web UI の API は使えない。要求本文の上限は Studio と同じ 2 MiB。IDE接続用キーが無いときは、この経路だけが無効になる。
 
 ## 接続用キーの一覧
 
@@ -168,4 +148,4 @@ sh apache-alias.sh remove studio-alias
 
 ## 疎通確認
 
-認証なしの `/local-ai-studio/mcp` は HTTP 401 を返し、`WWW-Authenticate` で OAuth の設定情報の場所（`/local-ai-studio/mcp/.well-known/oauth-protected-resource`）を示す。認証後の `initialize` は稼働版のサーバー版（`0.7.3`）を返す。`tools/list` で `get_development_health` や `get_development_events` を取得できる。Web UI のトップ画面は表示でき、チャット履歴などの API は Web UI 接続用キーで認証する。IDE 経路は、キーなしの `/local-ai-studio/ide/<チャットID>/v1/models` が HTTP 401、IDE 接続用キー付きで HTTP 200 とモデル一覧を返す。IDE 接続用キーで `/local-ai-studio/mcp` を呼ぶと HTTP 401 になる。
+認証なしの `/local-ai-studio/mcp` は HTTP 401 を返し、`WWW-Authenticate` で OAuth の設定情報の場所（`/local-ai-studio/mcp/.well-known/oauth-protected-resource`）を示す。認証後の `initialize` は稼働版のサーバー版を返す。`tools/list` で `get_development_health` や `get_development_events` を取得できる。Web UI のトップ画面は表示でき、チャット履歴などの API は Web UI 接続用キーで認証する。IDE 経路は、キーなしの `/local-ai-studio/ide/<チャットID>/v1/models` が HTTP 401、IDE 接続用キー付きで HTTP 200 とモデル一覧を返す。IDE 接続用キーで `/local-ai-studio/mcp` を呼ぶと HTTP 401 になる。

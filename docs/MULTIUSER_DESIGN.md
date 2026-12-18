@@ -1,6 +1,6 @@
 # マルチユーザー・情報空間詳細設計
 
-> 2026-12-14起草。§6.3まで2026-12-16に確定し実装済み（家族限定解禁を含む）、§7以降は将来設計。進捗は [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md)、実装・検証済み事項は [DESIGN_RECORD.md](DESIGN_RECORD.md)、実機試験は [VERIFICATION.md](VERIFICATION.md) を正とする。
+> 設計ID Mの詳細設計。§6.3の後続判断は§6.1・§6.2の旧契約に優先する。§7以降は設計時点の将来案で、最新の採否・未決は [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md)、実装状態は [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)、確認は [VERIFICATION.md](VERIFICATION.md)。
 
 ## 1. 要求と権限
 

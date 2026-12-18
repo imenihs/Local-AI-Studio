@@ -3,21 +3,21 @@
 > 役割: VS Code / Continue から Local AI Studio を使うための設計・設定・API の正本。
 > **現行仕様**。外部接続（自宅サーバー経由）の手順は [MCP_REMOTE.md](MCP_REMOTE.md)、
 > 本体仕様は [STUDIO.md](STUDIO.md)、開発ジョブ・MCP は [DEVELOPMENT.md](DEVELOPMENT.md)、
-> 文書一覧は [README.md](README.md) を参照。
+> 文書一覧は [INDEX.md](INDEX.md) を参照。
 > Continue 承認問題への対応（native 経路＋固定コンテキストを照合する明示的な
 > 旧互換アダプタ）は [RELEASE_073.md](archive/RELEASE_073.md)（旧版記録）を参照。
 
 ## 設計
 
 VS Code / Continue → Local AI Studioの `/ide/{chat_id}/v1` → Ollama（ローカル）。
-Web UI・CLI・既存 `/v1` は従来通り。IDEゲートウェイはチャットIDをURLで固定し、プロジェクトルール、グローバルルール、チャット要約、明示リンクされた同一プロジェクトのチャット、関連資料を参照する。IDEが送ったファイル内容やツール履歴は直接モデルに渡す。別プロジェクトは検索しない。単一ユーザー用なのでAPIキーは全プロジェクトにアクセスでき、マルチユーザーのアクセス制御ではない。
+Web UI・CLI・既存 `/v1` は従来通り。IDEゲートウェイはチャットIDをURLで固定し、プロジェクトルール、グローバルルール、チャット要約、明示リンクされた同一プロジェクトのチャット、関連資料を参照する。IDEが送ったファイル内容やツール履歴は直接モデルに渡す。別プロジェクトは検索しない。認証主体・所有者の参照範囲は [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md) の境界に従う。共有資格での操作と個別ユーザーの認可は区別する。
 
 ### 設定手順
 
 1. Studio を `start.bat` で起動する（更新時は既存データと設定をバックアップする）。
 2. Web UIで対象プロジェクトを開き、VS Code用のチャット（例：ファームウェア実装）を作る。必要な仕様チャットを「参照」で紐付ける。
 3. 対象チャットを開いて上部の「VS Code」を押す。①「Continue 設定をダウンロード」で全アプリ共通の `local-ai-studio.yaml`（接続先 `https://<公開ホスト>/local-ai-studio/ide/auto/v1`、IDE 接続用キー入り）を取得する。PCごとに1回でよい。
-4. ②「ルールファイルをダウンロード」で `local-ai-studio.md` を取得し、アプリのフォルダの `.continue/rules/local-ai-studio.md` に置く。Studio はこのファイルの `LocalAI-Chat:` でチャットを選ぶ。アプリごとに1回でよい。詳細は [MCP_REMOTE.md](MCP_REMOTE.md) の「VS Code / Continue での利用」。
+4. ②「ルールファイルをダウンロード」で `local-ai-studio.md` を取得し、アプリのフォルダの `.continue/rules/local-ai-studio.md` に置く。Studio はこのファイルの `LocalAI-Chat:` でチャットを選ぶ。アプリごとに1回でよい。中継の認証・経路制限は [MCP_REMOTE.md](MCP_REMOTE.md) を参照。
 5. 必要なら「Continue の最終回答をこのチャットに保存」をONにして保存する（既定OFF）。これをONにすると入力のコードなどが自宅PCのDBへ保存され得る。
 6. `local-ai-studio.yaml` を `%USERPROFILE%\.continue\configs\` に置き、Continue の設定切り替えで「Local AI Studio」を選ぶ。既存の `config.yaml` は変えない。鍵入りのため Git や共有フォルダへ登録しない。
 7. ChatモードでQwenを選んで通常の質問を試す。Agentモードは小さなテスト用リポジトリでQwen Agentを選び、読み取り操作から試す。ファイル変更やターミナル実行はContinue側の確認機能を有効にする。Mellum EditはEdit/Apply向け、Gemma ReviewはChat向け。IDE側のツール対応状況によりモード名称や動作は異なる。

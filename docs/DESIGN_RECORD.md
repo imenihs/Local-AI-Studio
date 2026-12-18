@@ -107,7 +107,7 @@
 
 - Ollama ストリームの無通信タイムアウトを 90 秒に一元化し、モデル状態（GPU 待ち／準備・入力処理／生成中／無応答）と最終活動からの経過を表示する。GPU 待ちをモデル無応答と誤分類しない。
 - 失敗原因を `model_idle_timeout` / `step_timeout` / `job_timeout` / `step_error` に分類し、原因と手動復旧の案内を日本語で表示する。自動再試行・再起動後の自動再開はしない。
-- バージョンは `studio/version.py` の `APP_VERSION` を唯一の定義とし、変更履歴は `local-ai-studio/CHANGELOG.md` に候補・未リリースを明記して残す。現行稼働版は v0.10.0（2026-12-16 health確認）。
+- バージョンは `studio/version.py` の `APP_VERSION` を唯一の定義とし、変更履歴は `local-ai-studio/CHANGELOG.md` に候補・未リリースを明記して残す。稼働版は状態取得で確認する。
 
 出典: `docs/DEVELOPMENT.md` §11、`local-ai-studio/studio/inference.py`（`MODEL_IDLE_TIMEOUT_SECONDS`）、`local-ai-studio/studio/jobs.py`、`local-ai-studio/studio/version.py`、`local-ai-studio/CHANGELOG.md`
 
@@ -115,14 +115,7 @@
 
 **設計ID: J**
 
-- 本来の意図は自己改修専用ではなく、指定した他プロジェクトにも `CLAUDE.md` / `AGENTS.md` を読んでそのプロジェクトに合ったコーディング・テスト・実行をすること（2026-12-13 ユーザ指示）。構築順は A（SSH）→ C（エージェント）→ B（GitHub）。B は同日のユーザ判断で一旦保留されたが、その後再開され実装済みである: GitHub 上の SHA 検証・出口状態確認、プロジェクトごとに固定した作業ブランチの作成、プルリクエスト作成・マージ・作業ブランチ削除を固定操作として提供する（main へ直接開発しない）。実効可否はローカル設定での GitHub ソース登録・有効化に依存し、未有効化時は使えない（2026-12-16 healthでは `github_enabled: false`）。
-- A/C 共通: 固定操作のみ（SSHは期限切れworktree掃除を含む12種）、任意シェル禁止、既存作業ツリー不変の独立 worktree、基準SHA固定と不一致時の適用拒否、固定テストプロファイルのみ実行、結果は succeeded / failed / refused / not_executed / timeout / cancelled を区別し未実施を成功扱いしない、dry-run計画、監査ログ（秘密は記録しない）。開発ジョブ本体へもSSH/エージェントの固定操作列を組み込み、結果をジョブへ束縛する。
-- A: 鍵認証のみ・LAN内限定・厳密ホスト鍵。鍵ファイル不在・権限過大・known_hosts不在は接続前に拒否。apply部分失敗はロールバック、検査プロセスは SIGTERM→SIGKILL で停止確認、cancel は実行中検査のロックを迂回できる。
-- C: 外向きHTTPS pollingのみ、受信ポートなし。Agent単位トークン（ハッシュ保存・個別失効）、leaseで二重実行防止（再貸出試行上限あり）、操作ID冪等性、heartbeat途絶検出、再起動後は実行中だった操作を再実行せず unknown 報告、失効後もlease済みジョブの結果記録だけ受け付けて終端化、トークン失効時はpollingを明示停止。
-- 監査ログ書込失敗時は実行せず拒否する（fail-closed）。
-- C のクライアントは、1000行を超えた時点で既存判断どおりzipappへ移行した（2026-12-13）。ソースは機能分割し、配布物は標準ライブラリのみの `client_agent.pyz` 1ファイル。登録と同時に配置バンドル（設定・install/start/stop/statusスクリプト・README・チェックサム）を生成し、トークンは設定ファイル以外へ出さない。WindowsはJob Objectでプロセスツリーを止め、タスクスケジューラへユーザ権限で常駐登録する。
-- Web UI `/remote` で対象PC・接続方式・ジョブ・検証結果・安全実行状態の確認と、SSHターゲット登録・エージェント登録/失効・GitHubソース登録ができる。config手編集は前提にしない（2026-12-13 ユーザ指示）。設定変更は許可ネットワーク（localhost + 192.168.1.0/24 + OpenVPN 10.8.0.0/24）からの直接アクセスのみ。送信元IPは直接接続で判定し X-Forwarded-For は信頼しない。許可範囲自体はローカルconfigでのみ変更でき、保存時はバックアップを作って原子的に書き込む。
-- 実機確認の項目は [VERIFICATION.md](VERIFICATION.md) で管理する。
+- 詳細設計は [REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md)（確定時の契約・配布方式を含む）、出口は§15。設定保存の操作仕様は [DEVELOPMENT.md](DEVELOPMENT.md) §12、認可は [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md)。実装状況は IMPLEMENTATION_STATUS.md、実機確認は VERIFICATION.md。
 
 出典: `docs/DEVELOPMENT.md` §12、`local-ai-studio/studio/remote_ops/`、`ssh_executor/`、`remote_agent/`、`agent_server/`、`remote_service.py`、`remote_settings.py`、`agent_bundle.py`、`local-ai-studio/agent/`、`local-ai-studio/static/remote.html`、テスト `test_remote_ssh.py` / `test_ssh_worktree_cleanup.py` / `test_agent.py` / `test_agent_resident_bundle.py` / `test_remote_job_verification.py`
 
@@ -131,7 +124,7 @@
 **設計ID: K**
 
 - 指示ファイルの肯定/否定・必須/禁止・数値・形式の決定的な矛盾を機械検出し、ジョブ/delegate/リモート検証はモデル呼び出し・適用前に停止する。同義語や文脈依存の意味的矛盾は検出保証の対象外として明示する。
-- チャット/プロジェクト/タスクはユーザ不変IDで所有者を記録し、非adminは自分のデータだけにアクセスできる。他人のIDは404、所有者なし既存データはadmin/共有資格のみ。引き継ぎはローカル管理CLIの明示操作のみで、ユーザ管理のadminプロキシ経由可否は従来どおりローカルのみ。
+- データ所有者分離は設計ID M（[MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md)）の後続設計を正とし、旧admin例外を現行契約として扱わない。
 
 出典: `local-ai-studio/studio/instruction_conflicts.py`、`project_instructions.py`、`ownership.py`、`user_auth.py`、テスト `test_instruction_conflicts.py` / `test_ownership.py`
 
@@ -149,10 +142,7 @@
 
 **設計ID: M**
 
-- 管理者・開発者・チャット利用は独立した複数選択権限。管理者は他ユーザーの内容を自動的に閲覧できない。
-- 所有者の不変 user_id を情報分離の単位とし、同一所有者のチャット・開発・資料・プロジェクトを必要に応じ横断参照する。別ユーザーの情報を検索・推論・候補・ログへ混入させない。
-- 既存の admin / operator / chat はそれぞれ全3権限 / 開発＋チャット / チャットへ互換移行する。旧データの所有者は推測で割り当てない。
-詳細設計: [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md)。候補履歴・検証結果は VERIFICATION.md に移管。
+詳細設計・権限契約は [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md) を正とする。候補履歴・検証結果は VERIFICATION.md に移管。
 
 ## 14. 外部プロジェクト開発画面のUX
 

@@ -1,28 +1,8 @@
 # 開発ジョブ・自己改修・MCP（現行仕様）
 
-> 役割: 開発ジョブ（候補方式）・外部プロジェクト対応・MCP/REST・検証・VRAM の
-> 操作仕様の正本。**現行仕様**であり、旧版の記録ではない。
-> 進め方は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md)、確定設計は
-> [DESIGN_RECORD.md](DESIGN_RECORD.md)、設計中は
-> [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md)、却下案は
-> [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md)、リモート開発方式 A/C/B の設計は
-> [REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md)、
-> チャット本体の仕様は [STUDIO.md](STUDIO.md)、外部接続は
-> [MCP_REMOTE.md](MCP_REMOTE.md)、VS Code 連携は [VSCODE.md](VSCODE.md)、
-> 文書一覧は [README.md](README.md) を参照。
-> v0.7.3 統合版のリリース記録は [RELEASE_073.md](archive/RELEASE_073.md)（旧版）。
+> 役割: 開発ジョブ・候補・MCP/REST・外部ワークスペース・検証・VRAMの操作仕様。文書一覧は [INDEX.md](INDEX.md)。設計条件・進捗・試験結果は各所管を参照する。旧版の実装記録に基づく既存操作仕様の一部は現行コードとの照合が必要。
 
-## 現在の状態（2026-12-13 時点）
-
-- 稼働版は **v0.7.3**。リポジトリの作業ツリーには未リリースの候補が入っている:
-  外部プロジェクト汎用化（§9）、v0.9.0 候補のリベース（タイムアウト 90 秒一元化・
-  GPU 待機識別・失敗分類・`studio/version.py`・`CHANGELOG.md`、§11）、
-  `git_fetch` / `git_pull`（§9）、監督 AI 決定的パッチ（§10）、
-  リモート開発方式 A（SSH）/ C（エージェント）/ B（GitHub SHA 検証）の実装（§12）。
-- バージョン番号は再考前提。作業ツリーの `APP_VERSION`（`studio/version.py`）や
-  `CHANGELOG.md` の候補番号を正式版として扱わない。
-- 開発ブランチは `feat/external-workspace` 1 本で進める方針
-  （[DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) §7）。
+稼働バージョン・ブランチ・権限・ジョブ状態はその時点の状態取得で確認する。
 
 ## 1. 設計方針と実装モード
 
@@ -56,8 +36,7 @@ Local AI Studio は自己改修専用ではない。登録した他プロジェ�
 
 ## 2. 設定と起動（Windows）
 
-新規インストール・更新の基本手順はリポジトリ直下の README と
-[RELEASE_073.md](archive/RELEASE_073.md)（v0.7.3 への更新手順）を参照。開発機能まわりでは:
+導入・起動停止は [INSTALLATION.md](INSTALLATION.md)、保全・復旧は [BACKUP_RESTORE.md](BACKUP_RESTORE.md) を参照。開発機能まわりでは:
 
 1. 停止して既存フォルダ全体をバックアップする。特に `chats.sqlite3`、
    `config.json`、`config.local.json`、`api-key.txt`、`.venv`、モデルフォルダを維持する。
@@ -187,8 +166,7 @@ Web/IDE の従来推論も同じロックを使う。
 無効にした設定を別途生成する。候補を動かしても本番サーバーは別のソースを使い続ける。
 候補のコードが検証に失敗しても、その場で稼働版を壊さない。
 
-**正式反映はローカルで一度だけ承認する。** ジョブ完了までは個別の編集・構文検査・
-許可済み試験ごとの承認を求めない。MCP から本番反映はできない。
+正式反映・承認の条件（決定的パッチの例外を含む）は [DESIGN_RECORD.md](DESIGN_RECORD.md) §1、個別ユーザーの認可は [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md) を参照する。以下は独立ガードを使う操作手順。
 
 PowerShell（プロジェクトフォルダ内、JOB_ID を置換）:
 
@@ -415,8 +393,7 @@ Ollama の自動オフロードを維持し、実測を根拠としない GPU �
   明示許可が必要で、remote・ブランチ・オプション引数は受け付けない。
   `git_pull` は fast-forward のみで、作業ツリーが完全にクリーンなときだけ
   実行される。push・reset・checkout・amend は提供しない。
-- 正式反映は従来どおり `release_guard` のローカル承認のみ。外部プロジェクトの
-  候補反映では Local AI Studio の停止は不要（自己反映時のみ停止確認する）。
+- 候補反映の条件と停止要否は §4 と設計ID Aを参照。
 
 ## 10. 監督 AI 向け決定的パッチ（MCP 経由の正確な編集）
 
@@ -456,16 +433,14 @@ v0.7.3 の `patch` モード（§1）とは別の経路である。
   完全一致で 1 回だけ現れなければ明示エラーで停止）。編集対象でない
   継承ファイルは継承を落とし、古い候補で新しい実ソースを巻き戻さない。
   結果の `parent_reconciliation`（`superseded` / `dropped`）に記録される。
-- 安全原則は従来どおり。候補方式、正式反映は `release_guard` の
-  ローカル承認のみ、任意コマンド実行なし、秘密ファイル・DB・設定の
-  編集除外、権限系設定はローカル config のみ。
+- 候補・正式反映の例外条件は設計ID A/H（DESIGN_RECORD.md）、認可はマルチユーザー詳細設計を参照。現行の秘密保護・編集境界は維持する。
 - `get_development_health` の `deterministic_patch_enabled` と
   `supervisor_patch_max_files` で有効状態を確認できる。
 - ワークフローのステージとしては未対応（単発ジョブのみ）。
 
-## 11. タイムアウト・待機・失敗分類（v0.9.0 候補、未リリース）
+## 11. タイムアウト・待機・失敗分類
 
-v0.7.3 には入っていない候補仕様。バージョン番号は再考前提。
+採用設計は設計ID I。現在の実効値は設定・コード・状態取得で確認し、旧候補版の状態を現在値としない。
 
 - Ollama ストリームの無通信タイムアウトは 90 秒に一元化する
   （`studio/inference.py` の `MODEL_IDLE_TIMEOUT_SECONDS`）。
@@ -478,25 +453,11 @@ v0.7.3 には入っていない候補仕様。バージョン番号は再考前�
   原因と手動復旧の案内を表示し、自動再試行や再起動後の自動再開は行わない。
 - 初回モデル出力までの時間と、thinking / content のどちらが先に出たかの記録、
   試行単位の計測リセット（v0.8.0 候補分）も同じ候補群に含まれる。
-  経緯は `local-ai-studio/CHANGELOG.md`（候補・未リリース）を参照。
+  経緯は `local-ai-studio/CHANGELOG.md` を参照。
 
-## 12. リモート開発方式 A / C / B（実装中）
+## 12. リモート開発方式 A / C / B
 
-対象 PC 上の外部プロジェクトを開発する方式。設計は
-[REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md)、進捗は
-[DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) を参照。構築順は A → C → B。
-
-- **A: SSH 方式** — LAN 内対象 PC へ SSH 接続し、固定操作のみで指示書・ソース取得、
-  独立 worktree への差分適用、対象 PC 上のテスト、結果回収を行う。
-- **C: クライアントエージェント方式** — 対象 PC から Local AI Studio へ HTTPS
-  外向き接続のみ。LAN 外・Windows 対応。
-- **B: GitHub 直接編集方式** — GitHub 上の作業ブランチを直接編集し、対象 PC が
-  指定コミット SHA を取得して独立 worktree で実行・検証する。SHA 一致検証が要。
-
-いずれも任意シェル禁止・固定操作のみ・既存作業ツリー不変・権限はローカル設定のみ、
-という原則を守る。設定変更は Web UI `/remote` からもできるが、
-許可ネットワーク（localhost / LAN / VPN）直接アクセス、または admin
-ロールでログインした場合だけに限る（下記）。
+接続方式・隔離・固定操作・構築順は設計ID J（[REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md)）、出口は設計ID O、認可条件はマルチユーザー設計を参照する。実装状態・実機確認は所管管理文書で確認する。
 
 ### 使い方（実装済み）
 
@@ -504,8 +465,7 @@ v0.7.3 には入っていない候補仕様。バージョン番号は再考前�
 MCPからは変更できない。Web UI `/remote` の設定セクションから変更できるが、
 **許可ネットワークからの直接アクセス、または admin ロールのユーザ
 セッション（プロキシ経由含む）の場合だけ**許可する。候補の正式反映と
-Web UI git 操作も同じゲートである。初期値は
-localhost + LAN `192.168.1.0/24` + OpenVPN `10.8.0.0/24` で、許可範囲は
+Web UI git 操作も同じゲートである。個別ユーザーの権限境界はマルチユーザー詳細設計に従う。許可範囲の実値は
 ローカルconfigの `development.remote.config_allowed_networks` でのみ変更できる
 （Web UIからは変更できない。公開ネットワークは指定できない）。
 送信元IPは直接接続のもので判定し、`X-Forwarded-For` は信頼しない。
@@ -516,7 +476,7 @@ localhost + LAN `192.168.1.0/24` + OpenVPN `10.8.0.0/24` で、許可範囲は
 ローカル管理のみで、admin セッションのプロキシ経由でも変更できない。
 既存の Bearer 認証も併せて必要で、保存前には内容確認を行い、変更は
 `runtime/remote-settings-audit-YYYY-MM-DD.jsonl`（日次分割、保持期間は
-`development.remote.audit_retention_days`、既定14日）へ記録される
+`development.remote.audit_retention_days`、保持契約は設計ID Pを参照）へ記録される
 （鍵パス・トークンは記録しない）。日付なしの旧形式ファイルは消さず追記もしない。
 保存先は常に `config.local.json`（git 管理外のユーザ設定）だけで、
 配布 `config.json` は読み取り専用として実行時に一切書き換えない。

@@ -24,25 +24,28 @@ README.md は本INDEXへの案内のみ。リポジトリ直下の CLAUDE.md は
 
 | 文書 | 所管 |
 | --- | --- |
+| [INSTALLATION.md](INSTALLATION.md) | 導入・起動停止・フォルダ配置 |
 | [DEVELOPMENT.md](DEVELOPMENT.md) | 開発ジョブ・候補・MCP/REST・検証・VRAMの個別操作仕様 |
 | [STUDIO.md](STUDIO.md) | チャット・資料・長期記憶/RAG・推論・クラウド連携の個別仕様 |
+| [CHAT_AGENT_DESIGN.md](../local-ai-studio/docs/CHAT_AGENT_DESIGN.md) | チャット内ツール・承認・実行・継続文脈の詳細設計 |
+| [UI_LAYOUT.md](../local-ai-studio/docs/UI_LAYOUT.md) | UIの入口・配置・分類の詳細設計 |
 | [MCP_REMOTE.md](MCP_REMOTE.md) | 外部接続・MCP構成 |
 | [VSCODE.md](VSCODE.md) | IDE連携 |
 | [REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md) | A/C/B接続方式の詳細設計 |
 | [REMOTE_UX_DESIGN.md](REMOTE_UX_DESIGN.md) | 外部開発画面UX詳細設計 |
 | [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md) | 独立権限・情報空間・開発資源割当の詳細設計（設計済みと未決範囲を区別） |
 | [BACKUP_RESTORE.md](BACKUP_RESTORE.md) | バックアップ・復元 |
-| [LOCAL.md](LOCAL.md) | ローカルでの利用・環境 |
+| [LOCAL.md](LOCAL.md) | 設置固有情報（ローカル専用・Git管理外） |
 | [../local-ai-studio/CHANGELOG.md](../local-ai-studio/CHANGELOG.md) | リリース変更履歴（設計や実装状態の正本ではない） |
 | [AGENT_HANDOFF.md](AGENT_HANDOFF.md) | 引継ぎ情報（過去の記録。最新状態は所管の管理文書で確認） |
 
 稼働バージョン、権限・接続可否、実行状態はその時点のステータスと設定を取得して確認する。旧版や候補記録の版番号を現在値とみなさない。
 2026-12-18の [棚卸し記録](INVENTORY_20261218.md) は当時の証跡。課題はドラフト／実装／確認管理へ移管済みであり、棚卸し記録を現在の状態管理には用いない。
-旧版・過去の証跡は [archive/](archive/) とGit履歴を参照する。旧文書が現行仕様と矛盾する場合は所管の現行正本を優先し、不一致を調査する。
+旧版・過去の証跡は [archive/](archive/) とGit履歴を参照する。旧リリース・旧試験は [archive/RELEASE_073.md](archive/RELEASE_073.md)・[archive/verification/](archive/verification/) に集約する。旧文書が現行仕様と矛盾する場合は所管の現行正本を優先し、不一致を調査する。
 
 ## 不変設計ID台帳
 
-この順序が全エージェント共通の採番・ソート順。桁数に上限を設けず、Excel列順（桁数昇順、同桁はASCII A〜Z順）で並べる。IDの再利用・再採番・ロケール依存ソートは禁止。旧タスク・候補・節・US番号とは別体系。
+採番・並べ替え・不変IDの規約は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) §2 を正とする。本台帳は採番済みIDの正本。
 ここにはIDと識別用名称だけを持ち、採否・実装・確認状態は所管文書に置く。移管時に既存設計・課題に対し一度だけ採番した。次回の起票は末尾の次の未使用IDから行う。
 
 | 設計ID | 識別用名称 |

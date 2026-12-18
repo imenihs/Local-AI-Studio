@@ -1,11 +1,11 @@
 # バックアップ・復旧手順（2026-12-16 担当V）
 
-## 現状点検の結論
+## 2026-12-16の点検記録（歴史）
 
 - 既存の保全は 0.7.3 移行前の手作業スナップショット
   （`backup/local-ai-studio-backup-before-073-*`）のみで、現行 DB・
   設定・承認待ち候補の定期バックアップと復旧手順は無かった。
-- 監査ログ（90日）と worktree（7日）の保持期限は
+- 監査ログ・worktreeの保持期限は
   `local-ai-studio/studio/retention.py` にあるが、バックアップ自体の
   保持・検証は未整備だった。本書と `studio/backup.py` で補う。
 
@@ -29,7 +29,7 @@
 作成物は残らない。既定で保持 14 日・最新 3 件は期限切れでも残す。
 
 ```powershell
-cd 'D:\program\python\Local AI Studio\local-ai-studio'
+cd '<プロジェクトルート>\local-ai-studio'
 .venv\Scripts\python.exe -m studio.backup --dest 'D:\backup\local-ai-studio' create
 .venv\Scripts\python.exe -m studio.backup --dest 'D:\backup\local-ai-studio' list
 .venv\Scripts\python.exe -m studio.backup --dest 'D:\backup\local-ai-studio' verify 'D:\backup\local-ai-studio\localai-backup-YYYYMMDD-HHMMSS'
