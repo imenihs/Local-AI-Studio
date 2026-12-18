@@ -101,9 +101,15 @@ def install(S):
 
     # バッファして全文を受け取る短い中間処理用（分類・要約など）。空応答は失敗として扱う。
     # partial_sink を渡すと、取消・失敗時にも生成途中の本文が sink に残る。
-    async def complete(h,model,messages,stage='answer',request=None,partial_sink=None,**extra):
+    async def complete(h,model,messages,stage='answer',request=None,partial_sink=None,phase_sink=None,**extra):
+        # 思考中と回答生成中を回収側で区別できるようphaseへ通知する（§32）。
+        # thinking本文は回答ではないためpartialへは含めない。
         out=''
-        async for d in S.checked(h,model,messages,stage,request,buffered=True,partial_sink=partial_sink,**extra):out+=d.get('message',{}).get('content','')
+        async for d in S.checked(h,model,messages,stage,request,buffered=True,partial_sink=partial_sink,**extra):
+            if phase_sink is not None:
+                if d.get('progress')=='thinking':phase_sink.update({'phase':'thinking'})
+                elif d.get('message',{}).get('content'):phase_sink.update({'phase':'generating'})
+            out+=d.get('message',{}).get('content','')
         if not out.strip():raise Incomplete('Empty response')
         return out
 

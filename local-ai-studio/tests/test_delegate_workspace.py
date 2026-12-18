@@ -122,6 +122,13 @@ class DelegateWorkspaceTest(unittest.TestCase):
             if self.ask_mode == 'partial_slow':
                 record_partial_answer(partial_sink, '途中までの計画')
                 await asyncio.sleep(30)
+            if self.ask_mode == 'stubborn':
+                # 取消を受けてもすぐには終わらない生成（§32取消待ち超過）。
+                try:
+                    await asyncio.sleep(30)
+                except asyncio.CancelledError:
+                    await asyncio.sleep(30)
+                    raise
             if self.ask_mode == 'partial_idle':
                 record_partial_answer(partial_sink, '途中までのレビュー')
                 raise RuntimeError(
@@ -427,6 +434,32 @@ class DelegateWorkspaceTest(unittest.TestCase):
         self.assertEqual(got['status'], 'interrupted')
         self.assertEqual(got['failure_code'], 'restart_interrupted')
         self.assertIn('session_id', got['continuation'])
+        self.ask_mode = 'ok'
+
+    def test_double_continuation_of_interrupted_is_rejected(self):
+        # §32: interrupted記録への同時継続は1件だけ成立する。
+        self.client.__enter__()
+        self.addCleanup(lambda: self.client.__exit__(None, None, None))
+        self.ask_mode = 'slow'
+        result, error = self.call('delegate_planning', {
+            'prompt': 'plan', 'async_mode': True, 'budget_seconds': 60})
+        self.assertFalse(error, result)
+        sid = result['session_id']
+        cancelled, error = self.call('cancel_delegation_session',
+                                     {'session_id': sid})
+        self.assertFalse(error, cancelled)
+        self.assertEqual(cancelled['status'], 'cancelled')
+        first, error = self.call('delegate_planning', {
+            'prompt': 'continue', 'async_mode': True,
+            'budget_seconds': 60, 'session_id': sid})
+        self.assertFalse(error, first)
+        self.assertEqual(first['status'], 'running')
+        second, error = self.call('delegate_planning', {
+            'prompt': 'continue again', 'async_mode': True,
+            'budget_seconds': 60, 'session_id': sid})
+        self.assertTrue(error, second)
+        self.assertIn('Continuation already in progress',
+                      json.dumps(second, ensure_ascii=False))
         self.ask_mode = 'ok'
 
     def test_async_mode_validation_error_is_immediate(self):

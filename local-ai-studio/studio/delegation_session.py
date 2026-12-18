@@ -5,6 +5,7 @@
 import hashlib, json, os, re, threading, time, uuid
 from pathlib import Path
 
+from .record_store import JsonRecordStore
 from .textutil import estimate, fit_text
 
 # 予算クラス（秒）。役割固定deadlineの廃止に伴う初期値で、実測で見直す。
@@ -601,47 +602,14 @@ def validate_answer(answer, output_format, manifest_paths):
                 '引用できるのは次のパスだけ: ' + allowed
                 + '。それ以外は [根拠: path] を付けないこと')
     return None
-class SessionStore:
+class SessionStore(JsonRecordStore):
     """委任セッションの永続記録。runtime配下JSON、直近SESSION_KEEP件。
 
-    非同期並行・定期保存・取消が増えるため、読み取り→変更→保存は
-    同一パス単位の再入ロックで直列化し、一時ファイルも競合しない
-    名前にする（§31）。ロックはプロセス内であり、別プロセスからの
-    同時書き込みは対象外（単一サーバ運用が前提）。
+    直列化・原子置換・破損隔離は JsonRecordStore（§31/§32）が担う。
     """
 
-    _locks = {}
-    _locks_guard = threading.Lock()
-
     def __init__(self, path):
-        self.path = Path(path)
-        key = str(self.path.resolve()) if self.path.parent.exists() else str(self.path)
-        with SessionStore._locks_guard:
-            self._lock = SessionStore._locks.setdefault(
-                key, threading.RLock())
-
-    def _load(self):
-        try:
-            data = json.loads(self.path.read_text(encoding='utf-8'))
-            return data if isinstance(data, list) else []
-        except (OSError, ValueError):
-            return []
-
-    def _save(self, sessions):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.parent / (
-            '.%s.%d.%d.%s.tmp' % (self.path.name, os.getpid(),
-                                   threading.get_ident(),
-                                   uuid.uuid4().hex[:8]))
-        try:
-            tmp.write_text(json.dumps(sessions[-SESSION_KEEP:],
-                                      ensure_ascii=False), encoding='utf-8')
-            os.replace(tmp, self.path)
-        finally:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+        super().__init__(path, SESSION_KEEP)
 
     def create(self, record):
         record = dict(record)

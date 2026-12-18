@@ -517,7 +517,7 @@ def install(S):
             if phase_sink is not None:phase_sink.update({'phase':'generating'})
             if trace:trace.emit('gpu_acquired')
             async with S.ide_client() as h:
-                return await S.complete(h,alias,messages,stage='specialist',request=pol,partial_sink=partial_sink,**({'format':'json'} if trace and trace.structured else {}))
+                return await S.complete(h,alias,messages,stage='specialist',request=pol,partial_sink=partial_sink,phase_sink=phase_sink,**({'format':'json'} if trace and trace.structured else {}))
     # VRAM・速度計測用プローブ。計測エンドポイント側が GPU ロックを保持する前提で、他推論と競合させない。
     async def benchmark_probe(alias,ctx,kind='short'):
         # The measurement endpoint owns the GPU lock for the entire probe.

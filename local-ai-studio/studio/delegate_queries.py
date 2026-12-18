@@ -1,0 +1,193 @@
+# 委任・作業セッションの参照・継続・取消・却下（設計ID B/T/E、
+# DESIGN_RECORD §32で機能分割）。新しい許可は発明せず、既存の
+# 回収・取消経路の範囲に限る。
+"""Delegation/work session queries, continuation, cancel and rejection."""
+import asyncio
+import json
+import time
+
+from .delegation import ROLES as DELEGATION_ROLES
+
+
+class DelegateQueriesMixin:
+    """セッション一覧・取得・継続入口・取消入口・却下記録。"""
+
+    def list_delegation_sessions(self, limit=20, status=None):
+        if status is not None and (not isinstance(status, str)
+                                   or len(status) > 40):
+            raise ValueError('status must be a string of at most 40 characters')
+        return self._sessions.list(limit=limit, status=status)
+
+    def list_work_sessions(self, limit=20, status=None):
+        if status is not None and (not isinstance(status, str)
+                                   or len(status) > 40):
+            raise ValueError('status must be a string of at most 40 characters')
+        return self._work_sessions.list(limit=limit, status=status)
+
+    def get_work_session(self, work_session_id):
+        # 対象と子孫の実取得証拠を重複なく統合して返す（第二スライス）。
+        found = self._work_sessions.get_aggregated(work_session_id)
+        if found is None:
+            raise ValueError('Unknown work session: ' + str(work_session_id))
+        return found
+
+    async def continue_work_session(self, work_session_id, prompt, role=None,
+                                    workspace=None, files=None, model=None,
+                                    thinking=None, budget_class=None,
+                                    budget_seconds=None, output_format='prose'):
+        """checkpointから作業を継続する入口（第二スライス）。
+
+        元の目標・受入条件・checkpointの未達条件・統合証拠参照を
+        引き継いで次の委任を開始する。所有者・認可の束縛は主体が
+        確定する入口の実装と合わせるため、ここでは新しい許可を
+        発明せず現行の入口側認可を弱めない。
+        """
+        work = self._work_sessions.get_aggregated(work_session_id)
+        if work is None:
+            raise ValueError('Unknown work session: ' + str(work_session_id))
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError('prompt is required for continuation')
+        role = role or work.get('role') or 'review'
+        if role not in DELEGATION_ROLES:
+            raise ValueError('Unknown role: ' + str(role))
+        workspace = workspace if workspace is not None else work.get('workspace')
+        if files is None:
+            # 統合証拠のうち実供給されたファイルだけを既定の文脈にする。
+            files, seen = [], set()
+            for ref in work.get('aggregated_evidence_refs') or []:
+                path = ref.get('path')
+                if ref.get('supplied') and path and path not in seen:
+                    seen.add(path)
+                    files.append(path)
+            files = files[:10]
+        checkpoint = work.get('checkpoint') or {}
+        evidence_lines = []
+        for ref in (work.get('aggregated_evidence_refs') or [])[:20]:
+            evidence_lines.append('- %s 範囲%s 供給%s' % (
+                ref.get('path'), ref.get('range'), bool(ref.get('supplied'))))
+        context = ('継続元作業: ' + str(work.get('goal') or '')
+                   + '\n未達条件: '
+                   + json.dumps(checkpoint.get('unconfirmed') or [],
+                                ensure_ascii=False)
+                   + '\n前回状態: ' + str(work.get('status'))
+                   + ('\n統合証拠参照（実取得ファイルのみ）:\n'
+                      + '\n'.join(evidence_lines) if evidence_lines else ''))
+        # interrupted/cancelled作業への同時継続の二重開始防止（§32）。
+        claim_token = self._work_sessions.claim_continuation(
+            work_session_id, 'work_session_id', ('running',))
+        if claim_token is None:
+            raise ValueError(
+                'Continuation already in progress for work session: '
+                + str(work_session_id))
+        if claim_token == 'not_applicable':
+            claim_token = None
+        delegation_ids = work.get('delegation_ids') or []
+        try:
+            result = await self.specialist(
+                role, prompt, workspace=workspace, files=files, model=model,
+                thinking=thinking, budget_class=budget_class,
+                budget_seconds=budget_seconds, purpose=work.get('goal'),
+                acceptance=work.get('acceptance'),
+                output_format=output_format,
+                session_id=delegation_ids[-1] if delegation_ids else None,
+                parent_work_session_id=work_session_id,
+                continuation_context=context)
+        except Exception:
+            if claim_token is not None:
+                self._work_sessions.release_continuation_claim(
+                    work_session_id, 'work_session_id', claim_token)
+            raise
+        if claim_token is not None and isinstance(result, dict) and \
+                result.get('work_session_id'):
+            self._work_sessions.bind_continuation_claim(
+                work_session_id, 'work_session_id', claim_token,
+                result['work_session_id'])
+        return result
+
+    def get_delegation_session(self, session_id):
+        found = self._sessions.get(session_id)
+        if found is None:
+            raise ValueError('Unknown delegation session: ' + str(session_id))
+        return found
+
+    async def cancel_delegation_session(self, session_id,
+                                        wait_seconds=10):
+        """実行中委任の取消入口（§31）。
+
+        実行タスクがあれば取消し、到達点の記録（cancelled）まで
+        待って返す。最終状態の委任は上書きせず現状態を返す。
+        タスクが無い running 記録（再起動残留等）は取消として
+        記録できる。新しい許可は発明せず、既存の委任回収経路の
+        範囲に限る。
+        """
+        if not isinstance(session_id, str) or not session_id:
+            raise ValueError('session_id is required')
+        found = self._sessions.get(session_id)
+        if found is None:
+            raise ValueError('Unknown delegation session: ' + str(session_id))
+        if found.get('status') != 'running':
+            return {'session_id': session_id, 'status': found.get('status'),
+                    'cancelled': False,
+                    'continuation': found.get('continuation')}
+        active = self._active.get(session_id) or {}
+        task = active.get('task')
+        if task is not None and not task.done():
+            task.cancel()
+            timed_out = False
+            try:
+                await asyncio.wait_for(asyncio.shield(task),
+                                       timeout=wait_seconds)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
+                timed_out = not task.done()
+            except Exception:
+                pass
+            current = self._sessions.get(session_id) or {}
+            if timed_out and current.get('status') == 'running':
+                # 取消待ち超過（§32）: 取消要求中であることを記録して
+                # 返す。最終状態が後から確定しても要求の記録は残る。
+                saved = self._sessions.update_if_status(
+                    session_id, 'running', phase='cancel_requested',
+                    cancel_requested_at=time.time())
+                current = saved or current
+            return {'session_id': session_id,
+                    'status': current.get('status'),
+                    'cancelled': current.get('status') == 'cancelled',
+                    'cancel_requested': bool(
+                        current.get('cancel_requested_at')),
+                    'phase': current.get('phase'),
+                    'partial_answer_chars': len(
+                        current.get('partial_answer') or ''),
+                    'continuation': current.get('continuation')}
+        wid = found.get('work_session_id')
+        saved = self._sessions.update_if_status(
+            session_id, 'running', status='cancelled', phase='done',
+            failure_code='cancelled_by_caller',
+            continuation={'session_id': session_id,
+                          'work_session_id': wid,
+                          'how': 'delegate_* に session_id を指定して継続'})
+        if saved is not None and wid:
+            self._work_sessions.update(
+                wid, status='cancelled',
+                checkpoint={'unconfirmed': [],
+                            'failure_code': 'cancelled_by_caller',
+                            'continuation': {
+                                'work_session_id': wid,
+                                'how': 'continue_work_session で継続'}})
+        current = saved or self._sessions.get(session_id) or {}
+        return {'session_id': session_id, 'status': current.get('status'),
+                'cancelled': current.get('status') == 'cancelled',
+                'partial_answer_chars': len(
+                    current.get('partial_answer') or ''),
+                'continuation': current.get('continuation')}
+
+    def reject_delegation_session(self, session_id, category, text):
+        if not isinstance(category, str) or not category or len(category) > 100:
+            raise ValueError('category is required (up to 100 characters)')
+        if not isinstance(text, str) or not text or len(text) > 4000:
+            raise ValueError('text is required (up to 4000 characters)')
+        found = self._sessions.add_rejection(session_id, category, text)
+        if found is None:
+            raise ValueError('Unknown delegation session: ' + str(session_id))
+        return {'session_id': session_id, 'status': 'rejected',
+                'rejections': found.get('rejections', [])}
+

@@ -2,6 +2,7 @@
 # 既存の委任セッションを壊さず、作業の最小記録と親子リンクを足す層。
 # 証拠は実操作結果の参照だけを登録し、モデルの生成文を証拠にしない。
 """Common work session minimal records (first slice)."""
+from .record_store import JsonRecordStore
 import json, os, threading, time, uuid
 from pathlib import Path
 
@@ -33,43 +34,14 @@ def evidence_from_manifest(manifest_files):
     return out
 
 
-class WorkSessionStore:
-    """作業セッションの永続記録。runtime配下JSON、直近200件。"""
+class WorkSessionStore(JsonRecordStore):
+    """作業セッションの永続記録。runtime配下JSON、直近200件。
 
-    _locks = {}
-    _locks_guard = threading.Lock()
+    直列化・原子置換・破損隔離は JsonRecordStore（§31/§32）が担う。
+    """
 
     def __init__(self, path):
-        self.path = Path(path)
-        # 委任記録と同じく、読み取り→変更→保存を同一パス単位で
-        # 直列化する（§31。プロセス内ロック、単一サーバ運用が前提）。
-        key = str(self.path.resolve()) if self.path.parent.exists() else str(self.path)
-        with WorkSessionStore._locks_guard:
-            self._lock = WorkSessionStore._locks.setdefault(
-                key, threading.RLock())
-
-    def _load(self):
-        try:
-            data = json.loads(self.path.read_text(encoding='utf-8'))
-            return data if isinstance(data, list) else []
-        except (OSError, ValueError):
-            return []
-
-    def _save(self, sessions):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.parent / (
-            '.%s.%d.%d.%s.tmp' % (self.path.name, os.getpid(),
-                                   threading.get_ident(),
-                                   uuid.uuid4().hex[:8]))
-        try:
-            tmp.write_text(json.dumps(sessions[-WORK_SESSION_KEEP:],
-                                      ensure_ascii=False), encoding='utf-8')
-            os.replace(tmp, self.path)
-        finally:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+        super().__init__(path, WORK_SESSION_KEEP)
 
     def create(self, record):
         with self._lock:

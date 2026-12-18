@@ -436,3 +436,110 @@ class InventoryTest(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+class RecordRecoveryTest(unittest.TestCase):
+    """§32: 破損隔離・継続claim。"""
+
+    def test_corrupt_record_quarantined_not_overwritten(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'sessions.json'
+            path.write_text('{broken json', encoding='utf-8')
+            store = SessionStore(path)
+            self.assertEqual(store.list()['total'], 0)
+            health = store.record_health()
+            self.assertEqual(len(health['corrupt_quarantined']), 1)
+            quarantined = Path(tmp) / health['corrupt_quarantined'][0]
+            self.assertEqual(quarantined.read_text(encoding='utf-8'),
+                             '{broken json')
+            rec = store.create({'role': 'review', 'status': 'running'})
+            self.assertEqual(store.get(rec['session_id'])['status'],
+                             'running')
+            self.assertTrue(quarantined.exists())
+
+    def test_invalid_shape_quarantined(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'sessions.json'
+            path.write_text('{"not": "a list"}', encoding='utf-8')
+            store = SessionStore(path)
+            self.assertEqual(store.list()['total'], 0)
+            self.assertEqual(
+                len(store.record_health()['corrupt_quarantined']), 1)
+
+    def test_missing_file_is_normal_empty(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            self.assertEqual(store.list()['total'], 0)
+            self.assertEqual(
+                store.record_health()['corrupt_quarantined'], [])
+
+    def test_continuation_claim_blocks_double_start(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            rec = store.create({'role': 'review',
+                                'status': 'interrupted'})
+            token = store.claim_continuation(
+                rec['session_id'], 'session_id', ('running',))
+            self.assertTrue(token and token != 'not_applicable')
+            self.assertIsNone(store.claim_continuation(
+                rec['session_id'], 'session_id', ('running',)))
+            child = store.create({'role': 'review', 'status': 'running'})
+            self.assertTrue(store.bind_continuation_claim(
+                rec['session_id'], 'session_id', token,
+                child['session_id']))
+            self.assertIsNone(store.claim_continuation(
+                rec['session_id'], 'session_id', ('running',)))
+            store.update(child['session_id'], status='complete')
+            token2 = store.claim_continuation(
+                rec['session_id'], 'session_id', ('running',))
+            self.assertTrue(token2 and token2 != 'not_applicable')
+            self.assertTrue(store.release_continuation_claim(
+                rec['session_id'], 'session_id', token2))
+
+    def test_continuation_claim_not_applicable_for_complete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            rec = store.create({'role': 'review', 'status': 'complete'})
+            self.assertEqual(store.claim_continuation(
+                rec['session_id'], 'session_id', ('running',)),
+                'not_applicable')
+
+class CancelWaitTimeoutTest(unittest.TestCase):
+    """§32: 取消待ち超過時は取消要求中を記録して返す。"""
+
+    def test_cancel_wait_timeout_records_cancel_requested(self):
+        import asyncio
+        from studio.delegate_service import DelegateService
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp) / 'local-ai-studio'
+            base.mkdir()
+            service = DelegateService({}, base, ask=None, jobs=None)
+            rec = service._sessions.create(
+                {'role': 'review', 'status': 'running'})
+
+            async def stubborn():
+                try:
+                    await asyncio.sleep(30)
+                except asyncio.CancelledError:
+                    await asyncio.sleep(30)
+                    raise
+
+            async def run():
+                task = asyncio.ensure_future(stubborn())
+                await asyncio.sleep(0.05)
+                service._active[rec['session_id']] = {'task': task}
+                try:
+                    return await service.cancel_delegation_session(
+                        rec['session_id'], wait_seconds=0.2)
+                finally:
+                    task.cancel()
+                    try:
+                        await task
+                    except asyncio.CancelledError:
+                        pass
+
+            result = asyncio.run(run())
+            self.assertFalse(result['cancelled'])
+            self.assertTrue(result['cancel_requested'])
+            got = service.get_delegation_session(rec['session_id'])
+            self.assertEqual(got['phase'], 'cancel_requested')
+            self.assertTrue(got['cancel_requested_at'])
