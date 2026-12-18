@@ -45,7 +45,7 @@
 | 未照合 | W-02 | 配布configのallow_git_push・鍵パス、環境固有値の正本分離 | W（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18照合: 配布config.jsonはMCP読取不可のためallow_git_push明記・鍵パス一般例化は未確認。コード既定False、設定分離（local_config）と実値検査テストの存在は確認。許可ネットワーク既定値のコード直書きと鍵パス入力の根本修正が残点 | 安全設定実効検証 |
 | 未照合 | X-01 | ブランチ1本、分かれたら合流 | X（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：実装済み／現行再照合未実施；feat/external-workspaceへ合流済み、CLAUDE.md・DEVELOPMENT_PROCESS §8に明記；旧#10、2026-12-13の照合。残: PR #1クローズ、mainへの合流判断 | VERIFICATION.md |
 | 未照合 | X-02 | main統合・PR #1の処理 | X（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧棚卸し：判断待ち；mainに自動反映しない。 | 統合後回帰 |
-| 未照合 | Y-01 | 固定テストプロファイルの実効確認 | Y（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18照合: healthのtest_profilesは空で、固定テストプロファイルは実効していない。プロファイル定義追加か設計側の実態合わせかの判断が残作業 | 実行プロファイル確認 |
+| 確認済み | Y-01 | 固定テストプロファイルの実効確認 | Y（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18確定: 固定テストプロファイルは外部プロジェクト用で仕組みは実装済み。外部ワークスペース未登録のためhealthのtest_profilesが空なのが正常な状態であり、不具合ではない。未設定時はskippedと理由を明示し合格と偽らない。自己ワークスペースは固定コマンド経路で成立し、全回帰1361件・skip49と無関係。ダミープロファイル定義は自己検証を弱めるため行わない。外部プロジェクト登録時は登録手順の一部としてconfig.local.jsonへプロファイル定義し実ジョブで確認する（DEVELOPMENT.md §9）。OfficeKeepはSSH改修で外部プロジェクト登録に当たらない | VERIFICATION.md Y-01 |
 | 未照合 | Z-01 | CHANGELOG版順序・候補番号管理 | Z（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18照合: CHANGELOG冒頭に旧候補節が現行節より前に残存。版順序・候補番号運用の整理が残る |
 | 未照合 | AA-01 | バックアップ・復元 | AA（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 既存所管設計あり／実装範囲再照合要；DESIGN_RECORD.md §20、VERIFICATION.md既存項目 | 該当する設計IDの動作確認 |
 | 未照合 | AB-01 | モデル更新 | AB（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 既存所管設計あり／実装範囲再照合要；DESIGN_RECORD.md §20、VERIFICATION.md既存項目 | 該当する設計IDの動作確認 |

@@ -14,6 +14,8 @@
 | 部分確認 | R-02 | integration.py/user_auth.py機能分割でMCPツール定義・委任・認証・CLI互換が不変、モーダル送信文言が実態と一致 | 2026-12-18 候補dd7ea076関係回帰・再起動後health | 703件合格・skip20・failure/error 0。integration 651行・user_auth 928行で1000行未満。health version 0.34.2・active_jobs 0。途中候補の失敗（PurePosixPath import漏れ、_readerのself誤付与、版数・文言assert旧固定）は修正して再検証した。 | 認証後本番画面の通し確認は未実施（テスト合格を「使える」と扱わない）。remote.js等・dev JSON欄・remote保存入口は未実施。skip20は未実施で合格扱いしない。 |
 | 部分確認 | R-02 | dev JSON直書き3欄の意味欄化、remote設定全体保存1入口化、JS/CSS/devインラインscript分割で動作・保存範囲が不変 | 2026-12-18 関係テスト（accessibility/remote_ux/ui_layout/ui_wording/codex_auth/remote_browser/no_real_values/web_ui_version/chat_ux/project_workspace）・node --check | 423件合格・skip4・failure/error 0（ローカル環境）。全discoverは依存不足（markdown_it等）でerror 41件のため合格扱いしない。 | 認証後本番画面の通し確認は未実施（テスト合格を「使える」と扱わない）。skip4は未実施で合格扱いしない。 |
 
+| 部分確認 | Y-01 | 固定テストプロファイルは外部プロジェクト用で、外部ワークスペース未登録時はtest_profiles空が正常。未設定時はskippedと理由を明示し合格と偽らない | 2026-12-18 health確認（v0.34.3、workspacesはself/projectのみ、test_profiles空）・文書照合（DESIGN_RECORD §3・§7、DEVELOPMENT §5・§9）・既存テストtest_external_workspaceの存在確認 | 仕組み実装済み、空は正常。自己テストは固定コマンド経路で成立し全回帰1361件・skip49と無関係。ユーザ判断（2026-12-18、OfficeKeepはSSH改修で外部プロジェクト登録に当たらない）で「空が正常」として閉じた。文書のみの変更で回帰対象外、合格扱いしない | 外部プロジェクト登録時のプロファイル定義と実ジョブ確認は登録時に実施（未実施） |
+
 未実施・不合格・部分確認は合格にしない。移管した既存項目は下記のチェックリスト及び未確認項目に設計ID付きで保持する。新規項目は上の表に追記する。歴史的な回帰結果は現行版の合格とはしない。
 
 ## v0.18.0時点の記録と未確認項目（2026-12-17、タスクI→タスクJで本体へ統合）
