@@ -379,7 +379,12 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         seen_fetch = set()
         last_error = None
         current_prompt = full_prompt
+        # 根拠引用の対象は供給ファイルと注入済み指示書の双方。指示書は
+        # manifest.instruction_files に記録され本文も注入されているため、
+        # 引用を未知参照として訂正ループへ回してはならない（T-05実機確認）。
         manifest_paths = {f['path'] for f in manifest_files if f.get('supplied')}
+        if instructions is not None:
+            manifest_paths.update(f['path'] for f in instructions['files'])
         while True:
             sink = new_partial_sink()
             attempt_started = time.monotonic()

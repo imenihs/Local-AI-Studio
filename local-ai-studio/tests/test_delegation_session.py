@@ -47,6 +47,10 @@ class CorrectionTest(unittest.TestCase):
         self.assertIsNone(validate_answer('散文 [根拠: a.py]', 'prose', {'a.py'}))
         problem = validate_answer('散文 [根拠: z.py]', 'prose', {'a.py'})
         self.assertIn('z.py', problem[0])
+        # 訂正指示には引用可能パスを明示し、モデルが推測で直さないようにする。
+        self.assertIn('a.py', problem[1])
+        self.assertIsNone(validate_answer('散文 [根拠: CLAUDE.md]', 'prose',
+                                          {'CLAUDE.md'}))
         self.assertEqual(evidence_refs('[根拠: a.py] と [根拠: b.py]'),
                          ['a.py', 'b.py'])
 

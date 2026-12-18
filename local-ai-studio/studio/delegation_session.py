@@ -165,8 +165,10 @@ def validate_answer(answer, output_format, manifest_paths):
     unknown = [r for r in refs
                if r.split(':')[0].strip() not in manifest_paths]
     if unknown:
+        allowed = ', '.join(sorted(manifest_paths)) or '（引用可能なファイルなし。根拠参照を付けないこと）'
         return ('根拠参照が文脈manifestに存在しない: ' + ', '.join(unknown),
-                '供給されたファイルだけを [根拠: path] で引用すること')
+                '引用できるのは次のパスだけ: ' + allowed
+                + '。それ以外は [根拠: path] を付けないこと')
     return None
 
 
