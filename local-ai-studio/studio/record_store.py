@@ -79,17 +79,41 @@ class JsonRecordStore:
             except OSError:
                 pass
 
+    # 隔離ファイルの保持目安（日）。監査保持90日と揃える（§33）。
+    QUARANTINE_RETENTION_DAYS = 90
+
     def record_health(self):
-        """破損隔離の事実を返す。隔離ファイルは再起動後も辿れる。"""
-        quarantined = []
+        """破損隔離の事実と運用入口を返す（§32/§33）。
+
+        隔離ファイルは破損時点の原文であり自動削除しない。保持目安を
+        過ぎたものの整理と、必要な記録の手作業復旧は人が判断する。
+        """
+        details = []
         try:
-            quarantined = sorted(
-                p.name for p in self.path.parent.glob(
-                    self.path.stem + '.corrupt-*.json'))
+            paths = sorted(self.path.parent.glob(
+                self.path.stem + '.corrupt-*.json'))
         except OSError:
-            quarantined = []
+            paths = []
+        now = time.time()
+        for p in paths:
+            try:
+                stat = p.stat()
+                details.append({
+                    'name': p.name, 'size_bytes': stat.st_size,
+                    'quarantined_at': stat.st_mtime,
+                    'age_days': round((now - stat.st_mtime) / 86400, 3)})
+            except OSError:
+                details.append({'name': p.name, 'size_bytes': None,
+                                'quarantined_at': None, 'age_days': None})
         return {'file': self.path.name,
-                'corrupt_quarantined': quarantined,
+                'corrupt_quarantined': [d['name'] for d in details],
+                'corrupt_quarantined_details': details,
+                'quarantine_retention_days':
+                    self.QUARANTINE_RETENTION_DAYS,
+                'quarantine_recovery': (
+                    '隔離ファイルは破損時点の原文。内容を確認し必要な'
+                    '記録だけ手作業で戻す。自動削除はせず、保持目安を'
+                    '過ぎたものの整理は人が判断する'),
                 'corruptions': list(self._corruptions)}
 
     def claim_continuation(self, record_id, id_field, running_statuses):

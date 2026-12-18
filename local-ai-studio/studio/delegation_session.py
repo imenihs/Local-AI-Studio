@@ -659,6 +659,8 @@ class SessionStore(JsonRecordStore):
             out.append({
                 'session_id': s.get('session_id'),
                 'status': s.get('status'), 'phase': s.get('phase'),
+                'cancel_requested': bool(s.get('cancel_requested_at')),
+                'cancel_requested_at': s.get('cancel_requested_at'),
                 'stale': stale,
                 'role': s.get('role'), 'model': s.get('model'),
                 'workspace': manifest.get('workspace'),

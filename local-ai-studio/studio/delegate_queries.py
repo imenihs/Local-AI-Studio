@@ -128,6 +128,10 @@ class DelegateQueriesMixin:
         if found.get('status') != 'running':
             return {'session_id': session_id, 'status': found.get('status'),
                     'cancelled': False,
+                    'cancel_requested': bool(
+                        found.get('cancel_requested_at')),
+                    'cancel_requested_at': found.get('cancel_requested_at'),
+                    'phase': found.get('phase'),
                     'continuation': found.get('continuation')}
         active = self._active.get(session_id) or {}
         task = active.get('task')

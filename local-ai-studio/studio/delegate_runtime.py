@@ -62,8 +62,10 @@ class DelegateRuntimeMixin:
     async def _run_budgeted(self, role, prompt, model, thinking, budget, sink, phase,
                             on_progress=None):
         """予算内でaskを実行する。資源待ちは予算に数えず、進展時は1回延長。"""
-        # 既定は生成中。実エンジンがGPUロック待ちをwaiting_resourceへ上書きする。
-        phase.update({'phase': 'generating', 'since': time.monotonic()})
+        # 初期はモデル読込・入力処理（loading）。thinking/本文の到着で
+        # 実エンジンがthinking/generatingへ移す（§33）。loadingは資源待ち
+        # 生成予算の数え方は従来どおり（loadingも予算内）。区別は表示だけ。
+        phase.update({'phase': 'loading', 'since': time.monotonic()})
         kwargs = self._ask_kwargs(sink, phase)
         coro = (self.ask(role, prompt, **kwargs) if model is None and thinking is None
                 else self.ask(role, prompt, model=model, thinking=thinking, **kwargs))
@@ -92,7 +94,7 @@ class DelegateRuntimeMixin:
                         on_progress(sink, phase)
                     except Exception:
                         pass
-                if phase.get('phase') in ('waiting_resource', 'loading'):
+                if phase.get('phase') == 'waiting_resource':
                     # 資源待ちは生成予算に数えないが、実時間上限を超えたら
                     # waiting_resource として返し継続入口を残す（§29）。
                     # 無制限だと接続切断と区別できず running が残る。

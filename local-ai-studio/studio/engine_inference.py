@@ -109,10 +109,12 @@ def install(S):
         # 思考中と回答生成中を回収側で区別できるようphaseへ通知する（§32）。
         # thinking本文は回答ではないためpartialへは含めない。
         out=''
+        # 読込・入力処理中はloadingとし、thinking/本文開始で移す（§33）。
+        if phase_sink is not None:phase_sink.update({'phase':'loading'})
         async for d in S.checked(h,model,messages,stage,request,buffered=True,partial_sink=partial_sink,**extra):
             if phase_sink is not None:
                 if d.get('progress')=='thinking':phase_sink.update({'phase':'thinking'})
-                elif d.get('message',{}).get('content'):phase_sink.update({'phase':'generating'})
+                elif d.get('progress')=='generating' or d.get('message',{}).get('content'):phase_sink.update({'phase':'generating'})
             out+=d.get('message',{}).get('content','')
         if not out.strip():raise Incomplete('Empty response')
         return out

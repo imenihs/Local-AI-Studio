@@ -543,3 +543,101 @@ class CancelWaitTimeoutTest(unittest.TestCase):
             got = service.get_delegation_session(rec['session_id'])
             self.assertEqual(got['phase'], 'cancel_requested')
             self.assertTrue(got['cancel_requested_at'])
+
+
+class Draft7Test(unittest.TestCase):
+    """§33: loading区別・claim解放・隔離運用・取消後完了表示。"""
+
+    def _service(self, tmp, ask=None):
+        from studio.delegate_service import DelegateService
+        base = Path(tmp) / 'local-ai-studio'
+        base.mkdir()
+
+        class _Clean:
+            def clean(self, text):
+                return text or ''
+
+        class _Jobs:
+            events_store = _Clean()
+
+        config = {'models': {'qwen': 'q', 'gemma': 'g', 'mellum': 'm'}}
+        return DelegateService(config, base, ask=ask, jobs=_Jobs())
+
+    def test_quarantine_health_has_details_and_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'sessions.json'
+            path.write_text('{broken', encoding='utf-8')
+            store = SessionStore(path)
+            store.list()
+            health = store.record_health()
+            self.assertEqual(health['quarantine_retention_days'], 90)
+            self.assertIn('自動削除はせず', health['quarantine_recovery'])
+            detail = health['corrupt_quarantined_details'][0]
+            self.assertEqual(detail['name'],
+                             health['corrupt_quarantined'][0])
+            self.assertGreater(detail['size_bytes'], 0)
+            self.assertIsNotNone(detail['age_days'])
+
+    def test_claim_released_when_context_build_fails(self):
+        import asyncio
+        with tempfile.TemporaryDirectory() as tmp:
+            service = self._service(tmp)
+            rec = service._sessions.create(
+                {'role': 'review', 'status': 'cancelled'})
+
+            def boom(**kwargs):
+                raise RuntimeError('context failed')
+
+            service._build_delegate_context = boom
+            with self.assertRaises(RuntimeError):
+                asyncio.run(service.specialist(
+                    'review', '続けて', fetch_urls=False,
+                    session_id=rec['session_id']))
+            # 解放済みなので次回継続claimが即座に成立する。
+            token = service._sessions.claim_continuation(
+                rec['session_id'], 'session_id', ('running',))
+            self.assertTrue(token and token != 'not_applicable')
+
+    def test_initial_phase_is_loading(self):
+        import asyncio
+        seen = {}
+
+        async def ask(role, prompt, partial_sink=None, phase_sink=None):
+            seen['phase'] = (phase_sink or {}).get('phase')
+            return '回答'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            service = self._service(tmp, ask=ask)
+            result = asyncio.run(service.specialist(
+                'review', '答えて', fetch_urls=False,
+                budget_class='quick'))
+            self.assertEqual(seen['phase'], 'loading')
+            self.assertEqual(result['status'], 'complete')
+            self.assertFalse(result['cancel_requested'])
+
+    def test_cancel_requested_after_completion_is_shown(self):
+        import asyncio
+        holder = {}
+
+        async def ask(role, prompt, partial_sink=None, phase_sink=None):
+            service = holder['service']
+            listed = service.list_delegation_sessions(limit=5)
+            sid = listed['sessions'][0]['session_id']
+            import time as _time
+            service._sessions.update(
+                sid, phase='cancel_requested',
+                cancel_requested_at=_time.time())
+            return '完了した回答'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            service = self._service(tmp, ask=ask)
+            holder['service'] = service
+            result = asyncio.run(service.specialist(
+                'review', '答えて', fetch_urls=False,
+                budget_class='quick'))
+            # 回答は捨てず、取消要求の事実を併記する。
+            self.assertEqual(result['status'], 'complete')
+            self.assertEqual(result['answer'], '完了した回答')
+            self.assertTrue(result['cancel_requested'])
+            listed = service.list_delegation_sessions(limit=5)
+            self.assertTrue(listed['sessions'][0]['cancel_requested'])
