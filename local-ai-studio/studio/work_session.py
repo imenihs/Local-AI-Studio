@@ -2,7 +2,7 @@
 # 既存の委任セッションを壊さず、作業の最小記録と親子リンクを足す層。
 # 証拠は実操作結果の参照だけを登録し、モデルの生成文を証拠にしない。
 """Common work session minimal records (first slice)."""
-import json, os, time, uuid
+import json, os, threading, time, uuid
 from pathlib import Path
 
 WORK_SESSION_KEEP = 200
@@ -11,7 +11,8 @@ STATUS_MAP = {'complete': 'completed', 'partial': 'partial',
               'budget_exceeded': 'budget_exhausted',
               'model_idle': 'interrupted', 'waiting_resource': 'waiting_resource',
               'format_error': 'failed', 'cancelled': 'cancelled',
-              'failed': 'failed', 'running': 'running', 'rejected': 'partial'}
+              'failed': 'failed', 'running': 'running', 'rejected': 'partial',
+              'interrupted': 'interrupted'}
 
 
 def evidence_from_manifest(manifest_files):
@@ -35,8 +36,17 @@ def evidence_from_manifest(manifest_files):
 class WorkSessionStore:
     """作業セッションの永続記録。runtime配下JSON、直近200件。"""
 
+    _locks = {}
+    _locks_guard = threading.Lock()
+
     def __init__(self, path):
         self.path = Path(path)
+        # 委任記録と同じく、読み取り→変更→保存を同一パス単位で
+        # 直列化する（§31。プロセス内ロック、単一サーバ運用が前提）。
+        key = str(self.path.resolve()) if self.path.parent.exists() else str(self.path)
+        with WorkSessionStore._locks_guard:
+            self._lock = WorkSessionStore._locks.setdefault(
+                key, threading.RLock())
 
     def _load(self):
         try:
@@ -47,25 +57,35 @@ class WorkSessionStore:
 
     def _save(self, sessions):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(sessions[-WORK_SESSION_KEEP:],
-                                  ensure_ascii=False), encoding='utf-8')
-        os.replace(tmp, self.path)
+        tmp = self.path.parent / (
+            '.%s.%d.%d.%s.tmp' % (self.path.name, os.getpid(),
+                                   threading.get_ident(),
+                                   uuid.uuid4().hex[:8]))
+        try:
+            tmp.write_text(json.dumps(sessions[-WORK_SESSION_KEEP:],
+                                      ensure_ascii=False), encoding='utf-8')
+            os.replace(tmp, self.path)
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
     def create(self, record):
-        record = dict(record)
-        record.setdefault('work_session_id', uuid.uuid4().hex[:16])
-        record.setdefault('created_at', time.time())
-        record.setdefault('updated_at', record['created_at'])
-        record.setdefault('status', 'running')
-        record.setdefault('delegation_ids', [])
-        record.setdefault('job_ids', [])
-        record.setdefault('evidence_refs', [])
-        record.setdefault('checkpoint', {})
-        sessions = self._load()
-        sessions.append(record)
-        self._save(sessions)
-        return record
+        with self._lock:
+            record = dict(record)
+            record.setdefault('work_session_id', uuid.uuid4().hex[:16])
+            record.setdefault('created_at', time.time())
+            record.setdefault('updated_at', record['created_at'])
+            record.setdefault('status', 'running')
+            record.setdefault('delegation_ids', [])
+            record.setdefault('job_ids', [])
+            record.setdefault('evidence_refs', [])
+            record.setdefault('checkpoint', {})
+            sessions = self._load()
+            sessions.append(record)
+            self._save(sessions)
+            return record
 
     def get(self, work_session_id):
         for s in self._load():
@@ -167,11 +187,40 @@ class WorkSessionStore:
         return {'work_sessions': out, 'total': len(sessions)}
 
     def update(self, work_session_id, **fields):
-        sessions = self._load()
-        for s in sessions:
-            if s.get('work_session_id') == work_session_id:
-                s.update(fields)
-                s['updated_at'] = time.time()
-                self._save(sessions)
-                return s
+        with self._lock:
+            sessions = self._load()
+            for s in sessions:
+                if s.get('work_session_id') == work_session_id:
+                    s.update(fields)
+                    s['updated_at'] = time.time()
+                    self._save(sessions)
+                    return s
         return None
+
+    def mark_interrupted(self):
+        """起動時に running の作業記録を interrupted 化する（§31）。
+
+        checkpoint の未達条件は保持し、継続入口を足す。最終状態は
+        上書きしない。
+        """
+        changed = []
+        with self._lock:
+            sessions = self._load()
+            for s in sessions:
+                if s.get('status') != 'running':
+                    continue
+                checkpoint = dict(s.get('checkpoint') or {})
+                checkpoint['continuation'] = {
+                    'work_session_id': s.get('work_session_id'),
+                    'how': 'continue_work_session で継続'}
+                checkpoint['failure_code'] = 'restart_interrupted'
+                link = dict(s.get('delegation_link') or {})
+                if link:
+                    link['state'] = 'interrupted'
+                s.update(status='interrupted', checkpoint=checkpoint,
+                         delegation_link=link)
+                s['updated_at'] = time.time()
+                changed.append(s.get('work_session_id'))
+            if changed:
+                self._save(sessions)
+        return changed

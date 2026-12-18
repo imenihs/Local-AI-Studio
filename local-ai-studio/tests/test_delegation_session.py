@@ -352,6 +352,78 @@ class SessionStoreTest(unittest.TestCase):
                 store.list(limit=0)
 
 
+class SessionStoreConcurrencyTest(unittest.TestCase):
+    # §31: 記録競合・起動時interrupted化・予約集計入口。
+    def test_concurrent_updates_do_not_lose_records(self):
+        import threading
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'sessions.json'
+            store = SessionStore(path)
+            ids = [store.create({'role': 'review', 'status': 'running'})
+                   ['session_id'] for _ in range(8)]
+            errors = []
+            def worker(sid, n):
+                try:
+                    for i in range(20):
+                        # 別インスタンス経由でも同一パスは直列化される。
+                        SessionStore(path).update(
+                            sid, partial_answer='x' * (n + i))
+                except Exception as e:  # noqa: BLE001
+                    errors.append(e)
+            threads = [threading.Thread(target=worker, args=(sid, n))
+                       for n, sid in enumerate(ids)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join()
+            self.assertEqual(errors, [])
+            listed = store.list(limit=100)
+            self.assertEqual(listed['total'], 8)
+            for sid in ids:
+                self.assertIsNotNone(store.get(sid))
+
+    def test_mark_interrupted_keeps_reach_and_continuation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            running = store.create({'role': 'review', 'status': 'running',
+                                    'partial_answer': '途中',
+                                    'work_session_id': 'w1'})
+            done = store.create({'role': 'review', 'status': 'complete',
+                                 'answer': '完了'})
+            changed = store.mark_interrupted()
+            self.assertEqual(changed, [running['session_id']])
+            got = store.get(running['session_id'])
+            self.assertEqual(got['status'], 'interrupted')
+            self.assertEqual(got['failure_code'], 'restart_interrupted')
+            self.assertEqual(got['partial_answer'], '途中')
+            self.assertIn('session_id', got['continuation'])
+            self.assertEqual(store.get(done['session_id'])['status'],
+                             'complete')
+            # 二度目は対象なし（最終状態を上書きしない）。
+            self.assertEqual(store.mark_interrupted(), [])
+
+    def test_list_includes_reserve_summary(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            store.create({'role': 'review', 'status': 'complete',
+                          'manifest': {'input_breakdown': {
+                              'full_prompt_tokens': 1000}}})
+            listed = store.list(limit=10)
+            summary = listed['reserve_summary']
+            self.assertEqual(summary['records'], 1)
+            self.assertEqual(summary['decision'], 'insufficient_records')
+            self.assertEqual(summary['min_records'], 10)
+
+    def test_update_if_status_guards_final_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            rec = store.create({'role': 'review', 'status': 'cancelled'})
+            self.assertIsNone(store.update_if_status(
+                rec['session_id'], 'running', status='complete'))
+            self.assertEqual(store.get(rec['session_id'])['status'],
+                             'cancelled')
+
+
 class InventoryTest(unittest.TestCase):
     def test_inventory_covers_delegate_path(self):
         places = ' '.join(x['place'] for x in MEANING_JUDGMENT_INVENTORY)

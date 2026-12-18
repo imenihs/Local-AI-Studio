@@ -2,7 +2,7 @@
 # 却下理由・結果エンベロープを、意味判断を代行せずに記録・強制する層。
 # 決定的処理は形式検証・安全境界・資源管理・状態記録に限る。
 """Delegation session records, context manifest, budget and correction helpers."""
-import hashlib, json, os, re, time, uuid
+import hashlib, json, os, re, threading, time, uuid
 from pathlib import Path
 
 from .textutil import estimate, fit_text
@@ -99,7 +99,8 @@ def summarize_input_breakdowns(records):
 
 # セッション状態。予算切れ・無応答・資源待ち・形式エラーを混同しない。
 STATUSES = ('complete', 'partial', 'budget_exceeded', 'model_idle',
-            'waiting_resource', 'format_error', 'cancelled', 'failed')
+            'waiting_resource', 'format_error', 'cancelled', 'failed',
+            'interrupted')
 
 # 意味判断代行の棚卸し表（T-10）。delegate経路のみ。第2段階はチャット経路。
 MEANING_JUDGMENT_INVENTORY = [
@@ -600,13 +601,24 @@ def validate_answer(answer, output_format, manifest_paths):
                 '引用できるのは次のパスだけ: ' + allowed
                 + '。それ以外は [根拠: path] を付けないこと')
     return None
-
-
 class SessionStore:
-    """委任セッションの永続記録。runtime配下JSON、直近SESSION_KEEP件。"""
+    """委任セッションの永続記録。runtime配下JSON、直近SESSION_KEEP件。
+
+    非同期並行・定期保存・取消が増えるため、読み取り→変更→保存は
+    同一パス単位の再入ロックで直列化し、一時ファイルも競合しない
+    名前にする（§31）。ロックはプロセス内であり、別プロセスからの
+    同時書き込みは対象外（単一サーバ運用が前提）。
+    """
+
+    _locks = {}
+    _locks_guard = threading.Lock()
 
     def __init__(self, path):
         self.path = Path(path)
+        key = str(self.path.resolve()) if self.path.parent.exists() else str(self.path)
+        with SessionStore._locks_guard:
+            self._lock = SessionStore._locks.setdefault(
+                key, threading.RLock())
 
     def _load(self):
         try:
@@ -617,10 +629,19 @@ class SessionStore:
 
     def _save(self, sessions):
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix('.tmp')
-        tmp.write_text(json.dumps(sessions[-SESSION_KEEP:],
-                                  ensure_ascii=False), encoding='utf-8')
-        os.replace(tmp, self.path)
+        tmp = self.path.parent / (
+            '.%s.%d.%d.%s.tmp' % (self.path.name, os.getpid(),
+                                   threading.get_ident(),
+                                   uuid.uuid4().hex[:8]))
+        try:
+            tmp.write_text(json.dumps(sessions[-SESSION_KEEP:],
+                                      ensure_ascii=False), encoding='utf-8')
+            os.replace(tmp, self.path)
+        finally:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
 
     def create(self, record):
         record = dict(record)
@@ -628,15 +649,17 @@ class SessionStore:
         record.setdefault('created_at', time.time())
         record.setdefault('attempts', [])
         record.setdefault('rejections', [])
-        sessions = self._load()
-        sessions.append(record)
-        self._save(sessions)
+        with self._lock:
+            sessions = self._load()
+            sessions.append(record)
+            self._save(sessions)
         return record
 
     def get(self, session_id):
-        for s in self._load():
-            if s.get('session_id') == session_id:
-                return s
+        with self._lock:
+            for s in self._load():
+                if s.get('session_id') == session_id:
+                    return s
         return None
 
     def list(self, limit=20, status=None):
@@ -645,14 +668,23 @@ class SessionStore:
         # 一覧は要約だけを返し、本文は get で取得する。
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError('limit must be an integer in 1..100')
-        sessions = self._load()
+        with self._lock:
+            sessions = self._load()
+        # 予約判定の集計入口（§31）。状態フィルタや表示件数に依らず
+        # 全記録の入力内訳から集計し、記録不足を明示する。集計で
+        # 予約を自動変更しない。
+        reserve_summary = summarize_input_breakdowns([
+            {'input_breakdown': (s.get('manifest') or {}).get(
+                'input_breakdown'),
+             'context_summarization': s.get('context_summarization')}
+            for s in sessions])
         if status is not None:
             sessions = [s for s in sessions if s.get('status') == status]
         out = []
         for s in reversed(sessions[-limit:]):
             manifest = s.get('manifest') or {}
-            # 接続切断・再起動で running のまま残った記録を、結果回収時に
-            # 見分けられるよう stale を付ける（状態自体は書き換えない）。
+            # 起動時interrupted化（§31）前から残る記録や、別プロセスで
+            # 実行中の記録を見分けるため stale 表示は残す。
             updated = s.get('updated_at') or s.get('created_at') or 0
             stale = (s.get('status') == 'running'
                      and time.time() - updated > 900)
@@ -664,6 +696,8 @@ class SessionStore:
                 'workspace': manifest.get('workspace'),
                 'purpose': manifest.get('purpose'),
                 'parent_session_id': s.get('parent_session_id'),
+                'work_session_id': s.get('work_session_id'),
+                'continuation': s.get('continuation'),
                 'created_at': s.get('created_at'),
                 'updated_at': s.get('updated_at'),
                 'elapsed_seconds': s.get('elapsed_seconds'),
@@ -672,23 +706,69 @@ class SessionStore:
                 'partial_answer_chars': len(s.get('partial_answer') or ''),
                 'rejections': len(s.get('rejections') or []),
             })
-        return {'sessions': out, 'total': len(sessions)}
+        return {'sessions': out, 'total': len(sessions),
+                'reserve_summary': reserve_summary}
 
     def update(self, session_id, **fields):
-        sessions = self._load()
-        for s in sessions:
-            if s.get('session_id') == session_id:
-                s.update(fields)
-                s['updated_at'] = time.time()
-                self._save(sessions)
-                return s
+        with self._lock:
+            sessions = self._load()
+            for s in sessions:
+                if s.get('session_id') == session_id:
+                    s.update(fields)
+                    s['updated_at'] = time.time()
+                    self._save(sessions)
+                    return s
         return None
 
+    def update_if_status(self, session_id, expected, **fields):
+        """状態が expected のときだけ更新する。取消・最終状態の競合で
+        後着の更新が確定状態を上書きしないための入口（§31）。"""
+        with self._lock:
+            sessions = self._load()
+            for s in sessions:
+                if s.get('session_id') == session_id:
+                    if s.get('status') != expected:
+                        return None
+                    s.update(fields)
+                    s['updated_at'] = time.time()
+                    self._save(sessions)
+                    return s
+        return None
+
+    def mark_interrupted(self):
+        """起動時に running 記録を interrupted 化する（§31）。
+
+        背景実行はメモリ内のみで再起動を跨げない。到達点
+        （partial・attempts・manifest）を保持し、継続入口を付けて
+        呼び出し側が再開できる形にする。最終状態は上書きしない。
+        """
+        changed = []
+        with self._lock:
+            sessions = self._load()
+            for s in sessions:
+                if s.get('status') != 'running':
+                    continue
+                s.update(
+                    status='interrupted', phase='done',
+                    failure_code='restart_interrupted',
+                    interrupted_at=time.time(),
+                    continuation={
+                        'session_id': s.get('session_id'),
+                        'work_session_id': s.get('work_session_id'),
+                        'how': 'delegate_* に session_id を指定して継続、'
+                               'または continue_work_session'})
+                s['updated_at'] = time.time()
+                changed.append(s.get('session_id'))
+            if changed:
+                self._save(sessions)
+        return changed
+
     def add_rejection(self, session_id, category, text):
-        s = self.get(session_id)
-        if s is None:
-            return None
-        s.setdefault('rejections', []).append(
-            {'category': category, 'text': text, 'at': time.time()})
-        return self.update(session_id, rejections=s['rejections'],
-                           status='rejected')
+        with self._lock:
+            s = self.get(session_id)
+            if s is None:
+                return None
+            s.setdefault('rejections', []).append(
+                {'category': category, 'text': text, 'at': time.time()})
+            return self.update(session_id, rejections=s['rejections'],
+                               status='rejected')

@@ -348,6 +348,87 @@ class DelegateWorkspaceTest(unittest.TestCase):
         self.assertFalse(error, listed)
         self.assertIn(sid, [s['session_id'] for s in listed['sessions']])
 
+    def test_cancel_running_delegation_keeps_partial(self):
+        # §31: 取消入口で実行中委任が cancelled になり、到達点
+        # （partial）と継続入口が残る。完了済みは上書きされない。
+        self.client.__enter__()
+        self.addCleanup(lambda: self.client.__exit__(None, None, None))
+        self.ask_mode = 'partial_slow'
+        result, error = self.call('delegate_planning', {
+            'prompt': 'plan', 'async_mode': True, 'budget_seconds': 60})
+        self.assertFalse(error, result)
+        sid = result['session_id']
+        # partial の定期保存が届くまで待つ（保存間隔2秒）。
+        import time as _time
+        deadline = _time.time() + 10
+        got = {}
+        while _time.time() < deadline:
+            got, error = self.call('get_delegation_session',
+                                   {'session_id': sid})
+            if got.get('partial_answer'):
+                break
+            _time.sleep(0.2)
+        self.assertEqual(got.get('status'), 'running')
+        self.assertIn('途中までの計画', got.get('partial_answer') or '')
+        cancelled, error = self.call('cancel_delegation_session',
+                                     {'session_id': sid})
+        self.assertFalse(error, cancelled)
+        self.assertTrue(cancelled['cancelled'])
+        self.assertEqual(cancelled['status'], 'cancelled')
+        got, error = self.call('get_delegation_session',
+                               {'session_id': sid})
+        self.assertEqual(got['status'], 'cancelled')
+        self.assertIn('途中までの計画', got['partial_answer'])
+        self.assertIn('session_id', got['continuation'])
+        # 二度目の取消は最終状態を上書きしない。
+        again, error = self.call('cancel_delegation_session',
+                                 {'session_id': sid})
+        self.assertFalse(error, again)
+        self.assertFalse(again['cancelled'])
+        self.assertEqual(again['status'], 'cancelled')
+        # 一覧に予約集計が含まれる。
+        listed, error = self.call('list_delegation_sessions', {})
+        self.assertFalse(error, listed)
+        self.assertIn('reserve_summary', listed)
+        self.assertEqual(listed['reserve_summary']['decision'],
+                         'insufficient_records')
+
+    def test_restart_marks_running_interrupted(self):
+        # §31: 再起動相当（DelegateService再生成）で running 記録が
+        # interrupted になり、継続入口が付く。
+        self.client.__enter__()
+        self.addCleanup(lambda: self.client.__exit__(None, None, None))
+        self.ask_mode = 'slow'
+        result, error = self.call('delegate_planning', {
+            'prompt': 'plan', 'async_mode': True, 'budget_seconds': 60})
+        self.assertFalse(error, result)
+        sid = result['session_id']
+        # 実サーバ再起動では旧プロセスのタスクは消える。ここでは
+        # 記録だけを残してサービスを再生成し、起動時処理を見る。
+        from studio.delegate_service import DelegateService
+        import pathlib as _pl
+        # runtime は base の親配下。既存記録の場所から逆算する。
+        listed, error = self.call('list_delegation_sessions', {})
+        self.assertFalse(error, listed)
+        # base はテスト用一時ディレクトリ配下 local-ai-studio。
+        # DelegateService の生成自体が起動時interrupted化を行うため、
+        # 同じ runtime を指す base を探す代わりに、記録ファイルへ
+        # 直接 SessionStore 経由で再起動相当処理を適用する。
+        from studio.delegation_session import SessionStore
+        candidates = list(_pl.Path(self.project.parent).rglob(
+            'delegation-sessions.json'))
+        self.assertTrue(candidates)
+        store = SessionStore(candidates[0])
+        changed = store.mark_interrupted()
+        self.assertIn(sid, changed)
+        got, error = self.call('get_delegation_session',
+                               {'session_id': sid})
+        self.assertFalse(error, got)
+        self.assertEqual(got['status'], 'interrupted')
+        self.assertEqual(got['failure_code'], 'restart_interrupted')
+        self.assertIn('session_id', got['continuation'])
+        self.ask_mode = 'ok'
+
     def test_async_mode_validation_error_is_immediate(self):
         # セッション作成前の検証失敗は受付にせずその場でエラーにする。
         result, error = self.call('delegate_planning', {

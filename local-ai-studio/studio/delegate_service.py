@@ -54,6 +54,13 @@ class DelegateService:
         # 非同期投入・切断時継続中の生成タスク保持（§30）。完了時に
         # 必ず集合から外し、例外はセッションへ記録する。
         self._background_tasks = set()
+        # 実行中委任の取消入口（§31）用。session_id -> task/sink。
+        self._active = {}
+        # 起動時interrupted化（§31）。背景実行はメモリ内のみで
+        # 再起動を跨げないため、前回プロセスの running 記録を
+        # 到達点保持のまま interrupted にし継続入口を付ける。
+        self._sessions.mark_interrupted()
+        self._work_sessions.mark_interrupted()
 
     def web_enabled(self):return self.config.get('web_fetch',{}).get('enabled',True)
     # 依頼文中のURLはローカル側で取得し、本文を参考情報として添付する。
@@ -114,7 +121,8 @@ class DelegateService:
             kwargs['phase_sink'] = phase
         return kwargs
 
-    async def _run_budgeted(self, role, prompt, model, thinking, budget, sink, phase):
+    async def _run_budgeted(self, role, prompt, model, thinking, budget, sink, phase,
+                            on_progress=None):
         """予算内でaskを実行する。資源待ちは予算に数えず、進展時は1回延長。"""
         # 既定は生成中。実エンジンがGPUロック待ちをwaiting_resourceへ上書きする。
         phase.update({'phase': 'generating', 'since': time.monotonic()})
@@ -128,10 +136,24 @@ class DelegateService:
         waited = 0.0
         wait_limit = resource_wait_limit(budget)
         last = time.monotonic()
+        last_saved = 0.0
+        last_phase = None
         try:
             while True:
                 done, _ = await asyncio.wait({task}, timeout=0.05)
                 now = time.monotonic()
+                # 実行中partial・phaseの定期保存（§31）。phase変化時と
+                # 2秒間隔で回収側へ進捗を残す。保存失敗で生成を
+                # 止めない（記録は補助であり生成が主）。
+                if on_progress is not None and (
+                        phase.get('phase') != last_phase
+                        or now - last_saved >= 2.0):
+                    last_saved = now
+                    last_phase = phase.get('phase')
+                    try:
+                        on_progress(sink, phase)
+                    except Exception:
+                        pass
                 if phase.get('phase') in ('waiting_resource', 'loading'):
                     # 資源待ちは生成予算に数えないが、実時間上限を超えたら
                     # waiting_resource として返し継続入口を残す（§29）。
@@ -202,6 +224,10 @@ class DelegateService:
         self._background_tasks.add(task)
         def _done(done):
             self._background_tasks.discard(done)
+            sid_done = holder.get('session_id')
+            if sid_done and (self._active.get(sid_done) or {}).get(
+                    'task') is done:
+                self._active.pop(sid_done, None)
             if done.cancelled():
                 return
             error = done.exception()
@@ -229,6 +255,11 @@ class DelegateService:
         ready = asyncio.Event()
         def _on_session_created(sid, wid):
             holder.update(session_id=sid, work_session_id=wid)
+            # 取消入口（§31）から実行タスクへ届くよう登録する。
+            if holder.get('task') is not None:
+                self._active[sid] = {'task': holder['task'],
+                                     'work_session_id': wid,
+                                     'sink': None}
             ready.set()
         task = asyncio.ensure_future(self._specialist_impl(
             role, prompt, fetch_urls=fetch_urls, workspace=workspace,
@@ -239,6 +270,7 @@ class DelegateService:
             parent_work_session_id=parent_work_session_id,
             continuation_context=continuation_context,
             _on_session_created=_on_session_created))
+        holder['task'] = task
         self._track_background(task, holder)
         if async_mode:
             # セッション作成前（検証・文脈構築）の失敗はその場で返し、
@@ -522,6 +554,9 @@ class DelegateService:
             'ceiling_tokens': ceiling_tokens,
             'fetch_reserve_tokens': FETCH_RESERVE_TOKENS,
             'summarize_reserve_tokens': SUMMARIZE_RESERVE_TOKENS}
+        # 入力内訳は完了前から記録へ残す。再起動・取消でも予約判定の
+        # 実測記録として数えられるようにする（§31）。
+        self._sessions.update(sid, manifest=manifest)
         attempts = []
         answer = ''
         parse_error = None
@@ -559,8 +594,19 @@ class DelegateService:
         manifest_paths = {f['path'] for f in manifest_files if f.get('supplied')}
         if instructions is not None:
             manifest_paths.update(f['path'] for f in instructions['files'])
+        def _save_progress(sink, phase):
+            partial, _tr = partial_answer_of(sink)
+            partial = self.jobs.events_store.clean(partial)
+            self._sessions.update_if_status(
+                sid, 'running', phase=phase.get('phase'),
+                partial_answer=partial[:PARTIAL_ANSWER_MAX_CHARS],
+                attempts=list(attempts),
+                elapsed_seconds=round(time.monotonic() - started, 3))
+
         while True:
             sink = new_partial_sink()
+            if sid in self._active:
+                self._active[sid]['sink'] = sink
             attempt_started = time.monotonic()
             remaining = budget_total - counted_total
             if remaining <= 0:
@@ -569,7 +615,8 @@ class DelegateService:
                 break
             try:
                 answer, counted, ext = await self._run_budgeted(
-                    role, current_prompt, model, thinking, remaining, sink, phase)
+                    role, current_prompt, model, thinking, remaining, sink, phase,
+                    on_progress=_save_progress)
                 counted_total += counted
                 extended = extended or ext
             except ResourceWaitTimeout as e:
@@ -595,11 +642,29 @@ class DelegateService:
                                  'partial_chars': len(answer)})
                 break
             except asyncio.CancelledError:
-                self._sessions.update(sid, status='cancelled', attempts=attempts,
-                                 partial_answer=answer)
+                # 取消入口（§31）・資源待ち取消のどちらでも到達点を
+                # 残す。最終状態が既に記録済みなら上書きしない。
+                partial, _tr = partial_answer_of(sink)
+                partial = self.jobs.events_store.clean(partial or answer)
+                attempts.append({'kind': 'generate', 'status': 'cancelled',
+                                 'elapsed_seconds': round(
+                                     time.monotonic() - attempt_started, 3),
+                                 'partial_chars': len(partial)})
+                self._sessions.update_if_status(
+                    sid, 'running', status='cancelled', phase='done',
+                    failure_code='cancelled_by_caller', attempts=attempts,
+                    partial_answer=partial[:PARTIAL_ANSWER_MAX_CHARS],
+                    continuation={'session_id': sid,
+                                  'work_session_id': wid,
+                                  'how': 'delegate_* に session_id を'
+                                         '指定して継続'})
                 self._work_sessions.update(
                     wid, status='cancelled',
-                    checkpoint={'unconfirmed': [], 'continuation': None})
+                    checkpoint={'unconfirmed': [],
+                                'failure_code': 'cancelled_by_caller',
+                                'continuation': {
+                                    'work_session_id': wid,
+                                    'how': 'continue_work_session で継続'}})
                 raise
             except (RuntimeError, ValueError) as e:
                 # 文脈予算不足等で生成に入れなかった場合も、例外で全損
@@ -856,10 +921,19 @@ class DelegateService:
                 'project_instructions_missing': instructions['missing'],
                 'project_instruction_conflicts': instructions.get('conflicts', []),
                 'project_instruction_conflict_check': instructions.get('conflict_check')})
-        self._sessions.update(sid, status=final_status, phase=envelope['phase'],
-                         attempts=attempts, partial_answer=envelope['partial_answer'],
-                         answer=answer, manifest=manifest,
-                         elapsed_seconds=elapsed)
+        # 取消が先に確定していたら最終状態を上書きしない（§31）。
+        saved = self._sessions.update_if_status(
+            sid, 'running', status=final_status, phase=envelope['phase'],
+            attempts=attempts, partial_answer=envelope['partial_answer'],
+            answer=answer, manifest=manifest,
+            context_summarization=envelope['context_summarization'],
+            elapsed_seconds=elapsed)
+        if saved is None:
+            current = self._sessions.get(sid) or {}
+            envelope['status'] = current.get('status', final_status)
+            envelope['partial_answer'] = current.get('partial_answer', '')
+            envelope['continuation'] = current.get('continuation')
+            return envelope
         # 作業セッションへ到達点・未達条件・継続入口を残す（checkpoint）。
         # 追加取得分の証拠参照も実取得分だけを足す。
         link = dict(work.get('delegation_link') or {})
@@ -949,6 +1023,62 @@ class DelegateService:
         if found is None:
             raise ValueError('Unknown delegation session: ' + str(session_id))
         return found
+
+    async def cancel_delegation_session(self, session_id):
+        """実行中委任の取消入口（§31）。
+
+        実行タスクがあれば取消し、到達点の記録（cancelled）まで
+        待って返す。最終状態の委任は上書きせず現状態を返す。
+        タスクが無い running 記録（再起動残留等）は取消として
+        記録できる。新しい許可は発明せず、既存の委任回収経路の
+        範囲に限る。
+        """
+        if not isinstance(session_id, str) or not session_id:
+            raise ValueError('session_id is required')
+        found = self._sessions.get(session_id)
+        if found is None:
+            raise ValueError('Unknown delegation session: ' + str(session_id))
+        if found.get('status') != 'running':
+            return {'session_id': session_id, 'status': found.get('status'),
+                    'cancelled': False,
+                    'continuation': found.get('continuation')}
+        active = self._active.get(session_id) or {}
+        task = active.get('task')
+        if task is not None and not task.done():
+            task.cancel()
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=10)
+            except (asyncio.CancelledError, asyncio.TimeoutError,
+                    Exception):
+                pass
+            current = self._sessions.get(session_id) or {}
+            return {'session_id': session_id,
+                    'status': current.get('status'),
+                    'cancelled': current.get('status') == 'cancelled',
+                    'partial_answer_chars': len(
+                        current.get('partial_answer') or ''),
+                    'continuation': current.get('continuation')}
+        wid = found.get('work_session_id')
+        saved = self._sessions.update_if_status(
+            session_id, 'running', status='cancelled', phase='done',
+            failure_code='cancelled_by_caller',
+            continuation={'session_id': session_id,
+                          'work_session_id': wid,
+                          'how': 'delegate_* に session_id を指定して継続'})
+        if saved is not None and wid:
+            self._work_sessions.update(
+                wid, status='cancelled',
+                checkpoint={'unconfirmed': [],
+                            'failure_code': 'cancelled_by_caller',
+                            'continuation': {
+                                'work_session_id': wid,
+                                'how': 'continue_work_session で継続'}})
+        current = saved or self._sessions.get(session_id) or {}
+        return {'session_id': session_id, 'status': current.get('status'),
+                'cancelled': current.get('status') == 'cancelled',
+                'partial_answer_chars': len(
+                    current.get('partial_answer') or ''),
+                'continuation': current.get('continuation')}
 
     def reject_delegation_session(self, session_id, category, text):
         if not isinstance(category, str) or not category or len(category) > 100:
