@@ -7,6 +7,8 @@
 // 「閉じる」/Escで入力が黙って消えないよう確認する。判定は開いた時点の
 // 入力値のハッシュ比較で、パスワード等の平文コピーは保持しない。
 let modalTrackUnsaved=false,modalInitialHash=null,modalBaseTitle='';
+// 送信ボタンの文言は画面の実態に合わせる（保存でない画面に「保存」と出さない）。
+let modalSubmitLabel='保存';
 // 保存の実行中フラグ。再送信（Enter連打等）と保存中の閉鎖を防ぎ、
 // 保存失敗の feedback が閉じたモーダルの中で黙って消えないようにする。
 let modalSaving=false;
@@ -18,7 +20,7 @@ function setModalActionBusy(v){modalSaving=v;$('cancelModal').disabled=v;
     // 閉じる・保存が押せない理由を title で示し、完了後は戻す（タスクAV）。
     $('cancelModal').title=v?'処理中は閉じられません。完了を待ってください':'閉じる';
     const submit=$('modalForm').querySelector('button[type=submit]');
-    if(submit)submit.title=v?'処理中です。完了を待ってください':'保存';
+    if(submit)submit.title=v?'処理中です。完了を待ってください':modalSubmitLabel;
     if(v)$('modal').setAttribute('aria-busy','true');else $('modal').removeAttribute('aria-busy')}
 // 非同期で開くモーダルの世代番号。資料・要約・ルール等を続けて押すと、
 // 遅れて返った古い取得結果が後から開いた画面を上書きし、編集中の入力や
@@ -49,7 +51,7 @@ function show(title,fields,save,options={}){
     // 同期で開く画面も、取得待ちの古いモーダルより優先する。
     modalOpenTicket++;
     const feedback=document.createElement('p'),submit=$('modalForm').querySelector('button[type=submit]');
-    feedback.setAttribute('role','alert');feedback.tabIndex=-1;feedback.hidden=true;if(submit){submit.hidden=false;submit.title='保存'}$('cancelModal').title='閉じる';
+    feedback.setAttribute('role','alert');feedback.tabIndex=-1;feedback.hidden=true;modalSubmitLabel=options.submitLabel||'保存';if(submit){submit.hidden=!!options.submitHidden;submit.textContent=modalSubmitLabel;submit.title=modalSubmitLabel}$('cancelModal').title='閉じる';
     modalBaseTitle=title;
     modalTrackUnsaved=!!options.trackUnsaved;
     $('modalTitle').textContent=title;$('modalBody').replaceChildren(...fields,feedback);
@@ -59,7 +61,7 @@ function show(title,fields,save,options={}){
     $('modalForm').onsubmit=async e=>{
         e.preventDefault();if(modalSaving)return;
         modalSaving=true;feedback.hidden=true;
-        if(submit){submit.disabled=true;submit.title='保存中です。完了を待ってください'}
+        if(submit){submit.disabled=true;submit.title=modalSubmitLabel+'中です。完了を待ってください'}
         $('cancelModal').disabled=true;
         $('cancelModal').title='保存中は閉じられません。完了を待ってください';
         // 保存中に本文を編集できると、保存対象は開始時点の値なのに
@@ -77,7 +79,7 @@ function show(title,fields,save,options={}){
         finally{
             modalSaving=false;
             for(const el of frozen)el.disabled=false;
-            if(submit){submit.disabled=false;submit.title='保存'}
+            if(submit){submit.disabled=false;submit.title=modalSubmitLabel}
             $('cancelModal').disabled=false;$('cancelModal').title='閉じる';
             $('modal').removeAttribute('aria-busy');
             // 保存失敗時は検証で止まった欄へ戻す。本文は保存中凍結
@@ -763,5 +765,5 @@ $('login').onclick=()=>{
             localStorage.setItem(keySlot,key);sessionStorage.removeItem(keySlot);
         }
         input.value='';$('input').value='';drafts.clear();resetChat();location.reload();
-    });
+    },{submitLabel:'ログイン'});
 };

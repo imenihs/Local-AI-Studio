@@ -861,7 +861,7 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(marker, handlers)
         ui = self.js["index-ui.js"]
         for marker in ("処理中は閉じられません。完了を待ってください",
-                       "submit.title='保存中です。完了を待ってください'",
+                       "submit.title=modalSubmitLabel+'中です。完了を待ってください'",
                        "$('cancelModal').title='閉じる';"):
             self.assertIn(marker, ui)
         self.assertIn('id="cancelModal" title="閉じる"', self.html)

@@ -72,6 +72,15 @@ class UiLayoutTest(unittest.TestCase):
         self.assertIn('← Local AI Studio', remote)
         self.assertIn('← 概要へ戻る', remote)
 
+    def test_modal_submit_label_matches_action(self):
+        # 保存でない画面に「保存」と出さない: GPU計測は送信ボタン非表示、
+        # ログインは「ログイン」、資料選択は「選択を反映」。
+        handlers = read('index-handlers.js')
+        self.assertIn('submitHidden:true', handlers)
+        self.assertIn("submitLabel:'選択を反映'", handlers)
+        self.assertIn("submitLabel:'ログイン'", self.ui_js)
+        self.assertIn('modalSubmitLabel', self.ui_js)
+
 
 if __name__ == '__main__':
     unittest.main()

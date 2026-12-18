@@ -24,6 +24,10 @@
 - 再試行ごとに計測をリセットし、試行単位の値を混在させない。
 - 同一フレームでthinkingとcontentが同時に届いた場合は、順序を推測せず「同時」と記録。
 
+## 0.34.2（2026-12-18）
+
+- R-02（app.py等・Web UI階層整理）: studio/integration.py（1146行）からMCPツール定義を studio/mcp_tools.py へ、studio/user_auth.py（1010行）からローカル管理CLIを studio/user_auth_cli.py へ機能分割し、import互換と動作は変えていない。チャット画面モーダルの送信ボタン文言を実態に合わせ、GPU計測では非表示、ログインは「ログイン」、資料選択は「選択を反映」とした。認証後本番画面の通し確認は未実施。
+
 ## 0.34.1（2026-12-18）
 
 - R-02（chat_agent分）: studio/chat_agent.py（1588行）を機能で分割。ツールカタログ・公開範囲・モデル向け指示（chat_agent_definitions）、実行前確認判定（chat_agent_confirmation）、候補ジョブ投入・再試行（chat_agent_jobs）、候補テスト実行（chat_agent_tests）、候補承認・却下（chat_agent_decision）、SSH固定操作・git実行系（chat_agent_execution）、文脈引き継ぎ・完了通知照会（chat_agent_context）へ移し、本体は接続・権限実判定・要約・振り分けと公開シンボルの再exportだけにした。メソッド・定数のASTは分割前と同一で動作は変えていない。認証後本番画面の通し確認は未実施。
