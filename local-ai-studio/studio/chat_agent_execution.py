@@ -212,7 +212,9 @@ class ExecutionMixin:
         if not isinstance(params, dict):
             raise ValueError('params must be an object')
         allowed = {'list_files': {'directory', 'contains'}, 'read_files': {'paths'},
-                   'read_instructions': {'paths'}, 'run_checks': {'profile'}}.get(operation, set())
+                   'read_instructions': {'paths'}, 'run_checks': {'profile'},
+                   'read_file_page': {'path', 'offset_bytes', 'limit_bytes'},
+                   'search_text': {'terms', 'directory', 'max_hits', 'cursor'}}.get(operation, set())
         if set(params) - allowed and not set(params) - SSH_PARAM_KEYS:
             raise ValueError(operation + ' params: ' + (', '.join(sorted(allowed)) or 'なし'))
         unknown = set(params) - SSH_PARAM_KEYS
@@ -225,7 +227,14 @@ class ExecutionMixin:
                                   or not all(isinstance(p, str)
                                              for p in paths)):
             raise ValueError('params.paths must be a list of paths')
-        for key in ('directory', 'profile'):
+        for key in ('offset_bytes', 'limit_bytes', 'max_hits'):
+            if params.get(key) is not None and type(params[key]) is not int:
+                raise ValueError('params.%s must be an integer' % key)
+        if params.get('terms') is not None and (
+                not isinstance(params['terms'], list)
+                or not all(isinstance(t, str) for t in params['terms'])):
+            raise ValueError('params.terms must be a list of strings')
+        for key in ('directory', 'profile', 'path', 'cursor'):
             if params.get(key) is not None and not isinstance(
                     params[key], str):
                 raise ValueError('params.%s must be a string' % key)

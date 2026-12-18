@@ -37,6 +37,8 @@ MAX_LIST_FILES = 500
 MAX_LOG_CHARS = 12000
 MAX_LOG_BYTES = MAX_LOG_CHARS * 2  # 検査出力の保持上限（末尾のみ、メモリ保護）
 MAX_DIFF_CHARS = 60000
+MAX_PAGE_BYTES = 65536  # T-14 ページ転送上限
+MAX_SEARCH_HITS = 50    # T-14 検索返却上限
 TERM_GRACE_SECONDS = 2.0    # SIGTERM後の猶予。過ぎたらSIGKILLへ上げる
 KILL_GRACE_SECONDS = 2.0    # SIGKILL後の消滅確認の猶予
 LOCK_STALE_SECONDS = 3600   # 壊れた検査ロックを stale とみなす経過時間
@@ -55,7 +57,8 @@ SHA_RE = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 SHELLS = {"sh", "bash", "zsh", "fish", "cmd", "cmd.exe", "powershell",
           "powershell.exe", "pwsh", "pwsh.exe"}
 OPERATIONS = {"probe", "repo_state", "read_instructions", "list_files",
-              "read_files", "create_worktree", "apply_files", "run_checks",
+              "read_files", "read_file_page", "search_text",
+              "create_worktree", "apply_files", "run_checks",
               "collect_diff", "remove_worktree", "cancel_checks",
               "cleanup_expired_worktrees"}
 # worktree保持日数。設定（ローカルconfig由来）でのみ決まり、リクエスト

@@ -18,6 +18,8 @@ _IMPACT = {
     Operation.READ_INSTRUCTIONS: ('read', '対象プロジェクトの指示ファイルを読む'),
     Operation.LIST_FILES: ('read', '許可されたソース一覧を取得する'),
     Operation.READ_FILES: ('read', '明示ファイルを読み取る'),
+    Operation.READ_FILE_PAGE: ('read', '明示ファイルの指定バイト範囲を読む'),
+    Operation.SEARCH_TEXT: ('read', '許可範囲をリテラル全文検索する'),
     Operation.CREATE_WORKTREE: ('write-isolated',
                                 '基準SHAから独立worktreeを作成する（既存作業ツリー不変。'
                                 '作成前に保持期限切れworktreeを自動破棄し、結果を返す）'),

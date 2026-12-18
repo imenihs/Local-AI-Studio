@@ -110,7 +110,8 @@ class RemoteOpsTest(unittest.TestCase):
     def test_fixed_operations_only(self):
         self.assertEqual({op.value for op in Operation}, {
             'probe', 'repo_state', 'read_instructions', 'list_files',
-            'read_files', 'create_worktree', 'apply_files', 'run_checks',
+            'read_files', 'read_file_page', 'search_text', 'create_worktree',
+        'apply_files', 'run_checks',
             'collect_diff', 'remove_worktree', 'cancel_checks',
             'cleanup_expired_worktrees'})
         with self.assertRaises(RemoteOpError):
@@ -683,6 +684,40 @@ class RemoteAgentEndToEndTest(unittest.TestCase):
         again = ex.remove_worktree('job1')
         self.assertEqual(again.status, OpStatus.NOT_EXECUTED)
         self.assertFalse(again.succeeded)
+
+    def test_read_file_page_and_search_text(self):
+        # T-14: ページ取得は続き位置と全文SHA互換、検索は一致位置と
+        # カーソル継続で全件回収できること。
+        ex = self.executor
+        (self.root / 'big.py').write_text(
+            ''.join('line%d target_word' % i + chr(10) for i in range(200)),
+            encoding='utf-8')
+        page1 = ex.read_file_page('big.py', offset_bytes=0, limit_bytes=500)
+        self.assertTrue(page1.succeeded, page1.error_message)
+        self.assertFalse(page1.data['eof'])
+        self.assertIsNotNone(page1.data['next_offset'])
+        full_sha = hashlib.sha256(
+            (self.root / 'big.py').read_bytes()).hexdigest()
+        self.assertEqual(page1.data['sha256'], full_sha)
+        page2 = ex.read_file_page(
+            'big.py', offset_bytes=page1.data['next_offset'],
+            limit_bytes=100000 if False else 65536)
+        self.assertTrue(page2.data['eof'])
+        self.assertIsNone(page2.data['next_offset'])
+        found = ex.search_text(['target_word'], max_hits=10)
+        self.assertTrue(found.succeeded, found.error_message)
+        self.assertEqual(len(found.data['matches']), 10)
+        self.assertTrue(found.data['truncated'])
+        self.assertIsNotNone(found.data['next_cursor'])
+        self.assertEqual(found.data['matches'][0]['line'], 1)
+        rest = ex.search_text(['target_word'], max_hits=50,
+                              cursor=found.data['next_cursor'])
+        self.assertGreater(rest.data['matches'][0]['byte_offset'],
+                           found.data['matches'][-1]['byte_offset'])
+        # 型拒否: bool を int として渡さない。
+        with self.assertRaises(Exception):
+            OpRequest(Operation.READ_FILE_PAGE,
+                      params={'path': 'big.py', 'offset_bytes': True}).validate()
 
     def test_agent_refuses_secrets_escape_and_unknown_ops(self):
         ex = self.executor

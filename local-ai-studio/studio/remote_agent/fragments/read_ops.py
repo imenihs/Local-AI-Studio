@@ -189,4 +189,144 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
         return result("read_files", "succeeded", exit_code=0,
                       file_hashes=hashes, data={"files": files})
 
+    def op_read_file_page(self, req):
+        # T-14: バイト単位ページ取得。全文shaはストリーム計算し書込用
+        # expected_sha256 と互換。転送はページのみで、続き位置を明示する。
+        params = req.get("params") or {}
+        if set(params) - {"path", "offset_bytes", "limit_bytes"}:
+            raise Refused("read_file_page accepts path, offset_bytes, limit_bytes only", "validation")
+        rel = validate_rel(params.get("path"))
+        offset = params.get("offset_bytes", 0)
+        limit = params.get("limit_bytes", 16384)
+        if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= MAX_PAGE_BYTES:
+            raise Refused("Invalid offset_bytes/limit_bytes", "validation")
+        path = resolve_within(self.root, rel)
+        if not path.is_file():
+            return result("read_file_page", "succeeded", exit_code=0, data={
+                "path": rel, "exists": False, "content": None, "sha256": None,
+                "total_bytes": 0, "offset_bytes": offset, "end_offset": offset,
+                "next_offset": None, "eof": True})
+        total = path.stat().st_size
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            while True:
+                chunk = stream.read(65536)
+                if not chunk:
+                    break
+                digest.update(chunk)
+            stream.seek(offset)
+            raw = stream.read(limit)
+        if b"\x00" in raw:
+            raise Refused("File is not UTF-8 text: " + rel)
+        # UTF-8境界で切り、実終了位置を返す（途中切断を黙って行わない）。
+        text = raw.decode("utf-8", "ignore")
+        used = len(text.encode("utf-8"))
+        end_offset = offset + used
+        eof = end_offset >= total
+        start_line = None
+        return result("read_file_page", "succeeded", exit_code=0,
+                      file_hashes={rel: digest.hexdigest()},
+                      data={"path": rel, "exists": True, "content": text,
+                            "sha256": digest.hexdigest(),
+                            "range_sha256": hashlib.sha256(raw[:used]).hexdigest(),
+                            "total_bytes": total, "offset_bytes": offset,
+                            "end_offset": end_offset,
+                            "next_offset": None if eof else end_offset,
+                            "eof": eof,
+                            "how_to_continue": None if eof else
+                            "offset_bytes=%d で続きを取得" % end_offset})
+
+    def op_search_text(self, req):
+        # T-14: リテラル全文検索。一致行・バイト位置・続きカーソルを返す。
+        # 対象範囲は既存 list_files+contains と同じ境界（拡張子許可・
+        # 秘密/symlink拒否）を維持し、境界を広げない。
+        params = req.get("params") or {}
+        if set(params) - {"terms", "directory", "max_hits", "cursor"}:
+            raise Refused("search_text accepts terms, directory, max_hits, cursor only", "validation")
+        terms = params.get("terms")
+        if not isinstance(terms, list) or not 1 <= len(terms) <= 4 or any(
+                not isinstance(t, str) or not 2 <= len(t.strip()) <= 64 or not t.isprintable()
+                for t in terms):
+            raise Refused("Invalid literal search", "validation")
+        max_hits = params.get("max_hits", MAX_SEARCH_HITS)
+        if type(max_hits) is not int or not 1 <= max_hits <= MAX_SEARCH_HITS:
+            raise Refused("Invalid max_hits", "validation")
+        cursor = params.get("cursor")
+        cur_path, cur_offset = None, -1
+        if cursor:
+            cur_path, _, cur_off = str(cursor).rpartition(":")
+            try:
+                cur_offset = int(cur_off)
+            except ValueError:
+                raise Refused("Invalid cursor", "validation")
+        sub = params.get("directory")
+        base = resolve_within(self.root, sub) if sub else self.root
+        if not base.is_dir():
+            raise Refused("Directory does not exist", "validation")
+        matches, scanned, total, skipped = [], 0, 0, 0
+        ignored = DENY_PARTS | {"vendor", "dist", "build", "storage", "coverage", ".next"}
+        truncated = False
+        for dirname, dirs, names in os.walk(base, followlinks=False):
+            dirs[:] = sorted(d for d in dirs if d.lower() not in ignored
+                             and not d.startswith(".") and not (Path(dirname) / d).is_symlink())
+            for name in sorted(names):
+                path = Path(dirname) / name
+                rel = path.relative_to(self.root).as_posix()
+                if (path.suffix.lower() not in {".php", ".html", ".vue", ".ts", ".js", ".jsx", ".tsx",
+                        ".svelte", ".py", ".rb", ".erb", ".go", ".java", ".cs", ".razor", ".md", ".twig"}
+                        or is_secret_path(rel) or path.is_symlink() or name.endswith(".min.js")):
+                    continue
+                if scanned >= 4000 or total >= 24000000:
+                    truncated = True
+                    break
+                scanned += 1
+                try:
+                    source = resolve_within(self.root, rel)
+                    if not source.is_file() or source.stat().st_size > MAX_FILE_BYTES:
+                        skipped += 1
+                        continue
+                    raw = source.read_bytes()
+                    total += len(raw)
+                    body = raw.decode("utf-8")
+                except (OSError, UnicodeError, Refused):
+                    skipped += 1
+                    continue
+                for term in terms:
+                    pos = 0
+                    while True:
+                        idx = body.find(term, pos)
+                        if idx < 0:
+                            break
+                        byte_offset = len(body[:idx].encode("utf-8"))
+                        pos = idx + len(term)
+                        if cur_path is not None and (rel < cur_path or
+                                (rel == cur_path and byte_offset <= cur_offset)):
+                            continue
+                        line = body.count("\n", 0, idx) + 1
+                        line_start = body.rfind("\n", 0, idx) + 1
+                        line_end = body.find("\n", idx)
+                        excerpt = body[line_start:line_end if line_end >= 0 else len(body)][:300]
+                        matches.append({"path": rel, "line": line,
+                                        "byte_offset": byte_offset,
+                                        "term": term, "excerpt": mask(excerpt)})
+                        if len(matches) >= max_hits:
+                            truncated = True
+                            break
+                    if truncated:
+                        break
+                if truncated:
+                    break
+            if truncated:
+                break
+        matches.sort(key=lambda m: (m["path"], m["byte_offset"]))
+        next_cursor = None
+        if truncated and matches:
+            last = matches[-1]
+            next_cursor = "%s:%d" % (last["path"], last["byte_offset"])
+        return result("search_text", "succeeded", exit_code=0, data={
+            "matches": matches, "scanned_files": scanned,
+            "scanned_bytes": total, "skipped": skipped,
+            "truncated": truncated, "next_cursor": next_cursor})
+
+
 '''

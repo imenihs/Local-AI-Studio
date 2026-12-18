@@ -27,14 +27,17 @@ ADMIN_ONLY_TOOLS = ('git_status', 'git_log', 'git_diff', 'remote_status',
 # SSH 固定操作の分類（remote_ops.protocol の READ_ONLY_OPERATIONS と一致
 # させる。ここに無い操作名は任意コマンド含め一律に拒否する）。
 SSH_READ_OPERATIONS = ('probe', 'repo_state', 'read_instructions',
-                       'list_files', 'read_files', 'collect_diff')
+                       'list_files', 'read_files', 'collect_diff',
+                       'read_file_page', 'search_text')
 SSH_WRITE_OPERATIONS = ('create_worktree', 'apply_files', 'run_checks',
                         'remove_worktree', 'cancel_checks',
                         'cleanup_expired_worktrees')
 SSH_OPERATIONS = SSH_READ_OPERATIONS + SSH_WRITE_OPERATIONS
 # ssh_operation の params で受け付けるキーだけ（command/argv/shell/env や
 # 保持日数指定は引数として存在させない。深い検証は remote_ops 側）。
-SSH_PARAM_KEYS = frozenset({'paths', 'directory', 'profile', 'contains'})
+SSH_PARAM_KEYS = frozenset({'paths', 'directory', 'profile', 'contains',
+                            'path', 'offset_bytes', 'limit_bytes',
+                            'terms', 'max_hits', 'cursor'})
 ALL_TOOLS = OPERATOR_TOOLS + ADMIN_ONLY_TOOLS
 
 # モデルへ渡すシステム指示。ツールがある応答でのみ engine が付ける。
@@ -71,7 +74,9 @@ SYSTEM_GUIDANCE = (
     'ローカル未登録を理由にgit fetch/clone/登録を要求しない。書込は隔離worktreeと明示承認に限定する。'
     '取得結果のstatusと実際の内容を確認し、未実行・未確認を成功と報告しない。'
     '読み取り系（probe/repo_state/read_instructions/list_files/'
-    'read_files/collect_diff）は即時、実行系（create_worktree/'
+    'read_files/collect_diff/read_file_page/search_text）は即時、実行系（create_worktree/'
+    '大容量ファイルは read_file_page（offset_bytes/limit_bytes、続きは next_offset）、'
+    '全文検索は search_text（terms、続きは next_cursor）を使う。'
     'apply_files/run_checks/remove_worktree/cancel_checks/'
     'cleanup_expired_worktrees）は確認提示→ユーザーの明示同意後の'
     'confirm=true が必須である。実行計画だけ見たい場合は ssh_plan'
@@ -184,18 +189,22 @@ TOOL_DEFINITIONS = {
     'ssh_operation': (
         '登録済みSSH対象へ既存の固定操作だけを実行する（admin のみ、'
         '任意コマンドは受け付けない）。読み取り系（probe/repo_state/'
-        'read_instructions/list_files/read_files/collect_diff）は即時実行。'
+        'read_instructions/list_files/read_files/collect_diff/read_file_page/search_text）は即時実行。'
         '実行系（create_worktree/apply_files/run_checks/remove_worktree/'
         'cancel_checks/cleanup_expired_worktrees）はまず confirm なしで'
         '呼び、要約をユーザーへ提示して明示同意を得た後の応答でのみ '
-        'confirm=true で呼ぶ。list_files は directory と contains（文字列配列）、read_files は paths、run_checks は profile、'
+        'confirm=true で呼ぶ。list_files は directory と contains（文字列配列）、read_files は paths、'
+        'read_file_page は path/offset_bytes/limit_bytes、search_text は terms/directory/max_hits/cursor、run_checks は profile、'
         'files は apply_files のときだけ（path/content と '
         'expected_sha256 か expect_absent が必須）。実行系は背景で進み '
         'execution_id が返る。',
         _schema({'target': _S, 'operation': _S,
                  'params': {'type': 'object', 'properties': {
                      'paths': {'type': 'array', 'items': _S},
-                     'directory': _S, 'profile': _S, 'contains': {'type':'array','items':_S}},
+                     'directory': _S, 'profile': _S, 'contains': {'type':'array','items':_S},
+                     'path': _S, 'offset_bytes': _I, 'limit_bytes': _I,
+                     'terms': {'type':'array','items':_S}, 'max_hits': _I,
+                     'cursor': _S},
                      'additionalProperties': False},
                  'job_id': _S, 'base_sha': _S,
                  'files': {'type': 'array', 'items': {

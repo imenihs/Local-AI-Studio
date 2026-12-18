@@ -283,6 +283,23 @@ class SshExecutor:
         return self.execute(OpRequest(Operation.READ_FILES, job_id=job_id,
                                       params={'paths': list(paths)}))
 
+    def read_file_page(self, path, offset_bytes=0, limit_bytes=16384,
+                       job_id=None):
+        return self.execute(OpRequest(
+            Operation.READ_FILE_PAGE, job_id=job_id,
+            params={'path': path, 'offset_bytes': offset_bytes,
+                    'limit_bytes': limit_bytes}))
+
+    def search_text(self, terms, directory=None, max_hits=50, cursor=None,
+                    job_id=None):
+        params = {'terms': list(terms), 'max_hits': max_hits}
+        if directory:
+            params['directory'] = directory
+        if cursor:
+            params['cursor'] = cursor
+        return self.execute(OpRequest(Operation.SEARCH_TEXT, job_id=job_id,
+                                      params=params))
+
     def create_worktree(self, job_id, base_sha=None):
         return self.execute(OpRequest(
             Operation.CREATE_WORKTREE, job_id=validate_job_id(job_id),

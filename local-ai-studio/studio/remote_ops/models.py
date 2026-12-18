@@ -116,6 +116,42 @@ class OpRequest:
                     raise RemoteOpError('contains requires 1-4 literal strings of 2-64 characters')
         if op is Operation.READ_FILES and set(self.params) - {'paths'}:
             raise RemoteOpError('read_files accepts paths only')
+        # T-14: ページ取得・全文検索の引数検証。型は bool を int と
+        # 誤認しないよう type() で厳密に見る。安全境界（秘密・symlink・
+        # ルート外）は対象PC側と二重に強制する。
+        if op is Operation.READ_FILE_PAGE:
+            if set(self.params) - {'path', 'offset_bytes', 'limit_bytes'}:
+                raise RemoteOpError(
+                    'read_file_page accepts path, offset_bytes, limit_bytes only')
+            if not isinstance(self.params.get('path'), str):
+                raise RemoteOpError('read_file_page requires params.path')
+            self.params['path'] = validate_relative_path(self.params['path'])
+            offset = self.params.get('offset_bytes', 0)
+            limit = self.params.get('limit_bytes', 16384)
+            if type(offset) is not int or offset < 0:
+                raise RemoteOpError('offset_bytes must be a non-negative integer')
+            if type(limit) is not int or not 1 <= limit <= 65536:
+                raise RemoteOpError('limit_bytes must be an integer 1-65536')
+            self.params['offset_bytes'] = offset
+            self.params['limit_bytes'] = limit
+        if op is Operation.SEARCH_TEXT:
+            if set(self.params) - {'terms', 'directory', 'max_hits', 'cursor'}:
+                raise RemoteOpError(
+                    'search_text accepts terms, directory, max_hits, cursor only')
+            terms = self.params.get('terms')
+            if not isinstance(terms, list) or not 1 <= len(terms) <= 4 or any(
+                    not isinstance(t, str) or not 2 <= len(t.strip()) <= 64
+                    or not t.isprintable() for t in terms):
+                raise RemoteOpError(
+                    'terms requires 1-4 literal strings of 2-64 characters')
+            max_hits = self.params.get('max_hits', 50)
+            if type(max_hits) is not int or not 1 <= max_hits <= 50:
+                raise RemoteOpError('max_hits must be an integer 1-50')
+            self.params['max_hits'] = max_hits
+            if self.params.get('cursor') is not None and (
+                    not isinstance(self.params['cursor'], str)
+                    or len(self.params['cursor']) > 500):
+                raise RemoteOpError('cursor must be a string up to 500 characters')
         paths = self.params.get('paths')
         if paths is not None:
             if not isinstance(paths, list) or len(paths) > MAX_FILES_PER_OP:

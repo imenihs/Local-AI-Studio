@@ -13,6 +13,8 @@ MAX_FILE_BYTES = 200_000      # design 3.2 / 4.4: 1 file, 200 KB
 MAX_LIST_FILES = 500
 MAX_LOG_CHARS = 12_000        # same tail cap as test_runner.py
 MAX_PATH_CHARS = 400
+MAX_PAGE_BYTES = 65_536       # T-14: 1ページ転送上限（調査予算とは別）
+MAX_SEARCH_HITS = 50          # T-14: 検索一致の1回返却上限
 MAX_AUDIT_ENTRIES = 1000      # メモリ内監査エントリの上限（古いものから落とす）
 
 
@@ -24,6 +26,8 @@ class Operation(str, Enum):
     READ_INSTRUCTIONS = 'read_instructions'
     LIST_FILES = 'list_files'
     READ_FILES = 'read_files'
+    READ_FILE_PAGE = 'read_file_page'  # T-14 バイト単位ページ取得
+    SEARCH_TEXT = 'search_text'        # T-14 全文検索（リテラル）
     CREATE_WORKTREE = 'create_worktree'
     APPLY_FILES = 'apply_files'
     RUN_CHECKS = 'run_checks'
@@ -41,6 +45,7 @@ class Operation(str, Enum):
 READ_ONLY_OPERATIONS = frozenset({
     Operation.PROBE, Operation.REPO_STATE, Operation.READ_INSTRUCTIONS,
     Operation.LIST_FILES, Operation.READ_FILES, Operation.COLLECT_DIFF,
+    Operation.READ_FILE_PAGE, Operation.SEARCH_TEXT,
 })
 
 
