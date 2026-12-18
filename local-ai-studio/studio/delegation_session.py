@@ -679,6 +679,8 @@ class SessionStore(JsonRecordStore):
                 'answer_chars': len(s.get('answer') or ''),
                 'partial_answer_chars': len(s.get('partial_answer') or ''),
                 'rejections': len(s.get('rejections') or []),
+                # 最新の採否（§41）。未記録はNoneで不採用と区別する。
+                'outcome': (s.get('outcome') or {}).get('outcome'),
             })
         return {'sessions': out, 'total': len(sessions),
                 'reserve_summary': reserve_summary,
@@ -746,6 +748,33 @@ class SessionStore(JsonRecordStore):
             if changed:
                 self._save(sessions)
         return changed
+
+    def record_outcome(self, session_id, outcome, reason=None):
+        """委任成果の採否を記録する（§41）。
+
+        到達状態（status）は変えない。採否で status を書き換えると
+        完了率の集計が歪むためである。partial/rejected で理由が
+        ある場合は却下理由記録へも同期し、継続・後続委任の文脈
+        注入で同じ誤りを繰り返させない。履歴は outcomes に残し、
+        最新を outcome に置く。
+        """
+        from .budget_guidance import OUTCOMES
+        if outcome not in OUTCOMES:
+            raise ValueError('Unknown outcome: ' + repr(outcome))
+        with self._lock:
+            s = self.get(session_id)
+            if s is None:
+                return None
+            entry = {'outcome': outcome, 'reason': reason,
+                     'at': time.time()}
+            outcomes = list(s.get('outcomes') or []) + [entry]
+            fields = {'outcomes': outcomes, 'outcome': entry}
+            if outcome in ('partial', 'rejected') and reason:
+                rejections = list(s.get('rejections') or [])
+                rejections.append({'category': 'outcome_' + outcome,
+                                   'text': reason, 'at': entry['at']})
+                fields['rejections'] = rejections
+            return self.update(session_id, **fields)
 
     def add_rejection(self, session_id, category, text):
         with self._lock:

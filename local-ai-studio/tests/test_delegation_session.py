@@ -599,6 +599,48 @@ class SessionStoreConcurrencyTest(unittest.TestCase):
             self.assertIsNone(none['recent_coverage']
                               ['request_tokens']['coverage_rate'])
 
+    def test_outcome_record_and_summary(self):
+        # §41: 採否記録で到達状態は変わらず、未記録は不採用と
+        # 数えず、partial/rejected理由は却下記録へ同期する。
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            a = store.create({'role': 'review', 'model': 'gemma',
+                              'thinking': False, 'status': 'complete',
+                              'manifest': {'budget_class': 'quick'}})
+            b = store.create({'role': 'review', 'model': 'gemma',
+                              'thinking': False, 'status': 'complete',
+                              'manifest': {'budget_class': 'quick'}})
+            c = store.create({'role': 'code', 'model': 'mellum',
+                              'status': 'partial',
+                              'manifest': {'budget_class': 'quick'}})
+            store.record_outcome(a['session_id'], 'adopted')
+            saved = store.record_outcome(
+                b['session_id'], 'partial', '区切り明示だけ採用')
+            self.assertEqual(saved['status'], 'complete')
+            self.assertEqual(saved['outcome']['outcome'], 'partial')
+            self.assertEqual(saved['rejections'][-1]['category'],
+                             'outcome_partial')
+            guidance = store.list(limit=10)['budget_guidance']
+            summary = guidance['outcome_summary']
+            self.assertEqual(summary['records'], 3)
+            self.assertEqual(summary['recorded'], 2)
+            self.assertEqual(summary['unrecorded'], 1)
+            self.assertEqual(summary['usable_rate'], 1.0)
+            self.assertEqual(summary['adopted_rate'], 0.5)
+            bucket = summary['by_model_role']['gemma']['review']
+            self.assertEqual(bucket['adopted'], 1)
+            self.assertEqual(bucket['partial'], 1)
+            self.assertEqual(
+                summary['by_model_role']['mellum']['code']
+                ['usable_rate'], None)
+            listed = {s['session_id']: s
+                      for s in store.list(limit=10)['sessions']}
+            self.assertEqual(listed[a['session_id']]['outcome'],
+                             'adopted')
+            self.assertIsNone(listed[c['session_id']]['outcome'])
+            with self.assertRaises(ValueError):
+                store.record_outcome(a['session_id'], 'unknown')
+
     def test_update_if_status_guards_final_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = SessionStore(Path(tmp) / 'sessions.json')

@@ -184,6 +184,28 @@ class DelegateQueriesMixin:
                     current.get('partial_answer') or ''),
                 'continuation': current.get('continuation')}
 
+    def record_delegation_outcome(self, session_id, outcome,
+                                  reason=None):
+        # 委任成果の採否記録（§41）。到達状態は変えず、未記録を
+        # 不採用と数えない。理由は任意だが、partial/rejected では
+        # 継続文脈へ返る改善材料になる。
+        if outcome not in ('adopted', 'partial', 'rejected'):
+            raise ValueError(
+                'outcome must be adopted, partial or rejected')
+        if reason is not None and (not isinstance(reason, str)
+                                   or len(reason) > 4000):
+            raise ValueError('reason must be a string up to 4000 chars')
+        found = self._sessions.record_outcome(
+            session_id, outcome, reason or None)
+        if found is None:
+            raise ValueError(
+                'Unknown delegation session: ' + str(session_id))
+        return {'session_id': session_id,
+                'status': found.get('status'),
+                'outcome': found.get('outcome'),
+                'outcomes': found.get('outcomes', []),
+                'rejections': found.get('rejections', [])}
+
     def reject_delegation_session(self, session_id, category, text):
         if not isinstance(category, str) or not category or len(category) > 100:
             raise ValueError('category is required (up to 100 characters)')

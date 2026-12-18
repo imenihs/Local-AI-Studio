@@ -3,6 +3,7 @@
 # §38: 依頼量帯で層別し、欠測は分母から除いて件数を明示する。
 # §39: 全体のモデル×thinking内訳と実測カバレッジ要約を先頭に出す。
 # §40: 直近20件のカバレッジを併記し、古い欠測と現在の記録品質を分ける。
+# §41: 委任成果の採否（採用/一部採用/不採用）をモデル×役割別に併記する。
 """Budget guidance aggregated from past delegation sessions."""
 from collections import Counter
 
@@ -95,6 +96,58 @@ def _coverage_summary(rows):
             sum(1 for s in rows
                 if isinstance(s.get('elapsed_seconds'), (int, float))),
             len(rows)),
+    }
+
+
+# 採否の区分（§41）。到達状態とは別軸で、監督側の採否だけを表す。
+OUTCOMES = ('adopted', 'partial', 'rejected')
+
+
+def _outcome_of(session):
+    outcome = (session.get('outcome') or {}).get('outcome')
+    return outcome if outcome in OUTCOMES else None
+
+
+def _outcome_bucket(group):
+    # 未記録は不採用と数えず、分母は記録件数だけにする（§41）。
+    counts = Counter(_outcome_of(s) for s in group
+                     if _outcome_of(s) is not None)
+    recorded = sum(counts.values())
+    return {
+        'records': len(group),
+        'recorded': recorded,
+        'unrecorded': len(group) - recorded,
+        'adopted': counts.get('adopted', 0),
+        'partial': counts.get('partial', 0),
+        'rejected': counts.get('rejected', 0),
+        'usable_rate': (round(
+            (counts.get('adopted', 0) + counts.get('partial', 0))
+            / recorded, 3) if recorded else None),
+        'adopted_rate': (round(counts.get('adopted', 0) / recorded, 3)
+                         if recorded else None),
+    }
+
+
+def _outcome_summary(rows):
+    """モデル×役割別の採否内訳（§41）。
+
+    完了率だけでは成果が使えたか判定できないため、採否記録のある
+    ものだけを分母に使えた率を示す。記録が薄い間の率は件数と
+    未記録件数を併記して誤読を防ぎ、自動判定はしない。
+    """
+    by_model_role = {}
+    for s in rows:
+        key = (s.get('model') or 'unknown', s.get('role') or 'unknown')
+        by_model_role.setdefault(key, []).append(s)
+    return {
+        **_outcome_bucket(rows),
+        'by_model_role': {
+            model_name: {
+                role: _outcome_bucket(group)
+                for (m, role), group in sorted(by_model_role.items())
+                if m == model_name
+            } for model_name in sorted({m for m, _ in by_model_role})
+        },
     }
 
 
@@ -229,6 +282,7 @@ def summarize_budget_history(sessions, model=None, thinking=None):
         'coverage': coverage,
         'recent_coverage': recent_coverage,
         'composition': composition,
+        'outcome_summary': _outcome_summary(rows),
         'by_budget_class': classes,
         'by_request_band': bands,
         'note': ('過去実績の集計であり、自動で予算は変更しない。'
@@ -240,5 +294,7 @@ def summarize_budget_history(sessions, model=None, thinking=None):
                  '併せて読むこと。クラス間の完了率の差は依頼量帯'
                  '（by_request_band）と平均依頼量'
                  '（avg_request_tokens）を併せて読むこと。欠測項目は'
-                 '分母から除き、欠測件数を明示する。'),
+                 '分母から除き、欠測件数を明示する。採否（outcome_summary）'
+                 'は記録のあるものだけを分母とし、未記録を不採用と'
+                 '数えない。'),
     }
