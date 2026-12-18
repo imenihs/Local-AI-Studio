@@ -17,15 +17,16 @@ A/C/B等の実効可否は対象登録とローカル設定に依存する。認
 | [STUDIO.md](STUDIO.md) | チャット本体・資料・長期記憶/RAG・推論制御・クラウド連携の仕様 |
 | [MCP_REMOTE.md](MCP_REMOTE.md) | 自宅サーバー経由の外部接続（Web UI / MCP / IDE）の構成・手順・キー管理 |
 | [VSCODE.md](VSCODE.md) | VS Code / Continue 連携の設計・設定・API |
-| [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) | 開発文書体系と設計→実装の進め方、ブランチ・承認ルールの正本 |
-| [PRODUCT_PRINCIPLES.md](PRODUCT_PRINCIPLES.md) | アプリのあるべき姿（全修正判断の根拠、パッチ当て禁止） |
+| [CLAUDE.md](../CLAUDE.md) | 開発手順・コーディング規約・Git運用（ローカル管理） |
+| [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) | 開発規約の詳細手順・文書管理 |
+| [PRODUCT_PRINCIPLES.md](PRODUCT_PRINCIPLES.md) | 製品の目的・価値・設計原則の正本 |
 | [INVENTORY_20261218.md](INVENTORY_20261218.md) | 2026-12-18棚卸し結果と優先順位 |
-| [DESIGN_RECORD.md](DESIGN_RECORD.md) | 確定し実装された設計の記録 |
+| [DESIGN_RECORD.md](DESIGN_RECORD.md) | 確定し実装された設計と採用理由 |
 | [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) | 採用しなかった設計案と理由 |
 | [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) | 設計中・実装中の設計と工程チェックリスト（完了分は設計記録へ移動） |
 | [REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md) | リモート開発方式 A（SSH）/ C（エージェント）/ B（GitHub SHA 検証）の詳細設計（実装済み、有効化はローカル設定依存） |
 | [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md) | 独立権限・ユーザー情報空間・開発資源割当・横断参照の詳細設計（§6.3まで確定・実装済み、§7以降は将来設計） |
-| [VERIFICATION.md](VERIFICATION.md) | 実機確認の項目・手順・結果記録。実装の状態は設計書側で管理し、本書では扱わない |
+| [VERIFICATION.md](VERIFICATION.md) | 検証方法・結果・未確認事項の記録。実装の状態は設計書側で管理し、本書では扱わない |
 | [../local-ai-studio/CHANGELOG.md](../local-ai-studio/CHANGELOG.md) | 変更履歴。候補版は「候補・未リリース」と明記し、バージョン番号は再考前提 |
 
 ## 旧版記録（`archive/` 配下）

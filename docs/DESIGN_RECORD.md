@@ -1,6 +1,7 @@
 # 設計記録
 
-> 役割: 確定し実装された設計の正本。**現行仕様の設計記録**。
+> 役割: 確定し実装された設計と採用理由の正本。**現行仕様の設計記録**。
+> 製品原則は [PRODUCT_PRINCIPLES.md](PRODUCT_PRINCIPLES.md) を参照する。
 > 実装中のものは [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) に置き、
 > ここへは実装完了後に移す。実機確認は本書では扱わず
 > [VERIFICATION.md](VERIFICATION.md) で管理する。文書一覧は [README.md](README.md)。
