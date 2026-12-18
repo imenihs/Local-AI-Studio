@@ -16,13 +16,14 @@ from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure,
                          delegate_failure_message,
                          model_for as delegation_model, new_partial_sink,
                          partial_answer_of, validate_override)
+from .context import ceiling
 from .delegation_session import (CORRECTION_MAX, EXTENSION_RATIO, FETCH_MAX,
                                  SessionStore, build_file_context,
                                  evidence_refs, parse_fetch_requests,
-                                 resolve_budget, sha256_text,
-                                 validate_answer)
+                                 parse_file_spec, resolve_budget,
+                                 sha256_text, validate_answer)
 from .project_instructions import collect_instructions, require_instructions
-from .textutil import fit_text
+from .textutil import estimate, fit_text
 
 
 class DelegateService:
@@ -133,6 +134,32 @@ class DelegateService:
             task.cancel()
             raise
 
+    def _instruction_scope(self, root, file_specs):
+        """指示書探索の起点を決める。入れ子ワークスペースは親の規約を継ぐ。
+
+        self（アプリ本体）は project（プロジェクトルート）の内側にあり、
+        CLAUDE.md は親側にある。登録済みワークスペースのうち対象ルートを
+        含む最も浅いものを起点にし、files はその相対パスへ直す。これで
+        self 指定でも project 指定でも同じ指示書が注入される。登録外の
+        親ディレクトリへは広げない（安全境界は登録範囲のまま）。
+        """
+        root = Path(root).resolve()
+        registered = self.config.get('development', {}).get('workspaces', {})
+        candidates = []
+        if isinstance(registered, dict):
+            for value in registered.values():
+                cand = Path(value)
+                if not cand.is_absolute():
+                    cand = Path(self.base) / cand
+                cand = cand.resolve()
+                if cand == root or cand in root.parents:
+                    candidates.append(cand)
+        scope = min(candidates, key=lambda c: len(c.parts)) if candidates else root
+        prefix = root.relative_to(scope).as_posix()
+        paths = [(f'{prefix}/{path}' if prefix != '.' else path)
+                 for path, _s, _e in file_specs]
+        return scope, paths
+
     async def specialist(self, role, prompt, fetch_urls=True, workspace=None, files=None,
                          model=None, thinking=None, budget_class=None,
                          budget_seconds=None, purpose=None, acceptance=None,
@@ -163,14 +190,21 @@ class DelegateService:
                 files = []
             if not isinstance(files, list) or len(files) > 50 or any(
                     not isinstance(f, str) or not f or len(f) > 400 or '\\' in f
-                    or ':' in f or PurePosixPath(f).is_absolute()
-                    or any(part in ('', '..') for part in PurePosixPath(f).parts)
                     for f in files):
                 raise ValueError(
-                    'files must be a list of at most 50 workspace-relative paths')
+                    'files must be a list of at most 50 workspace-relative paths'
+                    ' (optionally path:start-end)')
+            # 範囲指定 path:開始-終了 を分解し、パス自体の安全性を検証する。
+            file_specs = [parse_file_spec(f) for f in files]
+            if any(PurePosixPath(path).is_absolute() or ':' in path
+                   or any(part in ('', '..') for part in PurePosixPath(path).parts)
+                   for path, _s, _e in file_specs):
+                raise ValueError(
+                    'files must be workspace-relative paths (optionally path:start-end)')
             root = self.jobs.workspace_root(workspace)
             instructions = require_instructions(
-                collect_instructions(root, files), workspace=workspace)
+                collect_instructions(*self._instruction_scope(root, file_specs)),
+                workspace=workspace)
         # 継続時は前回セッションの却下理由・部分回答を文脈へ含める（T-06）。
         previous = None
         if session_id is not None:
@@ -181,28 +215,36 @@ class DelegateService:
         base_prompt = prompt
         if fetch_urls:
             base_prompt, status = await self.with_web_sources(base_prompt)
-        # 文脈予算: 実効長の60%以内を初期配分とし、指示書・依頼分を引く。
+        # 文脈予算: 実効長の60%以内を初期配分とし、指示書・依頼分と
+        # 追加取得/訂正往復の予約を引く。単位は文字数ではなく推定
+        # トークン（コードはASCII主体で、文字数換算だと予算を半分以下
+        # しか使えず対象関数が先頭切り捨てで落ちる）。
         try:
             ceiling_tokens = ceiling(self.config, resolved_model) if resolved_model else 16384
         except Exception:
             ceiling_tokens = 16384
-        instruction_chars = len(instructions['text']) if instructions else 0
-        char_budget = max(0, int(ceiling_tokens * 0.6)
-                          - len(base_prompt) - instruction_chars - 2000)
+        token_budget = max(0, int(ceiling_tokens * 0.6)
+                           - estimate(base_prompt)
+                           - estimate(instructions['text'] if instructions else '')
+                           - 800)
 
-        def _reader(path, start=1, end=400):
-            got = self.jobs.read_source(workspace, path, start, end)
-            # 全文取得は400行ずつ継ぎ、読めない範囲は例外として明示する。
+        def _reader(path, start=1, end=None):
+            # 範囲指定時はその範囲だけ、無指定時は全文を400行ずつ継ぐ。
+            first_end = end if end is not None else start + 399
+            got = self.jobs.read_source(workspace, path, start, first_end)
             text = got['text']
-            nxt = end + 1
-            while nxt <= got['total_lines'] and len(text) < 200000:
-                part = self.jobs.read_source(workspace, path, nxt, min(nxt + 399, got['total_lines']))
+            nxt = got['end'] + 1
+            last = end if end is not None else got['total_lines']
+            while nxt <= last and len(text) < 200000:
+                part = self.jobs.read_source(
+                    workspace, path, nxt, min(nxt + 399, last))
                 text += part['text']
-                nxt += 400
-            return {'text': text, 'total_lines': got['total_lines']}
+                nxt = part['end'] + 1
+            return {'text': text, 'total_lines': got['total_lines'],
+                    'start': start, 'end': min(last, got['total_lines'])}
 
         manifest_files, files_section = build_file_context(
-            _reader, files, char_budget) if workspace else ([], '')
+            _reader, files, token_budget) if workspace else ([], '')
         manifest = {
             'purpose': purpose, 'acceptance': acceptance,
             'workspace': workspace, 'role': role, 'model': resolved_model,
@@ -213,7 +255,8 @@ class DelegateService:
             'web_sources': status,
             'previous_session_id': session_id,
             'rejections': (previous or {}).get('rejections', []),
-            'context_char_budget': char_budget,
+            'context_token_budget': token_budget,
+            'context_ceiling_tokens': ceiling_tokens,
             'truncations': [f for f in manifest_files if f.get('truncated')
                             or not f.get('supplied')],
         }
@@ -248,9 +291,21 @@ class DelegateService:
             head.append('【供給ファイル本文】根拠引用は [根拠: path] 形式。\n'
                         + files_section)
         if workspace:
-            head.append('情報が不足する場合は、推測せず '
-                        '{"fetch_requests":[{"path":"...","start":1,"end":400,'
-                        '"reason":"..."}]} だけを返して追加取得を要求できる。')
+            truncated_paths = [f['path'] for f in manifest_files
+                               if f.get('truncated') or not f.get('supplied')]
+            guidance = (
+                '情報が不足する場合は、推測せず '
+                '{"fetch_requests":[{"path":"...","start":1,"end":400,'
+                '"reason":"..."}]} だけを返して追加取得を要求できる。'
+                'start/endは索引の行番号から対象定義を含む範囲を指定すること。')
+            if truncated_paths:
+                guidance += (
+                    '次のファイルは本文が切り捨て/未供給であり、未供給範囲の'
+                    '内容（関数シグネチャ等）を推測で書いてはならない: '
+                    + ', '.join(truncated_paths)
+                    + '。対象が未供給範囲にある場合は、回答の前にまず'
+                      'fetch_requestsだけを返して取得すること。')
+            head.append(guidance)
         if output_format == 'json':
             head.append('出力はJSONオブジェクトだけにすること。')
         # 追加文脈が無い場合は依頼文をそのまま渡す（従来挙動の維持）。
@@ -268,6 +323,7 @@ class DelegateService:
         corrections = 0
         fetches = 0
         seen_fetch = set()
+        fetched_sections = []
         last_error = None
         current_prompt = full_prompt
         # 根拠引用の対象は供給ファイルと注入済み指示書の双方。指示書は
@@ -346,9 +402,12 @@ class DelegateService:
                         got_sections.append(
                             f"--- {r['path']} 取得不可: {str(e)[:200]} ---")
                 attempts.append({'kind': 'fetch', 'requests': fresh})
+                # 取得結果は往復ごとに積み上げる（前回分を落とさない）。
+                fetched_sections.extend(got_sections)
                 current_prompt = (full_prompt + '\n\n【追加取得結果】\n'
-                                  + '\n\n'.join(got_sections)
-                                  + '\n\n上記を踏まえて依頼へ回答すること。')
+                                  + '\n\n'.join(fetched_sections)
+                                  + '\n\n上記を踏まえて依頼へ回答すること。'
+                                    'まだ不足する場合は再度fetch_requestsだけを返すこと。')
                 continue
             if reqs and not fresh:
                 attempts.append({'kind': 'fetch', 'status': 'no_progress'})

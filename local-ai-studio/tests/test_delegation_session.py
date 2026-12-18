@@ -6,7 +6,8 @@ from pathlib import Path
 
 from studio.delegation_session import (
     BUDGET_CLASSES, MEANING_JUDGMENT_INVENTORY, SessionStore,
-    build_file_context, evidence_refs, parse_fetch_requests, resolve_budget,
+    build_file_context, evidence_refs, parse_fetch_requests,
+    parse_file_spec, resolve_budget,
     validate_answer)
 
 
@@ -28,16 +29,43 @@ class BudgetTest(unittest.TestCase):
 
 class ManifestTest(unittest.TestCase):
     def test_files_supplied_with_truncation_explicit(self):
+        # 予算は推定トークン。ASCII 100字は約38トークンなので、
+        # 予算50では1件目が全供給され2件目が切り捨てになる。
         data = {'a.py': 'x' * 100, 'b.py': 'y' * 100}
         manifest, section = build_file_context(
-            lambda p: {'text': data[p], 'total_lines': 1},
-            ['a.py', 'b.py', 'missing.py'], 150)
+            lambda p, start=1, end=None: {'text': data[p], 'total_lines': 1,
+                                           'start': start, 'end': 1},
+            ['a.py', 'b.py', 'missing.py'], 50)
         self.assertIn('x' * 100, section)
+        self.assertFalse(manifest[0]['truncated'])
         self.assertTrue(manifest[1]['truncated'])
-        self.assertEqual(manifest[1]['chars_supplied'], 50)
+        self.assertLess(manifest[1]['chars_supplied'], 100)
         self.assertIn('how_to_get', manifest[1])
         self.assertFalse(manifest[2]['supplied'])
         self.assertTrue(all('sha256' in m for m in manifest[:2]))
+
+    def test_truncated_file_carries_outline_with_line_numbers(self):
+        # 大きなファイルの切り捨てでは、対象定義の行番号が索引で分かり
+        # 追加取得の範囲を特定できること（先頭だけでは対象が落ちる）。
+        lines = ['def head():', '    pass'] + ['# filler'] * 300 \
+            + ['def target_function(arg):', '    return arg']
+        text = '\n'.join(lines)
+        manifest, section = build_file_context(
+            lambda p, start=1, end=None: {'text': text,
+                                           'total_lines': len(lines),
+                                           'start': start,
+                                           'end': len(lines)},
+            ['big.py'], 300)
+        self.assertTrue(manifest[0]['truncated'])
+        self.assertIn('303: def target_function(arg):', section)
+        self.assertIn('追加取得要求で範囲を指定', section)
+
+    def test_file_spec_range_parsing(self):
+        self.assertEqual(parse_file_spec('a/b.py'), ('a/b.py', 1, None))
+        self.assertEqual(parse_file_spec('a/b.py:10-40'), ('a/b.py', 10, 40))
+        self.assertEqual(parse_file_spec('a/b.py:10-'), ('a/b.py', 10, None))
+        with self.assertRaises(ValueError):
+            parse_file_spec('a/b.py:40-10')
 
 
 class CorrectionTest(unittest.TestCase):
@@ -60,6 +88,11 @@ class CorrectionTest(unittest.TestCase):
             '"reason":"必要"}]}')
         self.assertEqual(reqs[0]['path'], 'a.py')
         self.assertEqual(parse_fetch_requests('通常の回答'), [])
+        # 理由文に括弧が混ざってもJSONとして拾えること。
+        reqs = parse_fetch_requests(
+            '不足です {"fetch_requests":[{"path":"b.py","start":5,'
+            '"end":9,"reason":"対象[関数]が未供給"}]}')
+        self.assertEqual(reqs[0]['path'], 'b.py')
 
 
 class SessionStoreTest(unittest.TestCase):

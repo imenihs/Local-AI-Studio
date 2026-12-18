@@ -5,6 +5,8 @@
 import hashlib, json, os, re, time, uuid
 from pathlib import Path
 
+from .textutil import estimate, fit_text
+
 # 予算クラス（秒）。役割固定deadlineの廃止に伴う初期値で、実測で見直す。
 BUDGET_CLASSES = {'quick': 120, 'standard': 300, 'deep': 600}
 BUDGET_MAX_SECONDS = 600
@@ -67,75 +69,148 @@ def sha256_text(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
 
-def build_file_context(reader, files, char_budget):
-    """files本文を供給し、切り捨て・除外をmanifestへ明示する。
+def parse_file_spec(spec):
+    """files指定を (path, start, end) へ分解する。範囲は path:開始-終了。
 
-    reader(path) は {'text','total_lines',...} を返すか例外を投げる。
-    黙った切り捨てはしない。切れた分は取得方法を明記する。
+    範囲指定は監督AIが対象関数・節だけを供給するための入口であり、
+    大きなファイルの先頭切り捨てで対象が落ちる事故を避ける。
+    """
+    m = re.match(r'^(.+?):(\d+)(?:-(\d*))?$', spec)
+    if not m:
+        return spec, 1, None
+    start = int(m.group(2))
+    end = int(m.group(3)) if m.group(3) else None
+    if start < 1 or (end is not None and end < start):
+        raise ValueError('files range must be path:start-end with 1<=start<=end: ' + spec)
+    return m.group(1), start, end
+
+
+def _outline(text, start_line=1, max_entries=200, path=''):
+    """定義・見出しの索引（行番号付き）。意味判断ではなく決定的抽出。
+
+    切り捨て時にモデルが「何が未供給か」を知り、追加取得の範囲を
+    特定できるようにするための目次であり、本文の代替ではない。
+    """
+    entries = []
+    for i, line in enumerate(text.splitlines()):
+        stripped = line.strip()
+        is_heading = path.lower().endswith(('.md', '.txt', '.rst')) and \
+            re.match(r'#{1,6}\s+\S', stripped)
+        if re.match(r'(async\s+def|def|class|function)\s+\w+', stripped) \
+                or is_heading:
+            entries.append(f'{start_line + i}: {stripped[:120]}')
+            if len(entries) >= max_entries:
+                entries.append('…（索引は先頭200件まで）')
+                break
+    return entries
+
+
+def build_file_context(reader, files, token_budget):
+    """files本文をトークン予算で供給し、切り捨て・除外をmanifestへ明示する。
+
+    reader(path, start, end) は {'text','total_lines','start','end'} を
+    返すか例外を投げる。予算は文字数ではなく推定トークンで数える
+    （ASCII主体のコードを文字数で切ると予算の半分以下しか使えない）。
+    切り捨て時は先頭本文に加えて定義・見出し索引を付け、モデルが
+    追加取得すべき範囲を特定できる形にする。黙った切り捨てはしない。
     """
     manifest = []
     sections = []
-    remaining = max(0, int(char_budget))
-    for path in files or []:
+    remaining = max(0, int(token_budget))
+    for spec in files or []:
+        path, start, end = parse_file_spec(spec)
         try:
-            got = reader(path)
+            got = reader(path, start, end)
             text = got['text']
         except Exception as e:
             manifest.append({'path': path, 'supplied': False,
+                             'range': [start, end],
                              'reason': 'unreadable: ' + str(e)[:200],
                              'how_to_get': 'パスと範囲を確認して再指定する'})
             continue
         digest = sha256_text(text)
+        got_start = got.get('start', start)
+        got_end = got.get('end', got_start + text.count('\n'))
         entry = {'path': path, 'supplied': True, 'sha256': digest,
-                 'chars_total': len(text),
-                 'total_lines': got.get('total_lines')}
-        if len(text) <= remaining:
-            entry.update({'chars_supplied': len(text), 'truncated': False})
-            sections.append(f'--- {path} (sha256:{digest[:12]}) ---\n{text}')
-            remaining -= len(text)
+                 'chars_total': len(text), 'tokens_total': estimate(text),
+                 'total_lines': got.get('total_lines'),
+                 'range': [got_start, got_end]}
+        if estimate(text) <= remaining:
+            entry.update({'chars_supplied': len(text),
+                          'tokens_supplied': estimate(text),
+                          'truncated': False})
+            sections.append(
+                f'--- {path} ({got_start}-{got_end}行, sha256:{digest[:12]}) ---\n{text}')
+            remaining -= estimate(text)
         elif remaining > 0:
-            entry.update({'chars_supplied': remaining, 'truncated': True,
-                          'reason': '文脈予算のため先頭のみ供給',
+            # 索引に予算の最大1/4を使い、残りを先頭本文に充てる。
+            outline = _outline(text, got_start, path=path)
+            outline_text = ''
+            if outline:
+                outline_text = fit_text(
+                    '【未供給範囲を含む索引（行番号: 定義・見出し）】\n'
+                    + '\n'.join(outline), max(200, remaining // 4))
+            body_budget = max(0, remaining - estimate(outline_text))
+            body = fit_text(text, body_budget) if body_budget else ''
+            supplied_lines = body.count('\n')
+            entry.update({'chars_supplied': len(body),
+                          'tokens_supplied': estimate(body) + estimate(outline_text),
+                          'truncated': True, 'outline_entries': len(outline),
+                          'reason': '文脈予算のため先頭のみ供給（索引付き）',
                           'how_to_get': '追加取得要求で範囲を指定する'})
             sections.append(
-                f'--- {path} (sha256:{digest[:12]}, 先頭{remaining}字のみ) ---\n'
-                + text[:remaining]
-                + '\n（以下切り捨て。必要なら追加取得要求で範囲を指定すること）')
+                f'--- {path} ({got_start}-{got_end}行中 先頭約{supplied_lines}行のみ, '
+                f'sha256:{digest[:12]}) ---\n{body}\n'
+                '（以下切り捨て。対象が未供給範囲にある場合は推測せず、'
+                '索引の行番号から追加取得要求で範囲を指定すること）'
+                + ('\n' + outline_text if outline_text else ''))
             remaining = 0
         else:
+            outline = _outline(text, got_start, path=path)
             entry.update({'supplied': False, 'chars_supplied': 0,
-                          'truncated': True,
+                          'tokens_supplied': 0, 'truncated': True,
+                          'outline_entries': len(outline),
                           'reason': '文脈予算超過のため未供給',
                           'how_to_get': '追加取得要求で範囲を指定する'})
+            if outline:
+                sections.append(
+                    f'--- {path} (本文未供給。索引のみ) ---\n'
+                    + '\n'.join(outline[:50]))
         manifest.append(entry)
     return manifest, '\n\n'.join(sections)
 
 
-_FETCH_RE = re.compile(r'\{\s*"fetch_requests"\s*:\s*\[.*?\]\s*\}', re.S)
 _EVIDENCE_RE = re.compile(r'\[根拠:\s*([^\]]+)\]')
 
 
 def parse_fetch_requests(answer):
-    """モデル出力から構造化追加取得要求を取り出す。無ければ空リスト。"""
-    if not isinstance(answer, str):
+    """モデル出力から構造化追加取得要求を取り出す。無ければ空リスト。
+
+    理由文に括弧や改行が混ざっても拾えるよう、正規表現ではなく
+    JSONデコーダで候補位置から順に解析する。
+    """
+    if not isinstance(answer, str) or 'fetch_requests' not in answer:
         return []
-    m = _FETCH_RE.search(answer)
-    if not m:
-        return []
-    try:
-        obj = json.loads(m.group(0))
-    except ValueError:
-        return []
-    reqs = obj.get('fetch_requests')
-    if not isinstance(reqs, list):
-        return []
-    out = []
-    for r in reqs[:10]:
-        if isinstance(r, dict) and isinstance(r.get('path'), str):
-            out.append({'path': r['path'],
-                        'start': r.get('start'), 'end': r.get('end'),
-                        'reason': str(r.get('reason', ''))[:200]})
-    return out
+    decoder = json.JSONDecoder()
+    for m in re.finditer(r'\{', answer):
+        try:
+            obj, _ = decoder.raw_decode(answer[m.start():])
+        except ValueError:
+            continue
+        if not isinstance(obj, dict):
+            continue
+        reqs = obj.get('fetch_requests')
+        if not isinstance(reqs, list):
+            continue
+        out = []
+        for r in reqs[:10]:
+            if isinstance(r, dict) and isinstance(r.get('path'), str):
+                out.append({'path': r['path'],
+                            'start': r.get('start'), 'end': r.get('end'),
+                            'reason': str(r.get('reason', ''))[:200]})
+        if out:
+            return out
+    return []
 
 
 def evidence_refs(answer):

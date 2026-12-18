@@ -50,6 +50,29 @@ class RequireInstructionsTest(unittest.TestCase):
                  'truncated': True}]}, 'w')
 
 
+
+class NestedWorkspaceInstructionTest(unittest.TestCase):
+    def test_self_inside_project_inherits_parent_instructions(self):
+        # self（アプリ本体）が project（ルート）の内側にある実配置では、
+        # self指定でも親側CLAUDE.mdが注入されること。
+        from studio.delegate_service import DelegateService
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            base = root / 'local-ai-studio'
+            (base / 'studio').mkdir(parents=True)
+            (root / 'CLAUDE.md').write_text('親規約\n', encoding='utf-8')
+            config = {'development': {'workspaces': {
+                'self': str(base), 'project': str(root)}}}
+            service = DelegateService(config, base, ask=None, jobs=None)
+            scope, paths = service._instruction_scope(
+                base, [('studio/a.py', 1, None)])
+            self.assertEqual(scope, root.resolve())
+            self.assertEqual(paths, ['local-ai-studio/studio/a.py'])
+            result = require_instructions(
+                collect_instructions(scope, paths), 'self')
+            self.assertEqual([f['path'] for f in result['files']],
+                             ['CLAUDE.md'])
+
 @unittest.skipUnless(importlib.util.find_spec('fastapi'),
                      'fastapi not installed in this environment')
 class DelegateWorkspaceTest(unittest.TestCase):
