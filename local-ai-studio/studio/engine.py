@@ -22,7 +22,7 @@ from fastapi import HTTPException
 
 from .chat_agent import SYSTEM_GUIDANCE, chat_agent_config, parse_tool_call
 from .context import ceiling as _context_ceiling, plan as _context_plan
-from .delegation import model_for as specialist_model, record_partial_answer, reset_partial_answer, validate_override
+from .delegation import model_for as specialist_model, record_partial_answer, record_phase, reset_partial_answer, validate_override
 from .ide_protocol import context_cost
 from .inference import native_chat
 from .instruction_conflicts import detect_instruction_conflicts, format_conflicts
@@ -512,9 +512,9 @@ def install(S):
         if trace:
             trace.model_start(alias,S.MODELS[alias],messages,alias in S.CONFIG.get('thinking_models',['qwen','gemma']));trace.emit('waiting_gpu')
         # 資源待ち（GPUロック）を生成時間と分離して記録する（T-04/T-08）。
-        if phase_sink is not None:phase_sink.update({'phase':'waiting_resource'})
+        record_phase(phase_sink,'waiting_resource')
         async with S.lock:
-            if phase_sink is not None:phase_sink.update({'phase':'generating'})
+            record_phase(phase_sink,'generating')
             if trace:trace.emit('gpu_acquired')
             async with S.ide_client() as h:
                 return await S.complete(h,alias,messages,stage='specialist',request=pol,partial_sink=partial_sink,phase_sink=phase_sink,**({'format':'json'} if trace and trace.structured else {}))

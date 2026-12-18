@@ -98,18 +98,29 @@ class JsonRecordStore:
         for p in paths:
             try:
                 stat = p.stat()
+                age_days = round((now - stat.st_mtime) / 86400, 3)
                 details.append({
                     'name': p.name, 'size_bytes': stat.st_size,
                     'quarantined_at': stat.st_mtime,
-                    'age_days': round((now - stat.st_mtime) / 86400, 3)})
+                    'age_days': age_days,
+                    # 整理判断材料（§34）: 保持目安超過を明示する。
+                    # 自動削除はせず、整理は人が判断する。
+                    'retention_exceeded':
+                        age_days > self.QUARANTINE_RETENTION_DAYS})
             except OSError:
                 details.append({'name': p.name, 'size_bytes': None,
-                                'quarantined_at': None, 'age_days': None})
+                                'quarantined_at': None, 'age_days': None,
+                                'retention_exceeded': False})
         return {'file': self.path.name,
                 'corrupt_quarantined': [d['name'] for d in details],
                 'corrupt_quarantined_details': details,
                 'quarantine_retention_days':
                     self.QUARANTINE_RETENTION_DAYS,
+                'quarantine_cleanup_candidates': sum(
+                    1 for d in details if d['retention_exceeded']),
+                'quarantine_oldest_age_days': max(
+                    (d['age_days'] for d in details
+                     if d['age_days'] is not None), default=None),
                 'quarantine_recovery': (
                     '隔離ファイルは破損時点の原文。内容を確認し必要な'
                     '記録だけ手作業で戻す。自動削除はせず、保持目安を'

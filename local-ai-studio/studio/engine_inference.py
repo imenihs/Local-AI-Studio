@@ -10,7 +10,8 @@ import json
 import httpx
 
 from .context import ceiling as _context_ceiling, plan as _context_plan
-from .delegation import record_partial_answer, reset_partial_answer
+from .delegation import (record_partial_answer, record_phase,
+                         record_thinking, reset_partial_answer)
 from .ide_protocol import context_cost
 from .inference import native_chat
 from .ollama_servers import OllamaServers
@@ -110,11 +111,12 @@ def install(S):
         # thinking本文は回答ではないためpartialへは含めない。
         out=''
         # 読込・入力処理中はloadingとし、thinking/本文開始で移す（§33）。
-        if phase_sink is not None:phase_sink.update({'phase':'loading'})
+        record_phase(phase_sink,'loading')
         async for d in S.checked(h,model,messages,stage,request,buffered=True,partial_sink=partial_sink,**extra):
             if phase_sink is not None:
-                if d.get('progress')=='thinking':phase_sink.update({'phase':'thinking'})
-                elif d.get('progress')=='generating' or d.get('message',{}).get('content'):phase_sink.update({'phase':'generating'})
+                # thinkingは本文を保存せず文字数だけを進展として出す（§34）。
+                if d.get('progress')=='thinking':record_thinking(phase_sink,d.get('chars'))
+                elif d.get('progress')=='generating' or d.get('message',{}).get('content'):record_phase(phase_sink,'generating')
             out+=d.get('message',{}).get('content','')
         if not out.strip():raise Incomplete('Empty response')
         return out

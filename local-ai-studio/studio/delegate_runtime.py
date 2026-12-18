@@ -7,7 +7,7 @@ import time
 
 from .delegation import (PARTIAL_ANSWER_MAX_CHARS,
                          model_for as delegation_model,
-                         partial_answer_of)
+                         partial_answer_of, record_phase)
 from .delegation_session import (EXTENSION_RATIO, ResourceWaitTimeout,
                                  resource_wait_limit)
 
@@ -65,7 +65,7 @@ class DelegateRuntimeMixin:
         # 初期はモデル読込・入力処理（loading）。thinking/本文の到着で
         # 実エンジンがthinking/generatingへ移す（§33）。loadingは資源待ち
         # 生成予算の数え方は従来どおり（loadingも予算内）。区別は表示だけ。
-        phase.update({'phase': 'loading', 'since': time.monotonic()})
+        record_phase(phase, 'loading')
         kwargs = self._ask_kwargs(sink, phase)
         coro = (self.ask(role, prompt, **kwargs) if model is None and thinking is None
                 else self.ask(role, prompt, model=model, thinking=thinking, **kwargs))

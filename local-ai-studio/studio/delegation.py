@@ -2,6 +2,7 @@
 # モデルが提示したコマンド等をここで実行することは決してない。
 """Role selection and strict parsing; never executes model-provided commands."""
 import json
+import time
 ROLES={'general':'qwen','planning':'qwen','code':'mellum','design':'gemma','review':'gemma','test_design':'gemma'}
 
 # 未知の役割や未設定モデルは黙って代替せず、エラーにして設定不備に気づけるようにする。
@@ -97,6 +98,28 @@ def partial_answer_of(sink):
     if sink is None:
         return '', False
     return ''.join(sink['parts']), bool(sink['truncated'])
+
+# phase遷移履歴（§34）。現在値だけでは「どこで長く止まったか」が
+# 後から辿れないため、遷移先と時刻を上限付きで積む。同一phaseの
+# 反復では増やさない。thinking本文は保存せず文字数だけを進展とする。
+PHASE_HISTORY_MAX = 50
+
+def record_phase(sink, name):
+    if sink is None or sink.get('phase') == name:
+        return
+    now = time.time()
+    sink['phase'] = name
+    sink['phase_since'] = now
+    history = sink.setdefault('phase_history', [])
+    history.append({'phase': name, 'at': now})
+    del history[:-PHASE_HISTORY_MAX]
+
+def record_thinking(sink, chars):
+    if sink is None:
+        return
+    if isinstance(chars, int) and chars > 0:
+        sink['thinking_chars'] = sink.get('thinking_chars', 0) + chars
+    record_phase(sink, 'thinking')
 def classify_delegate_failure(error):
     """例外から (原因コード, 再試行案内) を返す。未知は model_error。"""
     text=str(error);low=text.lower();name=type(error).__name__
