@@ -646,7 +646,7 @@ def install(S):
     # 次の専門モデルはオーケストレータ（run_engine / 開発ジョブ側）が開始する。
 
     # 専門モデル呼び出し。役割ごとに thinking／回答予算を固定し、GPU ロック内で実行する。
-    async def ask_specialist(role,prompt,model=None,thinking=None,partial_sink=None):
+    async def ask_specialist(role,prompt,model=None,thinking=None,partial_sink=None,phase_sink=None):
         # 上書き指定時のみ役割固定モデル・thinking設定を変える。既定は現行維持。
         validate_override(S.CONFIG,model,thinking,role=role)
         alias=model or specialist_model(role,S.CONFIG)
@@ -662,7 +662,10 @@ def install(S):
         messages=[{'role':'system','content':SYSTEM+'\n役割: '+role+'\n共通ルール:\n'+rules},{'role':'user','content':prompt}]
         if trace:
             trace.model_start(alias,S.MODELS[alias],messages,alias in S.CONFIG.get('thinking_models',['qwen','gemma']));trace.emit('waiting_gpu')
+        # 資源待ち（GPUロック）を生成時間と分離して記録する（T-04/T-08）。
+        if phase_sink is not None:phase_sink.update({'phase':'waiting_resource'})
         async with S.lock:
+            if phase_sink is not None:phase_sink.update({'phase':'generating'})
             if trace:trace.emit('gpu_acquired')
             async with S.ide_client() as h:
                 return await S.complete(h,alias,messages,stage='specialist',request=pol,partial_sink=partial_sink,**({'format':'json'} if trace and trace.structured else {}))
