@@ -37,7 +37,7 @@
 | 未照合 | R-02 | app.py・chat_agent.py等の機能分割、Web UI階層整理 | R（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 未完了の旧棚卸し／現行再照合要；2026-12-18棚卸しではchat_agent.py 1588行。現行行数は未確認。 | 関係回帰 |
 | 未照合 | S-01 | docs古い記述の統合整理 | S（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：実装済み／現行再照合未実施；DEVELOPMENT.md正本化、v07_design.md削除（ローカル）、docs/README.md索引；旧#8、2026-12-13の照合。残: v07_design.md削除がリポジトリ未反映（削除push未実施） | VERIFICATION.md |
 | 未実装 | S-02 | CLAUDE.md の導入概要化とGit管理 | S（INDEX.md / DESIGN_RECORD.md） | 旧#9の除外運用を2026-12-18ユーザー指示により改訂。最新概要候補 eaca72771e0b4418b00e2d6536174245。ローカルGit除外のため自動反映できず、除外解除・候補反映・Git登録が残作業。以前の短文候補は後継案で置換。 | 実装完了時に VERIFICATION.md に確認項目を登録 |
-| 進行中 | S-03 | 既存文書の参照一元化・旧複製整理 | S（INDEX.md / DEVELOPMENT_PROCESS.md） | 2026-12-18：プロジェクト直下およびアプリ内の文書を照合し、導入・設計・操作・状態・履歴の責務を整理。統合ジョブ 13c6e1b5d55944759de7feb4cbb8cfbd、0576a945a9604e1798493b87b93be5fc、e3197576bdaf444c8614a04ad300a64c。残: S-02のGit管理化、各旧操作仕様と現行実装の未照合値、全体の最終重複監査。 | VERIFICATION.md |
+| 進行中 | S-03 | 既存文書の参照一元化・旧複製整理 | S（INDEX.md / DEVELOPMENT_PROCESS.md） | 2026-12-18：プロジェクト直下およびアプリ内の文書を照合し、導入・設計・操作・状態・履歴の責務を整理。反映コミット 50f196b、d64a07a、c2e1375、f928d4c、a1d153b（導入・旧資料・本体側文書・IDE仕様・定量条件と操作契約）。残: S-02のGit管理化、各旧操作仕様と現行実装の未照合値、全体の最終重複監査。 | VERIFICATION.md |
 | 未照合 | T-01 | AI主導調査・推論基盤の6段階 | T（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | ドラフト検討・候補投入済み／現行再照合要；旧記録: v0.33.2 HEAD 825bf38、候補12171844b1224fe4a6f2bb275c4228f3、21ba91840b7e47c39f1f0cf7e5e9cd9f。詳細設計確定済み範囲と未決を照合する。 | 比較試験の設計待ち |
 | 未照合 | U-01 | 候補の棚卸し、不要候補の判断 | U（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 棚卸し記録あり／削除・判定未完了；VERIFICATION.mdの2026-12-17棚卸し。削除は明示許可が必要。 | 棚卸し・保持確認 |
 | 未照合 | V-01 | サイズ境界の維持、分割、エラー理由の提示 | V（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧設計判断・実装記録あり／現行再照合要；DESIGN_RECORD.md §18。 | 容量・継続取得検証 |
