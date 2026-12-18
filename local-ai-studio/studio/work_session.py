@@ -118,6 +118,31 @@ class WorkSessionStore:
             c.get('work_session_id') for c in children]
         result['aggregated_evidence_refs'] = aggregated
         result['aggregated_evidence_count'] = len(aggregated)
+        # 専門委任の親子状態（B/T、DESIGN_RECORD §26）: 親が子の
+        # 状態・到達点・証拠件数を一覧できる要約と状態別件数。
+        # 子の生成文は含めず、記録済みの状態と参照件数だけを返す。
+        summaries = []
+        status_counts = {}
+        for child in children:
+            status = child.get('status')
+            status_counts[status] = status_counts.get(status, 0) + 1
+            checkpoint = child.get('checkpoint') or {}
+            summaries.append({
+                'work_session_id': child.get('work_session_id'),
+                'parent_work_session_id': child.get('parent_work_session_id'),
+                'status': status,
+                'role': child.get('role'),
+                'model': child.get('model'),
+                'goal': child.get('goal'),
+                'delegation_ids': child.get('delegation_ids') or [],
+                'evidence_count': len(child.get('evidence_refs') or []),
+                'unconfirmed_count': len(checkpoint.get('unconfirmed') or []),
+                'delegation_link': child.get('delegation_link'),
+                'created_at': child.get('created_at'),
+                'updated_at': child.get('updated_at'),
+            })
+        result['child_summaries'] = summaries
+        result['child_status_counts'] = status_counts
         return result
 
     def list(self, limit=20, status=None):

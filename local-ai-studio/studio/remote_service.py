@@ -20,6 +20,8 @@ from .remote_ops import AuditLog, FilePayload, OpRequest, standard_plan
 from .retention import (DEFAULT_AUDIT_RETENTION_DAYS,
                         DEFAULT_WORKTREE_RETENTION_DAYS)
 from .ssh_executor import SshExecutor, SshTargetConfig
+from .target_descriptor import (DESCRIPTOR_VERSION,
+                                build_target_descriptors)
 from .test_runner import host_execution_enabled
 
 
@@ -42,7 +44,7 @@ class RemoteService:
         ssh = self.remote.get('ssh_targets', {})
         github = self.remote.get('github_sources', {})
         agent = self.remote.get('agent', {})
-        return {
+        result = {
             'ssh_enabled': bool(self.remote.get('allow_ssh', False)),
             'ssh_targets': sorted(ssh) if isinstance(ssh, dict) else [],
             'agent_enabled': bool(agent.get('enabled', False)) if isinstance(agent, dict) else False,
@@ -57,6 +59,16 @@ class RemoteService:
             'permissions_editable_via_api': False,
             'settings_editable_via': 'allowed_network_or_admin_session_web_ui',
         }
+        # 対象・環境の能力表示統一（E/V、DESIGN_RECORD §26）。
+        # 既存フィールドは互換のため残し、同じ形の対象一覧を足す。
+        dev = self.config.get('development', {}) if isinstance(
+            self.config, dict) else {}
+        workspaces = dev.get('workspaces', {}) if isinstance(dev, dict) else {}
+        result['descriptor_version'] = DESCRIPTOR_VERSION
+        result['targets'] = build_target_descriptors(
+            result, workspaces=sorted(workspaces)
+            if isinstance(workspaces, dict) else ())
+        return result
 
     def _agents(self):
         # 状態確認で空DBを作らないよう、既存DBがある場合だけ一覧を返す。

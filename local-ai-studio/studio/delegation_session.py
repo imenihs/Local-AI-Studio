@@ -319,6 +319,18 @@ def validate_coverage(answer, output_format, required_paths,
     return missing, unconfirmed
 
 
+def normalize_carried_answer(answer):
+    """継続引継ぎ用に前回回答のカバレッジ申告だけを除去する。
+
+    前回の申告は前回の供給状態に対するもので、今回の供給には無効。
+    そのまま渡すと形式を写し続けて訂正ループを使い切る実例が出た
+    （DESIGN_RECORD §26）。意味内容・根拠参照は書き換えない。
+    """
+    if not isinstance(answer, str):
+        return answer
+    return _COVERAGE_RE.sub('', answer)
+
+
 def coverage_table(manifest_files):
     """モデル向けカバレッジ表。供給状態と未供給範囲を実値で示す。"""
     lines = []

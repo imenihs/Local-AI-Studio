@@ -22,6 +22,7 @@ from .delegation_session import (CORRECTION_MAX, EXTENSION_RATIO, FETCH_MAX,
                                  SessionStore, build_file_context,
                                  continuation_slice, coverage_table,
                                  evidence_refs, fetch_share,
+                                 normalize_carried_answer,
                                  parse_fetch_requests, parse_file_spec,
                                  progress_extension,
                                  resolve_budget, sha256_text,
@@ -306,6 +307,18 @@ class DelegateService:
             'parent_work_session_id': (parent_work_session_id
                                        or (previous or {}).get('work_session_id')),
             'parent_delegation_id': session_id,
+            # 委任リンク（B/T、DESIGN_RECORD §26）: 子は親の主体を
+            # 継承し、予算・モデル・目的・状態を親子で追える形に残す。
+            'delegation_link': {
+                'parent_work_session_id': (parent_work_session_id
+                                           or (previous or {}).get(
+                                               'work_session_id')),
+                'parent_delegation_id': session_id,
+                'delegation_id': sid,
+                'role': role, 'model': resolved_model,
+                'purpose': (purpose or prompt)[:500],
+                'budget_class': budget_name, 'budget_seconds': budget,
+                'state': 'running'},
             'delegation_ids': [sid], 'job_ids': [],
             'evidence_refs': evidence_from_manifest(manifest_files),
             'checkpoint': {'unconfirmed': [
@@ -328,8 +341,12 @@ class DelegateService:
                 head.append('【前回依頼】\n' + previous['prompt'][:4000])
             prev_answer = previous.get('partial_answer') or previous.get('answer')
             if prev_answer:
-                head.append('【前回回答】却下理由を踏まえて直すこと。\n'
-                            + prev_answer[:8000])
+                # 前回のカバレッジ申告は今回の供給には無効なので除去し、
+                # 申告は今回のカバレッジ表で新たに付けさせる（§26）。
+                head.append('【前回回答】却下理由を踏まえて直すこと。'
+                            '前回のカバレッジ申告は除去済みであり、申告は'
+                            '今回の供給状態で新たに付けること。\n'
+                            + normalize_carried_answer(prev_answer)[:8000])
         if continuation_context:
             head.append('【checkpoint継続】\n' + continuation_context)
         if instructions is not None:
@@ -570,7 +587,21 @@ class DelegateService:
                 # fetch応答のメモを破棄せず引き継ぐ（思考破棄コストで
                 # 追加取得を避ける形にしない）。
                 memo = answer[:2000]
+                # 積み上げ総量が文脈上限を超えると生成が全損する
+                # （実機: 2往復目で context budget insufficient）。
+                # 古い取得分から省略し、省略した事実と証拠参照が
+                # manifestに残ることを明示する。最新取得分は残す。
+                omitted = 0
+                while len(fetched_sections) > 1 and estimate(
+                        full_prompt + memo
+                        + '\n\n'.join(fetched_sections)) > ceiling_tokens - 2800:
+                    fetched_sections.pop(0)
+                    omitted += 1
                 current_prompt = (full_prompt + '\n\n【前回メモ】\n' + memo
+                                  + ('\n（文脈予算のため古い追加取得'
+                                     + str(omitted)
+                                     + '件は本文を省略。証拠参照はmanifestに残る）'
+                                     if omitted else '')
                                   + '\n\n【追加取得結果】\n'
                                   + '\n\n'.join(fetched_sections)
                                   + '\n\n上記を踏まえて依頼へ回答すること。'
@@ -701,8 +732,11 @@ class DelegateService:
                          elapsed_seconds=elapsed)
         # 作業セッションへ到達点・未達条件・継続入口を残す（checkpoint）。
         # 追加取得分の証拠参照も実取得分だけを足す。
+        link = dict(work.get('delegation_link') or {})
+        link['state'] = STATUS_MAP.get(final_status, final_status)
         self._work_sessions.update(
             wid, status=STATUS_MAP.get(final_status, final_status),
+            delegation_link=link,
             evidence_refs=evidence_from_manifest(manifest_files),
             checkpoint={'unconfirmed': envelope['unconfirmed'],
                         'failure_code': failure_code,

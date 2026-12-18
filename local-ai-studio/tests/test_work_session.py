@@ -56,6 +56,36 @@ class WorkSessionStoreTest(unittest.TestCase):
             self.assertEqual(len(got['descendant_work_session_ids']), 2)
             self.assertIsNone(store.get_aggregated('unknown'))
 
+    def test_child_summaries_and_status_counts(self):
+        # 親が子の状態・到達点・証拠件数を一覧できること（§26）。
+        with tempfile.TemporaryDirectory() as tmp:
+            store = WorkSessionStore(Path(tmp) / 'work.json')
+            parent = store.create({'goal': '親', 'status': 'running'})
+            store.create({
+                'goal': '子1', 'status': 'completed', 'role': 'review',
+                'model': 'gemma',
+                'parent_work_session_id': parent['work_session_id'],
+                'delegation_ids': ['d1'],
+                'evidence_refs': [{'kind': 'file_read', 'path': 'a.py'}],
+                'checkpoint': {'unconfirmed': []},
+                'delegation_link': {'state': 'completed',
+                                    'budget_class': 'quick'}})
+            store.create({
+                'goal': '子2', 'status': 'partial',
+                'parent_work_session_id': parent['work_session_id'],
+                'checkpoint': {'unconfirmed': ['b.py']}})
+            got = store.get_aggregated(parent['work_session_id'])
+            self.assertEqual(got['child_status_counts'],
+                             {'completed': 1, 'partial': 1})
+            self.assertEqual(len(got['child_summaries']), 2)
+            first = got['child_summaries'][0]
+            self.assertEqual(first['model'], 'gemma')
+            self.assertEqual(first['evidence_count'], 1)
+            self.assertEqual(first['delegation_link']['budget_class'],
+                             'quick')
+            self.assertEqual(got['child_summaries'][1]['unconfirmed_count'],
+                             1)
+
     def test_status_map(self):
         self.assertEqual(STATUS_MAP['complete'], 'completed')
         self.assertEqual(STATUS_MAP['budget_exceeded'], 'budget_exhausted')

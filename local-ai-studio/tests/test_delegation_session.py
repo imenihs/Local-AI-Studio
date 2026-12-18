@@ -8,10 +8,22 @@ from studio.delegation_session import (
     BUDGET_CLASSES, MEANING_JUDGMENT_INVENTORY, SessionStore,
     build_file_context, continuation_slice, coverage_declarations,
     coverage_table,
-    evidence_refs, fetch_share, parse_fetch_requests,
+    evidence_refs, fetch_share, normalize_carried_answer,
+    parse_fetch_requests,
     parse_file_spec, progress_extension, resolve_budget,
     validate_answer,
     validate_coverage)
+
+
+class CarriedAnswerTest(unittest.TestCase):
+    def test_coverage_declaration_stripped_on_carry(self):
+        # 前回の申告は今回の供給には無効なので引継ぎ時に除去する（§26）。
+        answer = ('[カバレッジ: 実パス=追加取得済] 結論です。'
+                  '[根拠: studio/a.py]')
+        carried = normalize_carried_answer(answer)
+        self.assertNotIn('カバレッジ', carried)
+        self.assertIn('結論です', carried)
+        self.assertIn('[根拠: studio/a.py]', carried)
 
 
 class BudgetTest(unittest.TestCase):
