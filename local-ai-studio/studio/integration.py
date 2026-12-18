@@ -768,7 +768,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 # 実行可能ツールは定義済み一覧に限定する。名前の前方一致などで
                 # 想定外の処理へ到達する経路を作らないためのホワイトリスト。
                 if name not in {t['name'] for t in tools}:raise ValueError('Unknown tool')
-                if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'))
+                if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'))
+                elif name=='get_delegation_session':result=get_delegation_session(args.get('session_id'))
+                elif name=='reject_delegation_session':result=reject_delegation_session(args.get('session_id'),args.get('category'),args.get('text'))
                 elif name=='get_vram_status':result=await gpu()
                 elif name=='verify_code':result=await verify(args)
                 elif name=='submit_development_job':result=jobs.submit(args)
