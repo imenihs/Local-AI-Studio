@@ -694,12 +694,18 @@ class SessionStore(JsonRecordStore):
                 # 自動で予算を変えず推奨判定もしない。
                 'budget_guidance': summarize_budget_history(sessions)}
 
-    def budget_guidance(self, model=None, thinking=None):
-        """過去実績の予算目安（§37）。一致なしは件数0を明示する。"""
+    def budget_guidance(self, model=None, thinking=None,
+                        detail='full', budget_class=None):
+        """過去実績の予算目安（§37）。一致なしは件数0を明示する。
+
+        detail='summary' は結果・受付応答向けの要点（§44）で、
+        詳細集計は一覧応答（detail=full）に残す。
+        """
         with self._lock:
             sessions = self._load()
-        return summarize_budget_history(sessions, model=model,
-                                        thinking=thinking)
+        return summarize_budget_history(
+            sessions, model=model, thinking=thinking,
+            detail=detail, budget_class=budget_class)
 
     def update(self, session_id, **fields):
         with self._lock:

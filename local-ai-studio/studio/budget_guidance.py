@@ -6,6 +6,7 @@
 # §41: 委任成果の採否（採用/一部採用/不採用）をモデル×役割別に併記する。
 # §42: 未記録の終了済み委任へ記録案内を出し、付け忘れを防ぐ（必須化しない）。
 # §43: 直近20件の記録率を併記し、促しの効果を全体率と分けて読める形にする。
+# §44: 結果・受付応答では目安を要点へ絞り、詳細集計は一覧に残す。
 """Budget guidance aggregated from past delegation sessions."""
 from collections import Counter
 
@@ -184,13 +185,86 @@ def _outcome_summary(rows, recent_rows):
     }
 
 
-def summarize_budget_history(sessions, model=None, thinking=None):
+def _coverage_rates(coverage):
+    # §44: 要点では実測・欠測の内訳ではなくカバレッジ率だけを出す。
+    # 内訳は一覧の詳細（detail=full）で辿れる。
+    return {name: item['coverage_rate']
+            for name, item in coverage.items() if name not in ('records', 'window')}
+
+
+def _outcome_points(bucket):
+    # §44: 記録率と使えた率を、記録件数・未記録件数と併せて出す。
+    # 未記録を不採用と数えず、率の分母は記録件数だけ（§41）。
+    return {name: bucket[name] for name in (
+        'records', 'recorded', 'unrecorded', 'recorded_rate',
+        'usable_rate')}
+
+
+def _guidance_points(full, budget_class):
+    """結果・受付応答向けの目安の要点（§44）。
+
+    詳細集計は一覧応答（detail=full）に残し、ここでは監督側が
+    毎回読む判断材料だけを出す。情報を捨てるのではなく取得
+    経路を分け、詳細の取得先を明示する。固定の文字数上限で
+    機械的に切る形は採らず、自動判定もしない。
+    """
+    outcome = full['outcome_summary']
+    selected = full['by_budget_class'].get(budget_class) \
+        if budget_class else None
+    if selected is None:
+        # 実績が無い選択クラスは件数0と率nullを明示する（§37）。
+        selected_points = {
+            'budget_class': budget_class, 'records': 0,
+            'complete_rate': None, 'extended_rate': None,
+            'avg_budget_used_percent': None}
+    else:
+        selected_points = {
+            'budget_class': budget_class,
+            'records': selected['records'],
+            'complete_rate': selected['complete_rate'],
+            'extended_rate': selected['extended_rate'],
+            'avg_budget_used_percent':
+                selected['avg_budget_used_percent']}
+    return {
+        'basis': full['basis'],
+        'detail': 'summary',
+        'model': full['model'],
+        'thinking': full['thinking'],
+        'records': full['records'],
+        'coverage_rates': _coverage_rates(full['coverage']),
+        'recent_coverage': {
+            'window': full['recent_coverage']['window'],
+            'records': full['recent_coverage']['records'],
+            'coverage_rates': _coverage_rates(
+                full['recent_coverage'])},
+        'outcome': {
+            **_outcome_points(outcome),
+            'recent': {
+                'window': outcome['recent']['window'],
+                **_outcome_points(outcome['recent'])}},
+        'selected_budget_class': selected_points,
+        'detail_available': (
+            'list_delegation_sessions の budget_guidance'
+            '（detail=full）に詳細集計（coverage内訳・'
+            'composition・by_budget_class・by_request_band・'
+            'モデル×役割別採否）がある'),
+        'note': ('過去実績の要点であり、自動で予算は変更しない。'
+                 '推奨クラスの自動判定もしない。未記録は不採用と'
+                 '数えない。'),
+    }
+
+
+def summarize_budget_history(sessions, model=None, thinking=None,
+                             detail='full', budget_class=None):
     """モデル・thinking・予算クラス別の実績集計（§37）。
 
     model/thinking を指定すると一致する実績だけを集計し、一致が
     無ければ件数0を明示する。実績が薄い間の目安は信頼度が低い
-    ことを note で示し、件数を誇張しない。
+    ことを note で示し、件数を誇張しない。detail='summary' では
+    結果・受付応答向けに要点だけを返し、詳細は一覧に残す（§44）。
     """
+    if detail not in ('full', 'summary'):
+        raise ValueError('detail must be full or summary')
     rows = []
     for s in sessions or []:
         if not isinstance(s, dict) or s.get('status') not in FINISHED_STATUSES:
@@ -307,8 +381,9 @@ def summarize_budget_history(sessions, model=None, thinking=None):
             } for key, group in sorted(by_thinking.items())
         } for model_name, by_thinking in sorted(composition.items())
     }
-    return {
+    full = {
         'basis': 'past_delegation_sessions',
+        'detail': 'full',
         'model': model,
         'thinking': thinking,
         'records': len(rows),
@@ -333,3 +408,6 @@ def summarize_budget_history(sessions, model=None, thinking=None):
                  'recorded_rateと直近20件のoutcome_summary.recentの'
                  'recorded_rateを併せて読むこと。'),
     }
+    if detail == 'summary':
+        return _guidance_points(full, budget_class)
+    return full

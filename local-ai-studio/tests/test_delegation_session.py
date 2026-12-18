@@ -445,6 +445,57 @@ class SessionStoreConcurrencyTest(unittest.TestCase):
             self.assertEqual(none['records'], 0)
             self.assertEqual(none['by_budget_class'], {})
 
+    def test_budget_guidance_summary_points(self):
+        # §44: 結果・受付向け要点は詳細集計を含まず、一覧は詳細を残す。
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            store.create({
+                'role': 'review', 'model': 'gemma', 'thinking': False,
+                'status': 'complete', 'elapsed_seconds': 10.0,
+                'manifest': {'budget_class': 'quick',
+                             'input_breakdown': {
+                                 'full_prompt_tokens': 500}},
+                'progress_summary': {'budget_used_percent': 10.0,
+                                     'budget_extended': False},
+                'outcome': {'outcome': 'adopted'}})
+            store.create({
+                'role': 'review', 'model': 'gemma', 'thinking': False,
+                'status': 'partial', 'elapsed_seconds': 100.0,
+                'manifest': {'budget_class': 'quick'}})
+            points = store.budget_guidance(
+                model='gemma', thinking=False, detail='summary',
+                budget_class='quick')
+            self.assertEqual(points['detail'], 'summary')
+            self.assertEqual(points['records'], 2)
+            self.assertEqual(points['outcome']['recorded_rate'], 0.5)
+            self.assertEqual(points['outcome']['usable_rate'], 1.0)
+            self.assertEqual(
+                points['outcome']['recent']['recorded_rate'], 0.5)
+            self.assertEqual(
+                points['selected_budget_class']['records'], 2)
+            self.assertEqual(
+                points['selected_budget_class']['complete_rate'], 0.5)
+            self.assertIn('list_delegation_sessions',
+                          points['detail_available'])
+            for detailed in ('composition', 'by_request_band',
+                             'by_budget_class', 'outcome_summary'):
+                self.assertNotIn(detailed, points)
+            # 一覧は従来どおり詳細（detail=full）を返す。
+            full = store.list(limit=10)['budget_guidance']
+            self.assertEqual(full['detail'], 'full')
+            self.assertIn('composition', full)
+            self.assertIn('by_model_role', full['outcome_summary'])
+            # 対象0件では件数0と率nullを明示する。
+            none = store.budget_guidance(
+                model='qwen', thinking=False, detail='summary',
+                budget_class='deep')
+            self.assertEqual(none['records'], 0)
+            self.assertIsNone(none['outcome']['recorded_rate'])
+            self.assertEqual(
+                none['selected_budget_class']['records'], 0)
+            self.assertIsNone(
+                none['selected_budget_class']['complete_rate'])
+
     def test_budget_guidance_request_bands_and_missing(self):
         # §38: 依頼量帯層別と欠測区別。欠測は分母から除く。
         with tempfile.TemporaryDirectory() as tmp:
@@ -524,8 +575,9 @@ class SessionStoreConcurrencyTest(unittest.TestCase):
                                      'budget_extended': True,
                                      'thinking_chars_per_minute': 1500.0}})
             guidance = store.list(limit=10)['budget_guidance']
-            self.assertEqual(list(guidance)[:7],
-                             ['basis', 'model', 'thinking', 'records',
+            self.assertEqual(list(guidance)[:8],
+                             ['basis', 'detail', 'model', 'thinking',
+                              'records',
                               'coverage', 'recent_coverage',
                               'composition'])
             coverage = guidance['coverage']
