@@ -223,7 +223,17 @@ async def run_regressions(candidate,config,timeout=None,changed_files=None,full_
         state,returncode=await asyncio.to_thread(
             _run_guarded,argv,candidate,env,effective_timeout,output,
             execution_limits(config))
-        size=output.tell();output.seek(max(0,size-12000));log=output.read().decode('utf-8',errors='replace')
+        size=output.tell();output.seek(0)
+        full=output.read().decode('utf-8',errors='replace')
+        # 静的テキストassert等の大きなダンプでFAIL/ERRORのテスト名が
+        # 末尾切断に埋もれないよう、失敗一覧と要約を先頭へ残す。
+        heads=[line for line in full.splitlines()
+               if line.startswith(('FAIL: ','ERROR: '))]
+        summary=[line for line in full.splitlines()
+                 if line.startswith(('Ran ','FAILED','OK'))]
+        prefix='\n'.join(heads+summary)
+        if prefix:prefix+='\n--- log tail ---\n'
+        log=(prefix+full[-(12000-len(prefix)):]) if len(full)>12000 else full
     # unittest returns 0 if it found no tests: don't report that as successful verification.
     import re
     # unittest はテスト0件でも終了コード0を返すため、件数を確認する。

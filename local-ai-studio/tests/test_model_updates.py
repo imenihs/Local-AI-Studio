@@ -14,6 +14,7 @@ from pathlib import Path
 import httpx
 
 from studio import user_auth
+from tests.static_text import read_static
 from studio.model_updates import (ModelUpdateError, ModelUpdateService,
                                   parse_model_ref)
 from studio.model_updates_api import parse_status_params, parse_update_body
@@ -317,7 +318,7 @@ class ApiContractTests(unittest.TestCase):
     def test_remote_ui_panel_contract(self):
         root = Path(__file__).resolve().parent.parent
         html = (root / 'static' / 'remote.html').read_text(encoding='utf-8')
-        js = (root / 'static' / 'remote.js').read_text(encoding='utf-8')
+        js = read_static('remote.js')
         self.assertIn('data-panel="models"', html)
         self.assertIn('id="models"', html)
         for element_id in ('models-reload', 'models-check', 'models-list',

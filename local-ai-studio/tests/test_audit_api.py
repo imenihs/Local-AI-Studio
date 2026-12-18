@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from fastapi import HTTPException
 
 from studio import user_auth
+from tests.static_text import read_static
 from studio.audit_api import (AuditSearchError, install_audit,
                               parse_search_params, require_audit_admin,
                               search_audit)
@@ -170,7 +171,7 @@ class AuditApiTest(unittest.TestCase):
     def test_remote_ui_panel_contract(self):
         static = Path(__file__).resolve().parent.parent / 'static'
         html = (static / 'remote.html').read_text(encoding='utf-8')
-        js = (static / 'remote.js').read_text(encoding='utf-8')
+        js = read_static('remote.js')
         self.assertIn('data-panel="audit"', html)
         self.assertIn('id="audit"', html)
         for element_id in ('audit-q', 'audit-event', 'audit-status',
