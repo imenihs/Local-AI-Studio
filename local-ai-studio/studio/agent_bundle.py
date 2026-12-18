@@ -29,7 +29,8 @@ CONFIG_NAME = 'agent-config.json'
 PYZ_NAME = 'client_agent.pyz'
 # zipapp へ同梱する対象PC側モジュール（__main__ が本体）。
 AGENT_MODULES = ('client_agent.py', 'agent_common.py', 'fixed_operations.py',
-                 'process_tree.py', 'resident.py')
+                 'fixed_operations_checks.py', 'process_tree.py',
+                 'resident.py', 'resident_runtime.py')
 _SHELL_NAMES = {'sh', 'bash', 'zsh', 'fish', 'cmd', 'cmd.exe', 'powershell',
                 'powershell.exe', 'pwsh', 'pwsh.exe'}
 _AGENT_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')

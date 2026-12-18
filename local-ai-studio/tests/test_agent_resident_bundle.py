@@ -501,7 +501,8 @@ class BundleTest(unittest.TestCase):
             self.assertEqual(
                 set(archive.namelist()),
                 {'__main__.py', 'agent_common.py', 'fixed_operations.py',
-                 'process_tree.py', 'resident.py'})
+         'fixed_operations_checks.py',
+                 'process_tree.py', 'resident.py', 'resident_runtime.py'})
         with tempfile.TemporaryDirectory() as tmp:
             pyz = Path(tmp) / 'client_agent.pyz'
             pyz.write_bytes(files['client_agent.pyz'])
