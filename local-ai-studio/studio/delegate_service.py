@@ -20,7 +20,8 @@ from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure,
 from .context import ceiling
 from .delegation_session import (CORRECTION_MAX, EXTENSION_RATIO, FETCH_MAX,
                                  SessionStore, build_file_context,
-                                 coverage_table, evidence_refs,
+                                 continuation_slice, coverage_table,
+                                 evidence_refs,
                                  parse_fetch_requests, parse_file_spec,
                                  resolve_budget, sha256_text,
                                  validate_answer, validate_coverage)
@@ -363,6 +364,9 @@ class DelegateService:
         seen_fetch = set()
         fetched_sections = []
         fetched_paths = set()
+        supplied_ranges = [
+            {'path': f['path'], 'range': f['supplied_range']}
+            for f in manifest_files if f.get('supplied_range')]
         fetched_tokens = 0
         declared_unconfirmed = []
         last_error = None
@@ -419,8 +423,21 @@ class DelegateService:
                              'answer_chars': len(answer)})
             # 追加取得要求（意味判断はモデル、安全判定は読取境界）。
             reqs = parse_fetch_requests(answer) if workspace else []
-            fresh = [r for r in reqs
-                     if (r['path'], r.get('start'), r.get('end')) not in seen_fetch]
+            # 同じ範囲の再要求は無進展で終わらせず、未供給の続きへ変換する。
+            fresh = []
+            for r in reqs:
+                req_start = r['start'] if type(r.get('start')) is int else 1
+                req_end = r['end'] if type(r.get('end')) is int else req_start + 399
+                sliced = continuation_slice(
+                    r['path'], req_start, req_end, supplied_ranges)
+                if sliced is None:
+                    continue
+                slice_start, slice_end, continued = sliced
+                if (r['path'], slice_start, slice_end) in seen_fetch:
+                    continue
+                fresh.append({**r, 'start': slice_start, 'end': slice_end,
+                              **({'continued_from': [req_start, req_end]}
+                                 if continued else {})})
             if reqs and fresh and fetches < FETCH_MAX:
                 fetches += 1
                 got_sections = []
@@ -443,20 +460,35 @@ class DelegateService:
                                            - fetched_tokens - 7000)
                         share = max(200, fetch_budget // max(1, len(fresh)))
                         section_text = fit_text(got['text'], share)
+                        truncated_fetch = len(section_text) < len(got['text'])
+                        if truncated_fetch and section_text \
+                                and not section_text.endswith('\n') \
+                                and '\n' in section_text:
+                            section_text = section_text.rsplit('\n', 1)[0] + '\n'
+                        supplied_lines = section_text.count('\n')
+                        supplied_end = (start + supplied_lines - 1
+                                        if supplied_lines else start - 1)
+                        next_start = supplied_end + 1 if truncated_fetch else None
                         fetched_tokens += estimate(section_text)
-                        note = ('（予算のため一部のみ供給。続きは範囲を絞って'
-                                '再取得すること）'
-                                if len(section_text) < len(got['text']) else '')
+                        note = ('（予算のため一部のみ供給。続きは%s行から。'
+                                '同じ範囲を再要求しても続きが供給される）'
+                                % next_start if truncated_fetch else '')
                         got_sections.append(
-                            f"--- {r['path']} ({start}-{got['end']}行) ---\n"
+                            f"--- {r['path']} ({start}-{supplied_end}行) ---\n"
                             + section_text + note)
                         manifest_paths.add(r['path'])
                         fetched_paths.add(r['path'])
+                        supplied_ranges.append(
+                            {'path': r['path'],
+                             'range': [start, supplied_end]})
                         manifest_files.append(
                             {'path': r['path'], 'supplied': True,
                              'sha256': sha256_text(got['text']),
-                             'chars_supplied': len(got['text']),
+                             'chars_supplied': len(section_text),
                              'range': [start, got['end']],
+                             'supplied_range': [start, supplied_end],
+                             'next_start': next_start,
+                             'truncated': truncated_fetch,
                              'via': 'fetch_request'})
                     except Exception as e:
                         got_sections.append(

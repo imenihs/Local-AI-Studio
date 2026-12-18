@@ -139,7 +139,9 @@ def build_file_context(reader, files, token_budget):
         if estimate(text) <= remaining:
             entry.update({'chars_supplied': len(text),
                           'tokens_supplied': estimate(text),
-                          'truncated': False})
+                          'truncated': False,
+                          'supplied_range': [got_start, got_end],
+                          'next_start': None})
             sections.append(
                 f'--- {path} ({got_start}-{got_end}行, sha256:{digest[:12]}) ---\n{text}')
             remaining -= estimate(text)
@@ -164,10 +166,16 @@ def build_file_context(reader, files, token_budget):
                 body_budget = min(body_budget,
                                   max(200, remaining // files_left))
             body = fit_text(text, body_budget) if body_budget else ''
+            # 続き位置を行単位で正確に示すため、行の途中で切らない。
+            if body and not body.endswith('\n') and '\n' in body:
+                body = body.rsplit('\n', 1)[0] + '\n'
             supplied_lines = body.count('\n')
+            supplied_end = got_start + supplied_lines - 1 if supplied_lines else got_start - 1
             entry.update({'chars_supplied': len(body),
                           'tokens_supplied': estimate(body) + estimate(outline_text),
                           'truncated': True, 'outline_entries': len(outline),
+                          'supplied_range': [got_start, supplied_end] if supplied_lines else None,
+                          'next_start': supplied_end + 1,
                           'reason': '文脈予算のため先頭のみ供給（索引付き）',
                           'how_to_get': '追加取得要求で範囲を指定する'})
             sections.append(
@@ -181,6 +189,7 @@ def build_file_context(reader, files, token_budget):
             outline = _outline(text, got_start, path=path)
             entry.update({'supplied': False, 'chars_supplied': 0,
                           'tokens_supplied': 0, 'truncated': True,
+                          'supplied_range': None, 'next_start': got_start,
                           'outline_entries': len(outline),
                           'reason': '文脈予算超過のため未供給',
                           'how_to_get': '追加取得要求で範囲を指定する'})
@@ -190,6 +199,29 @@ def build_file_context(reader, files, token_budget):
                     + '\n'.join(outline[:50]))
         manifest.append(entry)
     return manifest, '\n\n'.join(sections)
+
+
+def continuation_slice(path, start, end, supplied_ranges):
+    """要求範囲から未供給の続きスライスを返す。
+
+    supplied_ranges は {'path','range':[開始,終了]} の列。要求の先頭から
+    連続して供給済みの部分を飛ばし、続きがあれば (開始, 終了, 変換したか)
+    を返す。全て供給済みなら None。同じ範囲の再要求を無進展で終わらせず、
+    次の未供給部分へ進めるための決定的処理であり、意味判断はしない。
+    """
+    covered_end = start - 1
+    ranges = sorted(
+        (r['range'][0], r['range'][1]) for r in supplied_ranges
+        if r.get('path') == path and r.get('range')
+        and type(r['range'][0]) is int and type(r['range'][1]) is int)
+    for range_start, range_end in ranges:
+        if range_start <= covered_end + 1:
+            covered_end = max(covered_end, range_end)
+    if covered_end < start:
+        return start, end, False
+    if covered_end >= end:
+        return None
+    return covered_end + 1, end, True
 
 
 _EVIDENCE_RE = re.compile(r'\[根拠:\s*([^\]]+)\]')
@@ -249,9 +281,11 @@ def coverage_table(manifest_files):
         else:
             state = '供給済'
         total = f.get('total_lines')
-        lines.append('- %s: %s（範囲 %s-%s行%s）' % (
+        nxt = f.get('next_start')
+        lines.append('- %s: %s（範囲 %s-%s行%s%s）' % (
             f['path'], state, rng[0], rng[1],
-            '／全%s行' % total if total else ''))
+            '／全%s行' % total if total else '',
+            '／続きは%s行から' % nxt if nxt else ''))
     return '\n'.join(lines)
 
 

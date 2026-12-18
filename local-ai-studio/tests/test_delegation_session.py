@@ -6,7 +6,8 @@ from pathlib import Path
 
 from studio.delegation_session import (
     BUDGET_CLASSES, MEANING_JUDGMENT_INVENTORY, SessionStore,
-    build_file_context, coverage_declarations, coverage_table,
+    build_file_context, continuation_slice, coverage_declarations,
+    coverage_table,
     evidence_refs, parse_fetch_requests, parse_file_spec,
     resolve_budget, validate_answer, validate_coverage)
 
@@ -59,6 +60,35 @@ class ManifestTest(unittest.TestCase):
         self.assertTrue(manifest[0]['truncated'])
         self.assertIn('303: def target_function(arg):', section)
         self.assertIn('追加取得要求で範囲を指定', section)
+
+    def test_continuation_slice_advances_past_supplied(self):
+        supplied = [{'path': 'a.py', 'range': [1, 100]},
+                    {'path': 'a.py', 'range': [101, 150]},
+                    {'path': 'b.py', 'range': [1, 400]}]
+        # 同じ範囲の再要求は未供給の続きへ変換される。
+        self.assertEqual(
+            continuation_slice('a.py', 1, 400, supplied), (151, 400, True))
+        self.assertEqual(
+            continuation_slice('a.py', 200, 300, supplied), (200, 300, False))
+        self.assertIsNone(continuation_slice('a.py', 1, 150, supplied))
+        self.assertEqual(
+            continuation_slice('c.py', 1, 10, supplied), (1, 10, False))
+
+    def test_truncated_manifest_has_next_start(self):
+        lines = ['line %d' % i for i in range(1, 301)]
+        text = '\n'.join(lines) + '\n'
+        manifest, section = build_file_context(
+            lambda p, start=1, end=None: {'text': text,
+                                           'total_lines': len(lines),
+                                           'start': start,
+                                           'end': len(lines)},
+            ['big.py'], 300)
+        entry = manifest[0]
+        self.assertTrue(entry['truncated'])
+        self.assertEqual(entry['next_start'],
+                         entry['supplied_range'][1] + 1)
+        self.assertIn('続きは%s行から' % entry['next_start'],
+                      coverage_table(manifest))
 
     def test_file_spec_range_parsing(self):
         self.assertEqual(parse_file_spec('a/b.py'), ('a/b.py', 1, None))
