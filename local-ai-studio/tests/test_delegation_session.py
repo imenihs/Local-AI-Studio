@@ -6,10 +6,12 @@ from pathlib import Path
 
 from studio.delegation_session import (
     BUDGET_CLASSES, MEANING_JUDGMENT_INVENTORY, SessionStore,
-    build_file_context, continuation_slice, coverage_declarations,
+    build_file_context, compact_fetched_sections, continuation_slice,
+    coverage_declarations,
     coverage_table, derive_coverage,
     evidence_refs, fetch_share, normalize_carried_answer,
-    normalize_evidence_ref, summarize_fetched_section,
+    normalize_evidence_ref, resource_wait_limit,
+    summarize_fetched_section, summarize_input_breakdowns,
     parse_fetch_requests,
     parse_file_spec, progress_extension, resolve_budget,
     validate_answer,
@@ -45,6 +47,42 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(progress_extension(120, 118, False), 60.0)
         self.assertEqual(progress_extension(120, 10, False), 0.0)
         self.assertEqual(progress_extension(120, 118, True), 0.0)
+
+    def test_resource_wait_limit_is_bounded(self):
+        # 資源待ちは生成予算に数えないが無制限にしない（§29）。
+        self.assertEqual(resource_wait_limit(120), 120.0)
+        self.assertEqual(resource_wait_limit(300), 300.0)
+        self.assertEqual(resource_wait_limit(30), 120.0)
+
+    def test_compact_counts_summary_and_omission_separately(self):
+        # 単一取得分の切り詰めは要約置換ではなく本文省略と数える。
+        big = '--- studio/a.py (1-400行) ---\n' + 'x = 1\n' * 4000
+        sections, summarized, omitted = compact_fetched_sections(
+            [big], base_tokens=3000, ceiling_tokens=16384)
+        self.assertEqual(summarized, 0)
+        self.assertEqual(omitted, 1)
+        self.assertEqual(len(sections), 1)
+        # 複数取得分では古い分が要約へ置換される。
+        old = ('--- studio/a.py (1-100行) ---\ndef alpha():\n'
+               + '    pass\n' * 2000)
+        new = '--- studio/b.py (1-100行) ---\n' + 'y = 2\n' * 2000
+        sections, summarized, omitted = compact_fetched_sections(
+            [old, new], base_tokens=3000, ceiling_tokens=16384)
+        self.assertGreaterEqual(summarized + omitted, 1)
+        self.assertTrue(any('要約（原文ではない）' in s or 'studio/b.py' in s
+                            for s in sections))
+
+    def test_reserve_review_needs_measured_records(self):
+        # 実測記録が判定基準未満では予約を変えない（§29）。
+        rec = {'input_breakdown': {'full_prompt_tokens': 3500},
+               'context_summarization': {'summarized': 1, 'omitted': 0}}
+        out = summarize_input_breakdowns([rec] * 3)
+        self.assertEqual(out['decision'], 'insufficient_records')
+        self.assertEqual(out['records'], 3)
+        out = summarize_input_breakdowns([rec] * 10)
+        self.assertEqual(out['decision'], 'reviewable')
+        self.assertEqual(out['summarized_rate'], 1.0)
+        self.assertEqual(out['fetch_reserve_tokens'], 2500)
 
     def test_unknown_budget_is_explicit_error(self):
         with self.assertRaises(ValueError):
