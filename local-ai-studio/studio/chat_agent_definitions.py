@@ -9,7 +9,7 @@ import json
 
 # operator に開くツール（割当・本人判定は実行時に行う）。
 OPERATOR_TOOLS = (
-    'list_workspace_files', 'read_workspace_source',
+    'list_workspace_files', 'read_workspace_source', 'search_workspace_text',
     'list_development_jobs', 'get_development_job', 'get_development_diff',
     'get_development_health', 'submit_development_job',
     'read_candidate_source', 'submit_candidate_patch',
@@ -49,6 +49,8 @@ SYSTEM_GUIDANCE = (
     'submit_development_job は候補ジョブの投入であり、実ソースは変わらず'
     '承認待ち（needs_review）で止まる。投入したらジョブIDと状態を回答に含めること。'
     '投入前に必要なファイルは読み取りツールで確認すること。'
+    'ファイル一覧は list_workspace_files の cursor/limit で続きを取得し、'
+    '全文検索は search_workspace_text（terms、続きは next_cursor）を使うこと。'
     '結果が confirmation_required の場合は内容要約をユーザーへ提示し、'
     'ユーザーが明示的に同意した後の応答でのみ confirm=true で再投入すること。'
     '同意なしに confirm=true を付けてはならない。同一応答内で確認と実行を'
@@ -101,8 +103,13 @@ _B = {'type': 'boolean'}
 # Ollama ネイティブ形式のツール定義。説明はモデル向けに簡潔にし、
 # 権限・上限の実判定は実行側で行う（説明文は安全境界ではない）。
 TOOL_DEFINITIONS = {
-    'list_workspace_files': ('登録済みワークスペースのファイル一覧を返す（読み取り専用）。',
-                             _schema({'workspace': _S})),
+    'list_workspace_files': ('登録済みワークスペースのファイル一覧をカーソルでページ取得する（読み取り専用、続きは next_cursor）。',
+                             _schema({'workspace': _S, 'cursor': _S, 'limit': _I})),
+    'search_workspace_text': ('登録済みワークスペースをリテラル全文検索する（読み取り専用、一致行と続きは next_cursor）。',
+                              _schema({'workspace': _S,
+                                       'terms': {'type': 'array', 'items': _S},
+                                       'directory': _S, 'max_hits': _I,
+                                       'cursor': _S}, ('terms',))),
     'read_workspace_source': ('ワークスペース内ファイルの指定行範囲を読む（最大400行、読み取り専用）。',
                               _schema({'workspace': _S, 'file': _S,
                                        'start': _I, 'end': _I}, ('file',))),
@@ -273,12 +280,23 @@ def chat_agent_config(config):
             return default
         return max(low, min(high, value))
 
+    def optional_bounded(key, low, high):
+        # 回数上限は明示設定された場合だけ無限反復保険として効く。
+        # 未設定を固定回数で代用すると、調査が途中で打ち切られる。
+        if key not in raw or type(raw.get(key)) is not int:
+            return None
+        return max(low, min(high, raw[key]))
+
     return {
         'enabled': bool(dev.get('enabled', False))
         and raw.get('enabled', True) is not False,
         'models': models,
-        'max_tool_calls': bounded('max_tool_calls', 8, 1, 32),
-        'max_rounds': bounded('max_rounds', 4, 1, 16),
+        'max_tool_calls': optional_bounded('max_tool_calls', 1, 1000),
+        'max_rounds': optional_bounded('max_rounds', 1, 1000),
+        # 既定の有界化は実時間・ツール結果量・無進展で行う。
+        'tool_budget_seconds': bounded('tool_budget_seconds', 300, 10, 1800),
+        'tool_result_chars': bounded('tool_result_chars', 120000, 8000, 1000000),
+        'no_progress_limit': bounded('no_progress_limit', 1, 1, 10),
         'tool_timeout_seconds': bounded('tool_timeout_seconds', 30, 1, 300),
     }
 

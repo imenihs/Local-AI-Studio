@@ -60,7 +60,7 @@ class ChatConnectionTest(unittest.TestCase):
                                     {'workspace': 'beta'}, turn))
         self.agent.jobs.workspace_files.assert_not_called()
         self.agent.execute(self.operator, 'list_workspace_files', {}, turn)
-        self.agent.jobs.workspace_files.assert_called_once_with('alpha')
+        self.agent.jobs.workspace_files.assert_called_once_with('alpha', None, 500)
         self.agent.jobs.raw_request.return_value = {'workspace': 'beta', 'owner_id': 'u'}
         self.assertIn('error', self.agent.execute(self.operator, 'get_development_job', {'id': 'job'}, turn))
         self.agent.jobs.get.assert_not_called()

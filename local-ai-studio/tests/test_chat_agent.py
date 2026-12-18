@@ -9,7 +9,8 @@ import unittest
 from unittest.mock import Mock
 
 from studio.chat_agent import (ChatAgentTools, access_level,
-                               allowed_tool_names, parse_tool_call)
+                               allowed_tool_names, chat_agent_config,
+                               parse_tool_call)
 from studio.ownership import Scope
 from tests.test_web_sources import AppCopyCase
 
@@ -26,8 +27,17 @@ class FakeJobs:
         self.requests = {'own-job': {'owner_id': 'op-id', 'goal': 'g'},
                          'other-job': {'owner_id': 'someone', 'goal': 'g'}}
 
-    def workspace_files(self, workspace):
-        return {'workspace': workspace, 'files': ['a.py'], 'truncated': False}
+    def workspace_files(self, workspace, cursor=None, limit=500):
+        return {'workspace': workspace, 'files': ['a.py'], 'total': 1,
+                'truncated': False, 'next_cursor': None,
+                'cursor': cursor, 'limit': limit}
+
+    def search_workspace(self, workspace, terms, directory=None,
+                         max_hits=50, cursor=None):
+        return {'workspace': workspace, 'terms': terms,
+                'matches': [{'path': 'a.py', 'line': 1, 'term': terms[0],
+                             'excerpt': 'body'}],
+                'truncated': False, 'next_cursor': None}
 
     def read_source(self, workspace, name, start, end):
         if name == 'missing.py':
@@ -453,13 +463,68 @@ class ChatLoopTest(AppCopyCase):
         msgs = self.c.get(f'/api/chats/{cid}/messages').json()['messages']
         self.assertIn('ジョブID: job-123', msgs[-1]['content'])
 
+    def test_config_defaults_use_budget_not_fixed_counts(self):
+        cfg = chat_agent_config(CONFIG)
+        self.assertIsNone(cfg['max_tool_calls'])
+        self.assertIsNone(cfg['max_rounds'])
+        self.assertEqual(cfg['tool_budget_seconds'], 300)
+        explicit = chat_agent_config({'development': {
+            'enabled': True,
+            'chat_agent': {'max_tool_calls': 2, 'max_rounds': 4}}})
+        self.assertEqual(explicit['max_tool_calls'], 2)
+        self.assertEqual(explicit['max_rounds'], 4)
+
+    def test_operator_search_and_list_cursor(self):
+        tools, _ = make_tools()
+        listed = tools.execute(OPERATOR, 'list_workspace_files',
+                               {'workspace': 'self', 'cursor': 'a.py',
+                                'limit': 10})
+        self.assertEqual(listed['cursor'], 'a.py')
+        self.assertEqual(listed['limit'], 10)
+        found = tools.execute(OPERATOR, 'search_workspace_text',
+                              {'workspace': 'self', 'terms': ['body']})
+        self.assertEqual(found['matches'][0]['path'], 'a.py')
+        denied = tools.execute(CHAT, 'search_workspace_text',
+                               {'workspace': 'self', 'terms': ['body']})
+        self.assertIn('error', denied)
+
+    def test_tool_loop_exceeds_old_fixed_count(self):
+        # 既定では8回・4往復で打ち切らず、進展する調査を続けられる。
+        def script(n, messages):
+            if n <= 10:
+                return [self.tool_frame('list_development_jobs',
+                                        {'limit': n}),
+                        {'done': True, 'done_reason': 'stop'}]
+            return self.text_frames('調査が終わりました。')
+        self.install_infer(script)
+        cid, events = self.chat()
+        self.assertEqual(events[-1]['type'], 'done')
+        tool_events = [e for e in events
+                       if e['type'] == 'tool' and e['phase'] == 'ok']
+        self.assertEqual(len(tool_events), 10)
+
+    def test_repeated_read_is_no_progress(self):
+        def script(n, messages):
+            if 'tools' in self.calls[-1][1]:
+                return [self.tool_frame('get_development_health', {}),
+                        {'done': True, 'done_reason': 'stop'}]
+            return self.text_frames('取得済みの結果で回答します。')
+        self.install_infer(script)
+        cid, events = self.chat()
+        self.assertEqual(events[-1]['type'], 'done')
+        phases = [e['phase'] for e in events if e['type'] == 'tool']
+        # 実実行1回＋同一読取の無進展1回でツールを外す。
+        self.assertEqual(phases.count('ok'), 1)
+        self.assertEqual(phases.count('error'), 1)
+
     def test_tool_loop_is_bounded(self):
         self.m.CONFIG['development']['chat_agent'] = {
             'max_tool_calls': 2, 'max_rounds': 4}
 
         def script(n, messages):
             if 'tools' in self.calls[-1][1]:
-                return [self.tool_frame('get_development_health', {}),
+                return [self.tool_frame('list_development_jobs',
+                                        {'limit': n}),
                         {'done': True, 'done_reason': 'stop'}]
             return self.text_frames('上限に達したためここまでで回答します。')
         self.install_infer(script)

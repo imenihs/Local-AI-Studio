@@ -13,6 +13,7 @@ import asyncio
 import inspect
 import json
 import re
+import time
 import uuid
 from contextlib import closing
 
@@ -296,10 +297,33 @@ def install(S):
                             if instruction_file:
                                 # 読取だけの依頼では、取得済みの本文を説明する。
                                 tools=[]
-                            executed_reads=set()
+                            # 固定回数ではなく実時間・結果量・無進展で有界化する。
+                            # max_rounds/max_tool_calls は明示設定時だけ保険として効く。
+                            executed_reads={}
                             tool_calls_done=0
-                            for round_no in range(agent_cfg['max_rounds']+1):
-                                use_tools=tools if round_no<agent_cfg['max_rounds'] and tool_calls_done<agent_cfg['max_tool_calls'] else []
+                            tool_result_chars=0
+                            no_progress=0
+                            budget_note_added=False
+                            loop_started=time.monotonic()
+                            round_no=-1
+                            while True:
+                                round_no+=1
+                                exhausted=None
+                                if tools and time.monotonic()-loop_started>=agent_cfg['tool_budget_seconds']:
+                                    exhausted='ツール利用の時間予算に達しました'
+                                elif tools and tool_result_chars>=agent_cfg['tool_result_chars']:
+                                    exhausted='ツール結果の量が予算に達しました'
+                                elif tools and no_progress>=agent_cfg['no_progress_limit']:
+                                    exhausted='同一の読み取りが繰り返され進展がありません'
+                                elif tools and agent_cfg['max_rounds'] is not None and round_no>=agent_cfg['max_rounds']:
+                                    exhausted='明示設定された往復上限に達しました'
+                                elif tools and agent_cfg['max_tool_calls'] is not None and tool_calls_done>=agent_cfg['max_tool_calls']:
+                                    exhausted='明示設定されたツール呼び出し上限に達しました'
+                                use_tools=[] if exhausted else tools
+                                if exhausted and not budget_note_added:
+                                    budget_note_added=True
+                                    messages.append({'role':'user','content':exhausted+'。これまでの結果で最終回答を作り、未確認事項は未確認と明記してください。'})
+                                    yield S.event('warning',text=exhausted+'。ツールなしで最終回答を生成します。')
                                 round_content='';round_calls=[];seen_calls=set()
                                 try:
                                     if staged_web and not tool_calls_done:
@@ -337,25 +361,31 @@ def install(S):
                                     partial=True
                                     break
                                 if not round_calls or not use_tools:break
-                                calls=round_calls[:agent_cfg['max_tool_calls']-tool_calls_done]
+                                calls=(round_calls[:agent_cfg['max_tool_calls']-tool_calls_done]
+                                       if agent_cfg['max_tool_calls'] is not None else round_calls)
                                 messages=messages+[{'role':'assistant','content':round_content,'tool_calls':calls}]
                                 for call in calls:
                                     tool_calls_done+=1
+                                    signature=None
                                     try:
                                         name,args=parse_tool_call(call)
                                     except Exception as e:
                                         name,args='(不正なツール呼び出し)',{};result={'error':str(e) or type(e).__name__}
                                     else:
                                         yield S.event('tool',phase='start',name=name,text=name+' を実行中',detail=json.dumps(args,ensure_ascii=False,default=str)[:500])
-                                        try:
-                                            if ssh_selected and name=='ssh_operation' and args.get('operation') in ('list_files','read_files','read_instructions','repo_state','probe'):
-                                                signature=json.dumps(args,sort_keys=True,ensure_ascii=False)
-                                                if signature in executed_reads:
-                                                    tools=[]
-                                                    yield S.event('tool',phase='error',name=name,text='同一の読み取りを停止しました。')
-                                                    messages.append({'role':'tool','tool_name':name,'content':'重複操作を停止。取得済みの結果で回答し、未確認事項を明記してください。'})
-                                                    break
-                                                executed_reads.add(signature)
+                                        read_only=(name in ('list_workspace_files','read_workspace_source','search_workspace_text','list_development_jobs','get_development_job','get_development_diff','get_development_health','git_status','git_log','git_diff','remote_status','read_candidate_source','get_candidate_test_result','get_execution_result')
+                                                   or (name=='ssh_operation' and isinstance(args,dict) and args.get('operation') in ('list_files','read_files','read_instructions','repo_state','probe','collect_diff','read_file_page','search_text')))
+                                        signature=(json.dumps([name,args],sort_keys=True,ensure_ascii=False,default=str)
+                                                   if read_only else None)
+                                        if signature is not None and signature in executed_reads:
+                                            # 同一読取の再実行は進展にならない。前回結果を
+                                            # 再利用し、別方法か回答へ進むよう促す。
+                                            no_progress+=1
+                                            result={'status':'no_progress',
+                                                    'note':'同一の読み取りは実行済みです。前回結果を再利用し、範囲・方法を変えるか、取得済み結果で回答してください。',
+                                                    'previous_result':executed_reads[signature]}
+                                        else:
+                                          try:
                                             # ジョブ投入・再試行は asyncio タスク生成を伴うため
                                             # イベントループ上で実行する（検証＋登録のみ）。
                                             # 承認・却下・テスト開始も保留記録と状態を
@@ -368,9 +398,10 @@ def install(S):
                                                 result=agent.execute(scope,name,args,turn=turn) if agent_accepts_turn else agent.execute(scope,name,args)
                                             else:
                                                 result=await asyncio.wait_for(asyncio.to_thread(agent.execute,scope,name,args,turn) if agent_accepts_turn else asyncio.to_thread(agent.execute,scope,name,args),agent_cfg['tool_timeout_seconds'])
-                                        except asyncio.TimeoutError:
+                                          except asyncio.TimeoutError:
                                             result={'error':f"ツール実行が{agent_cfg['tool_timeout_seconds']}秒でタイムアウトしました（処理自体は継続している可能性があり、結果は破棄しました）"}
-                                    if isinstance(result,dict) and result.get('error'):status='error'
+                                    if isinstance(result,dict) and result.get('status')=='no_progress':status='error'
+                                    elif isinstance(result,dict) and result.get('error'):status='error'
                                     elif isinstance(result,dict) and result.get('status')=='confirmation_required':status='confirmation_required'
                                     elif name in ('ssh_operation','get_execution_result') and isinstance(result,dict) and result.get('status') in ('failed','refused','not_executed','timeout','cancelled','error'):status='error'
                                     else:status='ok'
@@ -398,9 +429,12 @@ def install(S):
                                     tool_records.append(record)
                                     label={'ok':'完了','error':'失敗','confirmation_required':'実行前確認が必要'}[status]
                                     yield S.event('tool',phase=status,name=name,text=f'{name} {label}',detail=json.dumps(result,ensure_ascii=False,default=str)[:2000],job_id=record.get('job_id'),job_status=record.get('job_status'),test_run_id=record.get('test_run_id'),test_status=record.get('test_status'),execution_id=record.get('execution_id'),execution_status=record.get('execution_status'))
-                                    messages.append({'role':'tool','tool_name':name,'content':_tool_result_text(result)})
-                                if tool_calls_done>=agent_cfg['max_tool_calls'] or round_no>=agent_cfg['max_rounds']-1:
-                                    messages.append({'role':'user','content':'ツール呼び出し上限に達しました。これまでの結果で最終回答を作り、未確認事項は未確認と明記してください。'})
+                                    result_text=_tool_result_text(result)
+                                    tool_result_chars+=len(result_text)
+                                    if signature is not None and not (isinstance(result,dict) and result.get('status')=='no_progress'):
+                                        executed_reads[signature]=result_text[:2000]
+                                        no_progress=0
+                                    messages.append({'role':'tool','tool_name':name,'content':result_text})
                             if staged_web and (partial or not answer.removeprefix(review_note).strip()):
                                 # Never repeat a tool action, expose hidden thinking, or mark drafts as reviewed.
                                 draft='\n\n【最終回答未完了・途中結果】'

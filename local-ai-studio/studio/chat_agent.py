@@ -316,7 +316,14 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         if name == 'list_workspace_files':
             workspace = self._workspace(args)
             self._require_workspace(scope, level, workspace)
-            return jobs.workspace_files(workspace)
+            return jobs.workspace_files(
+                workspace, args.get('cursor'), args.get('limit', 500))
+        if name == 'search_workspace_text':
+            workspace = self._workspace(args)
+            self._require_workspace(scope, level, workspace)
+            return jobs.search_workspace(
+                workspace, args.get('terms'), args.get('directory'),
+                args.get('max_hits', 50), args.get('cursor'))
         if name == 'read_workspace_source':
             workspace = self._workspace(args)
             self._require_workspace(scope, level, workspace)

@@ -146,7 +146,8 @@
 
 段階1（実装済み）:
 
-- `list_workspace_files(workspace)` 読み取り
+- `list_workspace_files(workspace, cursor, limit)` 読み取り（続きは next_cursor）
+- `search_workspace_text(workspace, terms, directory, max_hits, cursor)` 読み取り（リテラル全文検索、続きは next_cursor）
 - `read_workspace_source(workspace, file, start, end)` 読み取り（400行上限）
 - `list_development_jobs(limit, status)` 読み取り（operatorは本人のみ）
 - `get_development_job(id)` 読み取り（operatorは本人のみ。パッチ本文は含めない）
@@ -216,9 +217,12 @@
   スレッド側の処理自体は止められないため、結果を捨てるだけである旨を
   明記する。ジョブ投入はイベントループ上で実行し（投入自体は検証＋
   キュー登録のみで有界）、タイムアウト対象にしない。
-- ループ上限: 1応答あたりツール呼び出し回数（既定8）と往復回数に上限を
-  置く。上限到達時はツールを外して最終回答を生成させ、上限に達した
-  ことを回答に含めるよう指示する。無限ループでGPUロックを握り続けない。
+- ループ有界化: 固定回数を成果条件にせず、実時間予算（既定300秒）・
+  ツール結果量（既定120,000文字）・同一読取の無進展検知（既定1回）で
+  制御する。同一読取は再実行せず前回結果を再利用して別方法を促す。
+  予算到達時は理由を明示してツールを外し、未確認事項を明記させて
+  最終回答を生成する。max_rounds/max_tool_calls は明示設定された場合
+  だけ無限反復保険として効く。
 - 中断（停止操作）: 既存のラン取消をそのまま使う。ツール実行中の取消は
   結果を待たずに伝播し、投入済みジョブは取り消されない
   （ジョブ側の取消は開発画面／既存APIの責務。チャット内取消は未実装）。
@@ -236,7 +240,9 @@
 
 - `enabled`（既定 true。development.enabled が前提）
 - `models`（既定 `["qwen", "gemma"]`。ツール呼び出し対応モデルだけに絞る）
-- `max_tool_calls`（既定 8）、`max_rounds`（既定 4）
+- `tool_budget_seconds`（既定 300）、`tool_result_chars`（既定 120000）、
+  `no_progress_limit`（既定 1）
+- `max_tool_calls` / `max_rounds`（未設定時は無効。明示設定時だけ保険）
 - `tool_timeout_seconds`（既定 30）
 
 設定保存の共通規約は [DEVELOPMENT_PROCESS.md](../../docs/DEVELOPMENT_PROCESS.md)。
