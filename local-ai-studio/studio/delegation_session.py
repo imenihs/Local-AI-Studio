@@ -425,6 +425,35 @@ class SessionStore:
                 return s
         return None
 
+    def list(self, limit=20, status=None):
+        # 長い委任で呼び出し側が時間切れになっても、セッションIDを
+        # 知らなくても直近の記録から結果を回収できるようにする。
+        # 一覧は要約だけを返し、本文は get で取得する。
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError('limit must be an integer in 1..100')
+        sessions = self._load()
+        if status is not None:
+            sessions = [s for s in sessions if s.get('status') == status]
+        out = []
+        for s in reversed(sessions[-limit:]):
+            manifest = s.get('manifest') or {}
+            out.append({
+                'session_id': s.get('session_id'),
+                'status': s.get('status'), 'phase': s.get('phase'),
+                'role': s.get('role'), 'model': s.get('model'),
+                'workspace': manifest.get('workspace'),
+                'purpose': manifest.get('purpose'),
+                'parent_session_id': s.get('parent_session_id'),
+                'created_at': s.get('created_at'),
+                'updated_at': s.get('updated_at'),
+                'elapsed_seconds': s.get('elapsed_seconds'),
+                'attempts': len(s.get('attempts') or []),
+                'answer_chars': len(s.get('answer') or ''),
+                'partial_answer_chars': len(s.get('partial_answer') or ''),
+                'rejections': len(s.get('rejections') or []),
+            })
+        return {'sessions': out, 'total': len(sessions)}
+
     def update(self, session_id, **fields):
         sessions = self._load()
         for s in sessions:

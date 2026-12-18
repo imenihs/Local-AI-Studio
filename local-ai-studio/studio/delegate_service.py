@@ -632,6 +632,12 @@ class DelegateService:
                          elapsed_seconds=elapsed)
         return envelope
 
+    def list_delegation_sessions(self, limit=20, status=None):
+        if status is not None and (not isinstance(status, str)
+                                   or len(status) > 40):
+            raise ValueError('status must be a string of at most 40 characters')
+        return self._sessions.list(limit=limit, status=status)
+
     def get_delegation_session(self, session_id):
         found = self._sessions.get(session_id)
         if found is None:

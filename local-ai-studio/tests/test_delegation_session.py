@@ -196,6 +196,24 @@ class SessionStoreTest(unittest.TestCase):
             self.assertEqual(again['rejections'][0]['text'], '参照が無い')
             self.assertIsNone(store.get('unknown'))
 
+    def test_list_summaries_newest_first_and_status_filter(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            store.create({'role': 'review', 'status': 'complete',
+                          'answer': 'abc', 'manifest': {'workspace': 'self'}})
+            second = store.create({'role': 'code', 'status': 'running',
+                                   'partial_answer': 'xy'})
+            listed = store.list(limit=10)
+            self.assertEqual(listed['total'], 2)
+            self.assertEqual(listed['sessions'][0]['session_id'],
+                             second['session_id'])
+            self.assertEqual(listed['sessions'][0]['partial_answer_chars'], 2)
+            self.assertNotIn('answer', listed['sessions'][0])
+            only = store.list(status='complete')
+            self.assertEqual([s['role'] for s in only['sessions']], ['review'])
+            with self.assertRaises(ValueError):
+                store.list(limit=0)
+
 
 class InventoryTest(unittest.TestCase):
     def test_inventory_covers_delegate_path(self):
