@@ -192,6 +192,17 @@ class CoverageTest(unittest.TestCase):
         self.assertIn('a.py: 供給済', table)
         self.assertIn('b.py: 未供給', table)
 
+    def test_placeholder_declaration_normalized_for_single_path(self):
+        # 例示プレースホルダ写しは対象1件のときだけ実パスへ正規化する。
+        missing, unconf = validate_coverage(
+            '[カバレッジ: 実パス=範囲内のみ] 本文', 'prose', ['a.py'],
+            incomplete_paths={'a.py'})
+        self.assertEqual(missing, [])
+        missing, unconf = validate_coverage(
+            '[カバレッジ: 実パス=範囲内のみ] 本文', 'prose',
+            ['a.py', 'b.py'], incomplete_paths={'a.py', 'b.py'})
+        self.assertEqual(missing, ['a.py', 'b.py'])
+
     def test_incomplete_fetch_cannot_declare_complete(self):
         missing, unconf = validate_coverage(
             '[カバレッジ: b.py=追加取得済] 本文', 'prose', ['b.py'],

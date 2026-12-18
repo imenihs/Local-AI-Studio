@@ -300,6 +300,13 @@ def validate_coverage(answer, output_format, required_paths,
     モデルが「不要」と判断する自由は残し、黙った欠落だけを防ぐ。
     """
     declared = coverage_declarations(answer, output_format)
+    # 例示プレースホルダをそのまま写した申告は、対象が1件だけなら
+    # その実パスへの申告として形式正規化する（意味判断はしない）。
+    # 対象が複数ある場合は曖昧なため正規化しない。
+    if len(required_paths) == 1:
+        for placeholder in ('実パス', 'path'):
+            if placeholder in declared and required_paths[0] not in declared:
+                declared[required_paths[0]] = declared.pop(placeholder)
     incomplete = set(incomplete_paths)
     # 追加取得自体が切り捨てられた範囲は「追加取得済」と申告しても
     # 未完了として差し戻す。続き取得か未確認申告が必要。
