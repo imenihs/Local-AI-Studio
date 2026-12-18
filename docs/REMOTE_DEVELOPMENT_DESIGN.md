@@ -2,7 +2,7 @@
 
 > 役割: 設計ID Jの接続・隔離・実行詳細設計。操作仕様は [DEVELOPMENT.md](DEVELOPMENT.md)、現在の実装状態は [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)、確認は [VERIFICATION.md](VERIFICATION.md)。文書一覧は [INDEX.md](INDEX.md)。
 > §1 はv0.7.3設計時点の記録であり、現在状態ではない。対象は Local AI Studio が登録した外部プロジェクト。構築順は §0、Bの出口設計は設計ID O。
-2026-12-19: 本文の固定操作・プロファイル・上限・接続制限は現行実装または旧設計時の契約であり、製品の恒久的な制限ではない。改訂検討は [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) の J・O・AK、機能別認可は D・M を参照。
+2026-12-19: 接続・登録等のうち矛盾しない条件は本書に残す。固定操作・プロファイル・上限・接続制限は旧/現行契約にとどまり、確定改訂 J/O/AKの実行契約は [EXECUTION_CAPABILITIES_DESIGN.md](EXECUTION_CAPABILITIES_DESIGN.md)、機能別認可は [CAPABILITY_AUTH_DESIGN.md](CAPABILITY_AUTH_DESIGN.md) を優先する。現行公開は切替・検証まで変更しない。
 
 ## 0. 確定事項（前提）
 

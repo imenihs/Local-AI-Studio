@@ -34,6 +34,9 @@ README.md は本INDEXへの案内のみ。リポジトリ直下の CLAUDE.md は
 | [REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md) | A/C/B接続方式の詳細設計 |
 | [REMOTE_UX_DESIGN.md](REMOTE_UX_DESIGN.md) | 外部開発画面UX詳細設計 |
 | [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md) | 独立権限・情報空間・開発資源割当の詳細設計（設計済みと未決範囲を区別） |
+| [CAPABILITY_AUTH_DESIGN.md](CAPABILITY_AUTH_DESIGN.md) | D/M/N/ADの機能別公開・主体/対象/操作認可・承認・移行の確定設計 |
+| [EXECUTION_CAPABILITIES_DESIGN.md](EXECUTION_CAPABILITIES_DESIGN.md) | A/C/E/H/J/O/V/Y/AKの対象・実行契約・取得・候補・Git・検証の確定設計 |
+| [AUTONOMOUS_WORK_DESIGN.md](AUTONOMOUS_WORK_DESIGN.md) | B/C/G/K/I/T/ADの可変作業セッション・専門委任・文脈/予算の確定設計 |
 | [BACKUP_RESTORE.md](BACKUP_RESTORE.md) | バックアップ・復元 |
 | [LOCAL.md](LOCAL.md) | 設置固有情報（ローカル専用・Git管理外） |
 | [../local-ai-studio/CHANGELOG.md](../local-ai-studio/CHANGELOG.md) | リリース変更履歴（設計や実装状態の正本ではない） |

@@ -4,7 +4,7 @@
 
 外部（スマホ・外出先の PC・ChatGPT など）から使うための構成。Studio 本体は `127.0.0.1` だけで待ち受け、HTTPS のリバースプロキシ（Apache など）→ 自宅PCの中継（`mcp_gateway.py`）を経由して接続する。以下の `<公開ホスト>` は自分のドメインに読み替える。
 
-MCPの公開・認可条件は [DESIGN_RECORD.md](DESIGN_RECORD.md) 設計ID D と [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md) を参照。機能別の公開と許可の改訂検討は [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) D・M。本書は接続・操作手順の正本。
+MCPの機能別公開・対象/主体/操作別認可と承認の改訂正本は [CAPABILITY_AUTH_DESIGN.md](CAPABILITY_AUTH_DESIGN.md)。実装・検証完了までは現行契約で運用する。[MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md) の所有者分離を維持。本書は接続・操作手順の正本。
 
 ## 準備
 
