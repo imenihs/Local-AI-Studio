@@ -150,7 +150,11 @@ def build_file_context(reader, files, token_budget):
                 outline_text = fit_text(
                     '【未供給範囲を含む索引（行番号: 定義・見出し）】\n'
                     + '\n'.join(outline), max(200, remaining // 4))
-            body_budget = max(0, remaining - estimate(outline_text))
+            # 先頭本文で予算を使い切ると入力処理が重くなり、追加取得分も
+            # 残らない。切り捨て時は本文を残予算の半分までに抑え、
+            # 索引→追加取得で対象範囲だけを足す形にする。
+            body_budget = min(max(0, remaining - estimate(outline_text)),
+                              max(1200, remaining // 2))
             body = fit_text(text, body_budget) if body_budget else ''
             supplied_lines = body.count('\n')
             entry.update({'chars_supplied': len(body),
@@ -164,7 +168,7 @@ def build_file_context(reader, files, token_budget):
                 '（以下切り捨て。対象が未供給範囲にある場合は推測せず、'
                 '索引の行番号から追加取得要求で範囲を指定すること）'
                 + ('\n' + outline_text if outline_text else ''))
-            remaining = 0
+            remaining -= entry['tokens_supplied']
         else:
             outline = _outline(text, got_start, path=path)
             entry.update({'supplied': False, 'chars_supplied': 0,
