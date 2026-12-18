@@ -1,4 +1,9 @@
-"""Bounded SSH investigation. The model never chooses operations or paths here."""
+"""廃止（設計ID T-12、2026-12-18）。
+
+正規表現による質問分類・固定資料選択・Blade直接回答は意味判断代行として
+撤去した。SSH調査はモデルが通常のツール経路で行う（DESIGN_RECORD §22）。
+本モジュールは互換のため残すが、engineからは参照しない。新規利用禁止。
+"""
 import re
 
 

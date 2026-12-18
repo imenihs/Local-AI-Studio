@@ -257,25 +257,8 @@ class ChatLoopTest(AppCopyCase):
         self.assertEqual(len(self.calls),3)
         self.assertNotIn('tools', self.calls[-1][1])
 
-    def test_blade_guard_excludes_closed_sibling_and_prefers_control(self):
-        from studio.ssh_research import blade_report, select_sources
-        path='views/deep/partials/row.blade.php'
-        files=[f'views/{i}.php' for i in range(10)]+[path]
-        paths=select_sources({'literal_search':True,'files':files,'controls':[path]})
-        self.assertEqual(paths[0],path)
-        body=('$allowed = auth()->user()?->canEdit() ?? false;\n@if ($allowed)\n'
-              '@if ($other && ! $deleted)\n<button class="btn">変更</button>\n@endif\n'
-              '<a href="/create">新規</a>\n@endif')
-        item={'path':path,'exists':True,'content':body}
-        report=blade_report({'files':[item]}, paths, ['新規'])
-        self.assertIn('6行目',report)
-        self.assertIn('2行目',report)
-        self.assertIn('canEdit()',report)
-        self.assertNotIn('$deleted',report)
-        item['content']=body.replace('@if ($allowed)','@if ($allowed && $record)')
-        self.assertEqual(blade_report({'files':[item]}, paths, ['新規']),'')
-
-    def test_bounded_ssh_research(self):
+    def test_ssh_research_question_uses_model_tool_loop(self):
+        # T-12: 調査質問を正規表現で分類せず、モデルがツールで取得する。
         remote = self.m.dev_jobs.chat_agent.remote
         remote.remote.update(allow_ssh=True, ssh_targets={'fixture-ssh': {'allowed': True}})
         path = 'views/sample.php'
@@ -284,29 +267,22 @@ class ChatLoopTest(AppCopyCase):
                    {'files':[{'path':path, 'exists':True, 'content':'@if ($write)\n<a>申請を登録</a>'}]}]
         remote.ssh_operation = Mock(side_effect=[{'status':'succeeded','data':v} for v in results])
         def script(n, messages):
-            self.assertEqual(n, 1)
-            system = next(m['content'] for m in messages if m['role']=='system')
-            for key in ('ROOT_RULE',path,'1: @if ($write)','2: <a>申請を登録'):
-                self.assertIn(key,system)
-            return self.text_frames('権限を確認')
+            if n == 1:
+                self.assertIn('tools', self.calls[-1][1])
+                return [self.tool_frame('ssh_operation',{'operation':'list_files','target':'fixture-ssh','params':{'contains':['申請を登録']}}),
+                        {'done':True,'done_reason':'stop'}]
+            if n == 2:
+                return [self.tool_frame('ssh_operation',{'operation':'read_files','target':'fixture-ssh','params':{'paths':[path]}}),
+                        {'done':True,'done_reason':'stop'}]
+            return self.text_frames(path+' 1行目の $write が表示条件です')
         self.install_infer(script)
         cid = self.c.post('/api/chats',json={}).json()['id']
-        req = {'chat_id':cid,'mode':'auto','text':'申請登録ボタンの表示条件を調べて',
+        req = {'chat_id':cid,'mode':'qwen','text':'申請登録ボタンの表示条件を調べて',
                'development_connection':{'method':'ssh','target':'fixture-ssh'}}
         response = self.c.post('/api/chat',json=req).raise_for_status()
         self.assertEqual(json.loads(response.text.splitlines()[-1])['type'],'done',response.text[-500:])
         calls = remote.ssh_operation.call_args_list
         self.assertEqual([c.args[1] for c in calls],['read_instructions','list_files','read_files'])
-        self.assertIn('申請を登録',calls[1].kwargs['params']['contains'])
-        self.assertEqual(calls[2].kwargs['params'],{'paths':[path]})
-        self.assertFalse(self.calls[0][1]['think'])
-        self.assertNotIn('tools', self.calls[0][1])
-        remote.ssh_operation.side_effect = [{'status':'succeeded','data':results[0]},
-                                            {'status':'succeeded','data':{'literal_search':True,'files':[]}}]
-        response = self.c.post('/api/chat',json=req).raise_for_status()
-        self.assertEqual(json.loads(response.text.splitlines()[-1])['type'],'error')
-        self.assertEqual(len(self.calls),1)
-        self.assertEqual(remote.ssh_operation.call_count,5)
 
     def test_ssh_root_instruction_is_read_before_inference(self):
         agent = self.m.dev_jobs.chat_agent
