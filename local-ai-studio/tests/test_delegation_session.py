@@ -598,7 +598,7 @@ class Draft7Test(unittest.TestCase):
                 rec['session_id'], 'session_id', ('running',))
             self.assertTrue(token and token != 'not_applicable')
 
-    def test_initial_phase_is_loading(self):
+    def test_initial_phase_is_not_owned_by_runtime(self):
         import asyncio
         seen = {}
 
@@ -611,7 +611,9 @@ class Draft7Test(unittest.TestCase):
             result = asyncio.run(service.specialist(
                 'review', '答えて', fetch_urls=False,
                 budget_class='quick'))
-            self.assertEqual(seen['phase'], 'loading')
+            # §35: 予算実行層はloadingへ進めない。ロック待ちは
+            # エンジン層、loadingは推論層が所有する。
+            self.assertIsNone(seen['phase'])
             self.assertEqual(result['status'], 'complete')
             self.assertFalse(result['cancel_requested'])
 
@@ -649,6 +651,10 @@ class Draft7Test(unittest.TestCase):
         from studio.delegation import record_phase, record_thinking
 
         async def ask(role, prompt, partial_sink=None, phase_sink=None):
+            # 実エンジン経路を模す: ロック取得後にloading、thinking、
+            # generatingへ所有層が遷移させる（§35）。
+            record_phase(phase_sink, 'waiting_resource')
+            record_phase(phase_sink, 'loading')
             record_thinking(phase_sink, 120)
             record_thinking(phase_sink, 80)
             record_phase(phase_sink, 'generating')
@@ -662,14 +668,36 @@ class Draft7Test(unittest.TestCase):
             self.assertEqual(result['status'], 'complete')
             self.assertEqual(result['thinking_chars'], 200)
             phases = [h['phase'] for h in result['phase_history']]
-            self.assertEqual(phases[0], 'waiting_resource')
-            self.assertIn('thinking', phases)
-            self.assertEqual(phases[-1], 'done')
+            # 同一試行内で二重遷移がないこと（§35）。
+            self.assertEqual(phases, ['waiting_resource', 'loading',
+                                      'thinking', 'generating', 'done'])
+            summary = result['progress_summary']
+            self.assertEqual(summary['thinking_chars'], 200)
+            self.assertEqual(summary['budget_seconds'], 120)
+            self.assertLessEqual(summary['budget_remaining_seconds'], 120)
+            self.assertIsNotNone(summary['budget_used_percent'])
             self.assertTrue(all('at' in h
                                 for h in result['phase_history']))
             listed = service.list_delegation_sessions(limit=5)
             self.assertEqual(listed['sessions'][0]['thinking_chars'], 200)
             self.assertTrue(listed['sessions'][0]['phase_history'])
+            self.assertEqual(
+                listed['sessions'][0]['progress_summary']['thinking_chars'],
+                200)
+
+    def test_progress_summary_materials(self):
+        # §35: 待つべきかの自動判定はせず、思考量と予算残量の材料だけ。
+        from studio.delegation import progress_summary
+        sink = {'phase': 'thinking', 'thinking_chars': 600,
+                'budget_limit_seconds': 300.0,
+                'budget_counted_seconds': 60.0, 'budget_extended': False}
+        summary = progress_summary(sink, partial_chars=10,
+                                   elapsed_seconds=120.0)
+        self.assertEqual(summary['budget_remaining_seconds'], 240.0)
+        self.assertEqual(summary['budget_used_percent'], 20.0)
+        self.assertEqual(summary['thinking_chars_per_minute'], 300.0)
+        short = progress_summary(sink, elapsed_seconds=0.5)
+        self.assertIsNone(short['thinking_chars_per_minute'])
 
     def test_quarantine_retention_exceeded_is_explicit(self):
         # §34: 保持目安超過が整理判断材料として明示されること。

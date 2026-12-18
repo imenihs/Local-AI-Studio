@@ -14,7 +14,8 @@ from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure,
                          classify_delegate_failure,
                          delegate_failure_message,
                          model_for as delegation_model, new_partial_sink,
-                         partial_answer_of, record_phase,
+                         partial_answer_of, progress_summary,
+                         record_phase,
                          validate_override)
 from .delegation_session import (EXTENSION_RATIO, ResourceWaitTimeout,
                                  SessionStore, evidence_refs,
@@ -301,8 +302,11 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
         failure_code = None
         extended = False
         budget_total = float(budget)
+        # phase履歴の最初の遷移は所有層（エンジン層のロック待ち）が
+        # 行う（§35）。セッション記録の初期表示はwaiting_resourceだが、
+        # 履歴へは所有層の遷移だけを積む。phase未設定のask（フェイク等）
+        # では予算計測が止まらないよう、未設定は資源待ちとみなさない。
         phase = {}
-        record_phase(phase, 'waiting_resource')
         started = time.monotonic()
         counted_total = 0.0
         corrections = 0
@@ -339,7 +343,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             current = self._sessions.get(sid) or {}
             shown_phase = ('cancel_requested'
                            if current.get('phase') == 'cancel_requested'
-                           else phase.get('phase'))
+                           else phase.get('phase') or 'waiting_resource')
             self._sessions.update_if_status(
                 sid, 'running', phase=shown_phase,
                 partial_answer=partial[:PARTIAL_ANSWER_MAX_CHARS],
@@ -350,6 +354,9 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 phase_history=list(phase.get('phase_history') or []),
                 phase_elapsed_seconds=round(
                     time.time() - phase.get('phase_since', time.time()), 3),
+                progress_summary=progress_summary(
+                    phase, partial_chars=len(partial),
+                    elapsed_seconds=time.monotonic() - started),
                 elapsed_seconds=round(time.monotonic() - started, 3))
 
         while True:
@@ -482,6 +489,8 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             'phase': phase.get('phase', 'done'),
             'phase_history': list(phase.get('phase_history') or []),
             'thinking_chars': phase.get('thinking_chars', 0),
+            'progress_summary': progress_summary(
+                phase, partial_chars=len(answer), elapsed_seconds=elapsed),
             'prompt_chars': len(full_prompt),
             'attempts': attempts, 'corrections': corrections,
             'fetch_rounds': fetches,
@@ -521,6 +530,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             attempts=attempts, partial_answer=envelope['partial_answer'],
             phase_history=envelope['phase_history'],
             thinking_chars=envelope['thinking_chars'],
+            progress_summary=envelope['progress_summary'],
             answer=answer, manifest=manifest,
             context_summarization=envelope['context_summarization'],
             elapsed_seconds=elapsed)

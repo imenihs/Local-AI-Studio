@@ -661,6 +661,7 @@ class SessionStore(JsonRecordStore):
                 'status': s.get('status'), 'phase': s.get('phase'),
                 'phase_history': s.get('phase_history') or [],
                 'thinking_chars': s.get('thinking_chars') or 0,
+                'progress_summary': s.get('progress_summary') or {},
                 'cancel_requested': bool(s.get('cancel_requested_at')),
                 'cancel_requested_at': s.get('cancel_requested_at'),
                 'stale': stale,

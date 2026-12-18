@@ -62,10 +62,13 @@ class DelegateRuntimeMixin:
     async def _run_budgeted(self, role, prompt, model, thinking, budget, sink, phase,
                             on_progress=None):
         """予算内でaskを実行する。資源待ちは予算に数えず、進展時は1回延長。"""
-        # 初期はモデル読込・入力処理（loading）。thinking/本文の到着で
-        # 実エンジンがthinking/generatingへ移す（§33）。loadingは資源待ち
-        # 生成予算の数え方は従来どおり（loadingも予算内）。区別は表示だけ。
-        record_phase(phase, 'loading')
+        # phase遷移は所有層だけが行う（§35）。waiting_resource は
+        # GPUロック待ちを所有するエンジン層、loading はロック取得後に
+        # 推論を開始する推論層が遷移させる。予算実行層は遷移させず、
+        # 予算消費・資源待ち時間の計測だけを担う（二重遷移の解消）。
+        phase['budget_limit_seconds'] = float(budget)
+        phase['budget_counted_seconds'] = 0.0
+        phase['budget_extended'] = False
         kwargs = self._ask_kwargs(sink, phase)
         coro = (self.ask(role, prompt, **kwargs) if model is None and thinking is None
                 else self.ask(role, prompt, model=model, thinking=thinking, **kwargs))
@@ -82,6 +85,18 @@ class DelegateRuntimeMixin:
             while True:
                 done, _ = await asyncio.wait({task}, timeout=0.05)
                 now = time.monotonic()
+                if phase.get('phase') == 'waiting_resource':
+                    # 資源待ちは生成予算に数えないが、実時間上限を超えたら
+                    # waiting_resource として返し継続入口を残す（§29）。
+                    # 無制限だと接続切断と区別できず running が残る。
+                    waited += now - last
+                else:
+                    counted += now - last
+                last = now
+                # 進捗要約（§35）の材料。延長は確定した時点から上限へ含む。
+                phase['budget_limit_seconds'] = limit
+                phase['budget_counted_seconds'] = counted
+                phase['budget_extended'] = extended
                 # 実行中partial・phaseの定期保存（§31）。phase変化時と
                 # 2秒間隔で回収側へ進捗を残す。保存失敗で生成を
                 # 止めない（記録は補助であり生成が主）。
@@ -94,22 +109,15 @@ class DelegateRuntimeMixin:
                         on_progress(sink, phase)
                     except Exception:
                         pass
-                if phase.get('phase') == 'waiting_resource':
-                    # 資源待ちは生成予算に数えないが、実時間上限を超えたら
-                    # waiting_resource として返し継続入口を残す（§29）。
-                    # 無制限だと接続切断と区別できず running が残る。
-                    waited += now - last
-                    if waited >= wait_limit and task not in done:
-                        task.cancel()
-                        try:
-                            await task
-                        except (asyncio.CancelledError, Exception):
-                            pass
-                        raise ResourceWaitTimeout(
-                            'resource wait exceeded %.0fs' % wait_limit)
-                else:
-                    counted += now - last
-                last = now
+                if (phase.get('phase') == 'waiting_resource'
+                        and waited >= wait_limit and task not in done):
+                    task.cancel()
+                    try:
+                        await task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+                    raise ResourceWaitTimeout(
+                        'resource wait exceeded %.0fs' % wait_limit)
                 if task in done:
                     return task.result(), counted, extended
                 if counted >= limit:
@@ -118,6 +126,8 @@ class DelegateRuntimeMixin:
                         # 生成が進展している場合だけ最大50%延長する。
                         extended = True
                         limit += budget * EXTENSION_RATIO
+                        phase['budget_limit_seconds'] = limit
+                        phase['budget_extended'] = True
                         continue
                     task.cancel()
                     try:

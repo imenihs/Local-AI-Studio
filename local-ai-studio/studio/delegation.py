@@ -120,6 +120,34 @@ def record_thinking(sink, chars):
     if isinstance(chars, int) and chars > 0:
         sink['thinking_chars'] = sink.get('thinking_chars', 0) + chars
     record_phase(sink, 'thinking')
+
+def progress_summary(sink, partial_chars=0, elapsed_seconds=0.0):
+    """思考量と予算残量を並べた進捗要約（§35）。
+
+    待つべきかの自動判定はせず、回収側が判断できる材料だけを出す。
+    budget_seconds は現試行の上限で、延長は確定した時点から含む。
+    資源待ちは budget_counted_seconds に数えない（§29）。
+    """
+    sink = sink or {}
+    limit = float(sink.get('budget_limit_seconds') or 0.0)
+    counted = float(sink.get('budget_counted_seconds') or 0.0)
+    thinking = int(sink.get('thinking_chars') or 0)
+    elapsed = float(elapsed_seconds or 0.0)
+    return {
+        'phase': sink.get('phase'),
+        'thinking_chars': thinking,
+        'partial_chars': int(partial_chars or 0),
+        'elapsed_seconds': round(elapsed, 3),
+        'budget_seconds': round(limit, 3),
+        'budget_counted_seconds': round(counted, 3),
+        'budget_remaining_seconds': round(max(limit - counted, 0.0), 3),
+        'budget_used_percent': (round(counted / limit * 100, 1)
+                                if limit > 0 else None),
+        'budget_extended': bool(sink.get('budget_extended')),
+        'thinking_chars_per_minute': (round(thinking / elapsed * 60, 1)
+                                      if elapsed >= 1.0 else None),
+    }
+
 def classify_delegate_failure(error):
     """例外から (原因コード, 再試行案内) を返す。未知は model_error。"""
     text=str(error);low=text.lower();name=type(error).__name__
