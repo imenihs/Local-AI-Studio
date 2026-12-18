@@ -43,4 +43,4 @@ def plan(config,model,messages,stage,request,cost,attempt=0,tools=None,generatio
     need=inp+total+margin;sizes=sorted(set([1024,2048,4096,8192,16384,24576,32768,65536,131072,cap]))
     ctx=next((n for n in sizes if n>=max(min(floor,cap),need) and n<=cap),None)
     if ctx is None or total<=0:raise ValueError(f'{stage}: context budget insufficient: input≈{inp}, messages={breakdown["messages"]}, tools={breakdown["tools"]}, schema={breakdown["schema"]}, images={breakdown["images"]}, generation={total}, margin={margin}, limit={cap}. Reduce input/budgets or verify and raise model_context_limits.')
-    return {'options':{'num_ctx':ctx,'num_predict':total,'temperature':0.2},'think':think,'keep_alive':'5m','thinking_budget':t,'answer_budget':a,'input_estimate':inp,'breakdown':breakdown,'margin':margin,'ceiling':cap}
+    return {'options':{'num_ctx':ctx,'num_predict':total,'temperature':(request.temperature if getattr(request,'temperature',None) is not None else 0.2)},'think':think,'keep_alive':'5m','thinking_budget':t,'answer_budget':a,'input_estimate':inp,'breakdown':breakdown,'margin':margin,'ceiling':cap}
