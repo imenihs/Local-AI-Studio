@@ -16,7 +16,8 @@ __all__ = [
 ]
 # §1 定数・許可/拒否ポリシー（操作集合・拡張子・秘密名・上限。分割時の policy 相当）
 AGENT_VERSION, PROTOCOL_VERSION = '0.1.0', 1
-OPERATIONS = ('probe', 'repo_state', 'read_instructions', 'list_files', 'read_files', 'create_worktree',
+OPERATIONS = ('probe', 'repo_state', 'read_instructions', 'list_files', 'read_files',
+              'read_file_page', 'search_text', 'create_worktree',
               'apply_files', 'run_checks', 'collect_diff', 'remove_worktree', 'cancel_checks')
 # 既存 jobs.py の EXTS を土台に .php 等を追加。DENYも同じ考え方（秘密・生成物除外）。
 DEFAULT_EXTS = {'.py', '.js', '.jsx', '.ts', '.tsx', '.vue', '.html', '.css', '.scss', '.md',

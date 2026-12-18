@@ -393,6 +393,54 @@ class ClientOperationsTest(unittest.TestCase):
         self.assertIn('a.py', listed['data']['files'])
         self.assertNotIn('.env', listed['data']['files'])
 
+    def test_list_cursor_page_search_and_diff_offset(self):
+        # 一覧カーソル・ページ読み・全文検索・差分offsetが
+        # SSH側と同等に続きを取得できることを確認する。
+        for i in range(5):
+            (self.root / ('f%d.py' % i)).write_text(
+                'needle %d\n' % i, encoding='utf-8')
+        page1 = self.ops.execute(
+            'list_files', {'workspace': 'proj', 'limit': 3})
+        self.assertTrue(page1['ok'], page1)
+        self.assertEqual(len(page1['data']['files']), 3)
+        self.assertIsNotNone(page1['data']['next_cursor'])
+        page2 = self.ops.execute(
+            'list_files', {'workspace': 'proj', 'limit': 3,
+                           'cursor': page1['data']['next_cursor']})
+        self.assertTrue(page2['ok'], page2)
+        all_files = page1['data']['files'] + page2['data']['files']
+        self.assertEqual(len(all_files), len(set(all_files)))
+        self.assertEqual(page1['data']['total'], 7)
+        page3 = self.ops.execute(
+            'list_files', {'workspace': 'proj', 'limit': 3,
+                           'cursor': page2['data']['next_cursor']})
+        self.assertEqual(len(page3['data']['files']), 1)
+        self.assertIsNone(page3['data']['next_cursor'])
+        chunk = self.ops.execute(
+            'read_file_page', {'workspace': 'proj', 'path': 'f0.py',
+                               'offset_bytes': 0, 'limit_bytes': 4})
+        self.assertTrue(chunk['ok'], chunk)
+        self.assertEqual(chunk['data']['next_offset'], 4)
+        rest = self.ops.execute(
+            'read_file_page', {'workspace': 'proj', 'path': 'f0.py',
+                               'offset_bytes': chunk['data']['next_offset']})
+        self.assertIn('le 0', rest['data']['text'])
+        self.assertEqual(chunk['data']['sha256'], rest['data']['sha256'])
+        found = self.ops.execute(
+            'search_text', {'workspace': 'proj', 'terms': ['needle'],
+                            'max_hits': 2})
+        self.assertTrue(found['ok'], found)
+        self.assertEqual(len(found['data']['hits']), 2)
+        self.assertEqual(found['data']['total_hits'], 5)
+        more = self.ops.execute(
+            'search_text', {'workspace': 'proj', 'terms': ['needle'],
+                            'max_hits': 2,
+                            'cursor': found['data']['next_cursor']})
+        self.assertEqual(len(more['data']['hits']), 2)
+        secret = self.ops.execute(
+            'read_file_page', {'workspace': 'proj', 'path': '.env'})
+        self.assertFalse(secret['ok'])
+
     def test_path_escape_and_secret_rejected(self):
         for files in (['../outside.py'], ['/etc/passwd.py'], ['.env'],
                       ['config.json'], ['id_rsa'], ['sub/../../x.py'],

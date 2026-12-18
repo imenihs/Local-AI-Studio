@@ -167,9 +167,23 @@ class FixedOperationsChecksMixin:
                 paths.append(orig)
         diff = (self._git(root, 'diff', '--no-ext-diff', 'HEAD', '--', *paths, timeout=120)
                 if paths else '')
+        # 差分はoffsetで続きを取得できる。応答上限で末尾を失わない。
+        offset = args.get('offset', 0)
+        limit = args.get('limit', MAX_DIFF_CHARS)
+        if type(offset) is not int or offset < 0:
+            raise OpError('rejected', 'offset must be a non-negative int')
+        if type(limit) is not int or not 1 <= limit <= MAX_DIFF_CHARS:
+            raise OpError('rejected', 'limit must be an int in 1..%d'
+                          % MAX_DIFF_CHARS)
+        page = diff[offset:offset + limit]
+        next_offset = offset + len(page)
         return {'worktree_id': worktree_id, 'workspace': name,
                 'head': self._git(root, 'rev-parse', 'HEAD').strip(), 'changed': changed,
-                'diff': diff[:MAX_DIFF_CHARS], 'diff_truncated': len(diff) > MAX_DIFF_CHARS,
+                'diff': page, 'diff_offset': offset,
+                'diff_next_offset': (next_offset
+                                     if next_offset < len(diff) else None),
+                'diff_total_chars': len(diff),
+                'diff_truncated': next_offset < len(diff),
                 'diff_sha256': _sha256_bytes(diff.encode('utf-8'))}
 
     def cleanup_expired_worktrees(self, now=None, exclude_ids=()):

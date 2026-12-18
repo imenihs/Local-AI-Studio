@@ -9,6 +9,7 @@ import json
 
 OPERATIONS = (
     'probe', 'repo_state', 'read_instructions', 'list_files', 'read_files',
+    'read_file_page', 'search_text',
     'create_worktree', 'apply_files', 'run_checks', 'collect_diff',
     'remove_worktree', 'cancel_checks',
 )

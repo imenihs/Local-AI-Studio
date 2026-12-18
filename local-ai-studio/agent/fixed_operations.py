@@ -310,7 +310,20 @@ class FixedOperations(FixedOperationsChecksMixin):
             if root.resolve() not in base.resolve().parents and base.resolve() != root.resolve():
                 raise OpError('rejected', 'subdir escapes workspace')
             prefix = str(pure) + '/'
-        files, truncated = [], False
+        # 一覧はカーソルで続きを取得できる。応答上限は探索全体の
+        # 打切りではなく、total と next_cursor で続き位置を明示する。
+        limit = args.get('limit', MAX_LIST_FILES)
+        if type(limit) is not int or not 1 <= limit <= MAX_LIST_FILES:
+            raise OpError('rejected', 'limit must be an int in 1..%d'
+                          % MAX_LIST_FILES)
+        cursor = args.get('cursor')
+        try:
+            offset = int(cursor) if cursor is not None else 0
+        except (TypeError, ValueError):
+            raise OpError('rejected', 'cursor is invalid')
+        if offset < 0:
+            raise OpError('rejected', 'cursor is invalid')
+        files = []
         for dirpath, dirnames, filenames in os.walk(base):
             dirnames[:] = sorted(d for d in dirnames if not d.startswith('.')
                                  and not is_secret_name(d)
@@ -320,9 +333,107 @@ class FixedOperations(FixedOperationsChecksMixin):
                 if Path(filename).suffix.lower() not in self.exts \
                         and filename not in SPECIAL_NAMES: continue
                 files.append(prefix + (Path(dirpath) / filename).relative_to(base).as_posix())
-                if len(files) >= MAX_LIST_FILES: truncated = True; break
-            if truncated: break
-        return {'workspace': name, 'files': files, 'truncated': truncated}
+        files.sort()
+        page = files[offset:offset + limit]
+        next_offset = offset + len(page)
+        return {'workspace': name, 'files': page, 'total': len(files),
+                'next_cursor': (str(next_offset)
+                                if next_offset < len(files) else None),
+                'truncated': next_offset < len(files)}
+
+    def _read_root(self, args):
+        # worktree_id 指定時はその中を、無ければワークスペースを読む。
+        if args.get('worktree_id'):
+            _, root, name, _ = self._worktree(args)
+            return name, root
+        return self._workspace_root(args)
+
+    def read_file_page(self, args):
+        # バイト単位ページ取得。全文SHAと続き位置を明示し、大きな
+        # ファイルの中間・末尾も取得できる（SSH側と同等）。
+        name, root = self._read_root(args)
+        pure = self._safe_rel(str(args.get('path') or ''))
+        path = self._resolve_inside(root, pure)
+        if not path.is_file():
+            raise OpError('not_found', 'file missing: ' + str(pure))
+        offset = args.get('offset_bytes', 0)
+        limit = args.get('limit_bytes', 16384)
+        if type(offset) is not int or offset < 0:
+            raise OpError('rejected', 'offset_bytes must be a non-negative int')
+        if type(limit) is not int or not 1 <= limit <= MAX_FILE_BYTES:
+            raise OpError('rejected', 'limit_bytes must be an int in 1..%d'
+                          % MAX_FILE_BYTES)
+        data = path.read_bytes()
+        chunk = data[offset:offset + limit]
+        # UTF-8文字を途中で切らない。末尾の不完全列は次ページへ送る。
+        text = chunk.decode('utf-8', errors='ignore')
+        consumed = len(text.encode('utf-8'))
+        if consumed == 0 and chunk:
+            consumed = len(chunk)
+            text = chunk.decode('utf-8', errors='replace')
+        next_offset = offset + consumed
+        return {'workspace': name, 'path': str(pure), 'text': text,
+                'offset_bytes': offset, 'next_offset': (
+                    next_offset if next_offset < len(data) else None),
+                'file_size': len(data), 'sha256': _sha256_bytes(data),
+                'truncated': next_offset < len(data)}
+
+    def search_text(self, args):
+        # リテラル全文検索。一致行・バイト位置・続きカーソルを返す。
+        name, root = self._read_root(args)
+        terms = args.get('terms')
+        if (not isinstance(terms, list) or not terms or len(terms) > 10
+                or any(not isinstance(t, str) or not t or len(t) > 200
+                       for t in terms)):
+            raise OpError('rejected', 'terms must be 1..10 non-empty strings')
+        max_hits = args.get('max_hits', 50)
+        if type(max_hits) is not int or not 1 <= max_hits <= 200:
+            raise OpError('rejected', 'max_hits must be an int in 1..200')
+        cursor = args.get('cursor')
+        try:
+            skip = int(cursor) if cursor is not None else 0
+        except (TypeError, ValueError):
+            raise OpError('rejected', 'cursor is invalid')
+        if skip < 0:
+            raise OpError('rejected', 'cursor is invalid')
+        listed = self.list_files({**args, 'limit': MAX_LIST_FILES})
+        paths = list(listed['files'])
+        while listed['next_cursor'] is not None:
+            listed = self.list_files(
+                {**args, 'limit': MAX_LIST_FILES,
+                 'cursor': listed['next_cursor']})
+            paths.extend(listed['files'])
+        hits, seen = [], 0
+        for rel in paths:
+            try:
+                path = self._resolve_inside(root, PurePosixPath(rel))
+                data = path.read_bytes()
+            except (OpError, OSError):
+                continue
+            if len(data) > MAX_FILE_BYTES:
+                continue
+            text = data.decode('utf-8', errors='replace')
+            byte_pos = 0
+            for line_no, line in enumerate(text.splitlines(), 1):
+                for term in terms:
+                    start = line.find(term)
+                    if start < 0:
+                        continue
+                    seen += 1
+                    if seen <= skip:
+                        continue
+                    if len(hits) < max_hits:
+                        hits.append({
+                            'path': rel, 'line': line_no, 'term': term,
+                            'byte_offset': byte_pos + len(
+                                line[:start].encode('utf-8')),
+                            'excerpt': line.strip()[:200]})
+                byte_pos += len(line.encode('utf-8')) + 1
+        next_cursor = (str(skip + len(hits))
+                       if seen > skip + len(hits) else None)
+        return {'workspace': name, 'hits': hits, 'total_hits': seen,
+                'next_cursor': next_cursor,
+                'truncated': next_cursor is not None}
 
     def read_files(self, args):
         name, root = self._workspace_root(args)
