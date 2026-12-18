@@ -2,6 +2,7 @@
 # 判断材料だけを出す。自動で予算を変えず、推奨判定もしない。
 # §38: 依頼量帯で層別し、欠測は分母から除いて件数を明示する。
 # §39: 全体のモデル×thinking内訳と実測カバレッジ要約を先頭に出す。
+# §40: 直近20件のカバレッジを併記し、古い欠測と現在の記録品質を分ける。
 """Budget guidance aggregated from past delegation sessions."""
 from collections import Counter
 
@@ -61,6 +62,40 @@ def _coverage_item(measured, total):
     return {'measured': measured, 'missing': total - measured,
             'coverage_rate': (round(measured / total, 3)
                               if total else None)}
+
+
+# 直近カバレッジの対象件数（§40）。件数区切りで対象を安定させ、
+# 全体率と比較できる形にする。信頼度の固定閾値ではない。
+RECENT_COVERAGE_LIMIT = 20
+
+
+def _coverage_summary(rows):
+    """対象記録の実測カバレッジ要約（§39・§40で共通）。"""
+    progress = [s.get('progress_summary') or {} for s in rows]
+    return {
+        'records': len(rows),
+        'request_tokens': _coverage_item(
+            sum(1 for s in rows if _request_tokens(s) is not None),
+            len(rows)),
+        'extended': _coverage_item(
+            sum(1 for p in progress
+                if isinstance(p.get('budget_extended'), bool)),
+            len(rows)),
+        'budget_used_percent': _coverage_item(
+            sum(1 for p in progress
+                if isinstance(p.get('budget_used_percent'),
+                              (int, float))),
+            len(rows)),
+        'thinking_chars_per_minute': _coverage_item(
+            sum(1 for p in progress
+                if isinstance(p.get('thinking_chars_per_minute'),
+                              (int, float))),
+            len(rows)),
+        'elapsed_seconds': _coverage_item(
+            sum(1 for s in rows
+                if isinstance(s.get('elapsed_seconds'), (int, float))),
+            len(rows)),
+    }
 
 
 def summarize_budget_history(sessions, model=None, thinking=None):
@@ -148,30 +183,20 @@ def summarize_budget_history(sessions, model=None, thinking=None):
     # 実測カバレッジ要約（§39）。薄い実測に基づく率を厚い実績と
     # 混同しないよう、目安の先頭で対象件数と各項目の実測割合を
     # 一目で読める形にする。集計は提示時に保持記録から計算する。
-    progress_all = [s.get('progress_summary') or {} for s in rows]
-    coverage = {
-        'records': len(rows),
-        'request_tokens': _coverage_item(
-            sum(1 for s in rows if _request_tokens(s) is not None),
-            len(rows)),
-        'extended': _coverage_item(
-            sum(1 for p in progress_all
-                if isinstance(p.get('budget_extended'), bool)),
-            len(rows)),
-        'budget_used_percent': _coverage_item(
-            sum(1 for p in progress_all
-                if isinstance(p.get('budget_used_percent'),
-                              (int, float))),
-            len(rows)),
-        'thinking_chars_per_minute': _coverage_item(
-            sum(1 for p in progress_all
-                if isinstance(p.get('thinking_chars_per_minute'),
-                              (int, float))),
-            len(rows)),
-        'elapsed_seconds': _coverage_item(
-            sum(1 for s in rows
-                if isinstance(s.get('elapsed_seconds'), (int, float))),
-            len(rows)),
+    coverage = _coverage_summary(rows)
+    # 直近カバレッジ（§40）。古い欠測記録に引きずられた全体率と
+    # 現在の記録品質を混同しないよう、終了済み記録の直近20件を
+    # 記録時刻降順で切り、全体coverageの直後に併記する。対象が
+    # 20件未満なら全件で、件数と区切り定義を明示する。
+    recent_rows = sorted(
+        rows,
+        key=lambda s: (s.get('created_at')
+                       if isinstance(s.get('created_at'), (int, float))
+                       else float('-inf')),
+        reverse=True)[:RECENT_COVERAGE_LIMIT]
+    recent_coverage = {
+        'window': 'latest_20_finished_by_created_at',
+        **_coverage_summary(recent_rows),
     }
     # モデル×thinking内訳（§39）。全体集計の混在を内訳で読める形に
     # し、クラス集計全体の層別複製による細分化はしない。defaultは
@@ -202,6 +227,7 @@ def summarize_budget_history(sessions, model=None, thinking=None):
         'thinking': thinking,
         'records': len(rows),
         'coverage': coverage,
+        'recent_coverage': recent_coverage,
         'composition': composition,
         'by_budget_class': classes,
         'by_request_band': bands,
@@ -209,7 +235,9 @@ def summarize_budget_history(sessions, model=None, thinking=None):
                  '推奨クラスの自動判定もしない。件数が少ない'
                  '組み合わせの目安は信頼度が低い。まずcoverageで'
                  '実測の薄さと、compositionでモデル・thinkingの'
-                 '混在を確認すること。クラス間の完了率の差は依頼量帯'
+                 '混在を確認すること。全体coverageは古い欠測を含むため、'
+                 '現在の記録品質はrecent_coverage（直近20件）と'
+                 '併せて読むこと。クラス間の完了率の差は依頼量帯'
                  '（by_request_band）と平均依頼量'
                  '（avg_request_tokens）を併せて読むこと。欠測項目は'
                  '分母から除き、欠測件数を明示する。'),

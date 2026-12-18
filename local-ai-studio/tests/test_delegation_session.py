@@ -524,9 +524,10 @@ class SessionStoreConcurrencyTest(unittest.TestCase):
                                      'budget_extended': True,
                                      'thinking_chars_per_minute': 1500.0}})
             guidance = store.list(limit=10)['budget_guidance']
-            self.assertEqual(list(guidance)[:6],
+            self.assertEqual(list(guidance)[:7],
                              ['basis', 'model', 'thinking', 'records',
-                              'coverage', 'composition'])
+                              'coverage', 'recent_coverage',
+                              'composition'])
             coverage = guidance['coverage']
             self.assertEqual(coverage['records'], 3)
             self.assertEqual(coverage['request_tokens'],
@@ -553,6 +554,50 @@ class SessionStoreConcurrencyTest(unittest.TestCase):
             self.assertIsNone(
                 none['coverage']['request_tokens']['coverage_rate'])
             self.assertEqual(none['composition'], {})
+
+    def test_budget_guidance_recent_coverage(self):
+        # §40: 直近20件の実測率を全体率と区別して読める。
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            # 古い記録5件は実測なし（記録項目導入前を想定）。
+            for i in range(5):
+                store.create({
+                    'role': 'review', 'model': 'gemma',
+                    'thinking': False, 'status': 'partial',
+                    'created_at': 1000.0 + i,
+                    'manifest': {'budget_class': 'quick'}})
+            # 直近20件は全項目実測あり。
+            for i in range(20):
+                store.create({
+                    'role': 'review', 'model': 'gemma',
+                    'thinking': False, 'status': 'complete',
+                    'created_at': 2000.0 + i, 'elapsed_seconds': 10.0,
+                    'manifest': {'budget_class': 'quick',
+                                 'input_breakdown': {
+                                     'full_prompt_tokens': 500}},
+                    'progress_summary': {
+                        'budget_used_percent': 10.0,
+                        'budget_extended': False,
+                        'thinking_chars_per_minute': 0.0}})
+            guidance = store.list(limit=10)['budget_guidance']
+            self.assertEqual(guidance['coverage']['records'], 25)
+            self.assertEqual(
+                guidance['coverage']['request_tokens']
+                ['coverage_rate'], 0.8)
+            recent = guidance['recent_coverage']
+            self.assertEqual(
+                recent['window'],
+                'latest_20_finished_by_created_at')
+            self.assertEqual(recent['records'], 20)
+            self.assertEqual(
+                recent['request_tokens']['coverage_rate'], 1.0)
+            self.assertEqual(
+                recent['extended']['coverage_rate'], 1.0)
+            # 対象0件では件数0と率nullを明示する。
+            none = store.budget_guidance(model='qwen', thinking=False)
+            self.assertEqual(none['recent_coverage']['records'], 0)
+            self.assertIsNone(none['recent_coverage']
+                              ['request_tokens']['coverage_rate'])
 
     def test_update_if_status_guards_final_state(self):
         with tempfile.TemporaryDirectory() as tmp:
