@@ -9,6 +9,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
+# 推論ポリシー（思考・生成予算・文脈上限）の入力スキーマ。
 class Policy(BaseModel):
     thinking: bool|None=None
     thinking_budget: int|None=Field(default=None,ge=0,le=32768)
@@ -25,6 +26,7 @@ class DevelopmentConnection(BaseModel):
     target: str | None = Field(default=None, max_length=128)
 
 
+# チャット要求の入力スキーマ。
 class Chat(BaseModel):
     chat_id:str
     text:str=Field(min_length=1,max_length=30000)
@@ -50,6 +52,7 @@ class Links(BaseModel):
 class ExternalMessage(BaseModel):
     role:str
     content:str=Field(max_length=30000)
+# 補完要求の入力スキーマ。
 class Completion(BaseModel):
     model:str='auto'
     messages:list[ExternalMessage]=Field(min_length=1,max_length=100)

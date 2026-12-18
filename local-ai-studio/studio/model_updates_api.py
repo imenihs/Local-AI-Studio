@@ -21,6 +21,7 @@ from .remote_settings import SettingsError, require_allowed_client
 from .user_auth import is_admin_session
 
 
+# 管理者セッションまたは許可ネットワークからのアクセスのみを許可する。
 def require_model_admin(request, config):
     """admin セッション／許可ネットワーク直接だけを通す（backup と同型）。"""
     from fastapi import HTTPException
@@ -59,6 +60,7 @@ def parse_status_params(params):
     raise ModelUpdateError('check は 0 または 1 で指定してください')
 
 
+# 更新要求本文の検証と対象モデルの抽出を行う。
 def parse_update_body(body):
     """更新要求本文を検証し、別名を返す。モデル名の直接指定は受けない。"""
     if not isinstance(body, dict):

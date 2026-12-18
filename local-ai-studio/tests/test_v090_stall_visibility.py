@@ -116,7 +116,8 @@ class TestStallVisibility(unittest.TestCase):
         self.assertTrue(issubclass(ModelIdleTimeout, RuntimeError))
 
     def test_development_ui_exposes_idle_state_and_failure_reason(self):
-        source = (Path(__file__).resolve().parents[1] / "static" / "dev.html").read_text(encoding="utf-8")
+        from tests.static_text import read_static
+        source = read_static("dev.html")
         self.assertIn("model_idle_timeout", source)
         self.assertIn("最終活動から", source)
         self.assertIn("failureLabels", source)

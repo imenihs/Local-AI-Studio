@@ -17,6 +17,7 @@ from .results import ResultsMixin
 from .storage import StorageMixin
 
 
+# 常駐エージェント接続を受けるサーバー本体（登録・キュー・結果・保存を合成）。
 class AgentServer(RegistryMixin, QueueMixin, ResultsMixin, StorageMixin):
     """エージェント登録・認証・ジョブキューのロジック。
 
@@ -74,6 +75,7 @@ class AgentServer(RegistryMixin, QueueMixin, ResultsMixin, StorageMixin):
             self._db.commit()
             self._recover()
 
+    # 接続と資源を解放して終了する。
     def close(self):
         with self._lock:
             self._db.close()

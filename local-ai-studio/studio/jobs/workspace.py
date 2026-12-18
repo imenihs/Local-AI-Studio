@@ -95,10 +95,10 @@ class JobWorkspaceMixin:
         return root
     # 一覧・読み取りは allow_source_read の明示許可が前提。隠しディレクトリ、
     # 拒否名、リンク先が外へ出るディレクトリは辿らず、件数にも上限を置く。
-    def workspace_files(self,workspace='self'):
-        root=self.workspace_root(workspace)
-        if not self.config.get('development',{}).get('allow_source_read',False):raise ValueError('Source listing/reading disabled; enable locally')
-        names=[]
+    def _all_workspace_files(self,root):
+        # 許可範囲の全ファイル名を決定的順序で集める。走査自体は資源
+        # 予算（20000件）で有界化し、超過は truncated として明示する。
+        names=[];truncated=False
         for dirname,dirs,files in os.walk(root,followlinks=False):
             dirs[:]=sorted(d for d in dirs if not d.startswith('.') and d.lower() not in DENY and not (Path(dirname)/d).is_symlink() and (Path(dirname)/d).resolve().is_relative_to(root) and not (root==self.base.resolve().parent and Path(dirname)==root and d==self.base.name))
             for name in sorted(files):
@@ -106,14 +106,76 @@ class JobWorkspaceMixin:
                 try:
                     if source_path(root,relative).is_file() and path.stat().st_size<=MAX_FILE:names.append(relative)
                 except (ValueError,OSError):continue
-                if len(names)>=500:return {'workspace':workspace,'files':names,'truncated':True}
-        return {'workspace':workspace,'files':names,'truncated':False}
+                if len(names)>=20000:truncated=True;break
+            if truncated:break
+        return sorted(names),truncated
+    def workspace_files(self,workspace='self',cursor=None,limit=500):
+        # E/V: 一覧はカーソルで続きを取得できる。固定500件で調査対象
+        # 全体を切らない。総数と続き位置を明示する。
+        root=self.workspace_root(workspace)
+        if not self.config.get('development',{}).get('allow_source_read',False):raise ValueError('Source listing/reading disabled; enable locally')
+        if type(limit)!=int or not 1<=limit<=500:raise ValueError('limit must be an integer 1-500')
+        if cursor is not None and not isinstance(cursor,str):raise ValueError('cursor must be a string')
+        names,scan_truncated=self._all_workspace_files(root)
+        rest=[n for n in names if cursor is None or n>cursor]
+        page=rest[:limit]
+        next_cursor=page[-1] if len(rest)>limit else None
+        return {'workspace':workspace,'files':page,'total':len(names),
+                'truncated':bool(next_cursor or scan_truncated),
+                'scan_truncated':scan_truncated,'next_cursor':next_cursor}
+    def search_workspace(self,workspace='self',terms=None,directory=None,max_hits=50,cursor=None):
+        # E/V: 許可範囲のリテラル全文検索。一致行・位置・続きカーソルを
+        # 返し、秘密・許可外は既存の読取境界（source_path/DENY）で拒否する。
+        root=self.workspace_root(workspace)
+        if not self.config.get('development',{}).get('allow_source_read',False):raise ValueError('Source listing/reading disabled; enable locally')
+        if not isinstance(terms,list) or not 1<=len(terms)<=4 or any(not isinstance(t,str) or not 2<=len(t.strip())<=64 or not t.isprintable() for t in terms):
+            raise ValueError('terms requires 1-4 literal strings of 2-64 characters')
+        if type(max_hits)!=int or not 1<=max_hits<=50:raise ValueError('max_hits must be an integer 1-50')
+        cur_path,cur_line=None,0
+        if cursor:
+            cur_path,_,cur_l=str(cursor).rpartition(':')
+            try:cur_line=int(cur_l)
+            except ValueError:raise ValueError('Invalid cursor')
+        names,scan_truncated=self._all_workspace_files(root)
+        if directory:
+            prefix=directory.strip('/')+'/'
+            names=[n for n in names if n.startswith(prefix)]
+        matches=[];scanned=0;skipped=0;truncated=scan_truncated
+        for rel in names:
+            if scanned>=4000:truncated=True;break
+            scanned+=1
+            try:
+                body=source_path(root,rel).read_text(encoding='utf-8')
+            except (ValueError,OSError,UnicodeError):
+                skipped+=1;continue
+            for i,line in enumerate(body.splitlines(),1):
+                if cur_path is not None and (rel<cur_path or (rel==cur_path and i<=cur_line)):continue
+                for term in terms:
+                    if term in line:
+                        matches.append({'path':rel,'line':i,'term':term,'excerpt':line.strip()[:300]})
+                        break
+                if len(matches)>=max_hits:truncated=True;break
+            if len(matches)>=max_hits:break
+        next_cursor=None
+        if truncated and matches:
+            last=matches[-1];next_cursor='%s:%d'%(last['path'],last['line'])
+        return {'workspace':workspace,'matches':matches,'scanned_files':scanned,
+                'skipped':skipped,'truncated':truncated,'next_cursor':next_cursor}
     def read_source(self,workspace,name,start=1,end=120):
         root=self.workspace_root(workspace)
         if not self.config.get('development',{}).get('allow_source_read',False):raise ValueError('Source reading disabled; enable locally')
         path=source_path(root,name)
         require_editable_file(path,name)
         if type(start)!=int or type(end)!=int or not 1<=start<=end or end-start>399:raise ValueError('Read at most 400 lines')
-        lines=path.read_text(encoding='utf-8').splitlines(keepends=True);text=''.join(lines[start-1:end])
-        if len(text)>24000:raise ValueError('Line range too large; narrow the request')
-        return {'workspace':workspace,'file':name,'start':start,'end':min(end,len(lines)),'total_lines':len(lines),'text':text}
+        lines=path.read_text(encoding='utf-8').splitlines(keepends=True)
+        # E/V: 文字数上限で拒否せず、収まる行まで供給して続き位置を
+        # 明示する（黙った切り捨てはしない）。
+        text='';actual_end=start-1
+        for i in range(start-1,min(end,len(lines))):
+            if len(text)+len(lines[i])>24000 and text:break
+            text+=lines[i];actual_end=i+1
+            if len(text)>24000:break
+        truncated=actual_end<min(end,len(lines))
+        return {'workspace':workspace,'file':name,'start':start,'end':actual_end,
+                'total_lines':len(lines),'text':text,'truncated':truncated,
+                'next_start':actual_end+1 if truncated else None}

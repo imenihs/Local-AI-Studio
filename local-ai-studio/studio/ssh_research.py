@@ -7,6 +7,7 @@
 import re
 
 
+# 質問文から調査用の検索語を抽出する（旧固定経路、T-12で本経路からは撤去）。
 def investigation_terms(text):
     if not re.search(r'調べ|調査|表示条件|なぜ|どうして|なにゆえ|いいの|出るの|出て|表示され|原因|確認', text):
         return []
@@ -28,6 +29,7 @@ def investigation_terms(text):
     return terms[:4]
 
 
+# 検索結果から資料候補を選ぶ（旧固定経路）。
 def select_sources(data):
     if data.get('literal_search') is not True:
         raise ValueError('接続先が文字列検索に対応していません。')
@@ -42,6 +44,7 @@ def select_sources(data):
     return sources[:6] + sorted(docs, key=lambda p: ('spec' not in p, len(p)))[:1]
 
 
+# Blade表示条件の報告を組み立てる（旧固定経路）。
 def blade_report(data, paths, terms):
     """Report direct Blade guards only for simple, unambiguous standalone controls."""
     results = []
