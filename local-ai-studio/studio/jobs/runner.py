@@ -69,7 +69,8 @@ class JobRunnerMixin:
     # モデル無通信タイムアウト（inference側）とは別に、ステップ全体の上限を持つ。
     def step_deadline(self,role):
         timeouts=_development_config(self.config).get('step_timeout_seconds',{})
-        default={'planning':90,'test_design':120,'code':360,'review':120,'design':180}.get(role,180)
+        # 役割固定deadlineは廃止（設計ID T）。既定は予算クラスstandard=300秒。
+        default=300
         # スカラー指定は全役割共通の期限として扱う(設定ミスで照会を落とさない)。
         if isinstance(timeouts,dict):value=timeouts.get(role,default)
         elif timeouts is None:raise ValueError('Invalid config development.step_timeout_seconds: null is not allowed')
