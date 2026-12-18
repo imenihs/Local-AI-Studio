@@ -368,7 +368,7 @@
 ## 設計ID T 第1段階 動作確認チェックリスト（2026-12-18登録）
 
 - [x] T-02（AC-T1）: 委任セッションが永続記録され、get_delegation_sessionで状態・試行履歴・部分回答を取得できる。実機確認済み。
-- [x] T-03（AC-T2）: files本文がモデルへ供給され、切り捨て・除外がmanifestに明示される。2026-12-18実機で追加取得往復を確認: fetch_requestsでdocs/INDEX.md 1-30行を取得し（fetch_rounds=1、attemptsにfetch記録）、根拠参照付きで正答、status=complete（27.9秒、gemma・thinking=false・quick）。
+- [x] T-03（AC-T2）: files本文がモデルへ供給され、切り捨て・除外がmanifestに明示される。2026-12-18実機で追加取得往復を確認: fetch_requestsでdocs/INDEX.md 1-30行を取得し（fetch_rounds=1、attemptsにfetch記録）、根拠参照付きで正答、status=complete（27.9秒、gemma・thinking=false・quick）。 2026-12-18残務修正後（v0.34.5）実機確認: workspace=self指定で親側CLAUDE.mdが注入され指示書不足で止まらないこと、files範囲指定（137-160行）で対象範囲だけ供給され正答すること、大きなファイル（536行・27561字）では先頭7547字＋索引供給から未供給のweb_raw定義を索引で特定し、追加取得2往復（513-520行、521-536行）を経てstatus=complete・排他条件を正答すること（160.9秒、gemma・thinking=false・standard）を確認。quick予算では大きなファイル委任が予算超過し得ることは未解消で、予算クラス選択が前提。
 - [x] T-04（AC-T1/T5）: 役割固定deadline廃止、予算クラス・進展連動延長・資源待ち分離が関係テスト合格。
 - [x] T-05（AC-T3）: JSON・根拠参照の訂正ループと原文+parse_error返却。2026-12-18実機確認で不具合を発見: 注入済み指示書CLAUDE.mdへの根拠引用がmanifest外として訂正3回を使い切りformat_errorになった。manifest_pathsへ指示書を含め訂正指示に引用可能パスを明示して修正（関係381件合格）。修正後の同条件再確認では訂正1回でstatus=complete。
 - [x] T-06（AC-T4）: 却下理由が記録され継続文脈へ注入される。実機で却下記録確認、同一誤り反復なしの長期確認は未実施。
