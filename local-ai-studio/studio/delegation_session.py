@@ -325,6 +325,44 @@ def build_file_context(reader, files, token_budget):
     return manifest, '\n\n'.join(sections)
 
 
+def manifest_summary(manifest):
+    """結果応答用の文脈manifest要点（§45）。
+
+    証拠の正確さは永続記録と回収応答（get_delegation_session）の
+    詳細で保ち、結果応答では供給範囲の判断材料だけを出す。情報を
+    捨てるのではなく取得経路を分け、固定文字数上限では切らない。
+    供給・切り捨て・未供給が0件でも件数0を明示する。
+    """
+    manifest = manifest or {}
+    files = []
+    truncated = 0
+    unsupplied = 0
+    for entry in manifest.get('files') or []:
+        if entry.get('truncated'):
+            truncated += 1
+        if not entry.get('supplied'):
+            unsupplied += 1
+        files.append({
+            'path': entry.get('path'),
+            'supplied': bool(entry.get('supplied')),
+            'supplied_range': entry.get('supplied_range'),
+            'truncated': bool(entry.get('truncated')),
+            'partial_range': bool(entry.get('partial_range')),
+            'next_start': entry.get('next_start'),
+        })
+    return {
+        'detail': 'summary',
+        'files': files,
+        'files_count': len(files),
+        'truncated_count': truncated,
+        'unsupplied_count': unsupplied,
+        'context_token_budget': manifest.get('context_token_budget'),
+        'context_ceiling_tokens': manifest.get(
+            'context_ceiling_tokens'),
+        'detail_via': 'get_delegation_session の manifest',
+    }
+
+
 def continuation_slice(path, start, end, supplied_ranges):
     """要求範囲から未供給の続きスライスを返す。
 

@@ -19,6 +19,7 @@ from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure,
                          validate_override)
 from .delegation_session import (EXTENSION_RATIO, ResourceWaitTimeout,
                                  SessionStore, evidence_refs,
+                                 manifest_summary,
                                  parse_file_spec, resource_wait_limit,
                                  resolve_budget, validate_coverage)
 from .project_instructions import collect_instructions, require_instructions
@@ -501,7 +502,8 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             'budget_class': budget_name, 'deadline_seconds': budget,
             'budget_extended': extended,
             'phase': phase.get('phase', 'done'),
-            'phase_history': list(phase.get('phase_history') or []),
+            # 結果応答ではphase名の列だけを出す（§45）。時刻付き履歴は回収側。
+            'phase_history': [h.get('phase') for h in (phase.get('phase_history') or [])],
             'thinking_chars': phase.get('thinking_chars', 0),
             'progress_summary': progress_summary(
                 phase, partial_chars=len(answer), elapsed_seconds=elapsed),
@@ -525,7 +527,8 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 if '範囲内のみ' in system_coverage.values() else None),
             'context_summarization': {'summarized': summarized_total,
                                       'omitted': omitted_total},
-            'context_manifest': manifest,
+            # 結果応答では供給範囲の要点だけ（§45）。詳細は回収応答。
+            'context_manifest': manifest_summary(manifest),
             # 回収時にも予算目安を出す（§37・§44）。結果応答では
             # 要点だけを示し、詳細集計は一覧に残す。今回分を含む
             # 実績で次回投入の判断材料にし、自動判定はしない。
@@ -552,7 +555,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
         saved = self._sessions.update_if_status(
             sid, 'running', status=final_status, phase=envelope['phase'],
             attempts=attempts, partial_answer=envelope['partial_answer'],
-            phase_history=envelope['phase_history'],
+            phase_history=list(phase.get('phase_history') or []),
             thinking_chars=envelope['thinking_chars'],
             progress_summary=envelope['progress_summary'],
             answer=answer, manifest=manifest,

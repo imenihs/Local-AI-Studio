@@ -748,10 +748,40 @@ class SessionStoreConcurrencyTest(unittest.TestCase):
         prompt = outcome_prompt('sid1', 'complete', None)
         self.assertTrue(prompt['unrecorded'])
         self.assertIn('record_delegation_outcome', prompt['how'])
-        self.assertIn('必須ではなく', prompt['how'])
+        self.assertIn('任意', prompt['how'])  # §45で案内文を短縮
         self.assertIsNone(outcome_prompt('sid1', 'complete', 'adopted'))
         self.assertIsNone(outcome_prompt('sid1', 'running', None))
         self.assertIsNone(outcome_prompt('sid1', 'cancelled', None))
+
+    def test_manifest_summary_keeps_range_without_detail(self):
+        # §45: 結果応答の要点は供給範囲と件数だけ。sha256等の
+        # 詳細キーは回収応答側に残し、0件でも件数0を明示する。
+        from studio.delegation_session import manifest_summary
+        summary = manifest_summary({
+            'context_token_budget': 1000,
+            'context_ceiling_tokens': 16384,
+            'files': [
+                {'path': 'a.py', 'supplied': True, 'sha256': 'x',
+                 'supplied_range': [1, 10], 'truncated': False,
+                 'partial_range': True, 'next_start': None,
+                 'outside_ranges': [[11, 20]]},
+                {'path': 'b.py', 'supplied': False, 'truncated': True,
+                 'supplied_range': None, 'next_start': 1,
+                 'reason': '文脈予算超過のため未供給'},
+            ]})
+        self.assertEqual(summary['detail'], 'summary')
+        self.assertEqual(summary['files_count'], 2)
+        self.assertEqual(summary['truncated_count'], 1)
+        self.assertEqual(summary['unsupplied_count'], 1)
+        self.assertEqual(summary['files'][0]['supplied_range'], [1, 10])
+        self.assertNotIn('sha256', summary['files'][0])
+        self.assertNotIn('outside_ranges', summary['files'][0])
+        self.assertNotIn('reason', summary['files'][1])
+        self.assertIn('get_delegation_session', summary['detail_via'])
+        empty = manifest_summary({})
+        self.assertEqual(empty['files_count'], 0)
+        self.assertEqual(empty['truncated_count'], 0)
+        self.assertEqual(empty['unsupplied_count'], 0)
 
     def test_update_if_status_guards_final_state(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -1006,7 +1036,7 @@ class Draft7Test(unittest.TestCase):
                 budget_class='quick'))
             self.assertEqual(result['status'], 'complete')
             self.assertEqual(result['thinking_chars'], 200)
-            phases = [h['phase'] for h in result['phase_history']]
+            phases = result['phase_history']  # §45: 結果はphase名列
             # 同一試行内で二重遷移がないこと（§35）。
             self.assertEqual(phases, ['waiting_resource', 'loading',
                                       'thinking', 'generating', 'done'])
@@ -1015,8 +1045,10 @@ class Draft7Test(unittest.TestCase):
             self.assertEqual(summary['budget_seconds'], 120)
             self.assertLessEqual(summary['budget_remaining_seconds'], 120)
             self.assertIsNotNone(summary['budget_used_percent'])
+            retrieved = service.get_delegation_session(
+                result['session_id'])
             self.assertTrue(all('at' in h
-                                for h in result['phase_history']))
+                                for h in retrieved['phase_history']))
             listed = service.list_delegation_sessions(limit=5)
             self.assertEqual(listed['sessions'][0]['thinking_chars'], 200)
             self.assertTrue(listed['sessions'][0]['phase_history'])

@@ -11,6 +11,11 @@
 - 各候補でCHANGELOG、バージョン検証テスト、Gitコミットを更新する。
 - 節は版数の降順に並べる（設計ID Z、2026-12-18整理）。0.31.0節から0.9.0節は `docs/archive/CHANGELOG-0.9.0-0.31.0.md` に保持し、旧候補節0.8.0・0.7.4は末尾アーカイブ節の直前に置く。履歴は削除しない。
 
+## 0.34.43（2026-12-19）
+
+- 結果エンベロープ全体の提示密度（DESIGN_RECORD §45）: 結果応答のcontext_manifestを要点（detail=summary: 供給ファイルごとのpath・supplied・supplied_range・truncated・partial_range・next_start、切り捨て/未供給件数、文脈トークン予算と上限、詳細取得先）へ絞り、sha256・文字/トークン内訳・outside_ranges・reason等の詳細は永続記録とget_delegation_session回収応答に残した。phase_historyは結果応答ではphase名の列とし、時刻付き履歴は回収側に残す。progress_summaryは判断材料として残し、outcome_promptの案内文を短縮した。情報を捨てず取得経路を分け、固定文字数上限は置かない。
+- 認証後本番画面の通し確認は未実施。
+
 ## 0.34.42（2026-12-19）
 
 - 結果・受付応答の目安提示密度（DESIGN_RECORD §44）: 結果エンベロープと非同期受付のbudget_guidanceを要点（detail=summary: 対象件数、全体と直近20件の採否記録率・使えた率、カバレッジ率、選択した予算クラスの実績、詳細取得先）へ絞り、詳細集計（coverage内訳・composition・by_budget_class・by_request_band・モデル×役割別採否・長文note）は一覧応答（detail=full）に残した。情報を捨てず取得経路を分け、固定文字数上限・自動判定・記録の必須化はしない。

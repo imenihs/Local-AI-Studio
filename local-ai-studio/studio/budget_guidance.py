@@ -118,10 +118,9 @@ def outcome_prompt(session_id, status, outcome):
     return {
         'unrecorded': True,
         'session_id': session_id,
-        'how': ('record_delegation_outcome に session_id と '
-                'outcome=adopted/partial/rejected（reason任意）を'
-                '指定して記録。必須ではなく、未記録でも回収・継続は'
-                '止まらない。未記録は不採用と数えない'),
+        # §45: 案内は記録入口と必須でないことだけに絞る。
+        'how': ('record_delegation_outcome で記録（任意・未記録は'
+                '不採用と数えない）'),
     }
 
 
