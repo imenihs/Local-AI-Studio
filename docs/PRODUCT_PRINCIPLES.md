@@ -81,8 +81,10 @@ Local AI Studio は、ローカルで稼働する AI を活用し、人の知的
 | 本書（PRODUCT_PRINCIPLES.md） | 製品の目的・価値・設計原則 |
 | [USAGE_SCENARIOS.md](USAGE_SCENARIOS.md) | 利用目的・ワークフロー・達成条件 |
 | [CLAUDE.md](../CLAUDE.md) | 開発手順・コーディング規約・Git運用 |
-| [DESIGN_RECORD.md](DESIGN_RECORD.md) | 確定し実装された設計と採用理由 |
-| [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) | 設計中の課題・検討内容 |
+| [DESIGN_RECORD.md](DESIGN_RECORD.md) | 確定詳細設計・採用理由・受入条件 |
+| [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) | ドラフト設計・課題・検討内容 |
+| [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | 実装チェックリスト・進捗 |
+| [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) | 却下設計・理由・再検討条件 |
 | [VERIFICATION.md](VERIFICATION.md) | 検証方法・結果・未確認事項 |
 
 詳細な開発手順は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md)、その他の文書の位置づけは [README.md](README.md) を参照する。

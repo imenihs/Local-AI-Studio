@@ -1,15 +1,8 @@
-# 設計中
+# ドラフト設計（旧・設計中）
 
-> 役割: 設計中の課題、検討内容、未決事項と実装工程の管理。**現行の進捗記録**。
-> 製品原則との不整合は、期待する仕様・現状の根拠・原因仮説・検討案を区別して扱う。
-> 完了分は [DESIGN_RECORD.md](DESIGN_RECORD.md) へ移動する。文書一覧は [README.md](README.md)。
-> 実機確認は本書では扱わず [VERIFICATION.md](VERIFICATION.md) で管理する。
-
-検討中・実装中の設計と、その工程の管理ファイルである。実装が完了した項目は、内容を [DESIGN_RECORD.md](DESIGN_RECORD.md) へ移動し、ここからは削除する。やめた設計は [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) へ移す。進め方は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) を参照。
-
-実装と実機確認は別に管理する（2026-12-13 ユーザ指示）。本書の状態は
-実装を基準とし、実機確認の項目・手順・結果は
-[VERIFICATION.md](VERIFICATION.md) に書く。
+> 役割: 設計提案、比較検討、未決事項の正本。設計確定時に同じ設計IDで [DESIGN_RECORD.md](DESIGN_RECORD.md) へ移動し、同時に [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) に実装項目を登録する。却下案は [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) へ移動する。
+> 製品原則との不整合は、期待仕様・現状の根拠・原因仮説・検討案を区別して扱う。
+> 以下の従来の実装進捗記録は新しい管理方式への移行対象。既存の記録・参照を保全し、実装進捗は順次実装管理へ移す。運用は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) を正とする。
 
 ## ユーザ指示の洗い出しと実装照合（2026-12-13 再照合）
 

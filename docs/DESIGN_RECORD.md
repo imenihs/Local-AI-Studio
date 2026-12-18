@@ -1,12 +1,9 @@
-# 設計記録
+# 確定詳細設計（設計記録）
 
-> 役割: 確定し実装された設計と採用理由の正本。**現行仕様の設計記録**。
-> 製品原則は [PRODUCT_PRINCIPLES.md](PRODUCT_PRINCIPLES.md) を参照する。
-> 実装中のものは [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) に置き、
-> ここへは実装完了後に移す。実機確認は本書では扱わず
-> [VERIFICATION.md](VERIFICATION.md) で管理する。文書一覧は [README.md](README.md)。
-
-確定し、実装された設計の正本である。未実装の設計は [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md)、採用しなかった案は [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md)、進め方は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) を参照。
+> 役割: 確定した詳細設計と採用理由・受入条件の正本。設計が確定した時点で同じ設計IDでドラフトから移動し、実装完了を待たない。
+> 製品原則は [PRODUCT_PRINCIPLES.md](PRODUCT_PRINCIPLES.md)、ドラフトは [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md)、却下設計は [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) を参照。
+> 実装の状態は [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)、動作確認は [VERIFICATION.md](VERIFICATION.md) で別に管理する。
+> 既存の実装済み設計・節番号・出典は保持する。採番・移行は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) に従う。
 
 初期記録（2026-12-13）として稼働版 v0.7.3 の確定設計を要約し、その後実装・統合された設計（§7〜§12）を追記してきた。現行稼働版は v0.10.0（2026-12-16 health確認）。各項目に出典を添える。コードと文書で確認できないことは書かない。
 
