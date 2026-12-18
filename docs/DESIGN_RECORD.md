@@ -42,7 +42,7 @@
 - Mellum はコードの生成と正確な文字列置換を担当する（role: `code`）。コード実行は担当しない。編集は範囲内で一意に一致する置換だけを採用する。
 - Python 側が権限・回数・終了状態・推論予算・ロックを制御する。モデルが提示したコマンドは実行しない。
 - 実装モードは v0.7.3 時点で 3 つ。`auto`（Qwen 計画、Gemma テスト設計、Mellum 実装、必要に応じ Gemma レビュー）、`direct`（監督 AI が plan と acceptance と編集範囲を指定し Mellum へ直接委任）、`patch`（監督 AI が完全一致の置換アンカーまたは新規ファイル全文を指定し候補版のみ更新）。その後 4 つ目 `deterministic_patch` を追加し実装済みである（§8）。
-- 1 ジョブは既存＋新規を合計 8 ファイルまで（決定的パッチのみ §8 の上限）。対象は相対 POSIX 形式、既存 200KB 以下のテキストソース。ファイル削除・任意コマンド・無制限の自律操作は提供しない。既存回帰試験、設定、DB、API キー、隠しフォルダ、外部へのリンクは編集対象から除外する。
+- 1 ジョブは既存＋新規を合計 8 ファイルまで（決定的パッチのみ §8 の上限）。対象は相対 POSIX 形式、サイズ境界は設計ID Vを参照する。ファイル削除・任意コマンド・無制限の自律操作は提供しない。既存回帰試験、設定、DB、API キー、隠しフォルダ、外部へのリンクは編集対象から除外する。
 - 検証は非実行構文検査（Python / JSON / TOML / XML・SVG）が基本で、他言語は `unavailable` として固定テストプロファイル等に委ねる。候補版の回帰試験実行は `development.allow_host_test_execution` と `LOCALAI_ENABLE_UNSANDBOXED_TESTS=1` の両方が必要で、自己ワークスペースは `python -m unittest discover -v` 固定、外部ワークスペースは固定テストプロファイルのみ（§7）。未実施の試験は skipped / partial と表示し、合格とは見なさない。
 
 出典: `docs/DEVELOPMENT.md` §1・§3・§5、`docs/archive/RELEASE_073.md`、`local-ai-studio/studio/delegation.py`（`ROLES`、`apply_edits`）、`local-ai-studio/studio/verification.py`、`local-ai-studio/studio/test_runner.py`
@@ -52,7 +52,7 @@
 **設計ID: D**
 
 - `/mcp` は `initialize`、`ping`、`tools/list`、`tools/call` を実装した Streamable HTTP の簡易アダプタ。ローカル MCP クライアント用に標準入出力ブリッジ `mcp_bridge.py` を同梱する。
-- 公開ツールは大きく次の範囲。専門モデルへの委任（`delegate_planning` / `delegate_code` / `delegate_design` / `delegate_review` / `delegate_test_design`）、開発ジョブの投入・状態・差分・キャンセル・再試行・イベント・候補ソース取得、決定的パッチ（`submit_supervisor_patch`、§8）、開発計画（workflow）の投入・一覧・状態・再開・中止、ワークスペースのファイル一覧・ソース読み（ローカルで明示許可した場合のみ）、非実行の構文検査（`verify_code`）、git ツール（§7）、Web ページ取得・要約（`read_web_page` / `summarize_web_page`）、VRAM 状態・履歴・ポリシー・ベンチマーク、開発基盤の健全性（`get_development_health`）、IDE 診断メタデータ。リモート開発方式 A/C/B のツール（`remote_status`、`ssh_operation` / `ssh_plan`、`agent_submit_operation` / `agent_list_jobs` / `agent_cancel_job`、`github_verify_sha` / `github_exit_status` / `github_create_work_branch` / `github_create_pull_request` / `github_merge_pull_request` / `github_delete_work_branch`）、`studio_status` / `studio_restart`（再起動はローカル設定 `allow_mcp_restart` の明示有効化時のみ）、git の commit / fetch / pull / push（push は `allow_git_push` 明示有効化と `confirm=true` が必要）も実装済みである。A/C/B の実効可否は対象登録とローカル設定に依存し、`get_development_health` で確認する（2026-12-16 時点では ssh/agent/github とも未有効化）。
+- MCP公開操作の詳細は [DEVELOPMENT.md](DEVELOPMENT.md) のMCP・Git・リモート開発操作を参照する。実際に公開されるツール名・引数は `tools/list` と実行環境の権限を正とする。チャット・Web UIのgit操作やGitHub固定出口操作を通常のMCP gitツールと混同しない。
 - MCP から任意シェル実行はできない。本番反映は §1 の auto_promote 例外を除き MCP からはできない。実行許可（ホスト試験実行など）をリモート API から変更することもできない。
 - 認証は Bearer。`/mcp` 専用の別キー（環境変数 `LOCALAI_MCP_API_KEY`）を設定でき、本番 API キーを外部 AI に渡さずに済む。外部接続には認証されたプライベート経路または対応する安全な MCP トンネルを使い、生の Ollama / API を公開しない。
 - ローカルの作業履歴をクラウドに自動送信する処理はない。ジョブ結果の確認は接続したクライアント側の責務であり、サーバーが外部 AI の会話を自動再開することはない。
@@ -63,7 +63,7 @@
 
 **設計ID: E**
 
-- 開発対象は `config.json` の `development.workspaces` に、名前とローカルパスの対応で登録する。未指定なら `self` が自分自身のプロジェクトルートになる。別プロジェクトは、ローカル設定で必要なルートだけを指定して登録する。
+- 開発対象はローカル設定の `development.workspaces` に名前とローカルパスの対応で登録する。`self` はアプリディレクトリ（local-ai-studio/）、`project` はその親のプロジェクトルート。別プロジェクトは必要なルートだけを指定する。設定の保存規約は DEVELOPMENT_PROCESS.md。
 - ジョブ投入時はワークスペース名で対象を指定する。未登録の名前、存在しないパス、開発機能が無効な場合はエラーにする。リモートからワークスペースを登録・変更する手段はない。
 - ソース一覧・読み取りは `development.allow_source_read` をローカルで明示許可した場合のみ可能。一覧は最大 500 件、読み取りは最大 400 行・24,000 文字。隠しフォルダ、除外対象、シンボリックリンク経由の外部参照は対象外。
 - ローカルワークスペースは「この PC 上のローカルパス」である。別 PC 上のプロジェクトへの接続はリモート開発方式 A/C/B で扱い、実装済みである（§10、有効化はローカル設定依存）。
@@ -94,7 +94,7 @@
 
 **設計ID: H**
 
-- 監督 AI の正確な編集（完全一致アンカー置換／新規ファイル全文）をローカルモデルを介さず候補へ適用し、構文検査と設定済み回帰試験まで回す経路。原則 `needs_review` で止まるが、`allow_auto_promote` 明示有効化時は `verification_level` が `none` / `related` の場合に限り承認なしで正式反映＋git commit する（§1）。`submit_supervisor_patch` または `mode: "deterministic_patch"`。v0.7.3 の `patch` モードとは別経路。
+- 監督 AI の正確な編集（完全一致アンカー置換／新規ファイル全文）をローカルモデルを介さず候補へ適用し、構文検査と設定済み回帰試験まで回す経路。正式反映の原則と例外は§1（設計ID A）を参照する。`submit_supervisor_patch` または `mode: "deterministic_patch"`。v0.7.3 の `patch` モードとは別経路。
 - 有効化は `development.allow_deterministic_patch`（初期値無効）の明示許可制。ファイル数上限は `supervisor_patch_max_files`（初期値 32、1〜64）、1 ファイルの編集は最大 64 件。`local_review: true` は拒否し、結果の `model_used` は `false`。
 - `parent_job_id` は `needs_review` 候補に加え、候補が残っている `failed` ジョブも指定できる。基準ずれ時は編集対象を現在の実ソースへ適用（アンカー完全一致 1 回が条件、満たさなければ明示エラー）、編集対象でない継承は落として巻き戻さない。結果は `parent_reconciliation` に記録する。
 - ワークフローのステージとしては未対応（単発ジョブのみ）。

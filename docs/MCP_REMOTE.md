@@ -76,26 +76,7 @@ ChatGPT のカスタムコネクタは固定キーを送れないため、OAuth�
 
 ## MCP の git ツール
 
-MCP から登録済みワークスペースのリポジトリを git で扱える（`workspace` 引数で指定、
-省略時は Local AI Studio 自身のリポジトリ）。既定では無効。push・reset・checkout・
-amend はできない。詳細は [DEVELOPMENT.md](DEVELOPMENT.md) §9。
-
-| ツール | 内容 |
-| --- | --- |
-| `git_status` | ブランチと変更ファイルの一覧 |
-| `git_log` | 最近のコミット（最大50件） |
-| `git_diff` | 未コミットの差分、`staged`、または `commit` 指定のコミット。`offset` / `limit` で分割取得 |
-| `git_commit` | `paths` に挙げた変更ファイルだけをコミットする。メッセージの末尾に `Via: Local AI Studio MCP` を付ける |
-| `git_fetch` | 設定済み remote を prune 付きで fetch する。remote・ブランチ引数は受け付けない |
-| `git_pull` | 現在ブランチの upstream を fast-forward のみで pull する。作業ツリーが完全にクリーンなときだけ実行される |
-
-- `runtime`・`backup`・`ollama`・`.venv`・`.git` 以下、`api-key.txt`、`.env*`、`.sqlite3*`・`.pem`・`.key` などはコミットを拒否する。
-- 接続用キーの値を含むファイルはコミットを拒否し、差分や状態の出力ではキーの値を伏せる。
-- 他で `git add` 済みのファイルは、`paths` に入れない限りコミットに含めない。
-- `paths` / `path` はワークスペースルート相対（`self` なら `local-ai-studio/` 相対で、
-  リポジトリルート相対ではない）。状態・差分・ログもワークスペース配下に限定される
-  （pull / revert のクリーン判定だけはリポジトリ全体）。
-- `development` の `"git_tools"` で全体を、`"allow_git_commit"` でコミットだけ、`"allow_git_pull"` で fetch/pull を有効・無効にする。既定はいずれも `false`。有効にするときは config.local.json に書く（変更後は Studio を再起動）。状態は `get_development_health` の `git_tools_enabled` / `git_commit_enabled` / `git_pull_enabled` で確認できる。
+外部接続後のMCP git操作・設定・制約は [DEVELOPMENT.md](DEVELOPMENT.md) §9を正とする。
 
 ## VS Code / Continue での利用
 
