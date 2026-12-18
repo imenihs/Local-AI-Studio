@@ -7,6 +7,8 @@
 <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#212224"><meta name="theme-color" media="(prefers-color-scheme: light)" content="#ffffff"><link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23212224'/%3E%3Ctext x='32' y='44' font-size='36' font-family='sans-serif' font-weight='bold' fill='%239bbaf1' text-anchor='middle'%3EL%3C/text%3E%3C/svg%3E">
 <title>外部プロジェクト開発 — Local AI Studio</title>
 <link rel="stylesheet" href="static/remote.css">
+<link rel="stylesheet" href="static/remote-components.css">
+<link rel="stylesheet" href="static/remote-accessibility.css">
 </head>
 <body>
 <a class="skipLink" href="#mainContent">本文へスキップ</a>
@@ -72,7 +74,7 @@
         <input id="set-ssh-retention" type="number" inputmode="numeric" min="1" max="3650" placeholder="空欄なら全体設定（既定7日）"></label>
       <label class="check"><input type="checkbox" id="set-ssh-allowed" checked> このターゲットを許可</label>
       <details class="wide"><summary>テストプロファイル（任意・詳細設定）</summary><p class="hint">プロファイル名と、実行する固定コマンドを1行に1つずつ入力します。JSONを書く必要はありません。空白を含む引数は " " で囲んでください。未設定の試験は合格になりません。</p><div id="set-ssh-profile-rows"></div><button type="button" data-profile-add="set-ssh-profile-rows">＋ テストプロファイル</button></details>
-    </div>    <button id="set-ssh-add" class="primary">この接続先を保存（設定全体）</button><button type="button" data-discard-editor="ssh">入力を取り消し、一覧へ戻る</button><p class="note">このボタンは接続先だけでなく設定全体（SSH・エージェント・GitHub・共通設定）を保存します。保存前に変更内容を確認し、確認を取り消した場合は未保存の変更として残ります。</p></details></div>
+    </div>    <button id="set-ssh-add" class="primary">この接続先を一覧へ反映（未保存）</button><button type="button" data-discard-editor="ssh">入力を取り消し、一覧へ戻る</button><p class="note">このボタンは一覧への反映だけで、まだ保存されません。保存は画面上部の「設定を保存」1か所で、SSH・エージェント・GitHub・共通設定をまとめて保存します（資源割当・バックアップ設定は対象外）。</p></details></div>
     <div class="step" id="ssh-step3">
     <h3>接続確認</h3>
     <p class="note">保存済みの接続先を選択します。未確認・失敗・成功を区別します。</p>
@@ -221,7 +223,7 @@
       <label class="check"><input type="checkbox" id="set-gh-write">
         GitHub書き込みを許可（ブランチ作成・PR・マージ・削除。実行ごとに確認あり）</label>
       <details class="wide"><summary>テストプロファイル（任意・詳細設定）</summary><p class="hint">プロファイル名と、実行する固定コマンドを1行に1つずつ入力します。JSONを書く必要はありません。空白を含む引数は " " で囲んでください。未設定の試験は合格になりません。</p><div id="set-gh-profile-rows"></div><button type="button" data-profile-add="set-gh-profile-rows">＋ テストプロファイル</button></details>
-    </div>    <button id="set-gh-add" class="primary">このソースを保存（設定全体）</button><button type="button" data-discard-editor="gh">入力を取り消し、一覧へ戻る</button><p class="note">このボタンはソースだけでなく設定全体（SSH・エージェント・GitHub・共通設定）を保存します。保存前に変更内容を確認し、確認を取り消した場合は未保存の変更として残ります。</p></details></div>
+    </div>    <button id="set-gh-add" class="primary">このソースを一覧へ反映（未保存）</button><button type="button" data-discard-editor="gh">入力を取り消し、一覧へ戻る</button><p class="note">このボタンは一覧への反映だけで、まだ保存されません。保存は画面上部の「設定を保存」1か所で、SSH・エージェント・GitHub・共通設定をまとめて保存します（資源割当・バックアップ設定は対象外）。</p></details></div>
     <div class="step" id="gh-step3">
     <h3>コミットを検証</h3>
     <p class="note">検証対象のSHAとジョブIDを指定します。PR操作は下の「ブランチ・PR管理」から行います。</p>
@@ -344,6 +346,10 @@
   </main>
 </div>
 <script src="static/remote.js"></script>
+<script src="static/remote-ops.js"></script>
+<script src="static/remote-admin.js"></script>
 <script src="static/remote-settings.js"></script>
+<script src="static/remote-settings-save.js"></script>
+<script src="static/remote-settings-grants.js"></script>
 </body>
 </html>

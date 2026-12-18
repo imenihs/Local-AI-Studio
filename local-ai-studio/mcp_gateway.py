@@ -37,13 +37,25 @@ SESSION_AGE = 30 * 24 * 60 * 60
 # index-*.css|js は '/' に内包されていた画面の殻の分離先（app.py の
 # protect 許可リストと同じ列挙に保つこと）。
 PUBLIC_PAGES = {'/', '/dev', '/remote', '/assets/tex-svg.js',
-                '/assets/index.css', '/assets/index-highlight.css',
+                '/assets/index.css', '/assets/index-components.css',
+                '/assets/index-accessibility.css', '/assets/index-highlight.css',
                 '/assets/index-core.js', '/assets/index-history.js',
                 '/assets/index-run.js', '/assets/index-ui.js',
                 '/assets/index-render.js', '/assets/index-handlers.js',
                 '/static/dev.css', '/static/remote.css',
                 '/static/remote.js',
-                '/static/remote-settings.js'}
+                '/static/remote-settings.js',
+                '/static/dev-components.css',
+                '/static/dev-accessibility.css',
+                '/static/dev-core.js',
+                '/static/dev-jobs.js',
+                '/static/dev-workflows.js',
+                '/static/remote-components.css',
+                '/static/remote-accessibility.css',
+                '/static/remote-ops.js',
+                '/static/remote-admin.js',
+                '/static/remote-settings-save.js',
+                '/static/remote-settings-grants.js'}
 # auth はユーザログインの me/password 用。ユーザ管理(/api/auth/users)は中継を
 # 通っても Studio 側のローカル管理ゲート（許可NW直接+Origin）で落ちる。
 # remote は /remote 画面用。ユーザセッションはロール判定（chat不可、

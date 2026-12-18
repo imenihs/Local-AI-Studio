@@ -327,8 +327,25 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except KeyError:raise HTTPException(404,'Unknown workflow')
     @app.get('/dev')
     def dashboard():return FileResponse(base/'static/dev.html')
-    @app.get('/static/dev.css')
-    def dev_css():return FileResponse(base/'static/dev.css',media_type='text/css')
+    # 画面の殻の静的ファイルは列挙した名前だけを配信する（設計ID Rで
+    # JS/CSSを機能分割。公開範囲は分割前と同じ殻だけ）。
+    for _name,_media in (
+            ('dev.css','text/css'),('dev-components.css','text/css'),
+            ('dev-accessibility.css','text/css'),
+            ('dev-core.js','application/javascript'),
+            ('dev-jobs.js','application/javascript'),
+            ('dev-workflows.js','application/javascript'),
+            ('remote.css','text/css'),('remote-components.css','text/css'),
+            ('remote-accessibility.css','text/css'),
+            ('remote.js','application/javascript'),
+            ('remote-ops.js','application/javascript'),
+            ('remote-admin.js','application/javascript'),
+            ('remote-settings.js','application/javascript'),
+            ('remote-settings-save.js','application/javascript'),
+            ('remote-settings-grants.js','application/javascript')):
+        def _serve_static(_name=_name,_media=_media):
+            return FileResponse(base/'static'/_name,media_type=_media)
+        app.get('/static/'+_name)(_serve_static)
     @app.get('/api/v1/dev/jobs/{id}/diff')
     def job_diff(id:str,request:Request,offset:int=0,limit:int=12000):
         _require_own_job(request,id)
@@ -383,12 +400,6 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 許可する。送信元IPは直接接続で判定しX-Forwarded-Forは信頼しない。
     @app.get('/remote')
     def remote_dashboard():return FileResponse(base/'static/remote.html')
-    @app.get('/static/remote.css')
-    def remote_css():return FileResponse(base/'static/remote.css',media_type='text/css')
-    @app.get('/static/remote.js')
-    def remote_js():return FileResponse(base/'static/remote.js',media_type='application/javascript')
-    @app.get('/static/remote-settings.js')
-    def remote_settings_js():return FileResponse(base/'static/remote-settings.js',media_type='application/javascript')
     @app.get('/api/v1/remote/status')
     def remote_status():return remote.status()
     # 設定変更系RESTの共通ゲート。許可ネットワーク直接接続、または

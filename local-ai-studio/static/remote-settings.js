@@ -1,3 +1,4 @@
+// 外部開発設定: 表示・登録編集（設計ID Rで分割）。保存入口は上部バナーのみ。
 // remote設定（SSH/エージェント/GitHub）の管理画面。
 // 設定変更APIはサーバー側で許可ネットワーク直接アクセス、または admin ログイン時のみ許可される。
 // 保存前には内容確認ダイアログを出し、confirm=true の場合だけ送る。
@@ -120,8 +121,8 @@ function resetEditor(kind) {
   pendingEditors.delete(editor.id);
   // 編集終了時は見出しと保存ボタンの文言を新規登録時の表示へ戻す。
   const labels = {
-    ssh: ["ssh-editor-summary", "＋ SSH接続先を登録・編集", "set-ssh-add", "この接続先を保存（設定全体）"],
-    gh: ["gh-editor-summary", "＋ GitHubソースを登録・編集", "set-gh-add", "このソースを保存（設定全体）"],
+    ssh: ["ssh-editor-summary", "＋ SSH接続先を登録・編集", "set-ssh-add", "この接続先を一覧へ反映（未保存）"],
+    gh: ["gh-editor-summary", "＋ GitHubソースを登録・編集", "set-gh-add", "このソースを一覧へ反映（未保存）"],
   };
   const [summaryId, summaryText, addId, addText] = labels[kind];
   $(summaryId).textContent = summaryText;
@@ -417,13 +418,13 @@ function renderSettings(syncFields = true) {
       $("set-ssh-retention").value = t.worktree_retention_days ?? "";
       $("set-ssh-allowed").checked = !!t.allowed;
       renderProfileRows("set-ssh-profile-rows", t.test_profiles || {});
-      $("set-ssh-add").textContent = `ターゲット「${n}」を更新して保存（設定全体）`;
+      $("set-ssh-add").textContent = `ターゲット「${n}」を更新して一覧へ反映（未保存）`;
       $("ssh-editor-summary").textContent =
         `「${n}」を編集中（名前は変更できません。別名にする場合は新規登録して旧名を削除）`;
       $("ssh-step1").scrollIntoView({ behavior: editorScrollBehavior() });
       $("set-ssh-host").focus();
       show("settings-result",
-        `「${n}」を編集中です。名前は変更できません。内容を変更して保存してください。`);
+        `「${n}」を編集中です。名前は変更できません。内容を変更して一覧へ反映し、上部の「設定を保存」で確定してください。`);
     };
   });
   document.querySelectorAll("[data-gh-edit]").forEach((b) => {
@@ -445,13 +446,13 @@ function renderSettings(syncFields = true) {
       $("set-gh-check").checked = !!g.allow_check_execution;
       $("set-gh-write").checked = !!g.allow_github_write;
       renderProfileRows("set-gh-profile-rows", g.test_profiles || {});
-      $("set-gh-add").textContent = `ソース「${n}」を更新して保存（設定全体）`;
+      $("set-gh-add").textContent = `ソース「${n}」を更新して一覧へ反映（未保存）`;
       $("gh-editor-summary").textContent =
         `「${n}」を編集中（名前は変更できません。別名にする場合は新規登録して旧名を削除）`;
       $("gh-step1").scrollIntoView({ behavior: editorScrollBehavior() });
       $("set-gh-repo").focus();
       show("settings-result",
-        `「${n}」を編集中です。名前は変更できません。内容を変更して保存してください。`);
+        `「${n}」を編集中です。名前は変更できません。内容を変更して一覧へ反映し、上部の「設定を保存」で確定してください。`);
     };
   });
   $("settings-body").textContent =
@@ -622,7 +623,7 @@ async function loadSettings() {
 $("set-ssh-add").onclick = async () => {
   try {
     if (!configEditable || savingSettings || discardingSettings || !currentRemote) throw new Error("設定が編集できません。状態を更新してください");
-    if (registeringAgent || busyAgents.size) throw new Error("エージェント操作の実行中は設定を保存できません。完了してからもう一度押してください");
+    if (registeringAgent || busyAgents.size) throw new Error("エージェント操作の実行中は一覧へ反映できません。完了してからもう一度押してください");
     requireFields([["set-ssh-name", "名前"], ["set-ssh-host", "ホスト"],
       ["set-ssh-user", "ユーザー"], ["set-ssh-key", "鍵ファイルパス"],
       ["set-ssh-root", "プロジェクトルート"]]);
@@ -658,14 +659,13 @@ $("set-ssh-add").onclick = async () => {
     resetEditor("ssh");
     show("settings-result",
       `ターゲット ${name} を一覧へ反映しました。次にやること: 必要ならSSH方式を有効化し、上部の「設定を保存」で確定してください。`);
-    await saveSettings();
   } catch (e) { showError("settings-result", e); }
 };
 
 $("set-gh-add").onclick = async () => {
   try {
     if (!configEditable || savingSettings || discardingSettings || !currentRemote) throw new Error("設定が編集できません。状態を更新してください");
-    if (registeringAgent || busyAgents.size) throw new Error("エージェント操作の実行中は設定を保存できません。完了してからもう一度押してください");
+    if (registeringAgent || busyAgents.size) throw new Error("エージェント操作の実行中は一覧へ反映できません。完了してからもう一度押してください");
     requireFields([["set-gh-name", "名前"], ["set-gh-repo", "リポジトリルート"],
       ["set-gh-worktree", "worktreeルート"], ["set-gh-branch", "固定作業ブランチ"]]);
     const name = $("set-gh-name").value.trim();
@@ -693,7 +693,6 @@ $("set-gh-add").onclick = async () => {
     resetEditor("gh");
     show("settings-result",
       `ソース ${name} を一覧へ反映しました。次にやること: 必要ならGitHub方式を有効化し、上部の「設定を保存」で確定してください。`);
-    await saveSettings();
   } catch (e) { showError("settings-result", e); }
 };
 
@@ -892,394 +891,3 @@ $("set-agent-register").onclick = async () => {
   }
 };
 
-// 設定保存・破棄の実行中は編集・削除・登録操作をまとめて止める。
-// 実行中に操作できると、保存対象と表示が食い違ったり、破棄で入力が
-// 黙って消えたりするため。戻り値は無効化前の状態への復元関数。
-function freezeSettingsControls() {
-  const controls = [...document.querySelectorAll("[data-config-only] input,[data-config-only] textarea,[data-config-only] button,[data-ssh-edit],[data-ssh-del],[data-gh-edit],[data-gh-del],[data-agent-edit],[data-revoke]")];
-  const wasDisabled = controls.map(el => el.disabled);
-  controls.forEach(el => { el.disabled = true; });
-  return () => controls.forEach((el, i) => { el.disabled = wasDisabled[i]; });
-}
-
-// 保存・破棄中に再描画された行は実行中として無効化されているため、
-// 完了時に現在の行を対象に戻す。実行中の名前変更・失効は除く（タスクAJ）。
-// 登録・名前変更・失効中の再描画でもSSH／GitHubの編集・削除を
-// 再有効化しない（タスクAL）。
-function restoreSettingsRowButtons() {
-  document.querySelectorAll(
-    "[data-ssh-edit],[data-ssh-del],[data-gh-edit],[data-gh-del]"
-  ).forEach((b) => {
-    if (!registeringAgent && !busyAgents.size) b.disabled = false;
-  });
-  document.querySelectorAll("[data-agent-edit],[data-revoke]").forEach((b) => {
-    if (!busyAgents.has(b.dataset.agentEdit || b.dataset.revoke) &&
-        !registeringAgent)
-      b.disabled = false;
-  });
-}
-
-async function saveSettings() {
-  if (savingSettings || discardingSettings || !configEditable) return;
-  if (registeringAgent || busyAgents.size) { showError("settings-result", new Error("エージェント操作の実行中は設定を保存できません。完了してからもう一度押してください")); return; }
-  if (pendingEditors.size) { showError("settings-result", new Error("登録・編集フォームの入力を先に一覧へ反映してください")); return; }
-  if (!currentRemote) { showError("settings-result", new Error("設定が読み込めていません")); return; }
-  // 数値欄の検証は currentRemote を書き換える前に済ませる。
-  // 検証失敗でメモリ上の設定だけが壊れた値になるのを防ぐ。
-  let leaseSeconds, auditDays, worktreeDays;
-  try {
-    leaseSeconds = requireIntField(
-      "set-agent-lease", "エージェントのリース秒数", 10, 3600, 120);
-    auditDays = requireIntField(
-      "set-audit-retention", "監査ログ保持日数", 1, 3650, 14);
-    worktreeDays = requireIntField(
-      "set-worktree-retention", "worktree保持日数", 1, 3650, 7);
-  } catch (e) { showError("settings-result", e); return; }
-  currentRemote.allow_ssh = $("set-allow-ssh").checked;
-  currentRemote.agent = {
-    ...(currentRemote.agent || {}),
-    enabled: $("set-agent-enabled").checked,
-    lease_seconds: leaseSeconds,
-  };
-  currentRemote.allow_github_source = $("set-allow-github").checked;
-  currentRemote.audit_retention_days = auditDays;
-  currentRemote.worktree_retention_days = worktreeDays;
-  // 変更前確認: 保存内容の要約を見せてから送る。
-  const summary =
-    `SSH: ${currentRemote.allow_ssh ? "有効" : "無効"} / ターゲット ${Object.keys(currentRemote.ssh_targets).join(", ") || "なし"}\n` +
-    `エージェント: ${currentRemote.agent.enabled ? "有効" : "無効"}\n` +
-    `GitHub: ${currentRemote.allow_github_source ? "有効" : "無効"} / ソース ${Object.keys(currentRemote.github_sources).join(", ") || "なし"}\n` +
-    `保持期間: 監査ログ ${currentRemote.audit_retention_days}日 / worktree ${currentRemote.worktree_retention_days}日`;
-  if (!confirm("以下の設定で保存しますか？\n\n" + summary)) return;
-  savingSettings = true;
-  // 保存開始前に始まった設定再取得の古い応答が、保存結果を上書き
-  // しないよう無効化する。
-  settingsLoadTicket++;
-  refreshDirty();
-  const restoreControls = freezeSettingsControls();
-  // 保存中は結果欄へ進行中表示と aria-busy を出す。従来は前回の
-  // 結果が残ったまま無効化だけされ、保存中か分からなかった（タスクBB）。
-  $("settings-result").setAttribute("aria-busy", "true");
-  show("settings-result", "設定を保存中です…");
-  let savedMaybe = false;
-  try {
-    const r = await api("/api/v1/remote/settings", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ remote: currentRemote, confirm: true }),
-    });
-    savedMaybe = true;
-    if (!isPlainObject(r) || !validRemoteConfig(r.remote) ||
-        typeof r.saved_to !== "string")
-      throw new Error("設定保存の応答を読み取れませんでした");
-    const savedText =
-      `保存しました（${r.saved_to}、バックアップ: ${r.backup || "なし"}）。` +
-      "次にやること: 各方式の手順3で接続確認を実行してください。";
-    show("settings-result", savedText);
-    currentRemote = r.remote;
-    renderSettings();
-    sshProbeTarget = agentProbeTarget = githubVerification = null;
-    setDirty(false);
-    // 保存成功後の状態再読込失敗で保存成功表示を上書きしない。
-    // 追記は保存結果の表示が残っている場合だけにする。別の操作の
-    // 結果表示へ古い保存の注意書きを混ぜないため。
-    loadStatus().catch(() => { if ($("settings-result").textContent === savedText) $("settings-result").textContent +=
-      "\n\n設定は保存しましたが、状態表示を再読み込みできませんでした。" +
-      "「状態を更新」を押してください。再保存は不要です。"; });
-  } catch (e) {
-    // 生エラーだけでは未保存変更が残るか、保存済みか不明な場合に
-    // 押し直してよいか分からない（タスクBL）。
-    showError("settings-result", new Error(savedMaybe ?
-      "設定の保存だけ完了している可能性があります: " + e.message +
-      "。押し直す前に「状態を更新」で現在の設定を確認してください。" +
-      "未保存の変更は画面に残っています。" :
-      "設定を保存できませんでした: " + e.message +
-      "。未保存の変更は画面に残っています。接続と保存権限を" +
-      "確認して、「設定を保存」をもう一度押してください。" +
-      "保存済みかどうか不明な場合は、先に「状態を更新」で" +
-      "現在の設定を確認してください。"));
-  }
-  finally {
-    $("settings-result").removeAttribute("aria-busy");
-    savingSettings = false;
-    restoreControls();
-    restoreSettingsRowButtons();
-    refreshDirty();
-  }
-}
-$("settings-discard").onclick = async () => {
-  if (savingSettings || discardingSettings || registeringAgent || busyAgents.size || $("settings-discard").disabled ||
-      !confirm("保存していない設定変更と編集入力を破棄しますか？")) return;
-  discardingSettings = true;
-  // 破棄開始前に始まった設定再取得の古い応答が、破棄結果を上書き
-  // しないよう無効化する。
-  settingsLoadTicket++;
-  refreshDirty();
-  // 再取得中に編集・保存・登録を重ねると、入力が破棄で黙って消えたり
-  // 保存と競合したりするため、設定操作をまとめて止める。
-  const restoreControls = freezeSettingsControls();
-  // 破棄・再読込中も結果欄へ進行中表示と aria-busy を出す（タスクBB）。
-  $("settings-result").setAttribute("aria-busy", "true");
-  show("settings-result", "未保存の変更を破棄し、保存済み設定を読み込み中です…");
-  // 再取得が成功するまでは編集中の状態を捨てない。
-  try {
-    const data = await api("/api/v1/remote/settings");
-    if (!validSettingsResponse(data))
-      throw new Error("設定の応答を読み取れませんでした");
-    currentRemote = data.remote;
-    resetEditor("ssh"); resetEditor("gh");
-    renderSettings(); renderSettingsAgents(data.agents);
-    setDirty(false); setConfigEditable(true);
-    show("settings-result", "未保存の変更を破棄し、保存済み設定を読み込みました。");
-    // 破棄成功後の状態再読込失敗を破棄失敗と混同させない。
-    try { await loadStatus(); }
-    catch (_) { $("settings-result").textContent +=
-      "\n\n破棄は完了しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
-  } catch (e) { showError("settings-result", new Error(
-      "未保存の変更を破棄できませんでした: " + e.message +
-      "。編集内容はそのまま残っています。")); }
-  finally {
-    $("settings-result").removeAttribute("aria-busy");
-    discardingSettings = false;
-    restoreControls();
-    restoreSettingsRowButtons();
-    // 破棄完了後は未保存変更が無いため、無条件に再有効化せず、
-    // 未保存状態からボタンの有効・無効を決め直す。
-    refreshDirty();
-  }
-};
-document.querySelectorAll(".settings-save-btn").forEach((b) => {
-  b.onclick = saveSettings;
-});
-
-// 資源割当（管理UI）。新規付与は初回帰属確認を明示してからPUTする。
-let grantState = null;
-// 資源割当は上部の「設定を保存」の対象外で別保存のため、未保存表示と
-// 二重送信防止を割当側でも持つ（チェック変更だけでは保存されない）。
-let grantDirty = false;
-let savingGrants = false;
-let loadingGrants = false;
-function refreshGrantDirty() {
-  $("grant-dirty").hidden = !grantDirty;
-  // 保存・再読込中は対象ユーザーと選択も固定する。途中で切り替えると
-  // 別ユーザーへ割当を保存しかねないため、ボタンだけ止めない。
-  const busy = savingGrants || loadingGrants;
-  // 対象ユーザーがいない・未読込のときは、押しても無反応にせず無効化し、
-  // 理由を title で示す（タスクAR）。
-  $("grant-save").disabled = busy || !currentGrantUser();
-  $("grant-save").title = savingGrants ? "資源割当を保存中です"
-    : loadingGrants ? "資源割当を読み込み中です"
-    : !currentGrantUser()
-      ? "対象ユーザーを読み込むと使えます（上部の「設定を保存」とは別に、資源割当だけを保存します）"
-      : "上部の「設定を保存」とは別に、資源割当だけを保存します";
-  $("grant-reload").disabled = busy;
-  $("grant-reload").title = busy ? "資源割当を処理中です" : "資源割当を再読み込み";
-  $("grant-user").disabled = busy;
-  document.querySelectorAll("[data-grant-resource]").forEach(
-    (el) => { el.disabled = busy; });
-}
-function setGrantDirty(dirty) { grantDirty = dirty; refreshGrantDirty(); }
-// 成功時は null、失敗時はエラーを返す。呼び出し側が「操作成功後の
-// 再読込失敗」と「操作自体の失敗」を区別できるようにするため、
-// ここでは表示しない。
-async function loadGrants() {
-  if (loadingGrants) return null;
-  loadingGrants = true; refreshGrantDirty();
-  $("grant-resources").setAttribute("aria-busy", "true");
-  try {
-    const data = await api("/api/v1/admin/resource-grants");
-    // 応答が壊れていると grantState だけ壊れた値で置き換わり、
-    // 生の英語エラーと「前回分」誤案内になった。代入前に
-    // 検証して表示中の割当を残す（タスクBW）。
-    if (!data || typeof data !== "object"
-        || !Array.isArray(data.users)
-        || data.users.some(u => !u || typeof u.username !== "string"
-            || typeof u.user_id !== "string"
-            || typeof u.role !== "string"
-            || typeof u.disabled !== "boolean"
-            || !Array.isArray(u.workspaces)
-            || u.workspaces.some(w => typeof w !== "string")
-            || !Number.isFinite(u.revision))
-        || !Array.isArray(data.available)
-        || data.available.some(w => typeof w !== "string")
-        || !Array.isArray(data.diagnostics)
-        || data.diagnostics.some(d => !d
-            || typeof d.workspace !== "string"
-            || typeof d.state !== "string"))
-      throw new Error("資源割当の応答を読み取れませんでした");
-    grantState = data;
-    fillSelect("grant-user", grantState.users.map(u =>
-      [u.user_id, `${u.username} (${u.role}${u.disabled ? "/無効" : ""})`]));
-    renderGrants();
-    return null;
-  } catch (e) { return e; }
-  finally {
-    loadingGrants = false; refreshGrantDirty();
-    $("grant-resources").removeAttribute("aria-busy");
-  }
-}
-// 再読込でサーバー状態へ戻した後、保存しようとした選択を復元する。
-function restoreGrantSelection(wanted) {
-  document.querySelectorAll("[data-grant-resource]").forEach((el) => {
-    el.checked = wanted.includes(el.value);
-  });
-  setGrantDirty(true);
-}
-function currentGrantUser() {
-  return grantState?.users.find(u => u.user_id === $("grant-user").value);
-}
-function renderGrants() {
-  setGrantDirty(false);
-  const user = currentGrantUser();
-  if (user) $("grant-user").dataset.currentName = user.username;
-  const box = $("grant-resources");
-  if (!user) {
-    box.textContent = "対象ユーザーがいません。ユーザーを登録してから" +
-      "「再読み込み」を押してください。";
-    $("grant-diagnostics").textContent = "";
-    refreshGrantDirty();
-    return;
-  }
-  box.replaceChildren(...grantState.available.map(name => {
-    const label = document.createElement("label");
-    label.className = "check";
-    const input = document.createElement("input");
-    input.type = "checkbox"; input.value = name;
-    input.checked = user.workspaces.includes(name);
-    input.dataset.grantResource = name;
-    label.append(input, document.createTextNode(" " + name));
-    return label;
-  }));
-  $("grant-diagnostics").textContent =
-    "revision " + user.revision + " / 診断: " +
-    (grantState.diagnostics.map(d => `${d.workspace}:${d.state}`).join("、") || "なし") +
-    " / 実行可否: " + (user.workspaces.length ? "割当済み資源のみ可（実行前確認・資源上限あり）" : "不可（割当なし）");
-}
-$("grant-resources").addEventListener("change", () => setGrantDirty(true));
-$("grant-user").onchange = () => {
-  // 未保存の割当変更を黙って捨てて別ユーザーの表示へ切り替えない。
-  if (grantDirty && !confirm("未保存の割当変更があります。保存せずにユーザーを切り替えますか？変更は破棄されます。")) {
-    $("grant-user").value = grantState.users.find(u =>
-      [...document.querySelectorAll("[data-grant-resource]")].length &&
-      u.username === $("grant-user").dataset.currentName)?.user_id
-      || $("grant-user").value;
-    return;
-  }
-  $("grant-user").dataset.currentName = currentGrantUser()?.username || "";
-  renderGrants();
-};
-$("grant-reload").onclick = async () => {
-  if (savingGrants || loadingGrants) return;
-  // 未保存の割当変更を黙って捨てて再読込しない。
-  if (grantDirty && !confirm("未保存の割当変更があります。再読み込みすると変更は破棄されます。続けますか？")) return;
-  const e = await loadGrants();
-  if (e) showError("grant-result", new Error(
-    "資源割当を再読み込みできませんでした: " + e.message + "。" +
-    (grantState
-      ? "表示中の割当は前回読み込んだままで、最新とは限りません。"
-      : "割当はまだ表示できていません。") +
-    (grantDirty ? "未保存の選択は残っています。" : "") +
-    "個別管理者（admin）のログインと接続を確認して、" +
-    "「再読み込み」をもう一度押してください。"));
-};
-$("grant-save").onclick = async () => {
-  if (savingGrants || loadingGrants) return;
-  const user = currentGrantUser();
-  if (!user) {
-    show("grant-result", "対象ユーザーがいないため、割当は保存していません。" +
-      "ユーザーを登録してから「再読み込み」を押してください。");
-    return;
-  }
-  const wanted = [...document.querySelectorAll("[data-grant-resource]:checked")]
-    .map(el => el.value);
-  if (!confirm(`${user.username} の割当を [${wanted.join(", ") || "なし"}] にしますか？\n付けた資源は本人が実行前確認のうえ資源上限の範囲で実行できるようになり、外した資源は実行できなくなります。`)) return;
-  savingGrants = true; refreshGrantDirty();
-  try {
-    // 新規付与分だけ初回帰属確認（発行→明示確定）を先に行う。
-    for (const name of wanted.filter(n => !user.workspaces.includes(n))) {
-      if (!confirm(`資源 ${name} の内容帰属を ${user.username} として確認しますか？`)) {
-        // 途中まで帰属確認済みでも割当自体は未保存であることを示し、
-        // 再読込で消えた選択を戻してから止める。
-        restoreGrantSelection(wanted);
-        show("grant-result",
-          "帰属確認を中止したため、割当は保存していません。" +
-          "確認済みの資源があっても割当には反映されていません。" +
-          "選択は復元しました。内容を確認して保存し直してください。");
-        return;
-      }
-      const issued = await post("/api/v1/admin/resource-grants/confirmations",
-        { user_id: user.user_id, workspace: name });
-      if (!issued || typeof issued.confirmation_id !== "string"
-          || !issued.confirmation_id)
-        throw new Error("帰属確認の応答を読み取れませんでした。" +
-          "確認だけ完了している場合でも割当はまだ保存して" +
-          "いません。「再読み込み」で状態を確認してください");
-      await post("/api/v1/admin/resource-grants/confirmations/" +
-        encodeURIComponent(issued.confirmation_id) + "/confirm",
-        { confirm: true });
-      const reloadError = await loadGrants();
-      if (reloadError) throw new Error(
-        "資源「" + name + "」の帰属確認は完了しましたが、割当状態を" +
-        "再読み込みできませんでした: " + reloadError.message +
-        "。割当自体はまだ保存していません。");
-    }
-    const fresh = currentGrantUser();
-    const r = await api("/api/v1/admin/resource-grants/" +
-      encodeURIComponent(fresh.user_id), {
-      method: "PUT", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ local_workspace_ids: wanted,
-        expected_revision: fresh.revision, confirm: true }),
-    });
-    const savedBroken = !r || !Number.isFinite(r.revision);
-    if (savedBroken)
-      show("grant-result", "資源割当保存の応答を読み取れませんでした。" +
-        "保存だけ完了している可能性があるため、再保存する前に" +
-        "表示を再読み込みして確認します。");
-    else
-      show("grant-result", `保存しました。revision ${r.revision}。割当済み資源は本人が実行前確認のうえ実行できます。`);
-    // 保存成功後の再読込失敗を保存失敗と混同させない（再保存不要）。
-    const reloadError = await loadGrants();
-    if (reloadError) {
-      setGrantDirty(false);
-      $("grant-result").textContent +=
-        (savedBroken
-          ? "\n\n割当表示も再読み込みできませんでした: "
-          : "\n\n保存は完了しましたが、割当表示を再読み込みできませんでした: ") +
-        reloadError.message +
-        "。「再読み込み」を押して確認してください。再保存は不要です。";
-    }
-  } catch (e) {
-    showError("grant-result", new Error(
-      "ユーザー「" + user.username + "」の資源割当 [" +
-      (wanted.join(", ") || "なし") + "] の保存完了を確認" +
-      "できませんでした: " + e.message +
-      "。帰属確認だけ完了している場合でも、割当の保存完了とは" +
-      "限りません。個別管理者（admin）のログインと接続を確認" +
-      "してください。"));
-    const reloadError = await loadGrants();
-    if (reloadError) $("grant-result").textContent +=
-      "\n\n割当表示の再読み込みもできませんでした: " +
-      reloadError.message + "。表示中の選択はそのままです。";
-    else {
-      restoreGrantSelection(wanted);
-      $("grant-result").textContent +=
-        "\n\n表示を最新状態へ戻し、保存しようとした選択を復元しました。" +
-        "内容を確認して保存し直してください。";
-    }
-  }
-  finally { savingGrants = false; refreshGrantDirty(); }
-};
-loadGrants().then((e) => {
-  if (!e) return;
-  // 初回失敗で「読み込み中…」を残さず、権限不足の可能性と
-  // 次アクションを一覧欄自体にも示す（タスクBI）。
-  if (!grantState) $("grant-resources").textContent =
-    "資源割当を表示できていません。個別管理者（admin）の" +
-    "ログインと接続を確認して、「再読み込み」を押してください。";
-  showError("grant-result", new Error(
-    "資源割当を読み込めませんでした: " + e.message +
-    "。割当はまだ表示できていません。個別管理者（admin）の" +
-    "ログインと接続を確認して、「再読み込み」を押して" +
-    "再試行してください。"));
-});
-loadSettings();

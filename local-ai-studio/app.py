@@ -99,6 +99,8 @@ S.user_store = user_auth.UserStore(db)
 # 署名付きユーザ申告を含む）の場合だけ許可する（integration.py）。
 PUBLIC_PAGES = ('/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/assets/index.css',
+                '/assets/index-components.css',
+                '/assets/index-accessibility.css',
                 '/assets/index-highlight.css',
                 '/assets/index-core.js',
                 '/assets/index-history.js',
@@ -109,7 +111,18 @@ PUBLIC_PAGES = ('/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/static/dev.css',
                 '/static/remote.css',
                 '/static/remote.js',
-                '/static/remote-settings.js')
+                '/static/remote-settings.js',
+                '/static/dev-components.css',
+                '/static/dev-accessibility.css',
+                '/static/dev-core.js',
+                '/static/dev-jobs.js',
+                '/static/dev-workflows.js',
+                '/static/remote-components.css',
+                '/static/remote-accessibility.css',
+                '/static/remote-ops.js',
+                '/static/remote-admin.js',
+                '/static/remote-settings-save.js',
+                '/static/remote-settings-grants.js')
 # クライアントエージェントの polling 面だけは Studio API キーを要求せず、
 # ハンドラ側のエージェント固有トークン認証（integration._agent_auth）に
 # 委ねる。免除は実在する4経路の POST だけに絞り、管理面

@@ -83,6 +83,8 @@ def install(S):
         return _serve
     for _asset, _media in (
             ('index.css', 'text/css'),
+            ('index-components.css', 'text/css'),
+            ('index-accessibility.css', 'text/css'),
             ('index-highlight.css', 'text/css'),
             ('index-core.js', 'application/javascript'),
             ('index-history.js', 'application/javascript'),
