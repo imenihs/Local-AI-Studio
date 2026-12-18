@@ -225,6 +225,14 @@ class DelegateService:
             ceiling_tokens = ceiling(self.config, resolved_model) if resolved_model else 16384
         except Exception:
             ceiling_tokens = 16384
+        # 実行時VRAMポリシーは期限切れでも安全側の上限として使う。
+        # 委任文脈を組んだ後にポリシーが更新されて生成側上限だけ下がると、
+        # 文脈予算内のはずの依頼が context budget insufficient で全損する
+        # （実機確認）。古い上限で組む分には安全側に倒れる。
+        runtime = self.config.get('_runtime_vram_policy') or {}
+        runtime_limit = (runtime.get('limits') or {}).get(resolved_model)
+        if type(runtime_limit) is int and runtime_limit > 0:
+            ceiling_tokens = min(ceiling_tokens, runtime_limit)
         token_budget = max(0, int(ceiling_tokens * 0.6)
                            - estimate(base_prompt)
                            - estimate(instructions['text'] if instructions else '')
@@ -379,7 +387,9 @@ class DelegateService:
                 self._sessions.update(sid, status='cancelled', attempts=attempts,
                                  partial_answer=answer)
                 raise
-            except RuntimeError as e:
+            except (RuntimeError, ValueError) as e:
+                # 文脈予算不足等で生成に入れなかった場合も、例外で全損
+                # させず部分回答＋継続方法のエンベロープで返す。
                 partial, _tr = partial_answer_of(sink)
                 answer = partial or answer
                 code, _g = classify_delegate_failure(e)
