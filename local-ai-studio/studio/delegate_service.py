@@ -21,10 +21,12 @@ from .context import ceiling
 from .delegation_session import (CORRECTION_MAX, EXTENSION_RATIO, FETCH_MAX,
                                  SessionStore, build_file_context,
                                  continuation_slice, coverage_table,
+                                 derive_coverage,
                                  evidence_refs, fetch_share,
                                  normalize_carried_answer,
                                  parse_fetch_requests, parse_file_spec,
                                  summarize_fetched_section,
+                                 SUMMARIZE_RESERVE_TOKENS,
                                  progress_extension,
                                  resolve_budget, sha256_text,
                                  validate_answer, validate_coverage)
@@ -386,14 +388,11 @@ class DelegateService:
                 + str(FETCH_MAX) + '回）。'
                 + ('\n切り捨て/未供給ファイル（' + ', '.join(truncated_paths)
                    + '）の未供給範囲の内容を推測で書いてはならない。'
-                     '最終回答では、これら全件について冒頭に '
-                     '[カバレッジ: ' + truncated_paths[0] + '=追加取得済] '
-                     'または [カバレッジ: ' + truncated_paths[0]
-                     + '=未確認] の形式で、各ファイルの実パスで申告を'
-                     '付けること。追加取得が一部のみの場合は追加取得済と'
-                     '申告せず、続きを取得するか未確認と申告すること。'
-                     '申告が無い回答は差し戻される。未確認と申告した場合は'
-                     '部分回答として記録される。'
+                     '供給状態の申告は不要であり、システムが記録する。'
+                     '結論が供給範囲内のみで成立する場合だけ冒頭に '
+                     '[カバレッジ: ' + truncated_paths[0] + '=範囲内のみ] '
+                     'と各ファイルの実パスで申告すること。申告が無ければ'
+                     '未確認として部分回答に記録される。'
                    if truncated_paths else '')
                 + ('\n範囲指定供給ファイル（' + ', '.join(partial_paths)
                    + '）は供給範囲の外が未供給である。範囲外にある定義・'
@@ -402,9 +401,8 @@ class DelegateService:
                      '成立する場合は冒頭に '
                      '[カバレッジ: ' + partial_paths[0] + '=範囲内のみ] '
                      'の形式で、各ファイルの実パスで申告を付けること。'
-                     '範囲外を取得した場合は追加取得済、判断できない場合は'
-                     '未確認と申告すること。'
-                     '申告が無い回答は差し戻される。'
+                     '供給状態の申告は不要であり、申告が無ければ未確認'
+                     'として部分回答に記録される。'
                    if partial_paths else ''))
         if output_format == 'json':
             head.append('出力はJSONオブジェクトだけにすること。'
@@ -415,6 +413,18 @@ class DelegateService:
         if guidance:
             parts.append(guidance)
         full_prompt = '\n\n'.join(parts) if head or guidance else base_prompt
+        # 取得配分の実測記録（§28）。予約調整の根拠をmanifestへ残す。
+        manifest['input_breakdown'] = {
+            'base_prompt_tokens': estimate(base_prompt),
+            'instructions_tokens': estimate(
+                instructions['text'] if instructions else ''),
+            'files_supplied_tokens': sum(
+                f.get('tokens_supplied', 0) for f in manifest_files),
+            'guidance_tokens': estimate(guidance),
+            'full_prompt_tokens': estimate(full_prompt),
+            'ceiling_tokens': ceiling_tokens,
+            'fetch_reserve_tokens': 2500,
+            'summarize_reserve_tokens': SUMMARIZE_RESERVE_TOKENS}
         attempts = []
         answer = ''
         parse_error = None
@@ -441,6 +451,9 @@ class DelegateService:
             for f in manifest_files if f.get('supplied_range')]
         fetched_tokens = 0
         declared_unconfirmed = []
+        system_coverage = {}
+        summarized_total = 0
+        omitted_total = 0
         last_error = None
         current_prompt = full_prompt
         # 根拠引用の対象は供給ファイルと注入済み指示書の双方。指示書は
@@ -602,9 +615,9 @@ class DelegateService:
                 # （実測で約2000）+推定誤差の分。
                 while fetched_sections and estimate(
                         full_prompt + memo
-                        + '\n\n'.join(fetched_sections)) > ceiling_tokens - 6700:
+                        + '\n\n'.join(fetched_sections)) > ceiling_tokens - SUMMARIZE_RESERVE_TOKENS:
                     if len(fetched_sections) == 1:
-                        available = max(600, ceiling_tokens - 6700
+                        available = max(600, ceiling_tokens - SUMMARIZE_RESERVE_TOKENS
                                         - estimate(full_prompt + memo))
                         fetched_sections[0] = fit_text(
                             fetched_sections[0], available) + (
@@ -620,11 +633,17 @@ class DelegateService:
                             0, summarize_fetched_section(oldest))
                         summarized += 1
                         if estimate(full_prompt + memo + '\n\n'.join(
-                                fetched_sections)) <= ceiling_tokens - 6700:
+                                fetched_sections)) <= ceiling_tokens - SUMMARIZE_RESERVE_TOKENS:
                             break
                         fetched_sections.pop(0)
                         omitted += 1
                     omitted += 1
+                summarized_total += summarized
+                omitted_total += omitted
+                if summarized or omitted:
+                    attempts.append({'kind': 'context_summarization',
+                                     'summarized': summarized,
+                                     'omitted': omitted})
                 current_prompt = (full_prompt + '\n\n【前回メモ】\n' + memo
                                   + ('\n（文脈予算のため古い追加取得'
                                      + str(summarized)
@@ -673,33 +692,15 @@ class DelegateService:
                     if not covered and f['path'] not in required:
                         partial_uncovered.append(f['path'])
                 required += partial_uncovered
-                missing, declared_unconfirmed = validate_coverage(
+                # 供給状態はシステムがmanifestから生成する（§28）。
+                # 未申告・誤申告で訂正予算を使わず、未確認として記録する。
+                system_coverage, declared_unconfirmed = derive_coverage(
                     answer, output_format, required,
-                    incomplete_paths=incomplete_paths | set(partial_uncovered))
-                if missing and corrections < CORRECTION_MAX:
-                    corrections += 1
-                    attempts.append({'kind': 'correction',
-                                     'error': 'coverage_missing: '
-                                              + ', '.join(missing),
-                                     'attempt': corrections})
-                    example = json.dumps({'fetch_requests': [
-                        {'path': p,
-                         'start': next_starts.get(p, 1),
-                         'end': next_starts.get(p, 1) + 399,
-                         'reason': '未供給範囲の続き確認'} for p in missing]},
-                        ensure_ascii=False)
-                    current_prompt = (
-                        full_prompt + '\n\n【前回回答】\n' + answer[:12000]
-                        + '\n\n【差し戻し】次の切り捨て/未供給ファイルに'
-                          'カバレッジ申告が無い: ' + ', '.join(missing)
-                        + '。追加取得する場合は ' + example
-                        + ' の形式で要求すること。取得せず回答する場合は'
-                          '各ファイルに [カバレッジ: ' + missing[0]
-                          + '=未確認] の形式で実パスを付けて'
-                          '再回答すること。黙って欠落させてはならない。')
-                    continue
-                if missing:
-                    declared_unconfirmed = missing
+                    supplied_paths=[f['path'] for f in manifest_files
+                                    if f.get('supplied')
+                                    and not f.get('truncated')
+                                    and not f.get('partial_range')],
+                    fetched_paths=sorted(fetched_paths))
                 final_status = 'partial' if declared_unconfirmed else 'complete'
                 if declared_unconfirmed:
                     failure_code = 'coverage_unconfirmed'
@@ -743,6 +744,10 @@ class DelegateService:
                             + [p + ': 未確認申告' for p in declared_unconfirmed
                                if p not in truncated_paths]
                             + (['本文未到達'] if not answer else [])),
+            'coverage': system_coverage,
+            'coverage_source': 'system_manifest',
+            'context_summarization': {'summarized': summarized_total,
+                                      'omitted': omitted_total},
             'context_manifest': manifest,
             'continuation': ({'session_id': sid,
                               'how': 'delegate_* に session_id を指定して継続'}
