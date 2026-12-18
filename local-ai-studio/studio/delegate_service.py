@@ -21,8 +21,8 @@ from .context import ceiling
 from .delegation_session import (CORRECTION_MAX, EXTENSION_RATIO, FETCH_MAX,
                                  SessionStore, build_file_context,
                                  continuation_slice, coverage_table,
-                                 evidence_refs,
-                                 parse_fetch_requests, parse_file_spec,
+                                 evidence_refs, parse_fetch_requests,
+                                 parse_file_spec, progress_extension,
                                  resolve_budget, sha256_text,
                                  validate_answer, validate_coverage)
 from .project_instructions import collect_instructions, require_instructions
@@ -329,7 +329,8 @@ class DelegateService:
                 '【カバレッジと追加取得】\n' + coverage_table(manifest_files)
                 + '\n情報が不足する場合は推測せず、追加取得を要求できる。'
                   '要求は次の形式のJSONを含めること（前後に短いメモを'
-                  '書いてよく、メモは次回へ引き継がれる）: ' + example
+                  '書いてよく、メモは次回へ引き継がれる）。追加取得が'
+                  '必要な場合は長い説明を書かず、要求だけを短く返すこと: ' + example
                 + '\n定義名の確認は索引で足りる場合は索引を根拠に答え、追加取得は対象定義の前後100行以内に絞ること。start/endは索引の行番号から対象定義を含む範囲を指定する'
                   'こと（1回最大400行、追加取得は最大'
                 + str(FETCH_MAX) + '回）。'
@@ -356,6 +357,7 @@ class DelegateService:
         final_status = 'failed'
         failure_code = None
         extended = False
+        budget_total = float(budget)
         phase = {'phase': 'waiting_resource'}
         started = time.monotonic()
         counted_total = 0.0
@@ -380,7 +382,7 @@ class DelegateService:
         while True:
             sink = new_partial_sink()
             attempt_started = time.monotonic()
-            remaining = budget - counted_total
+            remaining = budget_total - counted_total
             if remaining <= 0:
                 final_status = 'partial' if answer else 'budget_exceeded'
                 failure_code = 'deadline_exceeded'
@@ -393,7 +395,7 @@ class DelegateService:
             except asyncio.TimeoutError:
                 partial, _tr = partial_answer_of(sink)
                 answer = partial or answer
-                counted_total = budget
+                counted_total = budget_total
                 final_status = 'partial' if answer else 'budget_exceeded'
                 failure_code = 'deadline_exceeded'
                 attempts.append({'kind': 'generate', 'status': final_status,
@@ -439,6 +441,15 @@ class DelegateService:
                               **({'continued_from': [req_start, req_end]}
                                  if continued else {})})
             if reqs and fresh and fetches < FETCH_MAX:
+                # 追加取得という進展があるのに再生成の時間が残らない場合は
+                # 1回だけ延長する（初回生成が予算を使い切る実例への対策）。
+                extra = progress_extension(budget, counted_total, extended)
+                if extra:
+                    extended = True
+                    budget_total += extra
+                    attempts.append({'kind': 'budget_extension',
+                                     'seconds': extra,
+                                     'reason': 'fetch_progress'})
                 fetches += 1
                 got_sections = []
                 for r in fresh:

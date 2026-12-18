@@ -9,7 +9,8 @@ from studio.delegation_session import (
     build_file_context, continuation_slice, coverage_declarations,
     coverage_table,
     evidence_refs, parse_fetch_requests, parse_file_spec,
-    resolve_budget, validate_answer, validate_coverage)
+    progress_extension, resolve_budget, validate_answer,
+    validate_coverage)
 
 
 class BudgetTest(unittest.TestCase):
@@ -20,6 +21,11 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(resolve_budget(budget_seconds=42), (42, 'custom'))
         self.assertEqual(BUDGET_CLASSES,
                          {'quick': 120, 'standard': 300, 'deep': 600})
+
+    def test_progress_extension_only_when_remaining_is_low(self):
+        self.assertEqual(progress_extension(120, 118, False), 60.0)
+        self.assertEqual(progress_extension(120, 10, False), 0.0)
+        self.assertEqual(progress_extension(120, 118, True), 0.0)
 
     def test_unknown_budget_is_explicit_error(self):
         with self.assertRaises(ValueError):

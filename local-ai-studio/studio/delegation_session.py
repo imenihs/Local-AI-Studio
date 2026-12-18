@@ -65,6 +65,20 @@ def resolve_budget(budget_class=None, budget_seconds=None):
     return BUDGET_CLASSES[name], name
 
 
+def progress_extension(budget, counted, already_extended):
+    """追加取得・訂正で進展したのに残り予算が乏しい場合の延長秒数。
+
+    初回生成が予算の大半を使い、追加取得後に再生成する時間が残らない
+    実例への対策。進展が根拠の場合だけ1回、予算の50%を上限に延ばす。
+    """
+    if already_extended or budget <= 0:
+        return 0.0
+    remaining = budget - counted
+    if remaining >= budget * 0.25:
+        return 0.0
+    return budget * EXTENSION_RATIO
+
+
 def sha256_text(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
