@@ -329,7 +329,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         session = _sessions.create({
             'role': role, 'model': resolved_model, 'thinking': thinking,
             'status': 'running', 'phase': 'waiting_resource',
-            'manifest': manifest, 'partial_answer': '',
+            'manifest': manifest, 'partial_answer': '', 'prompt': prompt,
             'parent_session_id': session_id})
         sid = session['session_id']
         head = []
@@ -343,9 +343,12 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 head.append('【前回却下理由】同じ誤りを繰り返さないこと。\n'
                             + '\n'.join('- ' + str(r.get('category')) + ': '
                                         + str(r.get('text')) for r in rej))
-            if previous.get('partial_answer'):
-                head.append('【前回部分回答】続きから完成させること。\n'
-                            + previous['partial_answer'][:8000])
+            if previous.get('prompt'):
+                head.append('【前回依頼】\n' + previous['prompt'][:4000])
+            prev_answer = previous.get('partial_answer') or previous.get('answer')
+            if prev_answer:
+                head.append('【前回回答】却下理由を踏まえて直すこと。\n'
+                            + prev_answer[:8000])
         if instructions is not None:
             head.append(instructions['text']
                         + '\n（指示同士、または指示と依頼が矛盾する場合は、勝手に'
