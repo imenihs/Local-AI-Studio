@@ -1,0 +1,105 @@
+# -*- coding: utf-8 -*-
+"""チャットエージェントの文脈引き継ぎ・完了通知照会。
+
+履歴中のジョブIDから実状態を引き直した前ジョブ要約と、完了通知
+ポーリング用の状態照会を持つ mixin。本人判定は operator で毎回行う。
+"""
+import re
+
+from .chat_agent_definitions import access_level, allowed_tool_names
+
+
+class ContextMixin:
+    """前ジョブ要約と完了通知照会。単体では使わず本体へ合成する。"""
+
+    # --- 文脈引き継ぎ・完了通知用の照会 ---
+    @staticmethod
+    def extract_job_ids(messages):
+        """履歴中のツール実行記録からジョブIDを新しい順に抜く。"""
+        found = []
+        for message in reversed(messages or []):
+            content = message.get('content') if isinstance(message, dict) \
+                else None
+            if not isinstance(content, str):
+                continue
+            for job_id in reversed(re.findall(
+                    r'ジョブID: ([0-9a-f]{32})', content)):
+                if job_id not in found:
+                    found.append(job_id)
+        return found
+
+    def context_summary(self, scope, messages):
+        """前ジョブの差分・結果・決定事項要約を次ターン用に組み立てる。
+
+        履歴に残るジョブIDから実状態を引き直すため、モデル任せで
+        状態が古いままにならない。本人判定は operator で毎回行う。
+        """
+        level = access_level(scope)
+        if level is None or not allowed_tool_names(scope, self.config):
+            return ''
+        lines = []
+        for job_id in self.extract_job_ids(messages)[:3]:
+            try:
+                self._require_own_job(scope, level, job_id)
+                summary = self._job_summary(self.jobs.get(job_id))
+            except Exception:
+                continue
+            verification = summary.get('verification') or {}
+            regressions = verification.get('regressions') or {}
+            decision = ''
+            if (summary.get('promotion') or {}).get('status') == 'promoted':
+                decision = '、決定: 正式反映済み'
+            elif summary.get('diff_hash') and self._is_rejected(
+                    job_id, summary['diff_hash']):
+                decision = '、決定: 却下記録あり'
+            lines.append(
+                '- ジョブID: %s、状態: %s、変更: %s、検証: %s'
+                '（回帰: %s、件数: %s）、diff_hash: %s%s、次: %s' % (
+                    job_id, summary.get('status'),
+                    ', '.join(summary.get('changed_files') or []) or '未確定',
+                    verification.get('status'),
+                    regressions.get('status'),
+                    regressions.get('test_count'),
+                    (summary.get('diff_hash') or '')[:12],
+                    decision, summary.get('next_action')))
+        if not lines:
+            return ''
+        return ('\n【前ジョブ要約】以下は履歴のジョブの現在状態である。'
+                '差分本文は get_development_diff、詳細は '
+                'get_development_job で確認すること。\n'
+                + '\n'.join(lines))
+
+    def job_statuses(self, scope, job_ids, test_run_ids=(),
+                     execution_ids=()):
+        """完了通知ポーリング用。権限外・未知は黙って除外する。"""
+        level = access_level(scope)
+        if level is None or not allowed_tool_names(scope, self.config):
+            return {'jobs': [], 'test_runs': [], 'executions': []}
+        jobs = []
+        for job_id in list(job_ids or ())[:10]:
+            if not isinstance(job_id, str):
+                continue
+            try:
+                self._require_own_job(scope, level, job_id)
+                jobs.append(self._job_summary(self.jobs.get(job_id)))
+            except Exception:
+                continue
+        test_runs = []
+        for test_run_id in list(test_run_ids or ())[:10]:
+            try:
+                test_runs.append(self._test_result(
+                    scope, level, {'test_run_id': test_run_id}))
+            except Exception:
+                continue
+        executions = []
+        if level == 'admin':
+            for execution_id in list(execution_ids or ())[:10]:
+                if not isinstance(execution_id, str):
+                    continue
+                try:
+                    executions.append(self._execution_result(
+                        scope, level, {'execution_id': execution_id}))
+                except Exception:
+                    continue
+        return {'jobs': jobs, 'test_runs': test_runs,
+                'executions': executions}

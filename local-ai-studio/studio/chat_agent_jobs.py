@@ -1,0 +1,95 @@
+# -*- coding: utf-8 -*-
+"""チャットエージェントの候補ジョブ投入・再試行。
+
+submit_development_job / submit_candidate_patch / retry_development_job の
+実行手順を持つ mixin。候補方式・決定的パッチ経路のみで、実ソースの
+直接書き換え・auto_promote・remote は引数自体が無い（分割前と同一）。
+"""
+
+
+class JobSubmitMixin:
+    """候補ジョブの投入・候補編集・再試行。単体では使わず本体へ合成する。"""
+
+    def _submit(self, scope, level, args, turn=None):
+        workspace = self._workspace(args)
+        self._require_workspace(scope, level, workspace)
+        goal = args.get('goal')
+        files = args.get('files')
+        new_files = args.get('new_files', [])
+        parent_id = args.get('parent_job_id')
+        self._parent_workspace(scope, level, parent_id, workspace)
+        summary = {'workspace': workspace, 'goal': goal, 'files': files,
+                   'new_files': new_files, 'parent_job_id': parent_id,
+                   'test_profile': args.get('test_profile')}
+        pending = self._operator_confirmation(
+            scope, level, args, turn,
+            ('submit', workspace, str(goal), tuple(files or ())), summary)
+        if pending is not None:
+            return pending
+        # mode=auto 固定・auto_promote/remote なし。候補は needs_review
+        # で止まり、予約・終了証拠は jobs.submit の既存経路が担う。
+        # test_profile は名前だけを渡し、存在判定は投入側の既存検証。
+        payload = {'goal': goal, 'files': files, 'new_files': new_files,
+                   'workspace': workspace, 'mode': 'auto'}
+        if parent_id:
+            payload['parent_job_id'] = parent_id
+        if args.get('test_profile'):
+            payload['test_profile'] = args['test_profile']
+        owner_id = scope.owner_id if level == 'operator' else None
+        result = self.jobs.submit(payload, owner_id=owner_id)
+        return {**result, 'workspace': workspace,
+                'parent_job_id': parent_id,
+                'note': '候補ジョブを投入した。完了後は get_development_job / '
+                        'get_development_diff で状態と差分を確認できる。'
+                        '正式反映は承認が必要で、このツールでは行わない。'}
+
+    def _submit_patch(self, scope, level, args, turn=None):
+        # 候補編集は決定的パッチ経路のみ。実ソース直接書き換え・
+        # auto_promote・remote は引数自体が無く、検証は関係回帰固定。
+        workspace = self._workspace(args)
+        self._require_workspace(scope, level, workspace)
+        goal = args.get('goal')
+        files = args.get('files')
+        new_files = args.get('new_files', [])
+        parent_id = args.get('parent_job_id')
+        self._parent_workspace(scope, level, parent_id, workspace)
+        patches = args.get('patches')
+        if not isinstance(patches, dict) or not patches:
+            raise ValueError('patches must be a non-empty object')
+        summary = {'workspace': workspace, 'goal': goal, 'files': files,
+                   'new_files': new_files, 'parent_job_id': parent_id,
+                   'patch_files': sorted(patches)}
+        pending = self._operator_confirmation(
+            scope, level, args, turn,
+            ('patch', workspace, str(goal), tuple(files or ())), summary)
+        if pending is not None:
+            return pending
+        payload = {'goal': goal, 'files': files, 'new_files': new_files,
+                   'workspace': workspace, 'mode': 'deterministic_patch',
+                   'patches': patches, 'verification_level': 'related',
+                   'local_review': False}
+        if parent_id:
+            payload['parent_job_id'] = parent_id
+        owner_id = scope.owner_id if level == 'operator' else None
+        result = self.jobs.submit(payload, owner_id=owner_id)
+        return {**result, 'workspace': workspace,
+                'parent_job_id': parent_id,
+                'note': '決定的パッチ候補を投入した（実ソースは未変更、'
+                        '関係回帰の検証後に needs_review で止まる）。'}
+
+    def _retry(self, scope, level, args, turn=None):
+        self._require_own_job(scope, level, args['id'])
+        summary = {'id': args['id'], 'goal': args.get('goal')}
+        pending = self._operator_confirmation(
+            scope, level, args, turn, ('retry', args['id']), summary)
+        if pending is not None:
+            return pending
+        # overrides は goal（修正指示）だけに絞る。mode/auto_promote/
+        # remote 等をモデル経由で差し替える経路を作らない。
+        overrides = {}
+        if args.get('goal'):
+            overrides['goal'] = args['goal']
+        result = self.jobs.retry(args['id'], overrides or None)
+        return {**result, 'retry_of': args['id'],
+                'note': '再試行ジョブを投入した。候補方式で needs_review '
+                        'で止まる。'}

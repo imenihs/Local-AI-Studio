@@ -24,6 +24,10 @@
 - 再試行ごとに計測をリセットし、試行単位の値を混在させない。
 - 同一フレームでthinkingとcontentが同時に届いた場合は、順序を推測せず「同時」と記録。
 
+## 0.34.1（2026-12-18）
+
+- R-02（chat_agent分）: studio/chat_agent.py（1588行）を機能で分割。ツールカタログ・公開範囲・モデル向け指示（chat_agent_definitions）、実行前確認判定（chat_agent_confirmation）、候補ジョブ投入・再試行（chat_agent_jobs）、候補テスト実行（chat_agent_tests）、候補承認・却下（chat_agent_decision）、SSH固定操作・git実行系（chat_agent_execution）、文脈引き継ぎ・完了通知照会（chat_agent_context）へ移し、本体は接続・権限実判定・要約・振り分けと公開シンボルの再exportだけにした。メソッド・定数のASTは分割前と同一で動作は変えていない。認証後本番画面の通し確認は未実施。
+
 ## 0.34.0（2026-12-18）
 
 - 設計ID T第1段階: 委任セッション（状態・試行履歴・部分回答・継続入口）、文脈manifestと切り捨て明示、files本文供給と追加取得要求ループ、期限予算（役割固定秒廃止・予算クラスquick/standard/deep・進展連動延長・資源待ち分離）、訂正ループ（最大3回）、却下理由の記録と継続注入、固定役割の既定値化、進捗フェーズ、結果エンベロープ、意味判断代行の棚卸し表とdelegate経路撤去を実装。get_delegation_session / reject_delegation_session ツールを追加。比較試験10件は改善経路で全件complete（thinking=false・quick）。認証後本番画面の通し確認は未実施。
