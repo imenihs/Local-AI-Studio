@@ -15,6 +15,7 @@ class Policy(BaseModel):
     answer_budget: int|None=Field(default=None,ge=1,le=32768)
     num_ctx: int|None=Field(default=None,ge=1024,le=131072)
     auto_retry: bool=True
+    temperature: float|None=Field(default=None,ge=0,le=2)
     allow_cloud: bool=False
     include_project_context: bool=False
 
