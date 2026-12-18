@@ -123,11 +123,12 @@ def collect_instructions(root, files, max_total_chars=MAX_TOTAL_CHARS):
 def require_instructions(collected, workspace=None):
     """delegate_* 用の停止判定。指示を確定できない場合は例外で止める。
 
-    ジョブ経路は「見つからない」旨を明示して続行するが、単発委任で
-    ワークスペースが明示された場合は、対象プロジェクトの規約を読めた
-    ことが前提になる。次のいずれかでは推測で進めず停止し、判断を仰ぐ。
+    G/K確定設計: 探索完了で規約がない場合は「規約なし」として
+    対象の既存仕様に従い作業できる（停止しない）。一方、存在する
+    規約が確定できない場合は、関係する変更提案を推測で進めず
+    停止し、判断を仰ぐ。
 
-    - 指示ファイルが1つも読めない（missing）
+    - 指示ファイルが探索範囲に存在しない（missing）→ 規約なしで続行
     - 読めなかった・除外された指示ファイルがある（error）
     - 注入上限で本文が切り捨てられた（truncated。全文を読めていない）
     - 同じディレクトリに内容の異なる指示ファイルが複数ある
@@ -145,7 +146,10 @@ def require_instructions(collected, workspace=None):
         problems.append('指示ファイル間に矛盾を検出: '
                         + format_conflicts(collected['conflicts']))
     if collected.get('missing'):
-        problems.append('CLAUDE.md / AGENTS.md / Agents.md が見つからない')
+        # 規約なしは異常ではない。状態を明示して続行する。
+        collected = {**collected, 'instruction_state': 'none',
+                     'text': collected.get('text', '')
+                     + '\n（探索完了: 対象規約なし。対象の既存仕様に従うこと）'}
     by_directory = {}
     for entry in collected.get('files', []):
         if 'error' in entry:
@@ -168,4 +172,5 @@ def require_instructions(collected, workspace=None):
             + ' / '.join(problems)
             + '。指示ファイルを整えるか、ワークスペース指定を外して'
               '規約なしで委任するか判断してください')
-    return collected
+    return {**collected,
+            'instruction_state': collected.get('instruction_state', 'present')}

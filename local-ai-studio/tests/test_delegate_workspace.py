@@ -21,11 +21,14 @@ from studio.project_instructions import collect_instructions, require_instructio
 
 
 class RequireInstructionsTest(unittest.TestCase):
-    def test_missing_error_truncated_and_conflict_stop(self):
+    def test_missing_proceeds_error_truncated_and_conflict_stop(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            with self.assertRaisesRegex(ValueError, '見つからない'):
-                require_instructions(collect_instructions(root, []), 'empty')
+            # G/K: 探索完了で規約なしは停止せず、状態を明示して続行する。
+            result = require_instructions(
+                collect_instructions(root, []), 'empty')
+            self.assertEqual(result['instruction_state'], 'none')
+            self.assertIn('対象規約なし', result['text'])
             (root / 'CLAUDE.md').write_text('規約A\n', encoding='utf-8')
             (root / 'AGENTS.md').write_text('規約B\n', encoding='utf-8')
             with self.assertRaisesRegex(ValueError, '内容の異なる指示ファイル'):
@@ -177,8 +180,13 @@ class DelegateWorkspaceTest(unittest.TestCase):
         self.assertNotIn('project_instructions', result)
         self.assertEqual(self.seen[-1][1], '計画を立てて')
 
-    def test_missing_or_conflicting_instructions_stop_before_model(self):
-        for workspace in ('empty', 'conflict', 'unregistered'):
+    def test_conflicting_instructions_stop_before_model(self):
+        # G/K: 規約なし(empty)は続行し、矛盾・未登録だけが停止する。
+        result, error = self.call('delegate_review', {
+            'prompt': 'レビューして', 'workspace': 'empty'})
+        self.assertFalse(error, result)
+        self.seen.clear()
+        for workspace in ('conflict', 'unregistered'):
             result, error = self.call('delegate_review', {
                 'prompt': 'レビューして', 'workspace': workspace})
             self.assertTrue(error, (workspace, result))
@@ -203,9 +211,10 @@ class DelegateWorkspaceTest(unittest.TestCase):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(r.json()['workspace'], 'project')
         self.assertIn('日本語コメント必須', self.seen[-1][1])
+        # G/K: 規約なしでも委任できる。
         r = self.client.post('/api/v1/delegate', json={
             'role': 'planning', 'prompt': '計画', 'workspace': 'empty'})
-        self.assertEqual(r.status_code, 400, r.text)
+        self.assertEqual(r.status_code, 200, r.text)
 
 
     def test_model_thinking_override(self):
