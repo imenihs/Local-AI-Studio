@@ -258,7 +258,7 @@ Local AI Studio 側 `config.json` の `development` 配下に追加する想定�
       "targets": {
         "my-project-lan": {
           "kind": "ssh",
-          "host": "192.168.1.50",
+          "host": "target.example.invalid",
           "port": 22,
           "user": "localai-dev",
           "key_file": "runtime/keys/my-project-lan_ed25519",

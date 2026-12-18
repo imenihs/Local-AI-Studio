@@ -2,7 +2,7 @@
 
 > 役割: 採用しなかった設計案と理由・再検討条件の正本。**現行の記録**（旧版仕様ではない）。
 > ドラフトの設計IDを保持して移動し、却下・撤回してもそのIDを再利用しない。
-> 文書一覧は [README.md](README.md)。
+> 文書一覧は [INDEX.md](INDEX.md)。
 
 採用しなかった設計案と、その理由の記録である。再提案する場合は、ここを引用して前提の変化を明示すること。進め方は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md)、確定設計は [DESIGN_RECORD.md](DESIGN_RECORD.md)、検討中は [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) を参照。
 

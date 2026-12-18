@@ -375,7 +375,7 @@ Ollama の自動オフロードを維持し、実測を根拠としない GPU �
   delegateはモデル呼び出し前に停止する。同義語や文脈依存の意味的矛盾は
   検出保証の対象外で、`none_detected` は矛盾なしを意味しない。
   Local AI Studio 専用の文書を対象プロジェクトへ生成しない。指示ファイルは
-  安全原則（候補方式・承認なし正式反映禁止・任意コマンド禁止）を上書きできない。
+  候補・承認・実行の安全境界（設計ID A/H/J/M）を上書きできない。
 - 編集対象は PHP・TypeScript・SQL・Makefile 等、一般的なテキストソースに対応。
   秘密ファイル等の除外は従来どおり。
 - テストは `development.test_profiles` にローカル設定した固定コマンド列
@@ -504,8 +504,7 @@ git checkout -- local-ai-studio/config.json                 # 配布既定値を
 古い `config.json.bak-*` はユーザ設定（鍵パス等）を含むため、移行確認後に
 削除する（git 管理外にしてある）。
 エージェントの登録・失効も同画面からでき、平文トークンは発行時に一度だけ表示される。
-保持期間は同画面で変更できる。監査ログは `audit_retention_days`（既定14日、
-日次ファイルのうち期限切れだけを削除）。GitHub検証用worktreeは
+保持期間は同画面で変更できる。監査ログの保持契約・既定値は設計ID Pを参照する。GitHub検証用worktreeは
 `worktree_retention_days`（既定7日、ソース個別指定が優先）で、最終更新から
 期限を過ぎ、変更が残っておらず、実行中（lock中・明示active）でないものだけが
 worktree作成時に自動削除される。エージェント（C）側は対象PC設定の
@@ -518,9 +517,9 @@ SSH（A）側も固定操作 `cleanup_expired_worktrees` とworktree作成時の
 
 ```json
 "remote": {
-  "config_allowed_networks": ["localhost", "192.168.1.0/24", "10.8.0.0/24"],
+  "config_allowed_networks": ["localhost"],
   "allow_ssh": false,
-  "ssh_targets": {"my-project": {"host": "192.168.1.10", "user": "dev",
+  "ssh_targets": {"my-project": {"host": "target.example.invalid", "user": "dev",
     "key_file": "C:/keys/id_ed25519", "project_root": "/home/dev/my-project",
     "allowed": true, "test_profiles": {"default": {"commands": [["php", "-l", "index.php"]]}}}},
   "agent": {"enabled": false, "lease_seconds": 120},
@@ -534,7 +533,7 @@ SSH（A）側も固定操作 `cleanup_expired_worktrees` とworktree作成時の
 
 - A: MCP `remote_status` で状態確認、`ssh_plan` でdry-run計画（何も送信しない）、
   `ssh_operation` で固定操作を1件実行する。基準SHAは `repo_state` で固定し、
-  不一致の差分適用は拒否される。監査ログは `runtime/remote-audit-YYYY-MM-DD.jsonl`（日次分割、保持既定14日）。
+  不一致の差分適用は拒否される。監査ログは `runtime/remote-audit-YYYY-MM-DD.jsonl`（保持契約は設計ID P）。
 - C: エージェント登録・失効は Web UI `/remote` の設定セクション
   （許可ネットワーク直接アクセス、または admin ログイン時）から行う。登録と同時に
   配置バンドル（`client_agent.pyz`、設定、Windows/Linux用install/start/stop/status
