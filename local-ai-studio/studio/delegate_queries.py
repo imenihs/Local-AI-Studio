@@ -8,6 +8,7 @@ import time
 
 from .budget_guidance import outcome_prompt
 from .delegation import ROLES as DELEGATION_ROLES
+from .delegation_session import evidence_ref_checks
 
 
 class DelegateQueriesMixin:
@@ -139,6 +140,13 @@ class DelegateQueriesMixin:
         result['outcome_prompt'] = outcome_prompt(
             session_id, found.get('status'),
             (found.get('outcome') or {}).get('outcome'))
+        # 回収応答でも引用ごとの根拠種別を辿れる形にする（§48）。
+        # manifest詳細は記録のまま残す。
+        manifest = found.get('manifest') or {}
+        result['evidence_ref_checks'] = evidence_ref_checks(
+            found.get('answer') or found.get('partial_answer') or '',
+            manifest.get('files') or [],
+            manifest.get('instruction_files') or [])
         return result
 
     async def cancel_delegation_session(self, session_id,

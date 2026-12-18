@@ -360,11 +360,19 @@ def manifest_summary(manifest):
     files = []
     truncated = 0
     unsupplied = 0
+    has_outline = False
     for entry in manifest.get('files') or []:
         if entry.get('truncated'):
             truncated += 1
         if not entry.get('supplied'):
             unsupplied += 1
+        # 索引行は全列挙せず件数と最小-最大スパンだけを出す（§48）。
+        # スパンは所属判定には使えず、引用ごとの根拠種別は
+        # evidence_ref_checks で辿る。
+        outline = [line for line in entry.get('outline_lines') or []
+                   if type(line) is int]
+        if outline:
+            has_outline = True
         files.append({
             'path': entry.get('path'),
             'supplied': bool(entry.get('supplied')),
@@ -374,18 +382,38 @@ def manifest_summary(manifest):
             'scope_specified': bool(entry.get('scope_specified')),
             'requested_range': entry.get('requested_range'),
             'next_start': entry.get('next_start'),
+            'outline_lines_count': len(outline),
+            'outline_lines_span': ([min(outline), max(outline)]
+                                   if outline else None),
         })
-    return {
+    # 指示書の注入範囲も要点で辿れる形にする（§48）。sha256等の
+    # 詳細は回収応答側に残す。
+    instruction_files = [{
+        'path': entry.get('path'),
+        'supplied_range': entry.get('supplied_range'),
+        'truncated': bool(entry.get('truncated')),
+    } for entry in manifest.get('instruction_files') or []]
+    summary = {
         'detail': 'summary',
         'files': files,
         'files_count': len(files),
         'truncated_count': truncated,
         'unsupplied_count': unsupplied,
+        'instruction_files': instruction_files,
+        'instruction_files_count': len(instruction_files),
         'context_token_budget': manifest.get('context_token_budget'),
         'context_ceiling_tokens': manifest.get(
             'context_ceiling_tokens'),
         'detail_via': 'get_delegation_session の manifest',
     }
+    if has_outline:
+        # スパン内でも索引行とは限らず、索引行は存在確認のみで
+        # 本文の挙動説明の根拠にはならない（§47・§48）。
+        summary['outline_note'] = (
+            '索引行は定義・見出しの存在確認のみ。スパン内でも'
+            '索引行とは限らず、本文の挙動説明の根拠は供給範囲か'
+            '追加取得による')
+    return summary
 
 
 def continuation_slice(path, start, end, supplied_ranges):
@@ -649,59 +677,148 @@ def evidence_refs(answer):
     return [m.strip() for m in _EVIDENCE_RE.findall(answer)]
 
 
-# 引用の行・行範囲の抽出（§47）。表記揺れは §27 の吸収範囲に限る。
-_EVIDENCE_LINE_RES = (
-    re.compile(r'\(\s*L?(\d+)\s*[-~〜]\s*L?(\d+)\s*行?\s*\)'),
-    re.compile(r'\(\s*L?(\d+)\s*行?\s*\)'),
-    re.compile(r'[:：#]\s*L?(\d+)(?:\s*[-~〜]\s*L?(\d*))?'),
-    re.compile(r'\sL(\d+)(?:\s*[-~〜]\s*L?(\d*))?'),
-    re.compile(r'\s(\d+)\s*[-~〜]\s*(\d+)(?:\s*行目?)?(?:\s|$)'),
-    re.compile(r'\s(\d+)\s*行目?(?:\s|$)'),
-)
+# 引用の行・行範囲の抽出（§47・§48）。表記揺れは §27 の吸収範囲に
+# 限る。複数範囲表記は全範囲を拾い、後続範囲を未照合にしない。
+# パス部分を除いた残りから範囲トークンを拾い、ファイル名中の数字を
+# 範囲と誤認しない。裸の範囲は語・ドットに続く数字を対象にしない。
+_EVIDENCE_RANGE_TOKEN_RE = re.compile(
+    r'L(?P<ls>\d+)\s*[-~〜]\s*L?(?P<le>\d+)'
+    r'|(?P<cs>\d+)\s*[-~〜]\s*(?P<ce>\d+)\s*行'
+    r'|[:：#]\s*L?(?P<ss>\d+)(?:\s*[-~〜]\s*L?(?P<se>\d+))?'
+    r'|(?<![\w.])(?P<ps>\d+)\s*[-~〜]\s*(?P<pe>\d+)(?![\w])'
+    r'|L(?P<l1>\d+)'
+    r'|(?P<g1>\d+)\s*行目?'
+    r'|\((?P<b1>\d+)\)')
+
+
+def parse_evidence_ref_ranges(ref, manifest_paths):
+    """根拠参照を (path, [(開始行, 終了行), ...]) へ分解する（§48）。
+
+    パスがmanifestに無ければNone。行番号なし引用は範囲の空列で、
+    従来どおりパス実在のみで可とする。終了行が省略された表記は
+    開始行の単一行引用として扱う。同じ範囲の重複表記は1つに寄せる。
+    """
+    path = normalize_evidence_ref(ref, manifest_paths)
+    if path is None:
+        return None
+    text = str(ref).replace('`', '')
+    if path in text:
+        text = text.replace(path, ' ', 1)
+    ranges = []
+    for m in _EVIDENCE_RANGE_TOKEN_RE.finditer(text):
+        groups = m.groupdict()
+        start = end = None
+        for start_key, end_key in (('ls', 'le'), ('cs', 'ce'),
+                                   ('ss', 'se'), ('ps', 'pe')):
+            if groups[start_key] is not None:
+                start = int(groups[start_key])
+                end = (int(groups[end_key]) if groups[end_key]
+                       else start)
+                break
+        if start is None:
+            for key in ('l1', 'g1', 'b1'):
+                if groups[key] is not None:
+                    start = end = int(groups[key])
+                    break
+        if start is not None and (start, end) not in ranges:
+            ranges.append((start, end))
+    return path, ranges
 
 
 def parse_evidence_ref(ref, manifest_paths):
     """根拠参照を (path, (開始行, 終了行) または None) へ分解する（§47）。
 
-    パスがmanifestに無ければNone。行番号なし引用は範囲Noneで、
-    従来どおりパス実在のみで可とする。終了行が省略された表記は
-    開始行の単一行引用として扱う。
+    複数範囲表記では最初の範囲を返す互換入口。全範囲の照合は
+    parse_evidence_ref_ranges を使う（§48）。
     """
-    path = normalize_evidence_ref(ref, manifest_paths)
-    if path is None:
+    parsed = parse_evidence_ref_ranges(ref, manifest_paths)
+    if parsed is None:
         return None
-    text = str(ref)
-    for pattern in _EVIDENCE_LINE_RES:
-        m = pattern.search(text)
-        if not m:
-            continue
-        start = int(m.group(1))
-        end_text = m.group(2) if m.lastindex and m.lastindex >= 2 else None
-        end = int(end_text) if end_text else start
-        return path, (start, end)
-    return path, None
+    path, ranges = parsed
+    return path, (ranges[0] if ranges else None)
+
+
+def evidence_range_sources(manifest_files, instruction_files=()):
+    """引用照合の供給範囲を根拠種別ごとに集める（§48）。
+
+    {path: {'supplied': [...], 'outline': [...],
+    'instruction': [...]}}。初期供給・追加取得はsupplied、索引行
+    （単一行）はoutline、指示書の注入行範囲はinstruction。要約
+    置換・省略された追加取得分も、一度供給された事実として
+    manifestの範囲を残す。
+    """
+    sources = {}
+    def add(path, kind, start, end):
+        if path and type(start) is int and type(end) is int \
+                and end >= start:
+            sources.setdefault(path, {'supplied': [], 'outline': [],
+                                      'instruction': []})[kind].append(
+                                          (start, end))
+    for entry in manifest_files or []:
+        supplied = entry.get('supplied_range') or [None, None]
+        add(entry.get('path'), 'supplied', supplied[0], supplied[1])
+        for line in entry.get('outline_lines') or []:
+            add(entry.get('path'), 'outline', line, line)
+    for entry in instruction_files or []:
+        supplied = entry.get('supplied_range') or [None, None]
+        add(entry.get('path'), 'instruction', supplied[0], supplied[1])
+    return sources
 
 
 def evidence_ranges(manifest_files, instruction_files=()):
-    """引用照合の供給範囲の和集合 {path: [(開始, 終了), ...]}（§47）。
+    """引用照合の供給範囲の和集合 {path: [(開始, 終了), ...]}（§47）。"""
+    return {path: (kinds['supplied'] + kinds['outline']
+                   + kinds['instruction'])
+            for path, kinds in evidence_range_sources(
+                manifest_files, instruction_files).items()}
 
-    初期供給・追加取得のsupplied_range、索引行（単一行）、指示書の
-    注入行範囲を集める。要約置換・省略された追加取得分も、一度
-    供給された事実としてmanifestの範囲を残す。
+
+def evidence_ref_checks(answer, manifest_files, instruction_files=()):
+    """根拠参照ごとの照合結果を要点で辿れる形にする（§48）。
+
+    各範囲の根拠種別は supplied（供給/追加取得）・outline（索引行）・
+    instruction（指示書）・mixed（和集合でのみ成立）・outside
+    （範囲外）。行番号なしはpath_only、未知パスはunknown。引用の
+    意味的妥当性は判定しない。1参照1件の短い形に留め、提示密度を
+    太らせない。
     """
-    ranges = {}
-    def add(path, start, end):
-        if path and type(start) is int and type(end) is int and end >= start:
-            ranges.setdefault(path, []).append((start, end))
-    for entry in manifest_files or []:
-        supplied = entry.get('supplied_range') or [None, None]
-        add(entry.get('path'), supplied[0], supplied[1])
-        for line in entry.get('outline_lines') or []:
-            add(entry.get('path'), line, line)
-    for entry in instruction_files or []:
-        supplied = entry.get('supplied_range') or [None, None]
-        add(entry.get('path'), supplied[0], supplied[1])
-    return ranges
+    sources = evidence_range_sources(manifest_files, instruction_files)
+    allowed_paths = {entry.get('path') for entry in manifest_files or []
+                     if entry.get('path')}
+    allowed_paths.update(p for p, kinds in sources.items()
+                         if any(kinds.values()))
+    checks = []
+    for ref in evidence_refs(answer):
+        parsed = parse_evidence_ref_ranges(ref, allowed_paths)
+        if parsed is None:
+            checks.append({'ref': ref, 'path': None, 'ranges': [],
+                           'basis': 'unknown'})
+            continue
+        path, ranges = parsed
+        if not ranges:
+            checks.append({'ref': ref, 'path': path, 'ranges': [],
+                           'basis': 'path_only'})
+            continue
+        kinds = sources.get(path) or {'supplied': [], 'outline': [],
+                                       'instruction': []}
+        union = (kinds['supplied'] + kinds['outline']
+                 + kinds['instruction'])
+        range_checks = []
+        for start, end in ranges:
+            basis = 'outside'
+            for kind in ('supplied', 'outline', 'instruction'):
+                if _range_covered(kinds[kind], start, end):
+                    basis = kind
+                    break
+            if basis == 'outside' and _range_covered(union, start, end):
+                basis = 'mixed'
+            range_checks.append({'range': [start, end], 'basis': basis})
+        bases = {c['basis'] for c in range_checks}
+        checks.append({'ref': ref, 'path': path,
+                       'ranges': range_checks,
+                       'basis': (bases.pop() if len(bases) == 1
+                                 else 'multiple')})
+    return checks
 
 
 def _range_covered(ranges, start, end):
@@ -775,12 +892,15 @@ def validate_answer(answer, output_format, manifest_paths,
         # 供給範囲を示して範囲を縮める・外す・追加取得を選ばせる。
         outside = []
         for ref in refs:
-            parsed = parse_evidence_ref(ref, allowed_paths)
-            if not parsed or parsed[1] is None:
+            # 複数範囲表記は全範囲を照合し、後続範囲を未照合に
+            # しない（§48）。
+            parsed = parse_evidence_ref_ranges(ref, allowed_paths)
+            if not parsed or not parsed[1]:
                 continue
-            path, (start, end) = parsed
-            if path in supplied_ranges and not _range_covered(
-                    supplied_ranges[path], start, end):
+            path, ranges = parsed
+            if path in supplied_ranges and any(
+                    not _range_covered(supplied_ranges[path], start, end)
+                    for start, end in ranges):
                 outside.append((ref, path))
         if outside:
             detail = '。'.join(

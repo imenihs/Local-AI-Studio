@@ -18,7 +18,8 @@ from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure,
                          record_phase,
                          validate_override)
 from .delegation_session import (EXTENSION_RATIO, ResourceWaitTimeout,
-                                 SessionStore, evidence_refs,
+                                 SessionStore, evidence_ref_checks,
+                                 evidence_refs,
                                  manifest_summary,
                                  parse_file_spec, resource_wait_limit,
                                  resolve_budget, validate_coverage)
@@ -514,6 +515,10 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             'attempts': attempts, 'corrections': corrections,
             'fetch_rounds': fetches,
             'evidence_refs': evidence_refs(answer),
+            # 引用ごとの根拠種別を要点で辿れる形にする（§48）。
+            'evidence_ref_checks': evidence_ref_checks(
+                answer, manifest_files,
+                instructions['files'] if instructions else []),
             'unconfirmed': ([t['path'] + ': ' + str(t.get('reason'))
                              for t in manifest['truncations']
                              if t['path'] not in fetched_paths]

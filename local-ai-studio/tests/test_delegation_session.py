@@ -263,6 +263,62 @@ class CorrectionTest(unittest.TestCase):
         self.assertEqual(parse_evidence_ref('a.py', paths),
                          ('a.py', None))
 
+    def test_multi_range_evidence_and_ref_checks(self):
+        # 複数範囲引用の全照合と根拠種別の提示（§48）。
+        from studio.delegation_session import (
+            evidence_ref_checks, manifest_summary,
+            parse_evidence_ref_ranges)
+        manifest_files = [
+            {'path': 'a.py', 'supplied': True,
+             'supplied_range': [446, 485]},
+            {'path': 'b.py', 'supplied': True,
+             'supplied_range': [1, 40], 'outline_lines': [303, 410]},
+            {'path': 'docs/INVENTORY_20261218.md', 'supplied': True,
+             'supplied_range': [1, 10]}]
+        instruction_files = [{'path': 'CLAUDE.md',
+                              'supplied_range': [1, 80]}]
+        ranges = evidence_ranges(manifest_files, instruction_files)
+        paths = {'a.py', 'b.py', 'CLAUDE.md',
+                 'docs/INVENTORY_20261218.md'}
+        self.assertEqual(
+            parse_evidence_ref_ranges('a.py (446-460行, 470-485行)',
+                                      paths),
+            ('a.py', [(446, 460), (470, 485)]))
+        # ファイル名中の数字を範囲と誤認しない。
+        self.assertEqual(
+            parse_evidence_ref_ranges(
+                'docs/INVENTORY_20261218.md:5-9', paths),
+            ('docs/INVENTORY_20261218.md', [(5, 9)]))
+        # 全範囲が和集合内なら通り、後続範囲が範囲外なら訂正対象。
+        self.assertIsNone(validate_answer(
+            '本文 [根拠: a.py (446-460行, 470-485行)]', 'prose', paths,
+            supplied_ranges=ranges))
+        self.assertIsNotNone(validate_answer(
+            '本文 [根拠: a.py (446-460行, 900-910行)]', 'prose', paths,
+            supplied_ranges=ranges))
+        checks = evidence_ref_checks(
+            '本文 [根拠: a.py:446-460] [根拠: b.py:303] '
+            '[根拠: CLAUDE.md:10-20] [根拠: a.py] '
+            '[根拠: b.py (35-40行, 303行)]',
+            manifest_files, instruction_files)
+        self.assertEqual([c['basis'] for c in checks],
+                         ['supplied', 'outline', 'instruction',
+                          'path_only', 'multiple'])
+        self.assertEqual(checks[4]['ranges'][1]['basis'], 'outline')
+        # manifest要点に索引行の件数・スパンと指示書注入範囲が出る。
+        summary = manifest_summary({
+            'files': manifest_files,
+            'instruction_files': instruction_files})
+        self.assertEqual(summary['files'][1]['outline_lines_count'], 2)
+        self.assertEqual(summary['files'][1]['outline_lines_span'],
+                         [303, 410])
+        self.assertEqual(summary['files'][0]['outline_lines_count'], 0)
+        self.assertIsNone(summary['files'][0]['outline_lines_span'])
+        self.assertEqual(summary['instruction_files_count'], 1)
+        self.assertEqual(
+            summary['instruction_files'][0]['supplied_range'], [1, 80])
+        self.assertIn('存在確認のみ', summary['outline_note'])
+
     def test_outline_lines_recorded_in_manifest(self):
         # 切り捨て時の索引行がmanifestへ記録され照合対象になる（§47）。
         lines = ['def head():', '    pass'] + ['# filler'] * 300 \
