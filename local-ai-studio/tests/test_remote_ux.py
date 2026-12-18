@@ -30,6 +30,10 @@ class RemoteUXTest(unittest.TestCase):
             self.assertLess(html.index(f'id="{listing}"'), html.index(f'id="{editor}"'))
             self.assertRegex(html, rf'<details id="{editor}"')
         self.assertIn('id="settings-result"', html)
+        # 能力表示（§27）: 概要に対象一覧の置き場があり、描画経路がある。
+        self.assertIn('id="target-capabilities"', html)
+        self.assertIn('renderTargetCapabilities(s.targets)',
+                      read_static('remote.js'))
         self.assertIn('aria-live="polite"', html)
         self.assertEqual(html.count('class="settings-save-btn primary"'), 1)
 
@@ -661,7 +665,7 @@ class RemoteUXTest(unittest.TestCase):
                        '$("agent-submit").disabled = '
                        'advancedRunning || noAgent;',
                        '$("agent-id").addEventListener('
-                       '"input", syncAdvancedButtons);',
+                       '"input", () => syncAdvancedButtons());',
                        'syncGhButtons();\n  syncAdvancedButtons();'):
             self.assertIn(marker, js)
         self.assertNotIn(

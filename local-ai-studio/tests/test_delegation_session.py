@@ -9,6 +9,7 @@ from studio.delegation_session import (
     build_file_context, continuation_slice, coverage_declarations,
     coverage_table,
     evidence_refs, fetch_share, normalize_carried_answer,
+    normalize_evidence_ref, summarize_fetched_section,
     parse_fetch_requests,
     parse_file_spec, progress_extension, resolve_budget,
     validate_answer,
@@ -165,6 +166,32 @@ class CorrectionTest(unittest.TestCase):
         # 行範囲付き根拠参照はパス部分で照合され、未知参照にならない。
         self.assertIsNone(validate_answer(
             '本文 [根拠: a.py (128-136)]', 'prose', {'a.py'}))
+        # 表記揺れ（§27）: 空白・コロン・全角・括弧・L・#・装飾を吸収し、
+        # 形式の揺れだけで訂正予算を使わない。未知パスは差し戻しのまま。
+        for ref in ('a.py 128-136', 'a.py:128-136', 'a.py：128',
+                    'a.py (128-136行)', 'a.py L128-L136', 'a.py#128',
+                    '`a.py`', './a.py'):
+            self.assertIsNone(
+                validate_answer(f'本文 [根拠: {ref}]', 'prose', {'a.py'}),
+                ref)
+        self.assertIsNone(validate_answer(
+            '本文 [根拠：a.py 128-136]', 'prose', {'a.py'}))
+        self.assertEqual(
+            normalize_evidence_ref('studio / a.py 1-9', {'studio/a.py'}),
+            'studio/a.py')
+        self.assertIsNotNone(validate_answer(
+            '本文 [根拠: z.py 1-9]', 'prose', {'a.py'}))
+
+    def test_fetched_section_summary_is_extractive(self):
+        # 要約は原文と偽らず、対象・範囲・索引・再取得方法を残す（§27）。
+        section = ('--- studio/a.py (10-40行) ---\n'
+                   'def alpha():\n    return 1\n' + 'x = 1\n' * 200)
+        summary = summarize_fetched_section(section, token_budget=200)
+        self.assertIn('要約（原文ではない）', summary)
+        self.assertIn('studio/a.py (10-40行)', summary)
+        self.assertIn('alpha', summary)
+        self.assertIn('再取得', summary)
+        self.assertLess(len(summary), len(section))
 
     def test_fetch_requests_parsed(self):
         reqs = parse_fetch_requests(

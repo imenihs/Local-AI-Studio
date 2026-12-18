@@ -24,6 +24,7 @@ from .delegation_session import (CORRECTION_MAX, EXTENSION_RATIO, FETCH_MAX,
                                  evidence_refs, fetch_share,
                                  normalize_carried_answer,
                                  parse_fetch_requests, parse_file_spec,
+                                 summarize_fetched_section,
                                  progress_extension,
                                  resolve_budget, sha256_text,
                                  validate_answer, validate_coverage)
@@ -589,19 +590,34 @@ class DelegateService:
                 memo = answer[:2000]
                 # 積み上げ総量が文脈上限を超えると生成が全損する
                 # （実機: 2往復目で context budget insufficient）。
-                # 古い取得分から省略し、省略した事実と証拠参照が
-                # manifestに残ることを明示する。最新取得分は残す。
+                # 古い取得分は黙って捨てず決定的抽出要約へ置換し（§27）、
+                # 要約でも収まらなければ古い要約から落として件数を明示する。
+                # 最新取得分は残す。
                 omitted = 0
+                summarized = 0
                 while len(fetched_sections) > 1 and estimate(
                         full_prompt + memo
                         + '\n\n'.join(fetched_sections)) > ceiling_tokens - 2800:
-                    fetched_sections.pop(0)
+                    oldest = fetched_sections.pop(0)
+                    if oldest.startswith('【要約'):
+                        omitted += 1
+                    else:
+                        fetched_sections.insert(
+                            0, summarize_fetched_section(oldest))
+                        summarized += 1
+                        if estimate(full_prompt + memo + '\n\n'.join(
+                                fetched_sections)) <= ceiling_tokens - 2800:
+                            break
+                        fetched_sections.pop(0)
+                        omitted += 1
                     omitted += 1
                 current_prompt = (full_prompt + '\n\n【前回メモ】\n' + memo
                                   + ('\n（文脈予算のため古い追加取得'
+                                     + str(summarized)
+                                     + '件は要約へ置換、'
                                      + str(omitted)
                                      + '件は本文を省略。証拠参照はmanifestに残る）'
-                                     if omitted else '')
+                                     if omitted or summarized else '')
                                   + '\n\n【追加取得結果】\n'
                                   + '\n\n'.join(fetched_sections)
                                   + '\n\n上記を踏まえて依頼へ回答すること。'

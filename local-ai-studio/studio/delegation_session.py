@@ -262,7 +262,7 @@ def continuation_slice(path, start, end, supplied_ranges):
     return covered_end + 1, end, True
 
 
-_EVIDENCE_RE = re.compile(r'\[根拠:\s*([^\]]+)\]')
+_EVIDENCE_RE = re.compile(r'\[根拠[:：]\s*([^\]]+)\]')
 _COVERAGE_RE = re.compile(r'\[カバレッジ:\s*([^=\]]+)=([^\]]+)\]')
 
 
@@ -390,6 +390,64 @@ def parse_fetch_requests(answer):
     return []
 
 
+# 行範囲の付け方（空白・コロン・括弧・行/行目・L・#）の末尾パターン。
+_EVIDENCE_RANGE_RE = re.compile(
+    r'(?:\s*\([^)]*\)|\s*[:：#]\s*L?\d+(?:\s*[-~〜]\s*L?\d*)?'
+    r'|\s+L?\d+(?:\s*[-~〜]\s*L?\d*)?\s*(?:行目?)?'
+    r'|\s*[-~〜]\s*\d+\s*(?:行目?)?)\s*$')
+
+
+def normalize_evidence_ref(ref, manifest_paths):
+    """根拠参照をmanifest実在パスへ正規化する。無ければNone。
+
+    表記揺れ（§27）: 行範囲の付け方、引用符・バッククォート、
+    先頭./、バックスラッシュ、空白入りスラッシュを吸収する。
+    パス自体の推測はしない。未知パスは未知のまま返す対象になる。
+    """
+    if not isinstance(ref, str):
+        return None
+    text = ref.strip().strip('`"\'')
+    candidates = [text]
+    stripped = _EVIDENCE_RANGE_RE.sub('', text).strip().strip('`"\'')
+    if stripped != text:
+        candidates.append(stripped)
+    for cand in list(candidates):
+        cand = cand.replace('\\', '/')
+        cand = re.sub(r'\s*/\s*', '/', cand)
+        if cand.startswith('./'):
+            cand = cand[2:]
+        if cand not in candidates:
+            candidates.append(cand)
+    for cand in candidates:
+        if cand in manifest_paths:
+            return cand
+    return None
+
+
+def summarize_fetched_section(section, token_budget=400):
+    """追加取得セクションの決定的抽出要約（§27）。
+
+    文脈積み上げで古い取得分を落とす代わりに、対象・行範囲・
+    定義/見出し索引・再取得方法だけを残す。要約は原文ではない
+    ことを明示し、モデルの生成文は使わない（証拠にしない）。
+    """
+    lines = section.splitlines()
+    header = lines[0] if lines else ''
+    m = re.match(r'---\s+(\S+)\s+\((\d+)-(\d+)行\)\s*---', header)
+    if m:
+        path, start = m.group(1), int(m.group(2))
+        title = f'{path} ({m.group(2)}-{m.group(3)}行)'
+    else:
+        path, start, title = '', 1, header.strip('- ')[:80]
+    outline = _outline('\n'.join(lines[1:]), start, max_entries=60,
+                       path=path)
+    body = ['【要約（原文ではない）】' + title]
+    if outline:
+        body.append('索引: ' + ' / '.join(outline))
+    body.append('原文が必要なら追加取得要求で範囲を指定して再取得すること。')
+    return fit_text('\n'.join(body), max(80, int(token_budget)))
+
+
 def evidence_refs(answer):
     """回答中の [根拠: path] 参照を列挙する。妥当性は判定しない。"""
     if not isinstance(answer, str):
@@ -414,11 +472,10 @@ def validate_answer(answer, output_format, manifest_paths):
         if not isinstance(obj, dict):
             return ('JSONオブジェクトではない', 'オブジェクト形式で返すこと')
     refs = evidence_refs(answer)
-    # [根拠: path (128-136)] のような行範囲付き表記は、パス部分で
-    # 照合する。行範囲の妥当性は意味判断になるため判定しない。
+    # 行範囲付き・装飾付き表記はパス部分へ正規化して照合する（§27）。
+    # 行範囲の妥当性は意味判断になるため判定しない。
     unknown = [r for r in refs
-               if re.sub(r'\s*\([^)]*\)\s*$', '',
-                         r.split(':')[0]).strip() not in manifest_paths]
+               if normalize_evidence_ref(r, manifest_paths) is None]
     if unknown:
         allowed = ', '.join(sorted(manifest_paths)) or '（引用可能なファイルなし。根拠参照を付けないこと）'
         return ('根拠参照が文脈manifestに存在しない: ' + ', '.join(unknown),

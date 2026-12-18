@@ -1276,7 +1276,7 @@ class AccessibilityUiTest(unittest.TestCase):
         remote = (ROOT / "static" / "remote.html").read_text(
             encoding="utf-8")
         self.assertEqual(remote.count('class="table-scroll" tabindex="0"'),
-                         7)
+                         8)
         self.assertIn('aria-label="監査ログ一覧（横スクロール可能）"',
                       remote)
         self.assertIn('<pre id="ssh-result" class="result" tabindex="0"',

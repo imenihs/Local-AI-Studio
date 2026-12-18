@@ -50,7 +50,11 @@ window.fetch = async (url, opts={}) => {
  if(path.endsWith('/remote/status')) return respond({
  ssh_enabled:fixtureRemote.allow_ssh,ssh_targets:Object.keys(fixtureRemote.ssh_targets),
  agent_enabled:fixtureRemote.agent.enabled,agents:fixtureAgents,github_enabled:fixtureRemote.allow_github_source,
- github_sources:Object.keys(fixtureRemote.github_sources),host_test_execution_enabled:true});
+ github_sources:Object.keys(fixtureRemote.github_sources),host_test_execution_enabled:true,
+ descriptor_version:1,targets:[{resource_id:'workspace:self',adapter_id:'local_workspace',
+ enabled:true,online:true,capabilities:[{operation_id:'source.read',available:true,unavailable_reason:null},
+ {operation_id:'exec.inspect',available:false,unavailable_reason:'対象環境の実証が未完了'}],
+ environments:[{mode:'inspect',available:true},{mode:'operational',available:false,unavailable_reason:'目的別の操作・承認・復旧契約で扱う'}]}]});
  if(path.endsWith('/remote/settings')){
    if(fixtureRole==='reader')return respond({detail:'Forbidden'},403);
    if(method==='PUT'){
@@ -100,6 +104,10 @@ CHECK = r"""
  try {
   await tick(); await tick();
   for(const id of ['status','flow-ssh','flow-agent','flow-github','settings','resource-grants']) await nav(id);
+  await nav('status');
+  await tick(); await tick(); await tick();
+  assert(el('target-capabilities').textContent.includes('workspace:self'),'capability target shown: '+el('target-capabilities').textContent.slice(0,200)+' / cards: '+el('status-cards').textContent.slice(0,200)+' / errors: '+errors.join(';'));
+  assert(el('target-capabilities').textContent.includes('exec.inspect：未提供'),'capability unavailable shown');
   await nav('flow-ssh');
   if(fixtureRole==='reader'){
    assert(el('ssh-editor').hidden,'reader editor hidden');
@@ -290,7 +298,11 @@ class RemoteBrowserTest(unittest.TestCase):
             root = Path(tmp)
             static = root / 'static'
             static.mkdir()
-            for name in ('remote.css','remote.js','remote-settings.js'):
+            for name in ('remote.css','remote-components.css',
+                         'remote-accessibility.css','remote.js',
+                         'remote-ops.js','remote-admin.js',
+                         'remote-settings.js','remote-settings-save.js',
+                         'remote-settings-grants.js'):
                 shutil.copyfile(ROOT / name, static / name)
             html = (ROOT / 'remote.html').read_text(encoding='utf-8')
             html = html.replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\' \'unsafe-inline\'; style-src \'self\'; connect-src \'none\'">',1)

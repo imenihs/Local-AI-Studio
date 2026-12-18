@@ -428,7 +428,36 @@ async function loadStatus() {
     if (listError) $("settings-agents").textContent = "端末一覧の取得に失敗しました。";
     else renderSettingsAgents(agents);
   }
+  renderTargetCapabilities(s.targets);
   updateStepBadges();
+}
+// 対象・環境の能力表示（DESIGN_RECORD §27）。remote_statusのtargetsを
+// そのまま同じ形で出し、操作入口は増やさない。値は必ずエスケープする。
+function renderTargetCapabilities(targets) {
+  const box = $("target-capabilities");
+  if (!box) return;
+  if (!Array.isArray(targets) || !targets.length) {
+    box.innerHTML = "<p class='note'>対象の能力情報を取得できませんでした。状態を更新してください。</p>";
+    return;
+  }
+  const capText = (t) => (t.capabilities || []).map((c) =>
+    htmlText(c.operation_id) + (c.available ? "：可" :
+      "：未提供（" + htmlText(c.unavailable_reason || "理由未提示") + "）")
+  ).join("<br>");
+  const envText = (t) => (t.environments || []).map((e) =>
+    htmlText(e.mode) + (e.available ? "：可" :
+      "：未提供" + (e.unavailable_reason ?
+        "（" + htmlText(e.unavailable_reason) + "）" : ""))
+  ).join("<br>");
+  box.innerHTML = "<table><caption>対象ごとの能力・未提供理由・環境</caption>" +
+    "<tr><th scope='col'>対象</th><th scope='col'>状態</th>" +
+    "<th scope='col'>能力</th><th scope='col'>環境</th></tr>" +
+    targets.map((t) => "<tr><td>" + htmlText(t.resource_id) + "</td><td>" +
+      (t.enabled ? "有効" : "無効") + " / " +
+      (t.online === true ? "オンライン" :
+       t.online === false ? "オフライン" : "接続状態不明") +
+      "</td><td>" + capText(t) + "</td><td>" + envText(t) +
+      "</td></tr>").join("") + "</table>";
 }
 // 端末ジョブ一覧の取得失敗は生エラーだけにせず、表示中が前回取得分
 // か切替前の端末分か初回未表示かと、次アクションを示す（タスクBH）。
@@ -542,7 +571,7 @@ $("refresh").onclick = async () => {
   }
 };
 $("ssh-target").onchange = () => { updateStepBadges(); syncProbeButtons(); syncAdvancedButtons(); };
-$("agent-id").addEventListener("input", syncAdvancedButtons);
+$("agent-id").addEventListener("input", () => syncAdvancedButtons());
 $("agent-probe-target").onchange = () => { agentProbeTarget = null; updateStepBadges(); syncProbeButtons(); loadAgentJobs().catch(showAgentJobsLoadError); };
 // 接続確認は対象が未登録・未選択の間は押せないようにする（押してから
 // 「未登録です」とだけ出る経路を塞ぐ）。確認中・高度操作中は、状態の
