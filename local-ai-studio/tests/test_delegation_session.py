@@ -8,8 +8,9 @@ from studio.delegation_session import (
     BUDGET_CLASSES, MEANING_JUDGMENT_INVENTORY, SessionStore,
     build_file_context, continuation_slice, coverage_declarations,
     coverage_table,
-    evidence_refs, parse_fetch_requests, parse_file_spec,
-    progress_extension, resolve_budget, validate_answer,
+    evidence_refs, fetch_share, parse_fetch_requests,
+    parse_file_spec, progress_extension, resolve_budget,
+    validate_answer,
     validate_coverage)
 
 
@@ -21,6 +22,11 @@ class BudgetTest(unittest.TestCase):
         self.assertEqual(resolve_budget(budget_seconds=42), (42, 'custom'))
         self.assertEqual(BUDGET_CLASSES,
                          {'quick': 120, 'standard': 300, 'deep': 600})
+
+    def test_fetch_share_keeps_continuation_usable(self):
+        # 2回目の取得でも数行だけにならない配分であること。
+        self.assertGreater(fetch_share(16384, 5500, 2900, 1), 4000)
+        self.assertEqual(fetch_share(8192, 7000, 3000, 1), 600)
 
     def test_progress_extension_only_when_remaining_is_low(self):
         self.assertEqual(progress_extension(120, 118, False), 60.0)

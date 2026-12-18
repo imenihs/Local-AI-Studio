@@ -21,8 +21,9 @@ from .context import ceiling
 from .delegation_session import (CORRECTION_MAX, EXTENSION_RATIO, FETCH_MAX,
                                  SessionStore, build_file_context,
                                  continuation_slice, coverage_table,
-                                 evidence_refs, parse_fetch_requests,
-                                 parse_file_spec, progress_extension,
+                                 evidence_refs, fetch_share,
+                                 parse_fetch_requests, parse_file_spec,
+                                 progress_extension,
                                  resolve_budget, sha256_text,
                                  validate_answer, validate_coverage)
 from .project_instructions import collect_instructions, require_instructions
@@ -471,10 +472,9 @@ class DelegateService:
                         # 予約不足だと上限を数トークン超えて全損する（実機）。
                         # 往復を重ねても積み上げ総量が予算を超えないよう、
                         # 既取得分を引いた残りを分ける。
-                        fetch_budget = max(0, ceiling_tokens
-                                           - estimate(full_prompt)
-                                           - fetched_tokens - 7000)
-                        share = max(200, fetch_budget // max(1, len(fresh)))
+                        share = fetch_share(
+                            ceiling_tokens, estimate(full_prompt),
+                            fetched_tokens, len(fresh))
                         section_text = fit_text(got['text'], share)
                         truncated_fetch = len(section_text) < len(got['text'])
                         if truncated_fetch and section_text \

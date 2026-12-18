@@ -79,6 +79,18 @@ def progress_extension(budget, counted, already_extended):
     return budget * EXTENSION_RATIO
 
 
+def fetch_share(ceiling_tokens, prompt_tokens, fetched_tokens, requests):
+    """追加取得1件あたりの文脈配分（推定トークン）。
+
+    生成・system・メモ分の予約は2500トークン。予約が大きすぎると
+    2回目以降の取得が数行だけになり、続き取得が実用にならない
+    （実機確認）。最低600トークンは確保し、上限超過は生成側の
+    文脈不足エンベロープで明示する。
+    """
+    budget = max(0, ceiling_tokens - prompt_tokens - fetched_tokens - 2500)
+    return max(600, budget // max(1, requests))
+
+
 def sha256_text(text):
     return hashlib.sha256(text.encode('utf-8')).hexdigest()
 
