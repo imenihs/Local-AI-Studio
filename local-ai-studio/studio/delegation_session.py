@@ -267,7 +267,8 @@ def coverage_declarations(answer, output_format='prose'):
             for m in _COVERAGE_RE.finditer(answer)}
 
 
-def validate_coverage(answer, output_format, required_paths):
+def validate_coverage(answer, output_format, required_paths,
+                      incomplete_paths=()):
     """切り捨て/未供給ファイルの申告網羅を検証する。
 
     戻り値は (未申告パス一覧, 未確認申告パス一覧)。未申告は差し戻し
@@ -275,7 +276,13 @@ def validate_coverage(answer, output_format, required_paths):
     モデルが「不要」と判断する自由は残し、黙った欠落だけを防ぐ。
     """
     declared = coverage_declarations(answer, output_format)
-    missing = [p for p in required_paths if p not in declared]
+    incomplete = set(incomplete_paths)
+    # 追加取得自体が切り捨てられた範囲は「追加取得済」と申告しても
+    # 未完了として差し戻す。続き取得か未確認申告が必要。
+    missing = [p for p in required_paths
+               if p not in declared
+               or (p in incomplete
+                   and declared.get(p, '').startswith('追加取得済'))]
     unconfirmed = [p for p in required_paths
                    if declared.get(p, '').startswith('未確認')]
     return missing, unconfirmed
@@ -286,7 +293,9 @@ def coverage_table(manifest_files):
     lines = []
     for f in manifest_files:
         rng = f.get('range') or [None, None]
-        if f.get('via') == 'fetch_request':
+        if f.get('via') == 'fetch_request' and f.get('truncated'):
+            state = '追加取得（一部のみ、続きあり）'
+        elif f.get('via') == 'fetch_request':
             state = '追加取得済'
         elif not f.get('supplied'):
             state = '未供給'

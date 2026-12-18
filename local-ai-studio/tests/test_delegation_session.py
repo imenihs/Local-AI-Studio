@@ -156,6 +156,17 @@ class CoverageTest(unittest.TestCase):
         self.assertIn('a.py: 供給済', table)
         self.assertIn('b.py: 未供給', table)
 
+    def test_incomplete_fetch_cannot_declare_complete(self):
+        missing, unconf = validate_coverage(
+            '[カバレッジ: b.py=追加取得済] 本文', 'prose', ['b.py'],
+            incomplete_paths={'b.py'})
+        self.assertEqual(missing, ['b.py'])
+        missing, unconf = validate_coverage(
+            '[カバレッジ: b.py=未確認] 本文', 'prose', ['b.py'],
+            incomplete_paths={'b.py'})
+        self.assertEqual(missing, [])
+        self.assertEqual(unconf, ['b.py'])
+
     def test_fair_allocation_keeps_later_files(self):
         # 先頭の大きなファイルが予算を使い切らず、後方にも本文が残る。
         data = {'big.py': 'x' * 4000, 'later.py': 'y' * 400}

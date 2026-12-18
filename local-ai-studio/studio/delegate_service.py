@@ -337,8 +337,11 @@ class DelegateService:
                 + ('\n切り捨て/未供給ファイル（' + ', '.join(truncated_paths)
                    + '）の未供給範囲の内容を推測で書いてはならない。'
                      '最終回答では、これら全件について冒頭に '
-                     '[カバレッジ: path=追加取得済] または '
-                     '[カバレッジ: path=未確認] の申告を付けること。'
+                     '[カバレッジ: 実パス=追加取得済] または '
+                     '[カバレッジ: 実パス=未確認] の申告を付けること。'
+                     'pathという文字そのものではなく実際のファイルパスを'
+                     '書くこと。追加取得が一部のみの場合は追加取得済と'
+                     '申告せず、続きを取得するか未確認と申告すること。'
                      '申告が無い回答は差し戻される。未確認と申告した場合は'
                      '部分回答として記録される。'
                    if truncated_paths else ''))
@@ -366,6 +369,8 @@ class DelegateService:
         seen_fetch = set()
         fetched_sections = []
         fetched_paths = set()
+        incomplete_paths = set()
+        next_starts = {}
         supplied_ranges = [
             {'path': f['path'], 'range': f['supplied_range']}
             for f in manifest_files if f.get('supplied_range')]
@@ -488,7 +493,13 @@ class DelegateService:
                             f"--- {r['path']} ({start}-{supplied_end}行) ---\n"
                             + section_text + note)
                         manifest_paths.add(r['path'])
-                        fetched_paths.add(r['path'])
+                        if truncated_fetch:
+                            incomplete_paths.add(r['path'])
+                            next_starts[r['path']] = next_start
+                            fetched_paths.discard(r['path'])
+                        else:
+                            incomplete_paths.discard(r['path'])
+                            fetched_paths.add(r['path'])
                         supplied_ranges.append(
                             {'path': r['path'],
                              'range': [start, supplied_end]})
@@ -535,7 +546,8 @@ class DelegateService:
                 required = [p for p in truncated_paths
                             if p not in fetched_paths]
                 missing, declared_unconfirmed = validate_coverage(
-                    answer, output_format, required)
+                    answer, output_format, required,
+                    incomplete_paths=incomplete_paths)
                 if missing and corrections < CORRECTION_MAX:
                     corrections += 1
                     attempts.append({'kind': 'correction',
@@ -543,8 +555,10 @@ class DelegateService:
                                               + ', '.join(missing),
                                      'attempt': corrections})
                     example = json.dumps({'fetch_requests': [
-                        {'path': p, 'start': 1, 'end': 400,
-                         'reason': '未供給範囲の確認'} for p in missing]},
+                        {'path': p,
+                         'start': next_starts.get(p, 1),
+                         'end': next_starts.get(p, 1) + 399,
+                         'reason': '未供給範囲の続き確認'} for p in missing]},
                         ensure_ascii=False)
                     current_prompt = (
                         full_prompt + '\n\n【前回回答】\n' + answer[:12000]
@@ -552,7 +566,7 @@ class DelegateService:
                           'カバレッジ申告が無い: ' + ', '.join(missing)
                         + '。追加取得する場合は ' + example
                         + ' の形式で要求すること。取得せず回答する場合は'
-                          '各ファイルに [カバレッジ: path=未確認] を付けて'
+                          '各ファイルに [カバレッジ: 実パス=未確認] を付けて'
                           '再回答すること。黙って欠落させてはならない。')
                     continue
                 if missing:
