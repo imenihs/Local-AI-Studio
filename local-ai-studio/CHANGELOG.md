@@ -24,6 +24,10 @@
 - 再試行ごとに計測をリセットし、試行単位の値を混在させない。
 - 同一フレームでthinkingとcontentが同時に届いた場合は、順序を推測せず「同時」と記録。
 
+## 0.34.4（2026-12-18）
+
+- R-02（Python機能分割）: 600〜764行のPython 9件を機能で分割した。resource_grants（確認・予約・再起動照合）、git_tools（秘匿・パス判定）、github_source/exit_ops（記録・輸送・照会）、model_updates（照会・状態判定）、remote_settings（設定検証）、agent/fixed_operations（検査・後片付け）、agent/resident（ログ・ロック・pid）、engine（推論配線）、chats_api（プロジェクト・リンク・全体ルール）。定義移動分は元モジュールから再exportしimport互換と動作は変えていない。agent_bundle収録へ新モジュール2件を追加。あわせてremote.js分割後に単体読込のままだった監査・モデルUI契約テストを連結ヘルパーへ移行し、検証log_tailにFAIL/ERROR一覧と要約を残すよう修正した。認証後本番画面の通し確認は未実施。
+
 ## 0.34.3（2026-12-18）
 
 - R-02（Web UI階層整理）: dev画面のJSON直書き3欄（編集行範囲・厳密な編集内容・開発計画）を意味ごとの入力欄（ファイル・開始／終了行、置換前後／全文、工程・代替経路）へ置き換えた。remote画面の設定全体保存入口を上部バナーの「設定を保存」1か所へ一本化し、SSH／GitHub編集欄は「一覧へ反映（未保存）」とした（資源割当は別保存のまま）。remote.js・remote-settings.js・dev.htmlインラインscript・各CSS（index/dev/remote）を機能で分割し、配信・公開列挙をそろえた。UI_LAYOUTのボタン全量を現行に合わせた。認証後本番画面の通し確認は未実施。
