@@ -445,6 +445,59 @@ class SessionStoreConcurrencyTest(unittest.TestCase):
             self.assertEqual(none['records'], 0)
             self.assertEqual(none['by_budget_class'], {})
 
+    def test_budget_guidance_request_bands_and_missing(self):
+        # §38: 依頼量帯層別と欠測区別。欠測は分母から除く。
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            # quick: 軽い依頼でcomplete、依頼量欠測でpartial（古い記録）。
+            store.create({
+                'role': 'review', 'model': 'gemma', 'thinking': False,
+                'status': 'complete', 'elapsed_seconds': 10.0,
+                'manifest': {'budget_class': 'quick',
+                             'input_breakdown': {
+                                 'full_prompt_tokens': 500}},
+                'progress_summary': {'budget_used_percent': 10.0,
+                                     'budget_extended': False,
+                                     'thinking_chars_per_minute': 0.0}})
+            store.create({
+                'role': 'review', 'model': 'gemma', 'thinking': False,
+                'status': 'partial', 'elapsed_seconds': 100.0,
+                'manifest': {'budget_class': 'quick'}})
+            # standard: 重い依頼でpartial、延長実測あり。
+            store.create({
+                'role': 'review', 'model': 'gemma', 'thinking': False,
+                'status': 'partial', 'elapsed_seconds': 300.0,
+                'manifest': {'budget_class': 'standard',
+                             'input_breakdown': {
+                                 'full_prompt_tokens': 7000}},
+                'progress_summary': {'budget_used_percent': 100.0,
+                                     'budget_extended': True,
+                                     'thinking_chars_per_minute': 0.0}})
+            guidance = store.list(limit=10)['budget_guidance']
+            quick = guidance['by_budget_class']['quick']
+            # 延長率は実測1件だけが分母で、欠測1件を明示する。
+            self.assertEqual(quick['extended_rate'], 0.0)
+            self.assertEqual(quick['extended_measured'], 1)
+            self.assertEqual(quick['extended_missing'], 1)
+            self.assertEqual(quick['avg_request_tokens'], 500.0)
+            self.assertEqual(quick['request_tokens_missing'], 1)
+            self.assertEqual(quick['budget_used_missing'], 1)
+            standard = guidance['by_budget_class']['standard']
+            self.assertEqual(standard['avg_request_tokens'], 7000.0)
+            self.assertEqual(standard['extended_rate'], 1.0)
+            bands = guidance['by_request_band']
+            self.assertEqual(
+                sum(b['records'] for b in bands.values()),
+                guidance['records'])
+            self.assertEqual(bands['lt_1000']['records'], 1)
+            self.assertEqual(
+                bands['lt_1000']['by_budget_class']['quick']
+                ['complete_rate'], 1.0)
+            self.assertEqual(bands['unknown']['records'], 1)
+            self.assertEqual(
+                bands['gte_6000']['by_budget_class']['standard']
+                ['statuses'], {'partial': 1})
+
     def test_update_if_status_guards_final_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = SessionStore(Path(tmp) / 'sessions.json')

@@ -1,5 +1,6 @@
-# 投入時の予算クラス目安（§37）。過去の委任実績を集計して判断材料だけを
-# 出す。自動で予算を変えず、推奨クラスの自動判定もしない。
+# 投入時の予算クラス目安（§37・§38）。過去の委任実績を集計して判断
+# 材料だけを出す。自動で予算を変えず、推奨クラスの自動判定もしない。
+# §38: 依頼量帯で層別し、欠測は分母から除いて件数を明示する。
 """Budget guidance aggregated from past delegation sessions."""
 from collections import Counter
 
@@ -20,6 +21,37 @@ def _thinking_key(value):
 def _avg(values):
     values = [v for v in values if isinstance(v, (int, float))]
     return round(sum(values) / len(values), 1) if values else None
+
+
+# 依頼量帯（§38）。full_prompt_tokens（推定トークン）で分ける。
+# 実績が薄い帯の率を隠す固定閾値は置かず、件数を明示して出す。
+REQUEST_BANDS = ('unknown', 'lt_1000', '1000_2999', '3000_5999',
+                 'gte_6000')
+
+
+def _request_tokens(session):
+    breakdown = (session.get('manifest') or {}).get('input_breakdown') or {}
+    value = breakdown.get('full_prompt_tokens')
+    return value if isinstance(value, (int, float)) else None
+
+
+def _request_band(value):
+    if value is None:
+        return 'unknown'
+    if value < 1000:
+        return 'lt_1000'
+    if value < 3000:
+        return '1000_2999'
+    if value < 6000:
+        return '3000_5999'
+    return 'gte_6000'
+
+
+def _measured(values):
+    """平均と実測・欠測件数。欠測を実測0と混同しない（§38）。"""
+    numeric = [v for v in values if isinstance(v, (int, float))]
+    return {'avg': _avg(numeric), 'measured': len(numeric),
+            'missing': len(values) - len(numeric)}
 
 
 def summarize_budget_history(sessions, model=None, thinking=None):
@@ -48,29 +80,73 @@ def summarize_budget_history(sessions, model=None, thinking=None):
     classes = {}
     for name, group in sorted(by_class.items()):
         progress = [s.get('progress_summary') or {} for s in group]
+        # 延長率は実測がある記録だけを分母にする（§38）。古い記録の
+        # 欠測を「延長なし」と数えると実態より低く見えるため。
+        extended = [p.get('budget_extended') for p in progress
+                    if isinstance(p.get('budget_extended'), bool)]
+        request = _measured([_request_tokens(s) for s in group])
+        used = _measured([p.get('budget_used_percent') for p in progress])
+        thinking_rate = _measured(
+            [p.get('thinking_chars_per_minute') for p in progress])
+        elapsed = _measured([s.get('elapsed_seconds') for s in group])
         classes[name] = {
             'records': len(group),
             'statuses': dict(Counter(s.get('status') for s in group)),
             'complete_rate': round(
                 sum(1 for s in group if s.get('status') == 'complete')
                 / len(group), 3),
-            'extended_rate': round(
-                sum(1 for p in progress if p.get('budget_extended'))
-                / len(group), 3),
-            'avg_budget_used_percent': _avg(
-                [p.get('budget_used_percent') for p in progress]),
-            'avg_thinking_chars_per_minute': _avg(
-                [p.get('thinking_chars_per_minute') for p in progress]),
-            'avg_elapsed_seconds': _avg(
-                [s.get('elapsed_seconds') for s in group]),
+            'extended_rate': (round(
+                sum(1 for v in extended if v) / len(extended), 3)
+                if extended else None),
+            'extended_measured': len(extended),
+            'extended_missing': len(group) - len(extended),
+            'avg_budget_used_percent': used['avg'],
+            'budget_used_measured': used['measured'],
+            'budget_used_missing': used['missing'],
+            'avg_thinking_chars_per_minute': thinking_rate['avg'],
+            'thinking_rate_measured': thinking_rate['measured'],
+            'thinking_rate_missing': thinking_rate['missing'],
+            'avg_elapsed_seconds': elapsed['avg'],
+            'elapsed_measured': elapsed['measured'],
+            'elapsed_missing': elapsed['missing'],
+            # 選択偏りを読めるよう平均依頼量を併記する（§38）。
+            'avg_request_tokens': request['avg'],
+            'request_tokens_measured': request['measured'],
+            'request_tokens_missing': request['missing'],
         }
+    # 依頼量帯×クラス層別（§38）。重い依頼が大きいクラスへ集まる
+    # 選択偏りを、全体の完了率の逆転と混同せずに読める形にする。
+    bands = {}
+    for band in REQUEST_BANDS:
+        band_rows = [s for s in rows
+                     if _request_band(_request_tokens(s)) == band]
+        band_classes = {}
+        for name in sorted(by_class):
+            group = [s for s in band_rows
+                     if ((s.get('manifest') or {}).get('budget_class')
+                         or 'custom') == name]
+            if not group:
+                continue
+            band_classes[name] = {
+                'records': len(group),
+                'statuses': dict(Counter(s.get('status') for s in group)),
+                'complete_rate': round(
+                    sum(1 for s in group if s.get('status') == 'complete')
+                    / len(group), 3),
+            }
+        bands[band] = {'records': len(band_rows),
+                       'by_budget_class': band_classes}
     return {
         'basis': 'past_delegation_sessions',
         'model': model,
         'thinking': thinking,
         'records': len(rows),
         'by_budget_class': classes,
+        'by_request_band': bands,
         'note': ('過去実績の集計であり、自動で予算は変更しない。'
                  '推奨クラスの自動判定もしない。件数が少ない'
-                 '組み合わせの目安は信頼度が低い。'),
+                 '組み合わせの目安は信頼度が低い。クラス間の完了率の'
+                 '差は依頼量帯（by_request_band）と平均依頼量'
+                 '（avg_request_tokens）を併せて読むこと。欠測項目は'
+                 '分母から除き、欠測件数を明示する。'),
     }
