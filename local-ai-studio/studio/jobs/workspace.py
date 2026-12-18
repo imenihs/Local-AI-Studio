@@ -9,6 +9,7 @@ allow_source_read の明示許可が前提。親候補の引き継ぎ判定（pa
 import json, os
 from pathlib import Path
 from .paths import DENY, MAX_FILE, digest, require_editable_file, safe_name, source_path
+from ..remote_ops.masking import mask_secrets
 
 
 class JobWorkspaceMixin:
@@ -152,7 +153,7 @@ class JobWorkspaceMixin:
                 if cur_path is not None and (rel<cur_path or (rel==cur_path and i<=cur_line)):continue
                 for term in terms:
                     if term in line:
-                        matches.append({'path':rel,'line':i,'term':term,'excerpt':line.strip()[:300]})
+                        matches.append({'path':rel,'line':i,'term':term,'excerpt':mask_secrets(line.strip())[:300]})
                         break
                 if len(matches)>=max_hits:truncated=True;break
             if len(matches)>=max_hits:break

@@ -1,0 +1,105 @@
+# 共通作業セッション第一スライス（設計ID B/T）。
+# 既存の委任セッションを壊さず、作業の最小記録と親子リンクを足す層。
+# 証拠は実操作結果の参照だけを登録し、モデルの生成文を証拠にしない。
+"""Common work session minimal records (first slice)."""
+import json, os, time, uuid
+from pathlib import Path
+
+WORK_SESSION_KEEP = 200
+# 状態は確定設計の語彙に寄せる。委任側の complete は completed へ写す。
+STATUS_MAP = {'complete': 'completed', 'partial': 'partial',
+              'budget_exceeded': 'budget_exhausted',
+              'model_idle': 'interrupted', 'waiting_resource': 'waiting_resource',
+              'format_error': 'failed', 'cancelled': 'cancelled',
+              'failed': 'failed', 'running': 'running', 'rejected': 'partial'}
+
+
+def evidence_from_manifest(manifest_files):
+    """供給ファイルの実取得参照だけを証拠として取り出す。
+
+    本文やモデル生成文は含めない。パス・SHA・供給範囲・切り捨て有無だけ。
+    """
+    out = []
+    for f in manifest_files or []:
+        if not isinstance(f, dict) or not f.get('path'):
+            continue
+        out.append({'kind': 'file_read', 'path': f['path'],
+                    'sha256': f.get('sha256'),
+                    'range': f.get('supplied_range') or f.get('range'),
+                    'truncated': bool(f.get('truncated')),
+                    'supplied': bool(f.get('supplied')),
+                    'via': f.get('via') or 'initial'})
+    return out
+
+
+class WorkSessionStore:
+    """作業セッションの永続記録。runtime配下JSON、直近200件。"""
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def _load(self):
+        try:
+            data = json.loads(self.path.read_text(encoding='utf-8'))
+            return data if isinstance(data, list) else []
+        except (OSError, ValueError):
+            return []
+
+    def _save(self, sessions):
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.path.with_suffix('.tmp')
+        tmp.write_text(json.dumps(sessions[-WORK_SESSION_KEEP:],
+                                  ensure_ascii=False), encoding='utf-8')
+        os.replace(tmp, self.path)
+
+    def create(self, record):
+        record = dict(record)
+        record.setdefault('work_session_id', uuid.uuid4().hex[:16])
+        record.setdefault('created_at', time.time())
+        record.setdefault('updated_at', record['created_at'])
+        record.setdefault('status', 'running')
+        record.setdefault('delegation_ids', [])
+        record.setdefault('job_ids', [])
+        record.setdefault('evidence_refs', [])
+        record.setdefault('checkpoint', {})
+        sessions = self._load()
+        sessions.append(record)
+        self._save(sessions)
+        return record
+
+    def get(self, work_session_id):
+        for s in self._load():
+            if s.get('work_session_id') == work_session_id:
+                return s
+        return None
+
+    def list(self, limit=20, status=None):
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise ValueError('limit must be an integer in 1..100')
+        sessions = self._load()
+        if status is not None:
+            sessions = [s for s in sessions if s.get('status') == status]
+        out = []
+        for s in reversed(sessions[-limit:]):
+            out.append({
+                'work_session_id': s.get('work_session_id'),
+                'status': s.get('status'), 'goal': s.get('goal'),
+                'workspace': s.get('workspace'),
+                'parent_work_session_id': s.get('parent_work_session_id'),
+                'delegation_ids': s.get('delegation_ids') or [],
+                'job_ids': s.get('job_ids') or [],
+                'evidence_count': len(s.get('evidence_refs') or []),
+                'created_at': s.get('created_at'),
+                'updated_at': s.get('updated_at'),
+            })
+        return {'work_sessions': out, 'total': len(sessions)}
+
+    def update(self, work_session_id, **fields):
+        sessions = self._load()
+        for s in sessions:
+            if s.get('work_session_id') == work_session_id:
+                s.update(fields)
+                s['updated_at'] = time.time()
+                self._save(sessions)
+                return s
+        return None

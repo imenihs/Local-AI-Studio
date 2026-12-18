@@ -14,7 +14,7 @@ try:
         PROTOCOL_VERSION, SHA256_RE, SHA_RE, SHELL_NAMES, SPECIAL_NAMES,
         StateCorruptError, WORKTREE_ID_RE, _atomic_write, _check_corrupt_marker,
         _clean_env, _err, _ok, _quarantine_corrupt, _sha256_bytes,
-        is_secret_name)
+        is_secret_name, mask_secrets)
     from . import process_tree as _ptree
 except ImportError:
     from agent_common import (  # noqa: F401
@@ -24,7 +24,7 @@ except ImportError:
         PROTOCOL_VERSION, SHA256_RE, SHA_RE, SHELL_NAMES, SPECIAL_NAMES,
         StateCorruptError, WORKTREE_ID_RE, _atomic_write, _check_corrupt_marker,
         _clean_env, _err, _ok, _quarantine_corrupt, _sha256_bytes,
-        is_secret_name)
+        is_secret_name, mask_secrets)
     import process_tree as _ptree
 try:
     from .fixed_operations_checks import FixedOperationsChecksMixin
@@ -427,7 +427,7 @@ class FixedOperations(FixedOperationsChecksMixin):
                             'path': rel, 'line': line_no, 'term': term,
                             'byte_offset': byte_pos + len(
                                 line[:start].encode('utf-8')),
-                            'excerpt': line.strip()[:200]})
+                            'excerpt': mask_secrets(line.strip())[:200]})
                 byte_pos += len(line.encode('utf-8')) + 1
         next_cursor = (str(skip + len(hits))
                        if seen > skip + len(hits) else None)

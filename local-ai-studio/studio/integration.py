@@ -152,6 +152,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     specialist=delegate_service.specialist
     get_delegation_session=delegate_service.get_delegation_session
     list_delegation_sessions=delegate_service.list_delegation_sessions
+    list_work_sessions=delegate_service.list_work_sessions
+    get_work_session=delegate_service.get_work_session
     reject_delegation_session=delegate_service.reject_delegation_session
     web_page=delegate_service.web_page
     web_raw=delegate_service.web_raw
@@ -581,6 +583,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'))
                 elif name=='list_delegation_sessions':result=list_delegation_sessions(args.get('limit',20),args.get('status'))
                 elif name=='get_delegation_session':result=get_delegation_session(args.get('session_id'))
+                elif name=='list_work_sessions':result=list_work_sessions(args.get('limit',20),args.get('status'))
+                elif name=='get_work_session':result=get_work_session(args.get('work_session_id'))
                 elif name=='reject_delegation_session':result=reject_delegation_session(args.get('session_id'),args.get('category'),args.get('text'))
                 elif name=='get_vram_status':result=await gpu()
                 elif name=='verify_code':result=await verify(args)

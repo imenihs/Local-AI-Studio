@@ -27,6 +27,7 @@ from .delegation_session import (CORRECTION_MAX, EXTENSION_RATIO, FETCH_MAX,
                                  resolve_budget, sha256_text,
                                  validate_answer, validate_coverage)
 from .project_instructions import collect_instructions, require_instructions
+from .work_session import STATUS_MAP, WorkSessionStore, evidence_from_manifest
 from .textutil import estimate, fit_text
 
 
@@ -40,6 +41,10 @@ class DelegateService:
         self.jobs = jobs
         self._sessions = SessionStore(
             Path(base).parent / 'runtime' / 'delegation-sessions.json')
+        # 共通作業セッション第一スライス（B/T）: 委任を作業単位で束ねる
+        # 最小記録。既存の委任セッション記録は壊さない。
+        self._work_sessions = WorkSessionStore(
+            Path(base).parent / 'runtime' / 'work-sessions.json')
 
     def web_enabled(self):return self.config.get('web_fetch',{}).get('enabled',True)
     # 依頼文中のURLはローカル側で取得し、本文を参考情報として添付する。
@@ -290,6 +295,21 @@ class DelegateService:
             'manifest': manifest, 'partial_answer': '', 'prompt': prompt,
             'parent_session_id': session_id})
         sid = session['session_id']
+        # 作業セッションを作成し、継続元があれば親子リンクを記録する。
+        # 証拠は実取得ファイルの参照だけ（生成文は証拠にしない）。
+        work = self._work_sessions.create({
+            'goal': (purpose or prompt)[:500], 'acceptance': acceptance,
+            'status': 'running', 'workspace': workspace,
+            'role': role, 'model': resolved_model,
+            'parent_work_session_id': (previous or {}).get('work_session_id'),
+            'parent_delegation_id': session_id,
+            'delegation_ids': [sid], 'job_ids': [],
+            'evidence_refs': evidence_from_manifest(manifest_files),
+            'checkpoint': {'unconfirmed': [
+                f['path'] for f in manifest_files
+                if f.get('truncated') or not f.get('supplied')]}})
+        wid = work['work_session_id']
+        self._sessions.update(sid, work_session_id=wid)
         head = []
         if purpose:
             head.append('【目的】\n' + purpose)
@@ -411,6 +431,9 @@ class DelegateService:
             except asyncio.CancelledError:
                 self._sessions.update(sid, status='cancelled', attempts=attempts,
                                  partial_answer=answer)
+                self._work_sessions.update(
+                    wid, status='cancelled',
+                    checkpoint={'unconfirmed': [], 'continuation': None})
                 raise
             except (RuntimeError, ValueError) as e:
                 # 文脈予算不足等で生成に入れなかった場合も、例外で全損
@@ -593,7 +616,8 @@ class DelegateService:
                               + problem[1] + '。内容は維持して形式だけ直すこと。')
         elapsed = round(time.monotonic() - started, 3)
         envelope = {
-            'session_id': sid, 'status': final_status, 'role': role,
+            'session_id': sid, 'work_session_id': wid,
+            'status': final_status, 'role': role,
             'model': resolved_model, 'thinking': thinking,
             'answer': answer, 'partial_answer': answer if final_status != 'complete' else '',
             'partial_answer_retained': bool(answer and final_status != 'complete'),
@@ -630,6 +654,15 @@ class DelegateService:
                          attempts=attempts, partial_answer=envelope['partial_answer'],
                          answer=answer, manifest=manifest,
                          elapsed_seconds=elapsed)
+        # 作業セッションへ到達点・未達条件・継続入口を残す（checkpoint）。
+        # 追加取得分の証拠参照も実取得分だけを足す。
+        self._work_sessions.update(
+            wid, status=STATUS_MAP.get(final_status, final_status),
+            evidence_refs=evidence_from_manifest(manifest_files),
+            checkpoint={'unconfirmed': envelope['unconfirmed'],
+                        'failure_code': failure_code,
+                        'continuation': envelope['continuation'],
+                        'elapsed_seconds': elapsed})
         return envelope
 
     def list_delegation_sessions(self, limit=20, status=None):
@@ -637,6 +670,18 @@ class DelegateService:
                                    or len(status) > 40):
             raise ValueError('status must be a string of at most 40 characters')
         return self._sessions.list(limit=limit, status=status)
+
+    def list_work_sessions(self, limit=20, status=None):
+        if status is not None and (not isinstance(status, str)
+                                   or len(status) > 40):
+            raise ValueError('status must be a string of at most 40 characters')
+        return self._work_sessions.list(limit=limit, status=status)
+
+    def get_work_session(self, work_session_id):
+        found = self._work_sessions.get(work_session_id)
+        if found is None:
+            raise ValueError('Unknown work session: ' + str(work_session_id))
+        return found
 
     def get_delegation_session(self, session_id):
         found = self._sessions.get(session_id)

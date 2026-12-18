@@ -13,6 +13,7 @@ __all__ = [
     'MAX_LOG_BYTES', 'MAX_ROLLBACK_BYTES', 'MAX_READ_TOTAL_BYTES',
     'OpError', 'AuthError', 'StateCorruptError', 'is_secret_name',
     'load_config', 'validate_agent_config', 'validate_server_url',
+    'mask_secrets',
 ]
 # §1 定数・許可/拒否ポリシー（操作集合・拡張子・秘密名・上限。分割時の policy 相当）
 AGENT_VERSION, PROTOCOL_VERSION = '0.1.0', 1
@@ -46,6 +47,36 @@ MAX_ROLLBACK_BYTES = 16 * 1024 * 1024  # apply_files復元用保持の合計上�
 # 拒否されジョブが終端化しないため、包み紙の分を残して手前で止める。
 # 1ファイル200KBでも11件で上限を超えるのが従来の不具合。
 MAX_READ_TOTAL_BYTES = 1_800_000
+# 検索抜粋・ログへ秘密らしき文字列を残さないマスク（サーバ側
+# remote_ops.masking と同じパターン。対象PC側は標準ライブラリのみのため
+# ここに同等品を持つ）。
+_SECRET_PATTERNS = [
+    (re.compile(r'-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----',
+                re.S), '<redacted-private-key>'),
+    (re.compile(r'(?i)\b(authorization\s*[:=]\s*)(?:bearer|basic|token)\s+\S+'),
+     r'\1<redacted>'),
+    (re.compile(r'(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}'), 'Bearer <redacted>'),
+    (re.compile(r'(?i)\b(api[-_]?key|access[-_]?token|auth[-_]?token|token|secret|'
+                r'password|passwd|credential|private[-_]?key)\b(\s*[:=]\s*)'
+                r'("[^"]*"|' + "'[^']*'" + r'|\S+)'),
+     r'\1\2<redacted>'),
+    (re.compile(r'\bsk-[A-Za-z0-9_-]{16,}\b'), '<redacted>'),
+    (re.compile(r'\bgh[pousr]_[A-Za-z0-9]{20,}\b'), '<redacted>'),
+    (re.compile(r'\bAKIA[0-9A-Z]{16}\b'), '<redacted>'),
+    (re.compile(r'\bxox[baprs]-[A-Za-z0-9-]{10,}\b'), '<redacted>'),
+]
+
+
+def mask_secrets(text):
+    """秘密らしき文字列を伏せる。SHA等の束縛識別子は残す。"""
+    if not text:
+        return text or ''
+    out = str(text)
+    for pattern, replacement in _SECRET_PATTERNS:
+        out = pattern.sub(replacement, out)
+    return out
+
+
 # §2 例外・共通基盤（認証判定・破損退避・原子書込・結果dict。§4〜§6 が共有）
 class OpError(Exception):
     """kind付きの操作エラー。結果dictの error へ写像する。"""
