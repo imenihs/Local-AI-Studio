@@ -433,9 +433,11 @@ class DelegateService:
                         # 追加取得分を無制限に積むと次回生成が文脈上限を
                         # 超えて全損する。残り文脈予算を要求数で分け、
                         # 超過分は切り捨てを明示して次回取得へ回す。
+                        # 生成予算・system文・前回メモ・見出し分も予約する。
+                        # 予約不足だと上限を数トークン超えて全損する（実機）。
                         fetch_budget = max(0, ceiling_tokens
                                            - estimate(full_prompt)
-                                           - 4096 - 800)
+                                           - 7000)
                         share = max(400, fetch_budget // max(1, len(fresh)))
                         section_text = fit_text(got['text'], share)
                         note = ('（予算のため一部のみ供給。続きは範囲を絞って'
