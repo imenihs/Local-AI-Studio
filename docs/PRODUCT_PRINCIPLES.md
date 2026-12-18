@@ -79,6 +79,7 @@ Local AI Studio は、ローカルで稼働する AI を活用し、人の知的
 | 文書 | 管理する内容 |
 | --- | --- |
 | 本書（PRODUCT_PRINCIPLES.md） | 製品の目的・価値・設計原則 |
+| [USAGE_SCENARIOS.md](USAGE_SCENARIOS.md) | 利用目的・ワークフロー・達成条件 |
 | [CLAUDE.md](../CLAUDE.md) | 開発手順・コーディング規約・Git運用 |
 | [DESIGN_RECORD.md](DESIGN_RECORD.md) | 確定し実装された設計と採用理由 |
 | [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) | 設計中の課題・検討内容 |

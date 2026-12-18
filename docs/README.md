@@ -20,6 +20,7 @@ A/C/B等の実効可否は対象登録とローカル設定に依存する。認
 | [CLAUDE.md](../CLAUDE.md) | 開発手順・コーディング規約・Git運用（ローカル管理） |
 | [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) | 開発規約の詳細手順・文書管理 |
 | [PRODUCT_PRINCIPLES.md](PRODUCT_PRINCIPLES.md) | 製品の目的・価値・設計原則の正本 |
+| [USAGE_SCENARIOS.md](USAGE_SCENARIOS.md) | 利用目的・ワークフロー・達成条件の正本。設計・検証の起点 |
 | [INVENTORY_20261218.md](INVENTORY_20261218.md) | 2026-12-18棚卸し結果と優先順位 |
 | [DESIGN_RECORD.md](DESIGN_RECORD.md) | 確定し実装された設計と採用理由 |
 | [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) | 採用しなかった設計案と理由 |
