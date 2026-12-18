@@ -421,6 +421,13 @@ def normalize_evidence_ref(ref, manifest_paths):
     for cand in candidates:
         if cand in manifest_paths:
             return cand
+    # 「path (41-105行) および追加取得結果」のような後続語付き表記は、
+    # manifest実在パスで始まり区切りが続く場合にそのパスとして照合する。
+    for cand in candidates:
+        for path in sorted(manifest_paths, key=len, reverse=True):
+            if cand.startswith(path) and cand[len(path):len(path) + 1] \
+                    in (' ', ':', '：', '#', '(', '（'):
+                return path
     return None
 
 

@@ -179,6 +179,9 @@ class CorrectionTest(unittest.TestCase):
         self.assertEqual(
             normalize_evidence_ref('studio / a.py 1-9', {'studio/a.py'}),
             'studio/a.py')
+        self.assertIsNone(validate_answer(
+            '本文 [根拠: a.py (41-105行) および追加取得結果]',
+            'prose', {'a.py'}))
         self.assertIsNotNone(validate_answer(
             '本文 [根拠: z.py 1-9]', 'prose', {'a.py'}))
 
