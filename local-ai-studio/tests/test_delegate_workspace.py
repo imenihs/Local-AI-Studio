@@ -76,7 +76,7 @@ class DelegateWorkspaceTest(unittest.TestCase):
         (conflict / 'Agents.md').write_text('規約B\n', encoding='utf-8')
         self.project = project
         config = {'models': {'qwen': 'q', 'gemma': 'g', 'mellum': 'm'}, 'thinking_models': ['qwen', 'gemma'], 'development': {
-            'enabled': True, 'step_timeout_seconds': {'planning': 5},
+            'enabled': True, 'allow_source_read': True, 'step_timeout_seconds': {'planning': 5},
             'workspaces': {'self': str(base), 'project': str(project),
                            'empty': str(empty), 'conflict': str(conflict)}}}
         (base / 'config.json').write_text(json.dumps(config), encoding='utf-8')
@@ -220,41 +220,61 @@ class DelegateWorkspaceTest(unittest.TestCase):
         result, error = self.call('delegate_planning',
                                   {'prompt': '計画を立てて', 'thinking': False})
         self.assertFalse(error, result)
-        self.assertEqual(result['deadline_seconds'], 5)
+        self.assertEqual(result['deadline_seconds'], 300)
+        self.assertEqual(result['budget_class'], 'standard')
+        self.assertEqual(result['status'], 'complete')
+        self.assertIn('session_id', result)
+        self.assertIn('context_manifest', result)
         self.assertEqual(result['prompt_chars'], len('計画を立てて'))
         self.assertGreaterEqual(result['elapsed_seconds'], 0)
 
     def test_deadline_error_distinguishes_cause_and_retry(self):
         self.ask_mode = 'slow'
         result, error = self.call('delegate_planning',
-                                  {'prompt': 'x' * 9000})
-        self.assertTrue(error, result)
-        text = result['error']
-        self.assertIn('Specialist deadline exceeded', text)
-        self.assertIn('role=planning', text)
-        self.assertIn('deadline_seconds=5', text)
-        self.assertIn('prompt_chars=9000', text)
-        self.assertIn('partial_answer_retained=false', text)
-        self.assertIn('thinking=false', text)
-        self.assertIn('分割・短縮', text)
+                                  {'prompt': 'x' * 9000, 'budget_seconds': 5})
+        self.assertFalse(error, result)
+        self.assertEqual(result['status'], 'budget_exceeded')
+        self.assertEqual(result['failure_code'], 'deadline_exceeded')
+        self.assertEqual(result['budget_seconds'], 5)
+        self.assertIsNotNone(result['continuation'])
+        self.assertIn('本文未到達', result['unconfirmed'])
 
     def test_deadline_error_returns_partial_answer(self):
         self.ask_mode = 'partial_slow'
         result, error = self.call('delegate_planning',
-                                  {'prompt': '計画', 'thinking': False})
-        self.assertTrue(error, result)
+                                  {'prompt': '計画', 'thinking': False,
+                                   'budget_seconds': 5})
+        self.assertFalse(error, result)
+        self.assertEqual(result['status'], 'partial')
         self.assertEqual(result['failure_code'], 'deadline_exceeded')
         self.assertEqual(result['partial_answer'], '途中までの計画')
         self.assertTrue(result['partial_answer_retained'])
-        self.assertFalse(result['partial_answer_truncated'])
-        self.assertIn('partial_answer_retained=true', result['error'])
-        self.assertIn('partial_chars=7', result['error'])
+        self.assertIsNotNone(result['continuation'])
+
+    def test_files_body_supplied_and_session_rejection(self):
+        (self.project / 'src' / 'a.py').write_text(
+            'def marker():\n    return 42\n', encoding='utf-8')
+        result, error = self.call('delegate_review', {
+            'prompt': '確認して', 'workspace': 'project',
+            'files': ['src/a.py'], 'thinking': False})
+        self.assertFalse(error, result)
+        self.assertIn('return 42', self.seen[-1][1])
+        self.assertTrue(result['context_manifest']['files'][0]['supplied'])
+        sid = result['session_id']
+        rejected, error = self.call('reject_delegation_session', {
+            'session_id': sid, 'category': '根拠不足', 'text': '参照が無い'})
+        self.assertFalse(error, rejected)
+        cont, error = self.call('delegate_review', {
+            'prompt': '直して', 'thinking': False, 'session_id': sid})
+        self.assertFalse(error, cont)
+        self.assertIn('参照が無い', self.seen[-1][1])
 
     def test_model_idle_error_returns_partial_answer(self):
         self.ask_mode = 'partial_idle'
         result, error = self.call('delegate_review',
                                   {'prompt': 'レビュー', 'thinking': False})
-        self.assertTrue(error, result)
+        self.assertFalse(error, result)
+        self.assertEqual(result['status'], 'model_idle')
         self.assertEqual(result['failure_code'], 'model_idle')
         self.assertEqual(result['partial_answer'], '途中までのレビュー')
         self.assertTrue(result['partial_answer_retained'])
@@ -263,10 +283,10 @@ class DelegateWorkspaceTest(unittest.TestCase):
         self.ask_mode = 'idle'
         result, error = self.call('delegate_review',
                                   {'prompt': 'レビュー', 'thinking': False})
-        self.assertTrue(error, result)
-        self.assertIn('model_idle', result['error'])
-        self.assertNotIn('deadline exceeded', result['error'])
-        self.assertIn('partial_answer_retained=false', result['error'])
+        self.assertFalse(error, result)
+        self.assertEqual(result['status'], 'model_idle')
+        self.assertNotEqual(result['failure_code'], 'deadline_exceeded')
+        self.assertFalse(result['partial_answer_retained'])
 
 
 class DelegateFailureMessageTest(unittest.TestCase):

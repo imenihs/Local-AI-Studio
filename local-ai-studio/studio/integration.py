@@ -188,61 +188,346 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def _role_model_ok(role,config):
         try:delegation_model(role,config);return True
         except ValueError:return False
-    async def specialist(role,prompt,fetch_urls=True,workspace=None,files=None,model=None,thinking=None):
-        if not isinstance(prompt,str) or not 1<=len(prompt)<=24000:raise ValueError('prompt must be 1–24000 characters')
-        # 未知モデル・thinking非対応はモデル呼び出し前に明示エラーにする。
-        validate_override(config,model,thinking,role=role if role in DELEGATION_ROLES else None)
-        instructions=None
+    # 委任セッション（設計ID T第1段階）。予算・文脈manifest・訂正/追加取得
+    # ループ・却下理由・結果エンベロープを一つのセッションとして扱う。
+    # 役割はモデルと雛形の既定値であり、目的の自由記述で上書きできる。
+    _sessions = SessionStore(Path(base).parent / 'runtime' / 'delegation-sessions.json')
+
+    def _ask_kwargs(sink, phase):
+        kwargs = _ask_partial_kwargs(sink)
+        try:
+            params = inspect.signature(ask).parameters
+        except (TypeError, ValueError):
+            params = {}
+        if 'phase_sink' in params or any(
+                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+            kwargs['phase_sink'] = phase
+        return kwargs
+
+    async def _run_budgeted(role, prompt, model, thinking, budget, sink, phase):
+        """予算内でaskを実行する。資源待ちは予算に数えず、進展時は1回延長。"""
+        # 既定は生成中。実エンジンがGPUロック待ちをwaiting_resourceへ上書きする。
+        phase.update({'phase': 'generating', 'since': time.monotonic()})
+        kwargs = _ask_kwargs(sink, phase)
+        coro = (ask(role, prompt, **kwargs) if model is None and thinking is None
+                else ask(role, prompt, model=model, thinking=thinking, **kwargs))
+        task = asyncio.ensure_future(coro)
+        limit = float(budget)
+        extended = False
+        counted = 0.0
+        last = time.monotonic()
+        try:
+            while True:
+                done, _ = await asyncio.wait({task}, timeout=0.05)
+                now = time.monotonic()
+                if phase.get('phase') not in ('waiting_resource', 'loading'):
+                    counted += now - last
+                last = now
+                if task in done:
+                    return task.result(), counted, extended
+                if counted >= limit:
+                    partial, _tr = partial_answer_of(sink)
+                    if not extended and partial:
+                        # 生成が進展している場合だけ最大50%延長する。
+                        extended = True
+                        limit += budget * EXTENSION_RATIO
+                        continue
+                    task.cancel()
+                    try:
+                        await task
+                    except (asyncio.CancelledError, Exception):
+                        pass
+                    raise asyncio.TimeoutError()
+        except asyncio.CancelledError:
+            task.cancel()
+            raise
+
+    async def specialist(role, prompt, fetch_urls=True, workspace=None, files=None,
+                         model=None, thinking=None, budget_class=None,
+                         budget_seconds=None, purpose=None, acceptance=None,
+                         output_format='prose', session_id=None):
+        if not isinstance(prompt, str) or not 1 <= len(prompt) <= 24000:
+            raise ValueError('prompt must be 1-24000 characters')
+        if output_format not in ('prose', 'json'):
+            raise ValueError("output_format must be 'prose' or 'json'")
+        for name, value in (('purpose', purpose), ('acceptance', acceptance)):
+            if value is not None and (not isinstance(value, str) or len(value) > 4000):
+                raise ValueError(name + ' must be a string up to 4000 characters')
+        budget, budget_name = resolve_budget(budget_class, budget_seconds)
+        validate_override(config, model, thinking,
+                          role=role if role in DELEGATION_ROLES else None)
+        try:
+            resolved_model = model or (delegation_model(role, config)
+                                       if role in DELEGATION_ROLES else None)
+        except ValueError:
+            resolved_model = model
+        instructions = None
+        root = None
         if workspace is None:
-            if files:raise ValueError('files requires workspace')
+            if files:
+                raise ValueError('files requires workspace')
+            files = []
         else:
-            # files は指示ファイル収集の対象ディレクトリを決めるためだけに
-            # 使う（中身は読まない）。親参照・絶対パスでワークスペース外の
-            # 指示ファイルへ到達しないよう、相対POSIXパスに限定する。
-            if files is None:files=[]
-            if not isinstance(files,list) or len(files)>50 or any(
-                    not isinstance(f,str) or not f or len(f)>400 or '\\' in f or ':' in f
-                    or PurePosixPath(f).is_absolute()
-                    or any(part in ('','..') for part in PurePosixPath(f).parts)
+            if files is None:
+                files = []
+            if not isinstance(files, list) or len(files) > 50 or any(
+                    not isinstance(f, str) or not f or len(f) > 400 or '\\' in f
+                    or ':' in f or PurePosixPath(f).is_absolute()
+                    or any(part in ('', '..') for part in PurePosixPath(f).parts)
                     for f in files):
-                raise ValueError('files must be a list of at most 50 workspace-relative paths')
-            # 登録済みワークスペース以外・開発機能無効・実体なしはここで停止。
-            root=jobs.workspace_root(workspace)
-            instructions=require_instructions(
-                collect_instructions(root,files),workspace=workspace)
-        status=[]
-        if fetch_urls:prompt,status=await with_web_sources(prompt)
+                raise ValueError(
+                    'files must be a list of at most 50 workspace-relative paths')
+            root = jobs.workspace_root(workspace)
+            instructions = require_instructions(
+                collect_instructions(root, files), workspace=workspace)
+        # 継続時は前回セッションの却下理由・部分回答を文脈へ含める（T-06）。
+        previous = None
+        if session_id is not None:
+            previous = _sessions.get(session_id)
+            if previous is None:
+                raise ValueError('Unknown delegation session: ' + str(session_id))
+        status = []
+        base_prompt = prompt
+        if fetch_urls:
+            base_prompt, status = await with_web_sources(base_prompt)
+        # 文脈予算: 実効長の60%以内を初期配分とし、指示書・依頼分を引く。
+        try:
+            ceiling_tokens = ceiling(config, resolved_model) if resolved_model else 16384
+        except Exception:
+            ceiling_tokens = 16384
+        instruction_chars = len(instructions['text']) if instructions else 0
+        char_budget = max(0, int(ceiling_tokens * 0.6)
+                          - len(base_prompt) - instruction_chars - 2000)
+
+        def _reader(path, start=1, end=400):
+            got = jobs.read_source(workspace, path, start, end)
+            # 全文取得は400行ずつ継ぎ、読めない範囲は例外として明示する。
+            text = got['text']
+            nxt = end + 1
+            while nxt <= got['total_lines'] and len(text) < 200000:
+                part = jobs.read_source(workspace, path, nxt, min(nxt + 399, got['total_lines']))
+                text += part['text']
+                nxt += 400
+            return {'text': text, 'total_lines': got['total_lines']}
+
+        manifest_files, files_section = build_file_context(
+            _reader, files, char_budget) if workspace else ([], '')
+        manifest = {
+            'purpose': purpose, 'acceptance': acceptance,
+            'workspace': workspace, 'role': role, 'model': resolved_model,
+            'thinking': thinking, 'budget_seconds': budget,
+            'budget_class': budget_name, 'output_format': output_format,
+            'instruction_files': instructions['files'] if instructions else [],
+            'files': manifest_files,
+            'web_sources': status,
+            'previous_session_id': session_id,
+            'rejections': (previous or {}).get('rejections', []),
+            'context_char_budget': char_budget,
+            'truncations': [f for f in manifest_files if f.get('truncated')
+                            or not f.get('supplied')],
+        }
+        session = _sessions.create({
+            'role': role, 'model': resolved_model, 'thinking': thinking,
+            'status': 'running', 'phase': 'waiting_resource',
+            'manifest': manifest, 'partial_answer': '',
+            'parent_session_id': session_id})
+        sid = session['session_id']
+        head = []
+        if purpose:
+            head.append('【目的】\n' + purpose)
+        if acceptance:
+            head.append('【受入条件】\n' + acceptance)
+        if previous:
+            rej = previous.get('rejections', [])
+            if rej:
+                head.append('【前回却下理由】同じ誤りを繰り返さないこと。\n'
+                            + '\n'.join('- ' + str(r.get('category')) + ': '
+                                        + str(r.get('text')) for r in rej))
+            if previous.get('partial_answer'):
+                head.append('【前回部分回答】続きから完成させること。\n'
+                            + previous['partial_answer'][:8000])
         if instructions is not None:
-            prompt=(instructions['text']
-                    +'\n（指示同士、または指示と依頼が矛盾する場合は、勝手に'
-                      '解釈して回答せず、矛盾箇所を明示して停止すること）'
-                    +'\n\n【依頼】\n'+prompt)
-        # 期限・経過・プロンプト長を成功/失敗の両方に記録し、deadline超過と
-        # モデル無通信・生成上限等を区別した再試行案内を返す（担当M）。
-        # 部分回答は partial_sink に保持し、失敗時に partial_answer として
-        # 返す（担当Z）。wait_for の取消完了後に sink を読むため競合しない。
-        # 呼び出し側都合の CancelledError は従来通りそのまま伝播させる。
-        deadline=jobs.step_deadline(role);started=time.monotonic()
-        try:resolved_model=model or (delegation_model(role,config) if role in DELEGATION_ROLES else None)
-        except ValueError:resolved_model=model
-        sink=new_partial_sink()
-        try:answer=await asyncio.wait_for(ask(role,prompt,**_ask_partial_kwargs(sink)) if model is None and thinking is None else ask(role,prompt,model=model,thinking=thinking,**_ask_partial_kwargs(sink)),deadline)
-        except asyncio.TimeoutError:
-            partial,truncated=partial_answer_of(sink)
-            raise DelegateFailure(delegate_failure_message(role,resolved_model,thinking,deadline,len(prompt),time.monotonic()-started,partial_chars=len(partial)),'deadline_exceeded',partial,truncated) from None
-        except asyncio.CancelledError:raise
-        except RuntimeError as e:
-            partial,truncated=partial_answer_of(sink)
-            raise DelegateFailure(delegate_failure_message(role,resolved_model,thinking,deadline,len(prompt),time.monotonic()-started,error=e,partial_chars=len(partial))+' Cause: '+str(e)[:500],classify_delegate_failure(e)[0],partial,truncated) from None
-        result={'role':role,'model':resolved_model,'thinking':thinking,'answer':answer,'elapsed_seconds':round(time.monotonic()-started,3),'deadline_seconds':deadline,'prompt_chars':len(prompt),**({'web_sources':status} if status else {})}
+            head.append(instructions['text']
+                        + '\n（指示同士、または指示と依頼が矛盾する場合は、勝手に'
+                          '解釈して回答せず、矛盾箇所を明示して停止すること）')
+        if files_section:
+            head.append('【供給ファイル本文】根拠引用は [根拠: path] 形式。\n'
+                        + files_section)
+        if workspace:
+            head.append('情報が不足する場合は、推測せず '
+                        '{"fetch_requests":[{"path":"...","start":1,"end":400,'
+                        '"reason":"..."}]} だけを返して追加取得を要求できる。')
+        if output_format == 'json':
+            head.append('出力はJSONオブジェクトだけにすること。')
+        # 追加文脈が無い場合は依頼文をそのまま渡す（従来挙動の維持）。
+        full_prompt = ('\n\n'.join(head + ['【依頼】\n' + base_prompt])
+                       if head else base_prompt)
+        attempts = []
+        answer = ''
+        parse_error = None
+        final_status = 'failed'
+        failure_code = None
+        extended = False
+        phase = {'phase': 'waiting_resource'}
+        started = time.monotonic()
+        counted_total = 0.0
+        corrections = 0
+        fetches = 0
+        seen_fetch = set()
+        last_error = None
+        current_prompt = full_prompt
+        manifest_paths = {f['path'] for f in manifest_files if f.get('supplied')}
+        while True:
+            sink = new_partial_sink()
+            attempt_started = time.monotonic()
+            remaining = budget - counted_total
+            if remaining <= 0:
+                final_status = 'partial' if answer else 'budget_exceeded'
+                failure_code = 'deadline_exceeded'
+                break
+            try:
+                answer, counted, ext = await _run_budgeted(
+                    role, current_prompt, model, thinking, remaining, sink, phase)
+                counted_total += counted
+                extended = extended or ext
+            except asyncio.TimeoutError:
+                partial, _tr = partial_answer_of(sink)
+                answer = partial or answer
+                counted_total = budget
+                final_status = 'partial' if answer else 'budget_exceeded'
+                failure_code = 'deadline_exceeded'
+                attempts.append({'kind': 'generate', 'status': final_status,
+                                 'elapsed_seconds': round(time.monotonic() - attempt_started, 3),
+                                 'partial_chars': len(answer)})
+                break
+            except asyncio.CancelledError:
+                _sessions.update(sid, status='cancelled', attempts=attempts,
+                                 partial_answer=answer)
+                raise
+            except RuntimeError as e:
+                partial, _tr = partial_answer_of(sink)
+                answer = partial or answer
+                code, _g = classify_delegate_failure(e)
+                failure_code = code
+                final_status = ('model_idle' if code == 'model_idle'
+                                else 'partial' if answer else 'failed')
+                last_error = str(e)[:500]
+                attempts.append({'kind': 'generate', 'status': final_status,
+                                 'error': last_error,
+                                 'elapsed_seconds': round(time.monotonic() - attempt_started, 3)})
+                break
+            attempts.append({'kind': 'generate', 'status': 'answered',
+                             'elapsed_seconds': round(time.monotonic() - attempt_started, 3),
+                             'answer_chars': len(answer)})
+            # 追加取得要求（意味判断はモデル、安全判定は読取境界）。
+            reqs = parse_fetch_requests(answer) if workspace else []
+            fresh = [r for r in reqs
+                     if (r['path'], r.get('start'), r.get('end')) not in seen_fetch]
+            if reqs and fresh and fetches < FETCH_MAX:
+                fetches += 1
+                got_sections = []
+                for r in fresh:
+                    seen_fetch.add((r['path'], r.get('start'), r.get('end')))
+                    try:
+                        start = r['start'] if type(r.get('start')) is int else 1
+                        end = r['end'] if type(r.get('end')) is int else start + 399
+                        got = jobs.read_source(workspace, r['path'], start,
+                                               min(end, start + 399))
+                        got_sections.append(
+                            f"--- {r['path']} ({start}-{got['end']}行) ---\n"
+                            + got['text'])
+                        manifest_paths.add(r['path'])
+                        manifest_files.append(
+                            {'path': r['path'], 'supplied': True,
+                             'sha256': sha256_text(got['text']),
+                             'chars_supplied': len(got['text']),
+                             'range': [start, got['end']],
+                             'via': 'fetch_request'})
+                    except Exception as e:
+                        got_sections.append(
+                            f"--- {r['path']} 取得不可: {str(e)[:200]} ---")
+                attempts.append({'kind': 'fetch', 'requests': fresh})
+                current_prompt = (full_prompt + '\n\n【追加取得結果】\n'
+                                  + '\n\n'.join(got_sections)
+                                  + '\n\n上記を踏まえて依頼へ回答すること。')
+                continue
+            if reqs and not fresh:
+                attempts.append({'kind': 'fetch', 'status': 'no_progress'})
+            # 形式検証と訂正ループ。失敗しても回答は捨てない。
+            problem = validate_answer(answer, output_format, manifest_paths)
+            if problem is None:
+                final_status = 'complete'
+                parse_error = None
+                break
+            parse_error = problem[0]
+            if corrections >= CORRECTION_MAX:
+                final_status = 'format_error'
+                failure_code = 'format_error'
+                break
+            if attempts and attempts[-1].get('error') == parse_error:
+                final_status = 'format_error'
+                failure_code = 'format_error'
+                break
+            corrections += 1
+            attempts.append({'kind': 'correction', 'error': parse_error,
+                             'attempt': corrections})
+            current_prompt = (full_prompt + '\n\n【前回回答】\n' + answer[:12000]
+                              + '\n\n【訂正指示】' + problem[0] + '。'
+                              + problem[1] + '。内容は維持して形式だけ直すこと。')
+        elapsed = round(time.monotonic() - started, 3)
+        envelope = {
+            'session_id': sid, 'status': final_status, 'role': role,
+            'model': resolved_model, 'thinking': thinking,
+            'answer': answer, 'partial_answer': answer if final_status != 'complete' else '',
+            'partial_answer_retained': bool(answer and final_status != 'complete'),
+            'failure_code': failure_code, 'parse_error': parse_error,
+            'error': last_error,
+            'elapsed_seconds': elapsed, 'budget_seconds': budget,
+            'budget_class': budget_name, 'deadline_seconds': budget,
+            'budget_extended': extended,
+            'phase': phase.get('phase', 'done'),
+            'prompt_chars': len(full_prompt),
+            'attempts': attempts, 'corrections': corrections,
+            'fetch_rounds': fetches,
+            'evidence_refs': evidence_refs(answer),
+            'unconfirmed': ([t['path'] + ': ' + str(t.get('reason'))
+                             for t in manifest['truncations']]
+                            + (['本文未到達'] if not answer else [])),
+            'context_manifest': manifest,
+            'continuation': ({'session_id': sid,
+                              'how': 'delegate_* に session_id を指定して継続'}
+                             if final_status != 'complete' else None),
+            **({'web_sources': status} if status else {}),
+        }
         if instructions is not None:
-            # どの規約（パスとSHA-256）を見て回答したかを呼び出し側へ残す。
-            result.update({'workspace':workspace,
-                           'project_instructions':instructions['files'],
-                           'project_instructions_missing':instructions['missing'],
-                           'project_instruction_conflicts':instructions.get('conflicts',[]),
-                           'project_instruction_conflict_check':instructions.get('conflict_check')})
-        return result
+            envelope.update({
+                'workspace': workspace,
+                'project_instructions': instructions['files'],
+                'project_instructions_missing': instructions['missing'],
+                'project_instruction_conflicts': instructions.get('conflicts', []),
+                'project_instruction_conflict_check': instructions.get('conflict_check')})
+        _sessions.update(sid, status=final_status, phase=envelope['phase'],
+                         attempts=attempts, partial_answer=envelope['partial_answer'],
+                         answer=answer, manifest=manifest,
+                         elapsed_seconds=elapsed)
+        return envelope
+
+    def get_delegation_session(session_id):
+        found = _sessions.get(session_id)
+        if found is None:
+            raise ValueError('Unknown delegation session: ' + str(session_id))
+        return found
+
+    def reject_delegation_session(session_id, category, text):
+        if not isinstance(category, str) or not category or len(category) > 100:
+            raise ValueError('category is required (up to 100 characters)')
+        if not isinstance(text, str) or not text or len(text) > 4000:
+            raise ValueError('text is required (up to 4000 characters)')
+        found = _sessions.add_rejection(session_id, category, text)
+        if found is None:
+            raise ValueError('Unknown delegation session: ' + str(session_id))
+        return {'session_id': session_id, 'status': 'rejected',
+                'rejections': found.get('rejections', [])}
     # Web取得は公開URL専用フェッチャ経由のみ。私設/LANアドレスや
     # ログイン必須ページは対象外で、本文は信頼できない参考情報として扱う。
     async def web_page(args,summarize):
@@ -373,7 +658,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     async def delegate(p:dict,request:Request):
         if p.get('workspace') is not None:_require_grant(request,p.get('workspace'))
         elif _individual(request) is not None and p.get('files'):_require_grant(request,'self')
-        try:return await specialist(p.get('role'),p.get('prompt'),workspace=p.get('workspace'),files=p.get('files'),model=p.get('model'),thinking=p.get('thinking'))
+        try:return await specialist(p.get('role'),p.get('prompt'),workspace=p.get('workspace'),files=p.get('files'),model=p.get('model'),thinking=p.get('thinking'),budget_class=p.get('budget_class'),budget_seconds=p.get('budget_seconds'),purpose=p.get('purpose'),acceptance=p.get('acceptance'),output_format=p.get('output_format','prose'),session_id=p.get('session_id'))
         except DelegateFailure as e:raise HTTPException(400,_delegate_failure_result(e))
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/verify')
@@ -520,8 +805,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 失敗理由を事前に判断できるようにする。
     def schema(properties,required):return {'type':'object','properties':properties,'required':required,'additionalProperties':False}
     s={'type':'string'}
-    tools=[{'name':'delegate_'+role,'description':'Local specialist: '+role+'. Public http(s) URLs in the prompt (max 3) are fetched on the local PC and given to the model as page text; fetch results are reported in web_sources, and pages that failed are marked as unreadable rather than guessed. Optional workspace (a locally registered workspace name, e.g. self = the app directory local-ai-studio/, project = the project root): the target project instruction files (CLAUDE.md / AGENTS.md / Agents.md at the workspace root and in parent directories of the optional files list) are collected, injected into the prompt, and reported with SHA-256 in project_instructions. If the workspace is unregistered, or its instruction files are missing, unreadable, truncated by the injection limit, or conflicting (different instruction files in the same directory, or a mechanically detectable explicit contradiction such as required vs forbidden, differing numeric limits, or differing format values for the same subject), the call stops with an error before calling the model instead of guessing the project rules. Without workspace, no project instructions are injected (legacy behaviour).','inputSchema':schema({'prompt':s,'workspace':s,'files':{'type':'array','items':s},'model':s,'thinking':{'type':'boolean'}},['prompt'])} for role in ('planning','code','design','review','test_design')]
-    tools += [ {'name':'get_vram_status','description':'Measure local GPU and loaded models','inputSchema':schema({},[])}, {'name':'verify_code','description':'Non-executing Python/JSON syntax check','inputSchema':schema({'name':s,'text':s},['name','text'])}, {'name':'submit_development_job','description':'Queue bounded isolated edits. auto: local plan/test; direct: supervisor plan, acceptance, exact ranges; patch: supervisor exact edits; deterministic_patch: supervisor exact edits applied without the local model (see submit_supervisor_patch). Optional remote {method: ssh|agent, target, profile, base_sha, workspace (agent only), timeout_seconds, keep_worktree}: after local verification the candidate is applied to an isolated worktree on the target at the pinned base_sha and the fixed test profile runs there (probe/repo_state/read_instructions/create_worktree/apply_files/run_checks/collect_diff/remove_worktree); no arbitrary commands or operation sequences. Remote fail/refused/not_executed/timeout/cancelled fails the job, and remote cannot be combined with auto_promote. The GitHub method is not included because it verifies an already-pushed SHA; use github_verify_sha after pushing. Mechanically detectable instruction-file contradictions stop the job before the model is called. Never promotes live source.','inputSchema':schema({'goal':s,'files':{'type':'array','items':s},'new_files':{'type':'array','items':s},'workspace':s},['goal','files'])}, {'name':'get_development_job','description':'Get status and limited diff preview','inputSchema':schema({'id':s},['id'])}, {'name':'cancel_development_job','description':'Cancel a local development job','inputSchema':schema({'id':s},['id'])} ]
+    tools=[{'name':'delegate_'+role,'description':'Local specialist: '+role+'. Public http(s) URLs in the prompt (max 3) are fetched on the local PC and given to the model as page text; fetch results are reported in web_sources, and pages that failed are marked as unreadable rather than guessed. Optional workspace (a locally registered workspace name, e.g. self = the app directory local-ai-studio/, project = the project root): the target project instruction files (CLAUDE.md / AGENTS.md / Agents.md at the workspace root and in parent directories of the optional files list) are collected, injected into the prompt, and reported with SHA-256 in project_instructions. If the workspace is unregistered, or its instruction files are missing, unreadable, truncated by the injection limit, or conflicting (different instruction files in the same directory, or a mechanically detectable explicit contradiction such as required vs forbidden, differing numeric limits, or differing format values for the same subject), the call stops with an error before calling the model instead of guessing the project rules. Without workspace, no project instructions are injected (legacy behaviour).','inputSchema':schema({'prompt':s,'workspace':s,'files':{'type':'array','items':s},'model':s,'thinking':{'type':'boolean'},'budget_class':{'type':'string','enum':['quick','standard','deep']},'budget_seconds':{'type':'integer'},'purpose':s,'acceptance':s,'output_format':{'type':'string','enum':['prose','json']},'session_id':s},['prompt'])} for role in ('planning','code','design','review','test_design')]
+    tools += [ {'name':'get_delegation_session','description':'Read a delegation session record (design T): status, phase, attempts, context manifest, partial answer and rejections.','inputSchema':schema({'session_id':s},['session_id'])}, {'name':'reject_delegation_session','description':'Record a rejection reason (category + text) on a delegation session; it is injected into continuation and later delegations so the same mistake is not repeated.','inputSchema':schema({'session_id':s,'category':s,'text':s},['session_id','category','text'])}, {'name':'get_vram_status','description':'Measure local GPU and loaded models','inputSchema':schema({},[])}, {'name':'verify_code','description':'Non-executing Python/JSON syntax check','inputSchema':schema({'name':s,'text':s},['name','text'])}, {'name':'submit_development_job','description':'Queue bounded isolated edits. auto: local plan/test; direct: supervisor plan, acceptance, exact ranges; patch: supervisor exact edits; deterministic_patch: supervisor exact edits applied without the local model (see submit_supervisor_patch). Optional remote {method: ssh|agent, target, profile, base_sha, workspace (agent only), timeout_seconds, keep_worktree}: after local verification the candidate is applied to an isolated worktree on the target at the pinned base_sha and the fixed test profile runs there (probe/repo_state/read_instructions/create_worktree/apply_files/run_checks/collect_diff/remove_worktree); no arbitrary commands or operation sequences. Remote fail/refused/not_executed/timeout/cancelled fails the job, and remote cannot be combined with auto_promote. The GitHub method is not included because it verifies an already-pushed SHA; use github_verify_sha after pushing. Mechanically detectable instruction-file contradictions stop the job before the model is called. Never promotes live source.','inputSchema':schema({'goal':s,'files':{'type':'array','items':s},'new_files':{'type':'array','items':s},'workspace':s},['goal','files'])}, {'name':'get_development_job','description':'Get status and limited diff preview','inputSchema':schema({'id':s},['id'])}, {'name':'cancel_development_job','description':'Cancel a local development job','inputSchema':schema({'id':s},['id'])} ]
     job_schema=next(t['inputSchema'] for t in tools if t['name']=='submit_development_job')
     # リモート固定操作列の任意指定。任意コマンド・任意操作列は表現できない形にする。
     remote_schema={'type':'object','properties':{'method':{'type':'string','enum':['ssh','agent']},'target':s,'workspace':s,'profile':s,'base_sha':s,'timeout_seconds':{'type':'integer'},'keep_worktree':{'type':'boolean'}},'required':['method','target','profile','base_sha'],'additionalProperties':False}
