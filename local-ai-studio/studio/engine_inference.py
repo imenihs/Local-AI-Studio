@@ -77,6 +77,10 @@ def install(S):
                 if msg.get('thinking'):
                     yield {'progress':'thinking','chars':len(msg['thinking']),'text':msg['thinking'],'attempt':attempt+1}
                 if msg.get('content') or msg.get('tool_calls'):
+                    # bufferedでは本文フレームが完了まで届かないため、
+                    # 本文生成へ移ったことをprogressで知らせる（§32）。
+                    if buffered and not visible:
+                        yield {'progress':'generating','attempt':attempt+1}
                     visible=True
                     # buffered でも到着時点で保持する。done 前の取消・失敗で
                     # pending ごと消えないようにするため（thinking は除く）。
