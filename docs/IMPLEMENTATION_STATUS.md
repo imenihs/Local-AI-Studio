@@ -36,7 +36,7 @@
 | 未照合 | R-01 | 1ファイル1000行上限、機能分割、階層整理、Web UIも同様 | R（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：未完了／残作業確認要；app.py 1138行で上限超過。client_agent.py 997行・github_source.py 975行は上限近傍。Web UIはremote系分割済み、index.html 532行にJS内包；旧#7、2026-12-13の照合。残: app.py分割。index.htmlのJS/CSS分離検討 | VERIFICATION.md |
 | 未照合 | R-02 | app.py・chat_agent.py等の機能分割、Web UI階層整理 | R（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 未完了の旧棚卸し／現行再照合要；2026-12-18棚卸しではchat_agent.py 1588行。現行行数は未確認。 | 関係回帰 |
 | 未照合 | S-01 | docs古い記述の統合整理 | S（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：実装済み／現行再照合未実施；DEVELOPMENT.md正本化、v07_design.md削除（ローカル）、docs/README.md索引；旧#8、2026-12-13の照合。残: v07_design.md削除がリポジトリ未反映（削除push未実施） | VERIFICATION.md |
-| 未照合 | S-02 | CLAUDE.md設計ルールのみ・.gitignore・プロジェクトルート配置 | S（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：実装済み／現行再照合未実施；ローカルに存在、.gitignore登録済み、ユーザへファイル手渡し済み；旧#9、2026-12-13の照合。残: なし（配置の確認は [VERIFICATION.md](VERIFICATION.md)） | VERIFICATION.md |
+| 未実装 | S-02 | CLAUDE.md の導入概要化とGit管理 | S（INDEX.md / DESIGN_RECORD.md） | 旧#9の除外運用を2026-12-18ユーザー指示により改訂。最新概要候補 eaca72771e0b4418b00e2d6536174245。ローカルGit除外のため自動反映できず、除外解除・候補反映・Git登録が残作業。以前の短文候補は後継案で置換。 | 実装完了時に VERIFICATION.md に確認項目を登録 |
 | 未照合 | S-03 | 文書の旧記述同期・v07_design削除反映・旧複製整理 | S（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 未完了／現行との差を照合；2026-12-18棚卸し。索引・工程移管は今回反映するが、全leaf文書の版数・旧複製は別確認。 | 文書リンク・現行仕様照合 |
 | 未照合 | T-01 | AI主導調査・推論基盤の6段階 | T（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | ドラフト検討・候補投入済み／現行再照合要；旧記録: v0.33.2 HEAD 825bf38、候補12171844b1224fe4a6f2bb275c4228f3、21ba91840b7e47c39f1f0cf7e5e9cd9f。詳細設計確定済み範囲と未決を照合する。 | 比較試験の設計待ち |
 | 未照合 | U-01 | 候補の棚卸し、不要候補の判断 | U（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 棚卸し記録あり／削除・判定未完了；VERIFICATION.mdの2026-12-17棚卸し。削除は明示許可が必要。 | 棚卸し・保持確認 |
