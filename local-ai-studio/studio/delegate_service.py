@@ -597,13 +597,14 @@ class DelegateService:
                 summarized = 0
                 # 単一取得分だけでも上限を超える実例があるため、件数では
                 # なく総量で判定する。最後の1件は要約化せず、収まる範囲へ
-                # 切り詰めて続き取得へ回す（全損させない）。予約4200は
-                # 生成2048+余白256+推定誤差（実測で約700過小）の分。
+                # 切り詰めて続き取得へ回す（全損させない）。予約6700は
+                # 生成2048+余白256+full_prompt外のsystem/役割指示分
+                # （実測で約2000）+推定誤差の分。
                 while fetched_sections and estimate(
                         full_prompt + memo
-                        + '\n\n'.join(fetched_sections)) > ceiling_tokens - 4200:
+                        + '\n\n'.join(fetched_sections)) > ceiling_tokens - 6700:
                     if len(fetched_sections) == 1:
-                        available = max(600, ceiling_tokens - 4200
+                        available = max(600, ceiling_tokens - 6700
                                         - estimate(full_prompt + memo))
                         fetched_sections[0] = fit_text(
                             fetched_sections[0], available) + (
@@ -619,7 +620,7 @@ class DelegateService:
                             0, summarize_fetched_section(oldest))
                         summarized += 1
                         if estimate(full_prompt + memo + '\n\n'.join(
-                                fetched_sections)) <= ceiling_tokens - 4200:
+                                fetched_sections)) <= ceiling_tokens - 6700:
                             break
                         fetched_sections.pop(0)
                         omitted += 1
