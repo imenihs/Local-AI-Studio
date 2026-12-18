@@ -363,6 +363,7 @@ class DelegateService:
         seen_fetch = set()
         fetched_sections = []
         fetched_paths = set()
+        fetched_tokens = 0
         declared_unconfirmed = []
         last_error = None
         current_prompt = full_prompt
@@ -435,11 +436,14 @@ class DelegateService:
                         # 超過分は切り捨てを明示して次回取得へ回す。
                         # 生成予算・system文・前回メモ・見出し分も予約する。
                         # 予約不足だと上限を数トークン超えて全損する（実機）。
+                        # 往復を重ねても積み上げ総量が予算を超えないよう、
+                        # 既取得分を引いた残りを分ける。
                         fetch_budget = max(0, ceiling_tokens
                                            - estimate(full_prompt)
-                                           - 7000)
-                        share = max(400, fetch_budget // max(1, len(fresh)))
+                                           - fetched_tokens - 7000)
+                        share = max(200, fetch_budget // max(1, len(fresh)))
                         section_text = fit_text(got['text'], share)
+                        fetched_tokens += estimate(section_text)
                         note = ('（予算のため一部のみ供給。続きは範囲を絞って'
                                 '再取得すること）'
                                 if len(section_text) < len(got['text']) else '')
