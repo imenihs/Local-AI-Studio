@@ -40,7 +40,7 @@
 | 未照合 | S-03 | 文書の旧記述同期・v07_design削除反映・旧複製整理 | S（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 未完了／現行との差を照合；2026-12-18棚卸し。索引・工程移管は今回反映するが、全leaf文書の版数・旧複製は別確認。 | 文書リンク・現行仕様照合 |
 | 未照合 | T-01 | AI主導調査・推論基盤の6段階 | T（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | ドラフト検討・候補投入済み／現行再照合要；旧記録: v0.33.2 HEAD 825bf38、候補12171844b1224fe4a6f2bb275c4228f3、21ba91840b7e47c39f1f0cf7e5e9cd9f。詳細設計確定済み範囲と未決を照合する。 | 比較試験の設計待ち |
 | 未照合 | U-01 | 候補の棚卸し、不要候補の判断 | U（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 棚卸し記録あり／削除・判定未完了；VERIFICATION.mdの2026-12-17棚卸し。削除は明示許可が必要。 | 棚卸し・保持確認 |
-| 未照合 | V-01 | サイズ境界の維持、分割、エラー理由の提示 | V（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧設計判断・実装記録あり／現行再照合要；DESIGN_RECORD.md §17。 | 容量・継続取得検証 |
+| 未照合 | V-01 | サイズ境界の維持、分割、エラー理由の提示 | V（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧設計判断・実装記録あり／現行再照合要；DESIGN_RECORD.md §18。 | 容量・継続取得検証 |
 | 未照合 | W-01 | Web UI管理と許可ネットワークによる制限 | W（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：実装済み／現行再照合未実施；`/remote`設定画面、remote_settings.py、DEFAULT_ALLOWED_NETWORKS、テスト17件；旧#5、2026-12-13の照合。残: なし | VERIFICATION.md |
 | 未照合 | W-02 | 配布configのallow_git_push・鍵パス、環境固有値の正本分離 | W（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧棚卸し：未確認・保留；実値は稼働設定で管理。CLAUDE.md と旧文書の数値は運用根拠としない。 | 安全設定実効検証 |
 | 未照合 | X-01 | ブランチ1本、分かれたら合流 | X（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：実装済み／現行再照合未実施；feat/external-workspaceへ合流済み、CLAUDE.md・DEVELOPMENT_PROCESS §8に明記；旧#10、2026-12-13の照合。残: PR #1クローズ、mainへの合流判断 | VERIFICATION.md |

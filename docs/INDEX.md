@@ -18,7 +18,7 @@
 | [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) | 却下案・理由・再検討条件 |
 
 初回起票から確定・実装・動作確認・却下まで不変IDを使う。規約は DEVELOPMENT_PROCESS.md を参照する。
-README.md は本INDEXへの案内のみ。CLAUDE.md は本INDEXを参照する入口であり、開発規約の二重管理をしない。
+README.md は本INDEXへの案内のみ。CLAUDE.md は本INDEXを参照する入口にする。現行のローカルCLAUDE.md更新はGit除外設定のため自動反映が取り消され、候補 2f93a3cc7df846dbb0f8c803b8240ba0 がローカル承認待ち。規約は本INDEXの DEVELOPMENT_PROCESS.md を正とし、旧CLAUDE.mdの文書管理規則は置換対象。
 
 ## 個別設計・操作仕様
 
