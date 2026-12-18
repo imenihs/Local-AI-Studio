@@ -414,6 +414,37 @@ class SessionStoreConcurrencyTest(unittest.TestCase):
             self.assertEqual(summary['decision'], 'insufficient_records')
             self.assertEqual(summary['min_records'], 10)
 
+
+    def test_list_includes_budget_guidance(self):
+        # §37: 一覧へ過去実績の予算目安を出す。自動判定はしない。
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            for status, extended in (('complete', False),
+                                     ('partial', True)):
+                store.create({
+                    'role': 'review', 'model': 'gemma', 'thinking': True,
+                    'status': status, 'elapsed_seconds': 100.0,
+                    'manifest': {'budget_class': 'quick'},
+                    'progress_summary': {
+                        'budget_used_percent': 100.0,
+                        'budget_extended': extended,
+                        'thinking_chars_per_minute': 1500.0}})
+            store.create({'role': 'review', 'model': 'gemma',
+                          'thinking': True, 'status': 'running',
+                          'manifest': {'budget_class': 'quick'}})
+            guidance = store.list(limit=10)['budget_guidance']
+            self.assertEqual(guidance['records'], 2)
+            quick = guidance['by_budget_class']['quick']
+            self.assertEqual(quick['records'], 2)
+            self.assertEqual(quick['complete_rate'], 0.5)
+            self.assertEqual(quick['extended_rate'], 0.5)
+            self.assertEqual(
+                quick['avg_thinking_chars_per_minute'], 1500.0)
+            # 一致しない組み合わせは件数0を明示する。
+            none = store.budget_guidance(model='qwen', thinking=False)
+            self.assertEqual(none['records'], 0)
+            self.assertEqual(none['by_budget_class'], {})
+
     def test_update_if_status_guards_final_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = SessionStore(Path(tmp) / 'sessions.json')

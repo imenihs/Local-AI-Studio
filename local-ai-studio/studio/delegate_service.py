@@ -138,7 +138,13 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             waiter.cancel()
             if task.done():
                 return task.result()
+            # 投入時の予算目安（§37）。過去実績の集計だけを示し、
+            # 投入済みの予算は自動で変えない。
+            created = self._sessions.get(holder.get('session_id')) or {}
             return {'status': 'running', 'async_mode': True,
+                    'budget_guidance': self._sessions.budget_guidance(
+                        model=created.get('model'),
+                        thinking=created.get('thinking')),
                     'session_id': holder.get('session_id'),
                     'work_session_id': holder.get('work_session_id'),
                     'role': role,
@@ -515,6 +521,10 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             'context_summarization': {'summarized': summarized_total,
                                       'omitted': omitted_total},
             'context_manifest': manifest,
+            # 回収時にも予算目安を出す（§37）。今回分を含む実績で、
+            # 次回投入の判断材料にする。自動判定はしない。
+            'budget_guidance': self._sessions.budget_guidance(
+                model=resolved_model, thinking=thinking),
             'continuation': ({'session_id': sid,
                               'how': 'delegate_* に session_id を指定して継続'}
                              if final_status != 'complete' else None),

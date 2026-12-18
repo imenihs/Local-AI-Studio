@@ -5,6 +5,7 @@
 import hashlib, json, os, re, threading, time, uuid
 from pathlib import Path
 
+from .budget_guidance import summarize_budget_history
 from .record_store import JsonRecordStore
 from .textutil import estimate, fit_text
 
@@ -680,7 +681,17 @@ class SessionStore(JsonRecordStore):
                 'rejections': len(s.get('rejections') or []),
             })
         return {'sessions': out, 'total': len(sessions),
-                'reserve_summary': reserve_summary}
+                'reserve_summary': reserve_summary,
+                # 投入時の予算目安（§37）。全記録の実績集計で、
+                # 自動で予算を変えず推奨判定もしない。
+                'budget_guidance': summarize_budget_history(sessions)}
+
+    def budget_guidance(self, model=None, thinking=None):
+        """過去実績の予算目安（§37）。一致なしは件数0を明示する。"""
+        with self._lock:
+            sessions = self._load()
+        return summarize_budget_history(sessions, model=model,
+                                        thinking=thinking)
 
     def update(self, session_id, **fields):
         with self._lock:
