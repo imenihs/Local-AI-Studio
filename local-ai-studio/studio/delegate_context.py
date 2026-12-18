@@ -128,6 +128,13 @@ class DelegateContextMixin:
         partial_entries = [f for f in manifest_files
                            if f.get('partial_range') and f.get('supplied')]
         partial_paths = [f['path'] for f in partial_entries]
+        # 監督指定の範囲限定はシステムが記録する（§46）。申告を
+        # 要求するのは、指定でない部分供給だけに限る。
+        scoped_paths = [f['path'] for f in partial_entries
+                        if f.get('scope_specified')
+                        and not f.get('truncated')]
+        unscoped_partial_paths = [p for p in partial_paths
+                                  if p not in scoped_paths]
         guidance = ''
         if workspace:
             # カバレッジ表と追加取得ガイダンスは依頼文の後（最終指示位置）
@@ -156,20 +163,31 @@ class DelegateContextMixin:
                      'と各ファイルの実パスで申告すること。申告が無ければ'
                      '未確認として部分回答に記録される。'
                    if truncated_paths else '')
-                + ('\n範囲指定供給ファイル（' + ', '.join(partial_paths)
+                + ('\n範囲指定供給ファイル（' + ', '.join(scoped_paths)
+                   + '）は監督側が範囲を指定した供給であり、供給範囲の'
+                     '外が未供給である。範囲外にある定義・メソッド等の'
+                     '不存在を断定してはならない。範囲内のみであることは'
+                     'システムが記録するため申告は不要。範囲外が必要なら'
+                     '追加取得を要求し、結論が範囲内で成立しない場合は'
+                     '冒頭に [カバレッジ: ' + scoped_paths[0] + '=未確認] '
+                     'の形式で、各ファイルの実パスで申告すること。'
+                   if scoped_paths else '')
+                + ('\n部分供給ファイル（'
+                   + ', '.join(unscoped_partial_paths)
                    + '）は供給範囲の外が未供給である。範囲外にある定義・'
                      'メソッド等の不存在を断定してはならない。範囲外が'
                      '必要なら追加取得を要求し、結論が供給範囲内のみで'
                      '成立する場合は冒頭に '
-                     '[カバレッジ: ' + partial_paths[0] + '=範囲内のみ] '
+                     '[カバレッジ: ' + unscoped_partial_paths[0]
+                     + '=範囲内のみ] '
                      'の形式で、各ファイルの実パスで申告を付けること。'
                      '供給状態の申告は不要であり、申告が無ければ未確認'
                      'として部分回答に記録される。'
-                   if partial_paths else ''))
+                   if unscoped_partial_paths else ''))
         if output_format == 'json':
             head.append('出力はJSONオブジェクトだけにすること。'
                         'カバレッジ申告は coverage オブジェクト'
-                        '（path: 追加取得済/未確認）で示すこと。')
+                        '（path: 範囲内のみ/追加取得済/未確認）で示すこと。')
         # 追加文脈が無い場合は依頼文をそのまま渡す（従来挙動の維持）。
         parts = head + ['【依頼】\n' + base_prompt]
         if guidance:

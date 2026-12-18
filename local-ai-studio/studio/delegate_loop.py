@@ -212,6 +212,16 @@ class DelegateLoopMixin:
                 if not covered and f['path'] not in required:
                     partial_uncovered.append(f['path'])
             required += partial_uncovered
+            # 監督指定の範囲限定はシステム生成coverageにする（§46）。
+            # ただし切り捨て・未供給・追加取得未完了が残るパスは
+            # 指定があっても範囲内のみにせず、未確認として残す。
+            incomplete = {f['path'] for f in manifest_files
+                          if f.get('truncated') or not f.get('supplied')}
+            scoped_paths = [f['path'] for f in partial_entries
+                            if f.get('scope_specified')
+                            and f.get('supplied')
+                            and not f.get('truncated')
+                            and f['path'] not in incomplete]
             # 供給状態はシステムがmanifestから生成する（§28）。
             # 未申告・誤申告で訂正予算を使わず、未確認として記録する。
             system_coverage, declared_unconfirmed = derive_coverage(
@@ -220,7 +230,8 @@ class DelegateLoopMixin:
                                 if f.get('supplied')
                                 and not f.get('truncated')
                                 and not f.get('partial_range')],
-                fetched_paths=sorted(fetched_paths))
+                fetched_paths=sorted(fetched_paths),
+                scoped_paths=scoped_paths)
             final_status = 'partial' if declared_unconfirmed else 'complete'
             if declared_unconfirmed:
                 failure_code = 'coverage_unconfirmed'

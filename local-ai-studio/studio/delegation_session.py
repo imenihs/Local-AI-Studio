@@ -232,12 +232,18 @@ def build_file_context(reader, files, token_budget):
     specs = list(files or [])
     for index, spec in enumerate(specs):
         path, start, end = parse_file_spec(spec)
+        # 明示範囲指定は監督側が意図的に絞った供給であり、切り捨て・
+        # 未供給とは原因が違う（§46）。到達状態を申告形式で決めない
+        # ため、指定の事実をmanifestへ残す。
+        scope_specified = bool(re.match(r'^.+?:\d+(?:-\d*)?$', spec))
         try:
             got = reader(path, start, end)
             text = got['text']
         except Exception as e:
             manifest.append({'path': path, 'supplied': False,
                              'range': [start, end],
+                             'requested_range': [start, end],
+                             'scope_specified': scope_specified,
                              'reason': 'unreadable: ' + str(e)[:200],
                              'how_to_get': 'パスと範囲を確認して再指定する'})
             continue
@@ -247,10 +253,13 @@ def build_file_context(reader, files, token_budget):
         entry = {'path': path, 'supplied': True, 'sha256': digest,
                  'chars_total': len(text), 'tokens_total': estimate(text),
                  'total_lines': got.get('total_lines'),
-                 'range': [got_start, got_end]}
+                 'range': [got_start, got_end],
+                 'requested_range': [start, end],
+                 'scope_specified': scope_specified}
         # 範囲指定供給は切り捨てではないが、ファイル全体の供給でもない。
         # 範囲外を「存在しない」と誤認させないため、部分供給として
-        # 範囲外範囲をmanifestへ明示し、カバレッジ申告の対象にする。
+        # 範囲外範囲をmanifestへ明示する。監督指定自体が範囲限定の
+        # システム生成coverageになる（§46）。
         total_lines = got.get('total_lines')
         outside = []
         if type(total_lines) is int and total_lines > 0:
@@ -348,6 +357,8 @@ def manifest_summary(manifest):
             'supplied_range': entry.get('supplied_range'),
             'truncated': bool(entry.get('truncated')),
             'partial_range': bool(entry.get('partial_range')),
+            'scope_specified': bool(entry.get('scope_specified')),
+            'requested_range': entry.get('requested_range'),
             'next_start': entry.get('next_start'),
         })
     return {
@@ -444,14 +455,17 @@ def validate_coverage(answer, output_format, required_paths,
 
 
 def derive_coverage(answer, output_format, required_paths,
-                    supplied_paths=(), fetched_paths=()):
-    """供給状態をmanifest事実から機械生成する（§28）。
+                    supplied_paths=(), fetched_paths=(), scoped_paths=()):
+    """供給状態をmanifest事実から機械生成する（§28・§46）。
 
     供給状態はシステムが決定的に知っている事実であり、モデルの
-    自己申告を証拠にしない。モデル申告として意味を持つのは
-    「範囲内のみで結論が成立する」という意味判断だけであり、
-    それが無い未供給・一部取得は未確認として記録する。未申告・
-    誤申告（未完了なのに追加取得済等）で訂正ループは回さない。
+    自己申告を証拠にしない。監督側の明示範囲指定（scoped_paths）は
+    範囲限定の事実そのものであり、モデル申告なしでも範囲内のみと
+    記録する。全体指定の切り捨て・未供給では、モデル申告として
+    意味を持つ「範囲内のみで結論が成立する」という意味判断が
+    無ければ未確認として記録する。モデルが未確認と申告した場合は
+    監督指定があっても未確認を優先する。未申告・誤申告（未完了
+    なのに追加取得済等）で訂正ループは回さない。
     戻り値は (coverage {path: 状態}, 未確認パス一覧)。
     """
     declared = coverage_declarations(answer, output_format)
@@ -461,9 +475,14 @@ def derive_coverage(answer, output_format, required_paths,
                 declared[required_paths[0]] = declared.pop(placeholder)
     coverage = {p: '供給済' for p in supplied_paths}
     coverage.update({p: '追加取得済' for p in fetched_paths})
+    scoped = set(scoped_paths)
     unconfirmed = []
     for p in required_paths:
-        if str(declared.get(p, '')).startswith('範囲内のみ'):
+        declaration = str(declared.get(p, ''))
+        if declaration.startswith('未確認'):
+            coverage[p] = '未確認'
+            unconfirmed.append(p)
+        elif declaration.startswith('範囲内のみ') or p in scoped:
             coverage[p] = '範囲内のみ'
         else:
             coverage[p] = '未確認'
@@ -496,8 +515,10 @@ def coverage_table(manifest_files):
             state = '未供給'
         elif f.get('truncated'):
             state = '切り捨て（先頭のみ供給）'
+        elif f.get('partial_range') and f.get('scope_specified'):
+            state = '範囲指定供給（監督指定・範囲内のみ、範囲外未供給）'
         elif f.get('partial_range'):
-            state = '範囲指定供給（範囲外未供給）'
+            state = '部分供給（範囲外未供給）'
         else:
             state = '供給済'
         total = f.get('total_lines')

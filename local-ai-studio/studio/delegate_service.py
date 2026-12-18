@@ -519,10 +519,11 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                             + (['本文未到達'] if not answer else [])),
             'coverage': system_coverage,
             'coverage_source': 'system_manifest',
-            # 範囲内のみ申告は意味判断であり、範囲外不存在の断定が
-            # 本文に混ざっていないかは形式で検知できない（§29）。
+            # 範囲内のみは監督指定またはモデル申告による範囲限定で
+            # あり、範囲外不存在の断定が本文に混ざっていないかは
+            # 形式で検知できない（§29・§46）。
             'coverage_note': (
-                '範囲内のみ申告: 結論の範囲限定が本文にも現れているか、'
+                '範囲内のみ: 結論の範囲限定が本文にも現れているか、'
                 '範囲外の不存在を断定していないかを呼び出し側で確認すること'
                 if '範囲内のみ' in system_coverage.values() else None),
             'context_summarization': {'summarized': summarized_total,

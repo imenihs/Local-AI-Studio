@@ -11,6 +11,11 @@
 - 各候補でCHANGELOG、バージョン検証テスト、Gitコミットを更新する。
 - 節は版数の降順に並べる（設計ID Z、2026-12-18整理）。0.31.0節から0.9.0節は `docs/archive/CHANGELOG-0.9.0-0.31.0.md` に保持し、旧候補節0.8.0・0.7.4は末尾アーカイブ節の直前に置く。履歴は削除しない。
 
+## 0.34.44（2026-12-19）
+
+- 範囲指定供給の到達状態（DESIGN_RECORD §46）: filesの明示範囲指定をmanifestへ記録し、監督指定の範囲限定をシステム生成coverage=範囲内のみとして、モデル申告なしでも範囲内完結の回答がcompleteに到達できる形にした。未確認申告、切り捨て・未供給混在、追加取得未完了はpartialのまま。全体指定の切り捨ては従来どおり範囲内のみ申告が無ければ未確認partial。範囲外断定の意味判定はルールで代行せず、coverage_noteと採否記録で別軸に評価する。
+- 認証後本番画面の通し確認は未実施。
+
 ## 0.34.43（2026-12-19）
 
 - 結果エンベロープ全体の提示密度（DESIGN_RECORD §45）: 結果応答のcontext_manifestを要点（detail=summary: 供給ファイルごとのpath・supplied・supplied_range・truncated・partial_range・next_start、切り捨て/未供給件数、文脈トークン予算と上限、詳細取得先）へ絞り、sha256・文字/トークン内訳・outside_ranges・reason等の詳細は永続記録とget_delegation_session回収応答に残した。phase_historyは結果応答ではphase名の列とし、時刻付き履歴は回収側に残す。progress_summaryは判断材料として残し、outcome_promptの案内文を短縮した。情報を捨てず取得経路を分け、固定文字数上限は置かない。

@@ -168,7 +168,8 @@ class ManifestTest(unittest.TestCase):
         self.assertTrue(entry['partial_range'])
         self.assertEqual(entry['outside_ranges'], [[41, 100]])
         table = coverage_table(manifest)
-        self.assertIn('範囲指定供給（範囲外未供給）', table)
+        self.assertTrue(entry['scope_specified'])
+        self.assertIn('範囲指定供給（監督指定・範囲内のみ、範囲外未供給）', table)
         self.assertIn('範囲外 41-100行', table)
         missing, unconf = validate_coverage(
             'updateは存在しません', 'prose', ['a.py'],
@@ -309,6 +310,38 @@ class CoverageTest(unittest.TestCase):
         self.assertEqual(cov['b.py'], '範囲内のみ')
         self.assertEqual(cov['c.py'], '追加取得済')
         self.assertEqual(unconf, [])
+
+    def test_derive_coverage_supervisor_scope(self):
+        # §46: 監督指定の範囲限定は申告なしでも範囲内のみ。
+        # 未確認申告は指定より優先し、指定なしは従来どおり未確認。
+        cov, unconf = derive_coverage(
+            '本文', 'prose', ['b.py'], scoped_paths=['b.py'])
+        self.assertEqual(cov['b.py'], '範囲内のみ')
+        self.assertEqual(unconf, [])
+        cov, unconf = derive_coverage(
+            '[カバレッジ: b.py=未確認] 本文', 'prose', ['b.py'],
+            scoped_paths=['b.py'])
+        self.assertEqual(cov['b.py'], '未確認')
+        self.assertEqual(unconf, ['b.py'])
+        cov, unconf = derive_coverage('本文', 'prose', ['b.py'])
+        self.assertEqual(cov['b.py'], '未確認')
+        self.assertEqual(unconf, ['b.py'])
+
+    def test_build_file_context_records_scope_specified(self):
+        # §46: 明示範囲指定と全体指定をmanifestで区別する。
+        text = '\n'.join('line%d' % i for i in range(1, 21)) + '\n'
+        def reader(path, start=1, end=None):
+            lines = text.splitlines(True)
+            end = end or len(lines)
+            return {'text': ''.join(lines[start - 1:end]),
+                    'total_lines': len(lines), 'start': start, 'end': end}
+        manifest, _section = build_file_context(
+            reader, ['a.py:5-10', 'a.py'], 100000)
+        self.assertTrue(manifest[0]['scope_specified'])
+        self.assertEqual(manifest[0]['requested_range'], [5, 10])
+        self.assertTrue(manifest[0]['partial_range'])
+        self.assertFalse(manifest[1]['scope_specified'])
+        self.assertFalse(manifest[1]['partial_range'])
 
     def test_fair_allocation_keeps_later_files(self):
         # 先頭の大きなファイルが予算を使い切らず、後方にも本文が残る。
@@ -774,6 +807,7 @@ class SessionStoreConcurrencyTest(unittest.TestCase):
         self.assertEqual(summary['truncated_count'], 1)
         self.assertEqual(summary['unsupplied_count'], 1)
         self.assertEqual(summary['files'][0]['supplied_range'], [1, 10])
+        self.assertFalse(summary['files'][0]['scope_specified'])
         self.assertNotIn('sha256', summary['files'][0])
         self.assertNotIn('outside_ranges', summary['files'][0])
         self.assertNotIn('reason', summary['files'][1])
