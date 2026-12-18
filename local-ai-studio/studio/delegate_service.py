@@ -238,16 +238,28 @@ class DelegateService:
                            - estimate(instructions['text'] if instructions else '')
                            - 800)
 
+        def _read_range(path, start, end):
+            # read_source は文字数上限で範囲を拒否することがある。その場合は
+            # 範囲を半分に狭めて再試行し、未供給（unreadable）に倒さない。
+            span = end - start + 1
+            while True:
+                try:
+                    return self.jobs.read_source(
+                        workspace, path, start, start + span - 1)
+                except Exception:
+                    if span <= 25:
+                        raise
+                    span = max(25, span // 2)
+
         def _reader(path, start=1, end=None):
             # 範囲指定時はその範囲だけ、無指定時は全文を400行ずつ継ぐ。
             first_end = end if end is not None else start + 399
-            got = self.jobs.read_source(workspace, path, start, first_end)
+            got = _read_range(path, start, first_end)
             text = got['text']
             nxt = got['end'] + 1
             last = end if end is not None else got['total_lines']
             while nxt <= last and len(text) < 200000:
-                part = self.jobs.read_source(
-                    workspace, path, nxt, min(nxt + 399, last))
+                part = _read_range(path, nxt, min(nxt + 399, last))
                 text += part['text']
                 nxt = part['end'] + 1
             return {'text': text, 'total_lines': got['total_lines'],
@@ -416,11 +428,22 @@ class DelegateService:
                     try:
                         start = r['start'] if type(r.get('start')) is int else 1
                         end = r['end'] if type(r.get('end')) is int else start + 399
-                        got = self.jobs.read_source(workspace, r['path'], start,
-                                               min(end, start + 399))
+                        got = _read_range(r['path'], start,
+                                          min(end, start + 399))
+                        # 追加取得分を無制限に積むと次回生成が文脈上限を
+                        # 超えて全損する。残り文脈予算を要求数で分け、
+                        # 超過分は切り捨てを明示して次回取得へ回す。
+                        fetch_budget = max(0, ceiling_tokens
+                                           - estimate(full_prompt)
+                                           - 4096 - 800)
+                        share = max(400, fetch_budget // max(1, len(fresh)))
+                        section_text = fit_text(got['text'], share)
+                        note = ('（予算のため一部のみ供給。続きは範囲を絞って'
+                                '再取得すること）'
+                                if len(section_text) < len(got['text']) else '')
                         got_sections.append(
                             f"--- {r['path']} ({start}-{got['end']}行) ---\n"
-                            + got['text'])
+                            + section_text + note)
                         manifest_paths.add(r['path'])
                         fetched_paths.add(r['path'])
                         manifest_files.append(
