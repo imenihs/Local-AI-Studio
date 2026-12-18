@@ -479,7 +479,10 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 attempts, corrections, manifest_paths, manifest_files,
                 truncated_paths, partial_entries, supplied_ranges,
                 fetched_paths, final_status, failure_code, parse_error,
-                system_coverage, declared_unconfirmed)
+                system_coverage, declared_unconfirmed,
+                instruction_files=(instructions['files']
+                                   if instructions else []),
+                fetched_sections=fetched_sections)
             if action == 'break':
                 break
         elapsed = round(time.monotonic() - started, 3)

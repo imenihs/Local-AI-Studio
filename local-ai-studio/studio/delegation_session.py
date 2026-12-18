@@ -217,6 +217,16 @@ def _outline(text, start_line=1, max_entries=200, path=''):
     return entries
 
 
+def _outline_lines(outline):
+    """索引項目（'行番号: 定義'）から行番号だけを取り出す（§47）。"""
+    lines = []
+    for entry in outline or []:
+        head = str(entry).split(':', 1)[0].strip()
+        if head.isdigit():
+            lines.append(int(head))
+    return lines
+
+
 def build_file_context(reader, files, token_budget):
     """files本文をトークン予算で供給し、切り捨て・除外をmanifestへ明示する。
 
@@ -307,6 +317,9 @@ def build_file_context(reader, files, token_budget):
             entry.update({'chars_supplied': len(body),
                           'tokens_supplied': estimate(body) + estimate(outline_text),
                           'truncated': True, 'outline_entries': len(outline),
+                          # 索引行は存在確認の引用対象（§47）。行番号を
+                          # manifestへ残し、引用照合の和集合に入れる。
+                          'outline_lines': _outline_lines(outline),
                           'supplied_range': [got_start, supplied_end] if supplied_lines else None,
                           'next_start': supplied_end + 1,
                           'reason': '文脈予算のため先頭のみ供給（索引付き）',
@@ -324,6 +337,7 @@ def build_file_context(reader, files, token_budget):
                           'tokens_supplied': 0, 'truncated': True,
                           'supplied_range': None, 'next_start': got_start,
                           'outline_entries': len(outline),
+                          'outline_lines': _outline_lines(outline),
                           'reason': '文脈予算超過のため未供給',
                           'how_to_get': '追加取得要求で範囲を指定する'})
             if outline:
@@ -635,10 +649,101 @@ def evidence_refs(answer):
     return [m.strip() for m in _EVIDENCE_RE.findall(answer)]
 
 
-def validate_answer(answer, output_format, manifest_paths):
+# 引用の行・行範囲の抽出（§47）。表記揺れは §27 の吸収範囲に限る。
+_EVIDENCE_LINE_RES = (
+    re.compile(r'\(\s*L?(\d+)\s*[-~〜]\s*L?(\d+)\s*行?\s*\)'),
+    re.compile(r'\(\s*L?(\d+)\s*行?\s*\)'),
+    re.compile(r'[:：#]\s*L?(\d+)(?:\s*[-~〜]\s*L?(\d*))?'),
+    re.compile(r'\sL(\d+)(?:\s*[-~〜]\s*L?(\d*))?'),
+    re.compile(r'\s(\d+)\s*[-~〜]\s*(\d+)(?:\s*行目?)?(?:\s|$)'),
+    re.compile(r'\s(\d+)\s*行目?(?:\s|$)'),
+)
+
+
+def parse_evidence_ref(ref, manifest_paths):
+    """根拠参照を (path, (開始行, 終了行) または None) へ分解する（§47）。
+
+    パスがmanifestに無ければNone。行番号なし引用は範囲Noneで、
+    従来どおりパス実在のみで可とする。終了行が省略された表記は
+    開始行の単一行引用として扱う。
+    """
+    path = normalize_evidence_ref(ref, manifest_paths)
+    if path is None:
+        return None
+    text = str(ref)
+    for pattern in _EVIDENCE_LINE_RES:
+        m = pattern.search(text)
+        if not m:
+            continue
+        start = int(m.group(1))
+        end_text = m.group(2) if m.lastindex and m.lastindex >= 2 else None
+        end = int(end_text) if end_text else start
+        return path, (start, end)
+    return path, None
+
+
+def evidence_ranges(manifest_files, instruction_files=()):
+    """引用照合の供給範囲の和集合 {path: [(開始, 終了), ...]}（§47）。
+
+    初期供給・追加取得のsupplied_range、索引行（単一行）、指示書の
+    注入行範囲を集める。要約置換・省略された追加取得分も、一度
+    供給された事実としてmanifestの範囲を残す。
+    """
+    ranges = {}
+    def add(path, start, end):
+        if path and type(start) is int and type(end) is int and end >= start:
+            ranges.setdefault(path, []).append((start, end))
+    for entry in manifest_files or []:
+        supplied = entry.get('supplied_range') or [None, None]
+        add(entry.get('path'), supplied[0], supplied[1])
+        for line in entry.get('outline_lines') or []:
+            add(entry.get('path'), line, line)
+    for entry in instruction_files or []:
+        supplied = entry.get('supplied_range') or [None, None]
+        add(entry.get('path'), supplied[0], supplied[1])
+    return ranges
+
+
+def _range_covered(ranges, start, end):
+    """[start, end] が範囲の和集合に完全に含まれるか（§47）。"""
+    if end < start:
+        return False
+    pos = start
+    for range_start, range_end in sorted(ranges or []):
+        if range_start <= pos <= range_end + 1:
+            pos = max(pos, range_end + 1)
+    return pos > end
+
+
+def _format_ranges(ranges):
+    """供給範囲を訂正指示用に短く表す。索引の単一行は件数で示す。"""
+    merged = []
+    for start, end in sorted(ranges or []):
+        if merged and start <= merged[-1][1] + 1:
+            merged[-1][1] = max(merged[-1][1], end)
+        else:
+            merged.append([start, end])
+    parts = []
+    singles = [s for s, e in merged if s == e]
+    for start, end in merged:
+        if start != end:
+            parts.append('%d-%d行' % (start, end))
+    if singles:
+        shown = '・'.join(str(s) for s in singles[:10])
+        parts.append('索引行 %s%s' % (
+            shown, 'ほか%d件' % (len(singles) - 10)
+            if len(singles) > 10 else ''))
+    return '、'.join(parts) or '（供給範囲なし）'
+
+
+def validate_answer(answer, output_format, manifest_paths,
+                    supplied_ranges=None):
     """形式検証。失敗は (error, detail) を返し、訂正ループの材料にする。
 
-    散文成果物にJSONを必須にしない。根拠参照はmanifest実在だけを見る。
+    散文成果物にJSONを必須にしない。根拠参照はmanifest実在を見て、
+    supplied_ranges（evidence_rangesの和集合）が与えられた場合は
+    行・行範囲が供給範囲内にあることも照合する（§47）。引用の
+    意味的妥当性は判定しない。
     """
     if output_format == 'json':
         text = answer.strip()
@@ -652,15 +757,40 @@ def validate_answer(answer, output_format, manifest_paths):
         if not isinstance(obj, dict):
             return ('JSONオブジェクトではない', 'オブジェクト形式で返すこと')
     refs = evidence_refs(answer)
+    # 索引だけ供給されたファイルも索引行の引用対象になる（§47）。
+    allowed_paths = set(manifest_paths)
+    if supplied_ranges:
+        allowed_paths.update(p for p, rs in supplied_ranges.items() if rs)
     # 行範囲付き・装飾付き表記はパス部分へ正規化して照合する（§27）。
-    # 行範囲の妥当性は意味判断になるため判定しない。
     unknown = [r for r in refs
-               if normalize_evidence_ref(r, manifest_paths) is None]
+               if normalize_evidence_ref(r, allowed_paths) is None]
     if unknown:
-        allowed = ', '.join(sorted(manifest_paths)) or '（引用可能なファイルなし。根拠参照を付けないこと）'
+        allowed = ', '.join(sorted(allowed_paths)) or '（引用可能なファイルなし。根拠参照を付けないこと）'
         return ('根拠参照が文脈manifestに存在しない: ' + ', '.join(unknown),
                 '引用できるのは次のパスだけ: ' + allowed
                 + '。それ以外は [根拠: path] を付けないこと')
+    if supplied_ranges is not None:
+        # 行引用は供給範囲の和集合内だけ可（§47）。部分重なりも
+        # 未供給部分を根拠にしているため訂正対象とし、訂正指示に
+        # 供給範囲を示して範囲を縮める・外す・追加取得を選ばせる。
+        outside = []
+        for ref in refs:
+            parsed = parse_evidence_ref(ref, allowed_paths)
+            if not parsed or parsed[1] is None:
+                continue
+            path, (start, end) = parsed
+            if path in supplied_ranges and not _range_covered(
+                    supplied_ranges[path], start, end):
+                outside.append((ref, path))
+        if outside:
+            detail = '。'.join(
+                '%s の供給範囲は %s' % (
+                    path, _format_ranges(supplied_ranges[path]))
+                for _ref, path in outside)
+            return ('根拠引用の行範囲が供給範囲外: '
+                    + ', '.join(ref for ref, _path in outside),
+                    detail + '。引用を供給範囲内の行へ直すか、'
+                    '行番号を外すか、追加取得を要求すること')
     return None
 class SessionStore(JsonRecordStore):
     """委任セッションの永続記録。runtime配下JSON、直近SESSION_KEEP件。

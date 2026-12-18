@@ -9,8 +9,9 @@ from studio.delegation_session import (
     build_file_context, compact_fetched_sections, continuation_slice,
     coverage_declarations,
     coverage_table, derive_coverage,
-    evidence_refs, fetch_share, normalize_carried_answer,
-    normalize_evidence_ref, resource_wait_limit,
+    evidence_ranges, evidence_refs, fetch_share,
+    normalize_carried_answer,
+    normalize_evidence_ref, parse_evidence_ref, resource_wait_limit,
     summarize_fetched_section, summarize_input_breakdowns,
     parse_fetch_requests,
     parse_file_spec, progress_extension, resolve_budget,
@@ -223,6 +224,68 @@ class CorrectionTest(unittest.TestCase):
             'prose', {'a.py'}))
         self.assertIsNotNone(validate_answer(
             '本文 [根拠: z.py 1-9]', 'prose', {'a.py'}))
+
+    def test_evidence_line_range_checked_against_supplied_union(self):
+        # 根拠引用の行範囲照合（§47）: 供給・追加取得・索引・指示書の
+        # 和集合内だけ可。範囲外・部分重なりは供給範囲明示で訂正対象。
+        ranges = evidence_ranges(
+            [{'path': 'a.py', 'supplied_range': [446, 485]},
+             {'path': 'a.py', 'supplied_range': [500, 520],
+              'via': 'fetch_request'},
+             {'path': 'b.py', 'supplied_range': [1, 40],
+              'outline_lines': [303]}],
+            [{'path': 'CLAUDE.md', 'supplied_range': [1, 80]}])
+        paths = {'a.py', 'b.py', 'CLAUDE.md'}
+        for ref in ('a.py:446-485', 'a.py (500-520行)', 'a.py',
+                    'b.py:303', 'CLAUDE.md:10-20', 'a.py:480-485'):
+            self.assertIsNone(validate_answer(
+                f'本文 [根拠: {ref}]', 'prose', paths,
+                supplied_ranges=ranges), ref)
+        for ref in ('a.py:1-9', 'a.py:480-490', 'b.py:300-310',
+                    'CLAUDE.md:81', 'a.py:486-499'):
+            problem = validate_answer(
+                f'本文 [根拠: {ref}]', 'prose', paths,
+                supplied_ranges=ranges)
+            self.assertIsNotNone(problem, ref)
+            self.assertIn('供給範囲', problem[1])
+        self.assertIn('446-485行', validate_answer(
+            '本文 [根拠: a.py:1-9]', 'prose', paths,
+            supplied_ranges=ranges)[1])
+        # 索引だけ供給されたファイルも索引行の引用対象になる。
+        index_only = evidence_ranges(
+            [{'path': 'c.py', 'supplied_range': None,
+              'outline_lines': [12]}])
+        self.assertIsNone(validate_answer(
+            '本文 [根拠: c.py:12]', 'prose', set(),
+            supplied_ranges=index_only))
+        self.assertEqual(parse_evidence_ref('a.py L446-L485', paths),
+                         ('a.py', (446, 485)))
+        self.assertEqual(parse_evidence_ref('a.py', paths),
+                         ('a.py', None))
+
+    def test_outline_lines_recorded_in_manifest(self):
+        # 切り捨て時の索引行がmanifestへ記録され照合対象になる（§47）。
+        lines = ['def head():', '    pass'] + ['# filler'] * 300 \
+            + ['def target_function(arg):', '    return arg']
+        text = '\n'.join(lines)
+        manifest, _section = build_file_context(
+            lambda p, start=1, end=None: {'text': text,
+                                           'total_lines': len(lines),
+                                           'start': start,
+                                           'end': len(lines)},
+            ['big.py'], 300)
+        self.assertIn(303, manifest[0]['outline_lines'])
+
+    def test_instruction_injected_range_recorded(self):
+        # 指示書の注入行範囲が記録され引用照合に入る（§47）。
+        from studio.project_instructions import collect_instructions
+        with tempfile.TemporaryDirectory() as tmp:
+            Path(tmp, 'CLAUDE.md').write_text(
+                'one\ntwo\nthree\n', encoding='utf-8')
+            result = collect_instructions(tmp, [])
+        entry = result['files'][0]
+        self.assertEqual(entry['lines_injected'], 3)
+        self.assertEqual(entry['supplied_range'], [1, 3])
 
     def test_fetched_section_summary_is_extractive(self):
         # 要約は原文と偽らず、対象・範囲・索引・再取得方法を残す（§27）。

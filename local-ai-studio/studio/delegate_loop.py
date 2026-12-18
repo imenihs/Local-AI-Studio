@@ -6,7 +6,8 @@
 from .delegation_session import (CORRECTION_MAX, FETCH_MAX,
                                  compact_fetched_sections,
                                  continuation_slice, derive_coverage,
-                                 fetch_share, parse_fetch_requests,
+                                 evidence_ranges, fetch_share,
+                                 parse_fetch_requests,
                                  progress_extension, sha256_text,
                                  validate_answer)
 from .textutil import estimate, fit_text
@@ -186,10 +187,15 @@ class DelegateLoopMixin:
                        manifest_paths, manifest_files, truncated_paths,
                        partial_entries, supplied_ranges, fetched_paths,
                        final_status, failure_code, parse_error,
-                       system_coverage, declared_unconfirmed):
+                       system_coverage, declared_unconfirmed,
+                       instruction_files=(), fetched_sections=()):
         """形式検証・カバレッジ確定・訂正判断。戻り値の先頭が次の動作。"""
-        # 形式検証と訂正ループ。失敗しても回答は捨てない。
-        problem = validate_answer(answer, output_format, manifest_paths)
+        # 形式検証と訂正ループ。失敗しても回答は捨てない。根拠引用の
+        # 行範囲は供給・追加取得・索引・指示書の和集合で照合する（§47）。
+        problem = validate_answer(
+            answer, output_format, manifest_paths,
+            supplied_ranges=evidence_ranges(manifest_files,
+                                            instruction_files))
         if problem is None:
             # カバレッジ申告の網羅検証（形式のみ、意味判断はしない）。
             required = [p for p in truncated_paths
@@ -255,7 +261,13 @@ class DelegateLoopMixin:
         corrections += 1
         attempts.append({'kind': 'correction', 'error': parse_error,
                          'attempt': corrections})
-        current_prompt = (full_prompt + '\n\n【前回回答】\n' + answer[:12000]
+        # 訂正でも追加取得結果を落とさない。取得範囲の引用を直すには
+        # 取得本文が要り、落とすと訂正が推測になる（§47）。
+        fetched = ('\n\n【追加取得結果】\n'
+                   + '\n\n'.join(fetched_sections)
+                   if fetched_sections else '')
+        current_prompt = (full_prompt + fetched
+                          + '\n\n【前回回答】\n' + answer[:12000]
                           + '\n\n【訂正指示】' + problem[0] + '。'
                           + problem[1] + '。内容は維持して形式だけ直すこと。')
         return ('continue', current_prompt, corrections, final_status,
