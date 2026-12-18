@@ -4,6 +4,7 @@ import unittest
 from collections import Counter
 from html.parser import HTMLParser
 from pathlib import Path
+from tests.static_text import read_static
 
 ROOT = Path(__file__).resolve().parents[1] / 'static'
 
@@ -17,7 +18,7 @@ class RemoteUXTest(unittest.TestCase):
             self.assertIn(f'data-panel="{panel}"', html)
             self.assertRegex(html, rf'<section id="{panel}" class="remote-panel"')
         for script in ('remote.js', 'remote-settings.js'):
-            js = (ROOT / script).read_text(encoding='utf-8')
+            js = read_static(script)
             for key in re.findall(r'\$\("([^"]+)"\)', js):
                 self.assertIn(key, ids, f'{script}: {key}')
 
@@ -33,7 +34,7 @@ class RemoteUXTest(unittest.TestCase):
         self.assertEqual(html.count('class="settings-save-btn primary"'), 1)
 
     def test_saved_and_unsaved_states_are_distinct(self):
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote-settings.js")
         self.assertIn('pendingEditors.add(editor.id)', js)
         self.assertIn('if (pendingEditors.size)', js)
         self.assertIn('beforeunload', js)
@@ -45,7 +46,7 @@ class RemoteUXTest(unittest.TestCase):
         # 家族限定解禁後も「実行入口は閉じたまま」等の古い文言が残ると、
         # 割当した管理者が実行可否を誤解する。現仕様の文言であること。
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote-settings.js")
         for stale in ('実行入口は閉じたまま', '隔離未成立'):
             self.assertNotIn(stale, html)
             self.assertNotIn(stale, js)
@@ -56,13 +57,14 @@ class RemoteUXTest(unittest.TestCase):
         # 保存範囲（設定全体か資源割当だけか）・概要へ戻る導線・
         # 編集/削除の対象名が画面文言だけで分かること。
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote-settings.js")
         # 概要へ戻る導線は各パネルに1つ（モデル更新パネル追加で8つ、担当F）。
         self.assertEqual(html.count('class="panel-back" href="#status"'), 8)
         self.assertIn('資源割当・バックアップ設定は対象外', html)
         self.assertIn('資源割当は対象外で、「割当を保存」で別に保存', html)
-        self.assertIn('この接続先を保存（設定全体）', html)
-        self.assertIn('このソースを保存（設定全体）', html)
+        self.assertIn('この接続先を一覧へ反映（未保存）', html)
+        self.assertIn('このソースを一覧へ反映（未保存）', html)
+        self.assertIn('保存は画面上部の「設定を保存」1か所', html)
         self.assertIn('id="ssh-editor-summary"', html)
         self.assertIn('id="gh-editor-summary"', html)
         self.assertIn('まとめて保存します（資源割当・バックアップ設定は対象外）', js)
@@ -76,7 +78,7 @@ class RemoteUXTest(unittest.TestCase):
 
     def test_advanced_operation_fields_are_not_json(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         # 高度操作の引数はJSON直接入力ではなく操作ごとの意味欄で入力する。
         for old_id in ('ssh-params', 'agent-args'):
             self.assertNotIn(f'id="{old_id}"', html)
@@ -96,12 +98,12 @@ class RemoteUXTest(unittest.TestCase):
 
     def test_agent_workspace_fields_and_direct_save(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote-settings.js")
         self.assertIn('id="agent-workspace-rows"', html)
         self.assertNotIn('id="set-agent-workspaces"', html)
         self.assertIn('workspaces: collectAgentWorkspaces()', js)
         self.assertIn('Object.hasOwn(result, name)', js)
-        self.assertIn('await saveSettings()', js)
+        self.assertNotIn('await saveSettings()', js)  # 保存入口は上部バナーのみ（設計ID R）
         self.assertIn('readOnly = true', js)
 
     def test_connection_failure_message_is_specific(self):
@@ -109,7 +111,7 @@ class RemoteUXTest(unittest.TestCase):
         # 汎用表示にならず、原因と次の行動（待って状態確認してから
         # 再実行）が出ること。バックアップ作成失敗時も状態を読み直して
         # 作成済みかどうかを一覧で確認できる案内になること。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('サーバーに接続できませんでした',
                        'アプリが再起動中または停止している可能性',
                        'SERVER_UNREACHABLE',
@@ -125,7 +127,7 @@ class RemoteUXTest(unittest.TestCase):
     def test_audit_labels_empty_state_and_paging_recovery(self):
         # 監査ログのイベント・状態を生値だけで出さず、0件時の次アクションと
         # 検索失敗時のページ位置復旧・二重検索防止があること（タスクL）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('AUDIT_EVENT_LABELS', 'AUDIT_STATUS_LABELS',
                        '開始', '成功', '条件に合う記録はありません',
                        '保持期間内にSSH固定操作が実行されたか',
@@ -138,8 +140,8 @@ class RemoteUXTest(unittest.TestCase):
     def test_empty_states_and_confirm_wording(self):
         # 空状態は次アクション付き、削除・失効・キャンセル確認は対象名と
         # 保存前／即時反映の区別・結果が分かること（タスクL）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
+        settings = read_static("remote-settings.js")
         for marker in ('登録端末はありません。下の「＋ 端末を登録',
                        'この端末のジョブはまだありません',
                        'jobStatusLabels', 'data-operation'):
@@ -161,7 +163,7 @@ class RemoteUXTest(unittest.TestCase):
         # 資源割当は別保存のため、未保存表示・切替確認・二重送信防止を
         # 割当側でも持ち、未保存バナー自体も読み上げられること（タスクN）。
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote-settings.js")
         self.assertIn('id="dirty-banner" class="dirty" role="status" '
                       'aria-live="polite"', html)
         self.assertIn('id="grant-dirty"', html)
@@ -177,8 +179,8 @@ class RemoteUXTest(unittest.TestCase):
     def test_tables_have_captions_and_column_scopes(self):
         # モデル更新表だけ caption/scope があり、他の表は読み上げ時に
         # 表の用途と列見出しの対応が伝わらなかった（タスクO）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
+        settings = read_static("remote-settings.js")
         for caption in ('登録端末の一覧', 'この端末のジョブ一覧',
                         'バックアップ一覧', '監査ログの検索結果'):
             self.assertIn(f'<caption>{caption}</caption>', js)
@@ -196,7 +198,7 @@ class RemoteUXTest(unittest.TestCase):
     def test_github_exit_and_agent_cancel_double_submit_guard(self):
         # GitHub出口操作（ブランチ/PR/マージ/削除）とジョブキャンセルは
         # 実行中に二重送信できないこと（タスクQ）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('let ghBusy = false;',
                        'if (ghBusy) return;',
                        'GH_BUTTONS.forEach',
@@ -209,7 +211,7 @@ class RemoteUXTest(unittest.TestCase):
 
     def test_no_json_textarea_for_test_profiles_and_key_normalization(self):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote-settings.js")
         # テストプロファイルはJSON直接入力ではなく意味ごとの入力欄で編集する。
         for old_id in ('set-ssh-profiles', 'set-gh-profiles',
                        'set-agent-profiles'):
@@ -227,7 +229,7 @@ class RemoteUXTest(unittest.TestCase):
         # 高度操作（SSH計画・SSH実行・エージェント投入）は実行系を
         # 含むため、実行中は3ボタンとも止めて二重投入を防ぐ。
         # 投入成功後の一覧再読込失敗は投入失敗と混同しない（タスクS）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('let advancedRunning = false',
                        'const ADVANCED_BUTTONS = ["ssh-plan", "ssh-run", '
                        '"agent-submit"]',
@@ -242,7 +244,7 @@ class RemoteUXTest(unittest.TestCase):
     def test_agent_rename_revoke_double_guard_and_reload_split(self):
         # エージェント名前変更・失効は実行中の二重押しを防ぎ、
         # 成功後の状態再読込失敗を操作失敗と混同しない（タスクT）。
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('の名前を変更できませんでした: ',
                        '名前は変更しましたが、状態表示を再読み込み'
                        'できませんでした。',
@@ -259,12 +261,12 @@ class RemoteUXTest(unittest.TestCase):
         # 「状態を更新」と設定破棄の二重押しを防ぎ、破棄成功後の
         # 再読込失敗を区別する。接続失敗案内のボタン名は実ボタン
         # 「状態を更新」にそろえる（タスクT）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         self.assertIn('if ($("refresh").disabled) return;', js)
         self.assertIn('状態を更新できませんでした: ', js)
         self.assertIn('表示中の状態は更新前のままです', js)
         self.assertNotIn('「状態を再読み込み」などで再確認', js)
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        settings = read_static("remote-settings.js")
         self.assertIn('discardingSettings = true;', settings)
         self.assertIn('破棄は完了しましたが、状態表示を再読み込み'
                       'できませんでした。', settings)
@@ -273,14 +275,14 @@ class RemoteUXTest(unittest.TestCase):
         # エージェントジョブのキャンセル・probe投入・バックアップ作成・
         # エージェント登録/名前変更/失効・設定保存は、成功後の再読込
         # 失敗で成功表示を上書きせず、再実行を促さない（タスクV）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('キャンセル要求は完了しましたが、ジョブ一覧を再読み込み',
                        '再キャンセルは不要です。',
                        'probeジョブは投入済みですが、ジョブ一覧を再読み込み',
                        'バックアップは作成しましたが、一覧を再読み込み',
                        '再作成は不要です。'):
             self.assertIn(marker, js)
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('try { await loadSettings(); await loadStatus(); }',
                        'の登録は完了しましたが、一覧・状態表示を',
                        '再登録は不要です。',
@@ -299,7 +301,7 @@ class RemoteUXTest(unittest.TestCase):
         # 対象ユーザーと選択も固定する。保存成功後の再読込失敗を保存
         # 失敗と混同せず、失敗時は選択を復元する。帰属確認の中止でも
         # 割当未保存を明示する（タスクW）。
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('let loadingGrants = false;',
                        '$("grant-user").disabled = busy;',
                        '未保存の割当変更があります。再読み込みすると変更は破棄されます。',
@@ -318,7 +320,7 @@ class RemoteUXTest(unittest.TestCase):
     def test_detail_array_error_wording(self):
         # detail配列（入力検証エラー）を「[object Object]」にせず
         # 項目名付き文言へ整える（タスクX）。モデル更新側も同じ。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('function detailText(detail) {',
                        'item.loc.filter((x) => x !== "body")',
                        'detailText(body.detail) || body.error'):
@@ -328,7 +330,7 @@ class RemoteUXTest(unittest.TestCase):
     def test_stale_load_responses_do_not_overwrite_newer_state(self):
         # 状態・ジョブ・バックアップ・設定の取得を重ねたとき、遅れた
         # 古い応答や古い失敗が新しい表示を上書きしない（タスクY）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('let statusLoadTicket = 0;',
                        'let agentJobsLoadTicket = 0;',
                        'let backupLoadTicket = 0;',
@@ -339,7 +341,7 @@ class RemoteUXTest(unittest.TestCase):
                        'if (ticket !== agentJobsLoadTicket) return; throw e;',
                        'if (ticket !== backupLoadTicket) return; throw e;'):
             self.assertIn(marker, js)
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('let settingsLoadTicket = 0;',
                        'const ticket = ++settingsLoadTicket;',
                        'if (ticket !== settingsLoadTicket) return;'):
@@ -347,7 +349,7 @@ class RemoteUXTest(unittest.TestCase):
     def test_account_badge_stale_response_guard(self):
         # アカウント表示の取得を重ねたとき、遅れた古い応答や古い
         # 失敗が新しい主体表示を上書きしない（タスクZ）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('let accountBadgeTicket = 0;',
                        'const ticket = ++accountBadgeTicket;',
                        'if (ticket !== accountBadgeTicket) return;'):
@@ -357,7 +359,7 @@ class RemoteUXTest(unittest.TestCase):
         # 監査検索中は条件欄も固定し、表示結果と条件・次ページを
         # 食い違わせない。モデル更新後の一覧再読込失敗は黙って
         # 捨てず、更新成功時は再更新不要を明示する（タスクAA）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('for (const id of ["audit-q", "audit-event", "audit-status",',
                        '$(id).disabled = true;',
                        '$(id).disabled = false;',
@@ -375,7 +377,7 @@ class RemoteUXTest(unittest.TestCase):
         # 実行中は入力欄も固定して結果の対象を取り違えない。
         # バックアップ作成中は状態再読込で作成ボタンを再有効化
         # しない（タスクAB）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('let ghBusy = false;',
                        'const GH_BUTTONS = ["github-verify", "github-exit-status",',
                        'const GH_INPUTS = ["github-source", "github-sha", "github-base-sha",',
@@ -399,7 +401,7 @@ class RemoteUXTest(unittest.TestCase):
         # 登録操作も止め、破棄完了後に破棄ボタンを無条件に再有効化
         # しない。「状態を更新」の部分失敗は失敗した取得を名指しし、
         # 更新済みの状態表示を「更新前のまま」と案内しない（タスクAC）。
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('let discardingSettings = false;',
                        'savingSettings || discardingSettings || registeringAgent || '
                        'busyAgents.size > 0 || !settingsDirty',
@@ -416,7 +418,7 @@ class RemoteUXTest(unittest.TestCase):
         self.assertGreaterEqual(settings.count('settingsLoadTicket++;'), 2)
         self.assertNotIn('finally { $("settings-discard").disabled = false; }',
                          settings)
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('let stage = "状態";',
                        'await loadAccountBadge(); await loadStatus();',
                        'stage = "ジョブ一覧"; await loadAgentJobs();',
@@ -433,7 +435,7 @@ class RemoteUXTest(unittest.TestCase):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
         self.assertIn('<button type="button" id="grant-save" class="primary" disabled',
                       html)
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote-settings.js")
         for marker in ('$("grant-save").disabled = busy || !currentGrantUser();',
                        '$("grant-resources").setAttribute("aria-busy", "true");',
                        '$("grant-resources").removeAttribute("aria-busy");',
@@ -446,7 +448,7 @@ class RemoteUXTest(unittest.TestCase):
         # 接続確認中に対象を切り替えると結果と選択が食い違うため、
         # SSH／エージェントとも対象欄を固定し、結果欄へ aria-busy を
         # 付け、SSH側にも二重実行ガードを入れる（タスクAF）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('if ($("ssh-probe").disabled || sshProbeRunning) return;',
                        '$("ssh-target").disabled = true;',
                        '$("ssh-target").disabled = false;',
@@ -462,7 +464,7 @@ class RemoteUXTest(unittest.TestCase):
     def test_manual_reload_buttons_double_guard(self):
         # ジョブ一覧・バックアップ状態の手動再読込は連打で重ねず、
         # 再読込中は対象欄へ aria-busy を付ける（タスクAG）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('let agentJobsRefreshing = false;',
                        'if (agentJobsRefreshing || advancedRunning) return;',
                        '$("agent-jobs-refresh").disabled = true;',
@@ -484,7 +486,7 @@ class RemoteUXTest(unittest.TestCase):
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
         self.assertIn('<button id="ssh-probe" class="primary" disabled', html)
         self.assertIn('<button id="agent-probe" class="primary" disabled', html)
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('function syncProbeButtons() {',
                        'let sshProbeRunning = false;',
                        'let agentProbeRunning = false;',
@@ -509,14 +511,14 @@ class RemoteUXTest(unittest.TestCase):
     def test_agent_cancel_rename_revoke_rerender_guard(self):
         # キャンセル・名前変更・失効の実行中に一覧が再描画されても、
         # 同じ対象のボタンが再有効化されて二重に送られない（タスクAI）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('const cancellingAgentJobs = new Set();',
                        'cancellingAgentJobs.has(j.job_id) || advancedRunning) ? " disabled"',
                        'if (b.disabled || cancellingAgentJobs.has(b.dataset.cancel)) return;',
                        'cancellingAgentJobs.add(b.dataset.cancel);',
                        'cancellingAgentJobs.delete(b.dataset.cancel);'):
             self.assertIn(marker, js)
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('const busyAgents = new Set();',
                        'busyAgents.has(a.agent_id) || savingSettings || discardingSettings',
                        'if (b.disabled || busyAgents.has(b.dataset.agentEdit) || savingSettings',
@@ -532,14 +534,14 @@ class RemoteUXTest(unittest.TestCase):
         # 作り直した行が再有効化も無効のまま残ることもない。設定の
         # 保存・破棄中も編集・削除・名前変更・失効を再描画で再有効化
         # せず、完了後は現在の行を戻す（タスクAJ）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('"#agent-file-rows button,[data-cancel]")]',
                        'if (!cancellingAgentJobs.has(b.dataset.cancel)) '
                        'b.disabled = false;',
                        'x.dataset.cancel === b.dataset.cancel && '
                        '!advancedRunning'):
             self.assertIn(marker, js)
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('savingSettings || discardingSettings || '
                        'registeringAgent || busyAgents.size ? " disabled"',
                        'if (b.disabled || savingSettings || '
@@ -553,7 +555,7 @@ class RemoteUXTest(unittest.TestCase):
         # エージェント登録・名前変更・失効と設定保存・破棄を重ねると、
         # 完了後の再読込や結果表示が互いを上書きする。登録中は設定入力も
         # 固定し、保存・破棄・接続先保存は完了まで止める（タスクAK）。
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('let registeringAgent = false;',
                        'registeringAgent || busyAgents.size > 0',
                        'savingSettings || discardingSettings || registeringAgent',
@@ -570,7 +572,7 @@ class RemoteUXTest(unittest.TestCase):
         # されても、SSH／GitHubの編集・削除が再有効化されて実行中の
         # 操作と重ならない。完了時の行復旧でも実行中は戻さない
         # （タスクAL）。
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        settings = read_static("remote-settings.js")
         self.assertEqual(
             settings.count('registeringAgent || busyAgents.size ? " disabled"'),
             4)
@@ -595,7 +597,7 @@ class RemoteUXTest(unittest.TestCase):
             self.assertRegex(
                 html, rf'id="{bid}"[^>]*disabled title="GitHubソースを'
                       '登録して選択すると実行できます"')
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('const noSource = !$("github-source").value;',
                        '$(id).disabled = busy || noSource;',
                        '"GitHubソースを登録して選択すると実行できます"',
@@ -611,7 +613,7 @@ class RemoteUXTest(unittest.TestCase):
         # 取得は1つだけにし、後発で先発を捨てて「確認中…」表示が
         # 残らないようにする。取得中の旧一覧から更新も始められない
         # （タスクAN）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('if (modelsUpdating || modelsLoading) return null;',
                        'if (modelsUpdating || modelsLoading) return;',
                        '$("models-reload").onclick = () => {\n'
@@ -626,7 +628,7 @@ class RemoteUXTest(unittest.TestCase):
         # ジョブ一覧の手動更新と高度操作を相互に止め、どちらが先に
         # 終わっても相手の実行中は更新ボタンを再有効化しない。
         # 監査検索のEnterはIME変換中には発火させない（タスクAO）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('if (agentJobsRefreshing || advancedRunning) '
                        'return;',
                        '$("agent-jobs-refresh").disabled = '
@@ -651,7 +653,7 @@ class RemoteUXTest(unittest.TestCase):
         self.assertRegex(
             html, r'id="agent-submit" disabled title="エージェントIDを'
                   '入力すると投入できます"')
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('function syncAdvancedButtons() {',
                        'const noSsh = !$("ssh-target").value;',
                        'const noAgent = !$("agent-id").value.trim();',
@@ -671,7 +673,7 @@ class RemoteUXTest(unittest.TestCase):
         # 同じ削除ボタンが並ぶため対象名入りの読み上げ名にし、入力済み
         # の行は確認なしに消さない。追加時は新しい行の先頭欄へ、削除
         # 後は隣の行か追加ボタンへフォーカスを移す（タスクAQ）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('function addApplyFileRow(containerId, '
                        'focusPath = false) {',
                        '`適用ファイル「${path}」を削除`',
@@ -683,8 +685,7 @@ class RemoteUXTest(unittest.TestCase):
                        'addApplyFileRow("ssh-file-rows", true)',
                        'if (focusPath) pathInput.focus();'):
             self.assertIn(marker, js)
-        settings = (ROOT / 'remote-settings.js').read_text(
-            encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('`テストプロファイル「${n.value.trim()}」行を削除`',
                        '"を削除しますか？入力したプロファイル名と'
                        'コマンドは消えます。"',
@@ -706,7 +707,7 @@ class RemoteUXTest(unittest.TestCase):
                        'id="audit-next" disabled title="検索すると使えます"',
                        'title="対象ユーザーを読み込むと使えます'):
             self.assertIn(marker, html)
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('function syncBackupCreate() {',
                        '"保存先が未指定です。下の「保存先・定期実行の'
                        '設定方法」で指定してください"',
@@ -715,8 +716,7 @@ class RemoteUXTest(unittest.TestCase):
                        '"これより古い記録はありません"',
                        'const prevTitle = $("audit-prev").title;'):
             self.assertIn(marker, js)
-        settings = (ROOT / 'remote-settings.js').read_text(
-            encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('$("grant-save").title = savingGrants ? '
                        '"資源割当を保存中です"',
                        ': loadingGrants ? "資源割当を読み込み中です"',
@@ -728,7 +728,7 @@ class RemoteUXTest(unittest.TestCase):
         # 接続確認・高度操作・適用ファイル行追加・ジョブ一覧更新・
         # GitHub操作・状態更新が押せない理由（実行中・対象未準備）を
         # title で示し、実行中に初期文言が残らないようにする（タスクAT）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('sshProbeRunning ? "接続確認中です"',
                        'agentProbeRunning ? "接続確認中です"',
                        '"高度操作の実行中は接続確認できません"',
@@ -746,8 +746,7 @@ class RemoteUXTest(unittest.TestCase):
         # 設定保存・破棄と、バックアップ再読込・監査検索・モデル
         # 一覧／更新確認が押せない理由を title で示し、モデル更新
         # ボタンの読み上げ名に対象モデルを入れる（タスクAS）。
-        settings = (ROOT / 'remote-settings.js').read_text(
-            encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('const busyReason = savingSettings ? '
                        '"設定を保存中です"',
                        '$("settings-save").title = busyReason',
@@ -757,7 +756,7 @@ class RemoteUXTest(unittest.TestCase):
                        '$("settings-discard").title = busyReason',
                        '"破棄する未保存の変更はありません"'):
             self.assertIn(marker, settings)
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('$("backup-reload").title = '
                        '"バックアップ状態を再読み込み中です";',
                        '$("audit-search").title = "監査ログを検索中です";',
@@ -771,8 +770,7 @@ class RemoteUXTest(unittest.TestCase):
         # 登録・編集フォームの保存・登録・行追加／削除・入力取消は、
         # 保存・破棄・登録・名前変更／失効中と権限なしでは理由付きで
         # 止め、行削除の対象名入りtitleは完了後に戻す（タスクAU）。
-        settings = (ROOT / 'remote-settings.js').read_text(
-            encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('const editorReason = busyReason',
                        '"現在の権限では設定を変更できません"',
                        '"#set-ssh-add,#set-gh-add,#set-agent-register,"',
@@ -792,7 +790,7 @@ class RemoteUXTest(unittest.TestCase):
         # モデル一覧取得・更新中は更新ボタンへ理由を title で示し、
         # 実行中で止めたものだけ完了時に戻す。最新・エラー等で
         # 元々止まっていたボタンは上書き・再有効化しない（タスクAV）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('function markModelUpdateButtonsBusy(reasonFor) {',
                        'if (b.title && !b.dataset.modelsBusy) return;',
                        'b.dataset.modelsBusy = "1";',
@@ -809,7 +807,7 @@ class RemoteUXTest(unittest.TestCase):
     def test_backup_failure_names_destination_and_next_step(self):
         # バックアップ失敗時は保存先と確認手順を示し、保存先が
         # 読めない状態は「未指定」と取り違えない（タスクAW）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('let backupDestination = "";',
                        'backupDestination = s.destination || "";',
                        '保存先は指定済みです。接続と読み取り権限を',
@@ -822,7 +820,7 @@ class RemoteUXTest(unittest.TestCase):
     def test_probe_failure_names_target_and_next_step(self):
         # SSH／エージェント接続確認の失敗は対象名と未成立・未投入、
         # 次アクションを示し、元のエラー文言も残す（タスクAX）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('"SSH接続確認に失敗しました（対象: " + target + "）: "',
                        '接続は成立していません。登録内容',
                        'もう一度「接続を確認」を押してください',
@@ -835,7 +833,7 @@ class RemoteUXTest(unittest.TestCase):
         # 一覧行の編集・削除・名前変更・失効は、保存・破棄・登録・
         # エージェント操作中は理由付きで止め、完了後は対象名へ戻す。
         # 他エージェント操作中の復旧で再有効化しない（タスクAY）。
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote-settings.js")
         for marker in ('"[data-ssh-edit],[data-ssh-del],[data-gh-edit],'
                        '[data-gh-del],"',
                        'b.title = busyReason || '
@@ -851,7 +849,7 @@ class RemoteUXTest(unittest.TestCase):
         # 付け、入力し直すと解除する。数値欄は範囲外・非整数を
         # 送信前に止め、NaN が null になって汎用エラーになる
         # 経路を塞ぐ（タスクAZ）。
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote-settings.js")
         for marker in ('function markFieldInvalid(el) {',
                        'el.setAttribute("aria-invalid", "true");',
                        'el.removeAttribute("aria-invalid");',
@@ -883,8 +881,8 @@ class RemoteUXTest(unittest.TestCase):
         # エージェント名前変更の prompt は空白・同名を取消と区別し、
         # 読み取り専用一覧とモデル一覧の空状態は次アクションを示す
         # （タスクBA）。
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
-        remote = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        settings = read_static("remote-settings.js")
+        remote = read_static("remote.js")
         self.assertIn('if (name === null) return;', settings)
         self.assertIn('エージェント名を入力してください（空白のみは使えません）。'
                       '名前は変更されていません。', settings)
@@ -902,7 +900,7 @@ class RemoteUXTest(unittest.TestCase):
         # 設定の保存・破棄・読込中は結果欄／状態表示へ進行中表示と
         # aria-busy を出し、完了（失敗含む）で必ず外す。前回の結果が
         # 残ったまま無効化だけされる状態にしない（タスクBB）。
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote-settings.js")
         for marker in ('$("settings-body").setAttribute("aria-busy", "true");',
                        '$("settings-body").removeAttribute("aria-busy");',
                        'show("settings-result", "設定を保存中です…");',
@@ -921,7 +919,7 @@ class RemoteUXTest(unittest.TestCase):
         # モデル一覧の初回取得失敗で「読み込み中…」を残さず、再読込
         # 失敗では表示中が前回取得分と明示する。更新の例外でも進捗を
         # 「失敗」で閉じ、失敗結果には次アクションを添える（タスクBC）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('モデル一覧を取得できませんでした。',
                        'function showModelsLoadError(e) {',
                        '表示中の一覧は前回取得したままです。',
@@ -934,7 +932,7 @@ class RemoteUXTest(unittest.TestCase):
     def test_agent_last_seen_shows_relative_age(self):
         # 最終通信は絶対時刻だけでなく、サーバー算出の stale_seconds
         # による相対表示（約N分前等）で鮮度が一目で分かる（タスクBD）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('function agentAgeText(seconds) {',
                        'return "約" + Math.floor(seconds / 60) + "分前";',
                        'return "約" + Math.floor(seconds / 86400) + "日前";',
@@ -942,14 +940,14 @@ class RemoteUXTest(unittest.TestCase):
                        'return age ? when + "（" + age + "）" : when;'):
             self.assertIn(marker, js)
         # 設定側の一覧も同じ関数を使うため、両表で鮮度表示がそろう。
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        settings = read_static("remote-settings.js")
         self.assertIn('esc(agentLastSeen(a))', settings)
 
     def test_audit_search_failure_explains_stale_list_and_retry(self):
         # 監査ログ検索の失敗は生エラーだけにせず、表示中が前回検索分
         # か初回未表示かと、権限確認・再検索の次アクションを示す
         # （タスクBE）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('監査ログを検索できませんでした: ',
                        '表示中の一覧は前回検索したままです。',
                        '一覧はまだ表示できていません。',
@@ -963,7 +961,7 @@ class RemoteUXTest(unittest.TestCase):
         # バックアップ状態の取得失敗は生エラーだけにせず、表示中が
         # 前回取得分か初回未表示かと、権限確認・再読込を示す。
         # 再読込・hash遷移・初回表示の全経路で同じ案内にする（タスクBF）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('let backupLoaded = false;',
                        'backupLoaded = true;',
                        'function showBackupLoadError(e) {',
@@ -985,7 +983,7 @@ class RemoteUXTest(unittest.TestCase):
         # 配置バンドルの作業名・絶対パス・サーバーURLはサーバー側と
         # 同じ規則で登録確認前に止め、英語の汎用エラーで返されない
         # ようにする（タスクBG）。
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote-settings.js")
         for marker in ('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(name)',
                        '作業名は英数字で始まる64文字以内',
                        'markFieldInvalid(pathEl);',
@@ -1010,7 +1008,7 @@ class RemoteUXTest(unittest.TestCase):
         # 示す。初回表示で一覧だけ失敗した場合に状態取得失敗と
         # 誤表示しない。キャンセル要求の失敗も対象と次アクションを
         # 示す（タスクBH）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('let agentJobsLoadedFor = null;',
                        'function showAgentJobsLoadError(e) {',
                        'この端末のジョブ一覧を取得できませんでした: ',
@@ -1038,8 +1036,7 @@ class RemoteUXTest(unittest.TestCase):
         # 資源割当の初回・再読込・保存失敗は、表示状態・未保存選択・
         # 対象ユーザーとadmin権限確認・次アクションを示す。初回失敗で
         # 「読み込み中…」を残さない（タスクBI）。
-        settings = (ROOT / 'remote-settings.js').read_text(
-            encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('表示中の割当は前回読み込んだままで、'
                        '最新とは限りません。',
                        '割当はまだ表示できていません。',
@@ -1060,7 +1057,7 @@ class RemoteUXTest(unittest.TestCase):
     def test_github_failures_name_target_and_unknown_completion(self):
         # GitHub検証・出口操作の失敗は生エラーだけにせず、対象と
         # 検証未成立・完了不明時の確認手順を示す（タスクBJ）。
-        js = (ROOT / "remote.js").read_text(encoding="utf-8")
+        js = read_static("remote.js")
         for marker in ('"GitHub検証を実行できませんでした（ソース「"',
                        '"。検証合格は成立していません。入力と接続・'
                        '権限を確認して、"',
@@ -1078,7 +1075,7 @@ class RemoteUXTest(unittest.TestCase):
     def test_advanced_operation_failure_names_target_and_unknown(self):
         # 高度操作の失敗は生エラーだけにせず、操作・対象と完了不明時
         # の確認手順を示す。入力検証は送信前として区別する（タスクBK）。
-        js = (ROOT / "remote.js").read_text(encoding="utf-8")
+        js = read_static("remote.js")
         for marker in ("async function runAdvanced(resultId, label, run, note)",
                        'label + "を実行できませんでした: "',
                        'startsWith("入力エラー")',
@@ -1097,7 +1094,7 @@ class RemoteUXTest(unittest.TestCase):
         # 主体表示の取得失敗は理由と未確認の範囲、設定保存失敗は
         # 未保存変更が残ることと保存済み不明時の確認手順を示す
         # （タスクBL）。
-        js = (ROOT / "remote.js").read_text(encoding="utf-8")
+        js = read_static("remote.js")
         for marker in ('accountLabel = "主体表示の取得失敗: " + e.message +',
                        '"。ログイン主体と権限は確認できていません。"',
                        '"接続を確認して「状態を更新」を押してください"',
@@ -1105,8 +1102,7 @@ class RemoteUXTest(unittest.TestCase):
                        '("主体表示の取得失敗")'):
             self.assertIn(marker, js)
         self.assertNotIn('accountLabel = "主体表示の取得失敗";', js)
-        settings = (ROOT / "remote-settings.js").read_text(
-            encoding="utf-8")
+        settings = read_static("remote-settings.js")
         for marker in ('"設定を保存できませんでした: " + e.message +',
                        '"。未保存の変更は画面に残っています。'
                        '接続と保存権限を"',
@@ -1121,7 +1117,7 @@ class RemoteUXTest(unittest.TestCase):
         # 初回状態取得・モデル一覧取得・エージェント登録の失敗は
         # 生エラーだけにせず、未表示範囲・前回取得分か・登録済み
         # 可能性と次アクションを示す（タスクBN）。
-        js = (ROOT / "remote.js").read_text(encoding="utf-8")
+        js = read_static("remote.js")
         for marker in ('"状態を取得できませんでした: " + e.message +',
                        '"。SSH・エージェント・GitHubの状態は表示できていません。"',
                        '"モデル一覧を取得できませんでした: "'
@@ -1133,8 +1129,7 @@ class RemoteUXTest(unittest.TestCase):
             self.assertIn(marker, js)
         self.assertNotIn('showError("models-result", e);', js)
         self.assertNotIn('"状態取得に失敗しました。"', js)
-        settings = (ROOT / "remote-settings.js").read_text(
-            encoding="utf-8")
+        settings = read_static("remote-settings.js")
         for marker in ('"エージェント「" + name + "」を登録できませんでした: "',
                        '"可能性があるため、押し直す前に「状態を更新」で同名の"',
                        '"控えられていない場合は、失効してから'
@@ -1147,8 +1142,7 @@ class RemoteUXTest(unittest.TestCase):
         # 名前変更・失効の失敗は生エラーだけにせず、接続切断時は
         # 完了済みの可能性があるため押し直す前に状態確認させる
         # （タスクBO）。
-        settings = (ROOT / "remote-settings.js").read_text(
-            encoding="utf-8")
+        settings = read_static("remote-settings.js")
         for marker in ('"」の名前を変更できませんでした: " + e.message +',
                        '"。接続が切れた場合は変更済みの可能性があるため、'
                        '押し直す前に"',
@@ -1165,7 +1159,7 @@ class RemoteUXTest(unittest.TestCase):
         # detailが無い403/404/409を生のHTTP表示にせず確認先を示し
         # （タスクBP）、SSH/GitHubの削除対象化は結果通知と
         # フォーカス移動で現在位置を見失わせない。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('function httpErrorText(status) {',
                        'status === 403) return "この操作を行う権限が'
                        'ありません。',
@@ -1177,8 +1171,7 @@ class RemoteUXTest(unittest.TestCase):
             self.assertIn(marker, js)
         self.assertNotIn('"HTTP " + res.status + " " + res.statusText',
                          js)
-        settings = (ROOT / 'remote-settings.js').read_text(
-            encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('`SSH接続先「${b.dataset.sshDel}」を削除対象に'
                        'しました。`',
                        '$("ssh-editor-summary").focus();',
@@ -1191,7 +1184,7 @@ class RemoteUXTest(unittest.TestCase):
         # 名前変更・失効の後は一覧再描画（失効ではボタン自体が消える）
         # でフォーカスが body へ落ちていた。同じエージェントの
         # 「名前を変更」ボタンへ移す（タスクBQ）。
-        settings = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        settings = read_static("remote-settings.js")
         for marker in ('function focusSettingsAgentButton(agentId) {',
                        'const hadFocus = document.activeElement === b;',
                        'if (hadFocus) focusSettingsAgentButton('
@@ -1204,7 +1197,7 @@ class RemoteUXTest(unittest.TestCase):
         # 監査ログ応答の entries/total/offset が壊れていると
         # 「全undefined件」や生の英語エラーになり、詳細が文字列で
         # ないと [object Object] になるため検証する（タスクBR）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('!Array.isArray(r.entries)',
                        'r.entries.some((e) => !e || typeof e !== "object")',
                        '!Number.isFinite(r.total)',
@@ -1219,7 +1212,7 @@ class RemoteUXTest(unittest.TestCase):
         # 表示や生の英語エラーになり、backupLoaded だけ立って
         # 前回分と誤案内する。作成応答が壊れていると再作成を招く
         # ため、状態を書き換える前に検証する（タスクBS）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('typeof s.configured !== "boolean"',
                        '!Number.isFinite(s.retention_days)',
                        '!Number.isFinite(s.keep_min)',
@@ -1239,7 +1232,7 @@ class RemoteUXTest(unittest.TestCase):
         # undefined 表示になり、表示中の一覧まで壊れた内容で
         # 置き換わりかねなかった。描画前に検証し、失敗として
         # 前回分を残す（タスクBT）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('!Array.isArray(r.models)',
                        'typeof m.alias !== "string"',
                        'typeof m.model !== "string"',
@@ -1257,7 +1250,7 @@ class RemoteUXTest(unittest.TestCase):
         # 置き換わった。端末ジョブ一覧の jobs が無い応答は
         # 「ジョブはまだありません」と誤表示し、取得済みの印
         # だけ立った。代入・描画前に検証する（タスクBU）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('!Array.isArray(s.ssh_targets)',
                        '!Array.isArray(s.github_sources)',
                        '!Array.isArray(s.agents)',
@@ -1280,7 +1273,7 @@ class RemoteUXTest(unittest.TestCase):
         # currentRemote を壊れた値で置き換え、生の英語エラーや
         # 「登録なし」誤表示になり、保存済みかも分からなかった。
         # 代入・描画前に検証する（タスクBV）。
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote-settings.js")
         for marker in ('function validRemoteConfig(r)',
                        'function validSettingsResponse(data)',
                        'groupOk(r.ssh_targets)',
@@ -1302,7 +1295,7 @@ class RemoteUXTest(unittest.TestCase):
         # 置き換わり生の英語エラーになり、帰属確認IDや保存後の
         # revision が壊れていると undefined への確認送信や
         # 誤表示になった。代入・送信前に検証する（タスクBW）。
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static("remote-settings.js")
         for marker in ('!Array.isArray(data.users)',
                        '!Array.isArray(u.workspaces)',
                        '!Number.isFinite(u.revision)',
@@ -1328,7 +1321,7 @@ class RemoteUXTest(unittest.TestCase):
         # SSH接続確認の応答が壊れていると生の英語エラーになり、
         # エージェント接続確認では投入済みか分からないまま
         # 「投入しました」と表示して再投入を招いた（タスクBX）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('typeof r.status !== "string"',
                        'SSH接続確認の応答を読み取れませんでした',
                        '接続できたかどうかは確認できていません',
@@ -1348,7 +1341,7 @@ class RemoteUXTest(unittest.TestCase):
         # 成功表示として出し、完了したかどうか分からないまま
         # 再実行を招いた。表示前に検証して既存の失敗案内へ
         # 回す（タスクBY）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('function requireResultObject(value, label)',
                        'label + "の応答を読み取れませんでした"',
                        'requireResultObject(await post("/api/v1/remote/ssh/plan"',
@@ -1370,7 +1363,7 @@ class RemoteUXTest(unittest.TestCase):
         # [object Object] や undefined で表示された。監査ログ詳細は
         # 文字列化前の値を出していたため、オブジェクト詳細が
         # [object Object] になった（タスクBZ）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('const validAccountMe = (me) =>',
                        'typeof me.kind === "string"',
                        'typeof me.role === "string"',
@@ -1390,7 +1383,7 @@ class RemoteUXTest(unittest.TestCase):
         # エラーや [object Object] 表示、digest の slice 例外に
         # なった。成否不明として digest 確認へ誘導する
         # （タスクBZ）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('const optText = (v) =>',
                        'const optNum = (v) =>',
                        'typeof event.type !== "string"',
@@ -1405,7 +1398,7 @@ class RemoteUXTest(unittest.TestCase):
         # 直近実行・定期・各バックアップの日時やサイズが壊れて
         # いると Invalid Date や [object Object] 表示になり成否も
         # 誤るため、状態を書き換える前に検証する（タスクCA）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('typeof s.last_run.at !== "string"',
                        'typeof s.last_run.ok !== "boolean"',
                        'typeof s.schedule_enabled !== "boolean"',
@@ -1422,7 +1415,7 @@ class RemoteUXTest(unittest.TestCase):
         # 成功応答のJSONが壊れているのを {} に化かすと、
         # キャンセル等が "{}" の成功表示になった。エラー応答
         # だけHTTP番号から案内を作る（タスクCB）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('if (res.status === 204) return {};',
                        'body = await res.json();',
                        '"サーバー応答を読み取れませんでした。"',
@@ -1441,7 +1434,7 @@ class RemoteUXTest(unittest.TestCase):
         # でも確認ダイアログを通っていたため、対象欄へ
         # aria-invalid とフォーカスを付け確認前に止める
         # （タスクCC）。
-        js = (ROOT / 'remote.js').read_text(encoding='utf-8')
+        js = read_static("remote.js")
         for marker in ('const inputError = (message, field = null)',
                        'err.field = typeof field === "string"',
                        '"ジョブID", jobRequired, "ssh-job"',
@@ -1473,8 +1466,8 @@ class RemoteUXTest(unittest.TestCase):
         # 入力を書き換えかねず、監査検索欄と結果欄も関連付いて
         # いなかった（タスクCD）。
         html = (ROOT / 'remote.html').read_text(encoding='utf-8')
-        css = (ROOT / 'remote.css').read_text(encoding='utf-8')
-        js = (ROOT / 'remote-settings.js').read_text(encoding='utf-8')
+        css = read_static("remote.css")
+        js = read_static("remote-settings.js")
         self.assertIn('@media(prefers-reduced-motion:reduce)', css)
         for marker in ('function editorScrollBehavior()',
                        'window.matchMedia('
