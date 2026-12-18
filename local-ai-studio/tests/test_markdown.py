@@ -18,6 +18,7 @@ import subprocess
 import unittest
 
 from studio.markdown import render_markdown
+from tests.static_text import read_static
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -210,7 +211,7 @@ class MarkdownDisplayTest(unittest.TestCase):
         self.assertNotIn('<img', html('![x](https://example.com/a.png)'))
 
     def test_display_css_and_code_label_contract(self):
-        css = (ROOT / 'static' / 'index.css').read_text(encoding='utf-8')
+        css = read_static("index.css")
         render = (ROOT / 'static' / 'index-render.js').read_text(encoding='utf-8')
         # インラインコードの地色・表見出し・見出しスケール（画面のみ）。
         self.assertIn('.rendered :not(pre)>code', css)

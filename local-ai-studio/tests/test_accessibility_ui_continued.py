@@ -6,18 +6,16 @@ tests/test_accessibility_ui.py が候補編集のファイル上限
 """
 import pathlib
 import unittest
+from tests.static_text import read_static
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class AccessibilityUiContinuedTest(unittest.TestCase):
     def setUp(self):
-        self.css = (ROOT / "static" / "index.css").read_text(
-            encoding="utf-8")
-        self.dev_css = (ROOT / "static" / "dev.css").read_text(
-            encoding="utf-8")
-        self.remote_css = (ROOT / "static" / "remote.css").read_text(
-            encoding="utf-8")
+        self.css = read_static("index.css")
+        self.dev_css = read_static("dev.css")
+        self.remote_css = read_static("remote.css")
         self.screens = (self.css, self.dev_css, self.remote_css)
 
     def test_quote_marks_follow_language(self):
@@ -705,17 +703,24 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
         # static/dev.cssへ分離した（タスクEF）。読み込み
         # linkと配信ルート・公開許可リストの登録が
         # そろっていることを固定する。
-        dev_html = (ROOT / "static" / "dev.html").read_text(
-            encoding="utf-8")
+        dev_html = read_static("dev.html")
         self.assertIn(
             '<link rel="stylesheet" href="static/dev.css">', dev_html)
         self.assertNotIn("<style>", dev_html)
         integration = (ROOT / "studio" / "integration.py").read_text(
             encoding="utf-8")
-        self.assertIn("@app.get('/static/dev.css')", integration)
+        # 配信は列挙した静的ファイル名だけ（設計ID Rの分割分を含む）。
+        for asset in ("dev.css", "dev-components.css",
+                      "dev-accessibility.css", "dev-core.js",
+                      "dev-jobs.js", "dev-workflows.js",
+                      "remote-ops.js", "remote-admin.js",
+                      "remote-settings-save.js",
+                      "remote-settings-grants.js"):
+            self.assertIn(f"('{asset}'", integration, asset)
         for name in ("app.py", "mcp_gateway.py"):
             text = (ROOT / name).read_text(encoding="utf-8")
             self.assertIn("'/static/dev.css'", text, name)
+            self.assertIn("'/static/dev-core.js'", text, name)
 
     def test_images_follow_exif_orientation(self):
         # 画像は撮影時の向き（EXIF）をブラウザ既定

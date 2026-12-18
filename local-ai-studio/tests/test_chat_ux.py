@@ -1,6 +1,7 @@
 """チャット画面UX（送信可否・履歴検索/空状態・下書き保持）の回帰テスト。"""
 import pathlib
 import unittest
+from tests.static_text import read_static
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -8,9 +9,9 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class ChatUxTest(unittest.TestCase):
     def setUp(self):
         self.html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        self.css = (ROOT / "static" / "index.css").read_text(encoding="utf-8")
+        self.css = read_static("index.css")
         self.js = {
-            name: (ROOT / "static" / name).read_text(encoding="utf-8")
+            name: read_static(name)
             for name in ("index-core.js", "index-history.js", "index-run.js",
                          "index-ui.js", "index-render.js", "index-handlers.js")
         }

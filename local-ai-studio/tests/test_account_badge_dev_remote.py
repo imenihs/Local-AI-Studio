@@ -7,6 +7,7 @@ remote 画面の両方に置く。認証後本番画面の通し確認は未実�
 import re
 import unittest
 from pathlib import Path
+from tests.static_text import read_static
 
 ROOT = Path(__file__).resolve().parents[1] / 'static'
 
@@ -42,11 +43,11 @@ SHARED_MARKERS = (
 
 class AccountBadgeDevRemoteTest(unittest.TestCase):
     def setUp(self):
-        self.dev = (ROOT / 'dev.html').read_text(encoding='utf-8')
-        self.dev_css = (ROOT / 'dev.css').read_text(encoding='utf-8')
+        self.dev = read_static("dev.html")
+        self.dev_css = read_static("dev.css")
         self.remote_html = (ROOT / 'remote.html').read_text(encoding='utf-8')
-        self.remote_js = (ROOT / 'remote.js').read_text(encoding='utf-8')
-        self.remote_css = (ROOT / 'remote.css').read_text(encoding='utf-8')
+        self.remote_js = read_static("remote.js")
+        self.remote_css = read_static("remote.css")
 
     def test_badge_element_in_both_headers(self):
         # 毎秒のカウントダウン更新を読み上げさせない（担当AKと同じ）。

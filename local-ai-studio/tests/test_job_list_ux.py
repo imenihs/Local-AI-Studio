@@ -14,6 +14,7 @@ from pathlib import Path
 
 from studio.jobs import Jobs
 from studio.storage import open_db
+from tests.static_text import read_static
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -111,7 +112,7 @@ class JobListUxTest(unittest.TestCase):
             self.assertIn('正式反映', awaiting['next_action'])
 
     def test_dev_html_filter_and_badge_labels(self):
-        html = (ROOT / 'static' / 'dev.html').read_text(encoding='utf-8')
+        html = read_static("dev.html")
         self.assertIn('value="awaiting_review">承認待ち（真）', html)
         self.assertIn('value="integrated">統合済み（対応不要）', html)
         self.assertIn('対応不要・破棄可', html)

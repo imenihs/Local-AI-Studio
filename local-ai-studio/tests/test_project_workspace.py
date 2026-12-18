@@ -14,6 +14,7 @@ from pathlib import Path
 
 from studio.jobs import Jobs
 from studio.jobs.runner import make_diff
+from tests.static_text import read_static
 
 APP = Path(__file__).resolve().parent.parent
 
@@ -134,7 +135,7 @@ class ProjectWorkspaceTest(unittest.TestCase):
                              for n in listing['files']))
 
     def test_dev_html_renders_colored_diff(self):
-        html = (APP / 'static' / 'dev.html').read_text(encoding='utf-8')
+        html = read_static("dev.html")
         self.assertIn('function renderDiff', html)
         self.assertIn('diff-add', html)
         self.assertIn('diff-hunk', html)

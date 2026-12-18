@@ -7,13 +7,14 @@
 """
 import pathlib
 import unittest
+from tests.static_text import read_static
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class JobNotificationUiTest(unittest.TestCase):
     def setUp(self):
-        self.html = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        self.html = read_static("dev.html")
 
     def test_notify_region_is_live_and_initially_hidden(self):
         self.assertIn(

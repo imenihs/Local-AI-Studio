@@ -6,6 +6,7 @@
 import pathlib
 import re
 import unittest
+from tests.static_text import read_static
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -32,10 +33,10 @@ def _media_block(css, query):
 
 class PrintThemeUiTest(unittest.TestCase):
     def setUp(self):
-        self.index = (ROOT / "static" / "index.css").read_text(encoding="utf-8")
-        self.remote = (ROOT / "static" / "remote.css").read_text(encoding="utf-8")
-        self.dev_css = (ROOT / "static" / "dev.css").read_text(encoding="utf-8")
-        self.dev_html = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        self.index = read_static("index.css")
+        self.remote = read_static("remote.css")
+        self.dev_css = read_static("dev.css")
+        self.dev_html = read_static("dev.html")
         self.index_html = (ROOT / "static" / "index.html").read_text(
             encoding="utf-8")
         self.remote_html = (ROOT / "static" / "remote.html").read_text(
