@@ -7,7 +7,7 @@ from pathlib import Path
 from studio.delegation_session import (
     BUDGET_CLASSES, MEANING_JUDGMENT_INVENTORY, SessionStore,
     build_file_context, continuation_slice, coverage_declarations,
-    coverage_table,
+    coverage_table, derive_coverage,
     evidence_refs, fetch_share, normalize_carried_answer,
     normalize_evidence_ref, summarize_fetched_section,
     parse_fetch_requests,
@@ -255,6 +255,22 @@ class CoverageTest(unittest.TestCase):
             incomplete_paths={'b.py'})
         self.assertEqual(missing, [])
         self.assertEqual(unconf, ['b.py'])
+
+    def test_derive_coverage_mechanical(self):
+        # 申告漏れ・誤申告は訂正対象にせず未確認として残す（§28）。
+        cov, unconf = derive_coverage('本文', 'prose', ['b.py'],
+                                      supplied_paths=['a.py'])
+        self.assertEqual(cov, {'a.py': '供給済', 'b.py': '未確認'})
+        self.assertEqual(unconf, ['b.py'])
+        cov, unconf = derive_coverage(
+            '[カバレッジ: b.py=追加取得済] 本文', 'prose', ['b.py'])
+        self.assertEqual(cov['b.py'], '未確認')
+        cov, unconf = derive_coverage(
+            '[カバレッジ: b.py=範囲内のみ] 本文', 'prose', ['b.py'],
+            fetched_paths=['c.py'])
+        self.assertEqual(cov['b.py'], '範囲内のみ')
+        self.assertEqual(cov['c.py'], '追加取得済')
+        self.assertEqual(unconf, [])
 
     def test_fair_allocation_keeps_later_files(self):
         # 先頭の大きなファイルが予算を使い切らず、後方にも本文が残る。

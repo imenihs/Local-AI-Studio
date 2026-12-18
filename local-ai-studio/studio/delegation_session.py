@@ -14,6 +14,9 @@ CORRECTION_MAX = 3
 FETCH_MAX = 5
 EXTENSION_RATIO = 0.5
 SESSION_KEEP = 200
+# 文脈予約（推定トークン）。取得配分と積み上げ要約化で使う実測初期値。
+FETCH_RESERVE_TOKENS = 2500
+SUMMARIZE_RESERVE_TOKENS = 6700
 
 # セッション状態。予算切れ・無応答・資源待ち・形式エラーを混同しない。
 STATUSES = ('complete', 'partial', 'budget_exceeded', 'model_idle',
@@ -87,7 +90,8 @@ def fetch_share(ceiling_tokens, prompt_tokens, fetched_tokens, requests):
     （実機確認）。最低600トークンは確保し、上限超過は生成側の
     文脈不足エンベロープで明示する。
     """
-    budget = max(0, ceiling_tokens - prompt_tokens - fetched_tokens - 2500)
+    budget = max(0, ceiling_tokens - prompt_tokens - fetched_tokens
+                 - FETCH_RESERVE_TOKENS)
     return max(600, budget // max(1, requests))
 
 
@@ -317,6 +321,34 @@ def validate_coverage(answer, output_format, required_paths,
     unconfirmed = [p for p in required_paths
                    if declared.get(p, '').startswith('未確認')]
     return missing, unconfirmed
+
+
+def derive_coverage(answer, output_format, required_paths,
+                    supplied_paths=(), fetched_paths=()):
+    """供給状態をmanifest事実から機械生成する（§28）。
+
+    供給状態はシステムが決定的に知っている事実であり、モデルの
+    自己申告を証拠にしない。モデル申告として意味を持つのは
+    「範囲内のみで結論が成立する」という意味判断だけであり、
+    それが無い未供給・一部取得は未確認として記録する。未申告・
+    誤申告（未完了なのに追加取得済等）で訂正ループは回さない。
+    戻り値は (coverage {path: 状態}, 未確認パス一覧)。
+    """
+    declared = coverage_declarations(answer, output_format)
+    if len(required_paths) == 1:
+        for placeholder in ('実パス', 'path'):
+            if placeholder in declared and required_paths[0] not in declared:
+                declared[required_paths[0]] = declared.pop(placeholder)
+    coverage = {p: '供給済' for p in supplied_paths}
+    coverage.update({p: '追加取得済' for p in fetched_paths})
+    unconfirmed = []
+    for p in required_paths:
+        if str(declared.get(p, '')).startswith('範囲内のみ'):
+            coverage[p] = '範囲内のみ'
+        else:
+            coverage[p] = '未確認'
+            unconfirmed.append(p)
+    return coverage, unconfirmed
 
 
 def normalize_carried_answer(answer):
