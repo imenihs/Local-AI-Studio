@@ -241,7 +241,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     async def delegate(p:dict,request:Request):
         if p.get('workspace') is not None:_require_grant(request,p.get('workspace'))
         elif _individual(request) is not None and p.get('files'):_require_grant(request,'self')
-        try:return await specialist(p.get('role'),p.get('prompt'),workspace=p.get('workspace'),files=p.get('files'),model=p.get('model'),thinking=p.get('thinking'),budget_class=p.get('budget_class'),budget_seconds=p.get('budget_seconds'),purpose=p.get('purpose'),acceptance=p.get('acceptance'),output_format=p.get('output_format','prose'),session_id=p.get('session_id'))
+        try:return await specialist(p.get('role'),p.get('prompt'),workspace=p.get('workspace'),files=p.get('files'),model=p.get('model'),thinking=p.get('thinking'),budget_class=p.get('budget_class'),budget_seconds=p.get('budget_seconds'),purpose=p.get('purpose'),acceptance=p.get('acceptance'),output_format=p.get('output_format','prose'),session_id=p.get('session_id'),async_mode=p.get('async_mode',False))
         except DelegateFailure as e:raise HTTPException(400,_delegate_failure_result(e))
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/verify')
@@ -581,7 +581,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 # 実行可能ツールは定義済み一覧に限定する。名前の前方一致などで
                 # 想定外の処理へ到達する経路を作らないためのホワイトリスト。
                 if name not in {t['name'] for t in tools}:raise ValueError('Unknown tool')
-                if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'))
+                if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False))
                 elif name=='list_delegation_sessions':result=list_delegation_sessions(args.get('limit',20),args.get('status'))
                 elif name=='get_delegation_session':result=get_delegation_session(args.get('session_id'))
                 elif name=='list_work_sessions':result=list_work_sessions(args.get('limit',20),args.get('status'))

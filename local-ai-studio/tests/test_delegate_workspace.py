@@ -321,6 +321,40 @@ class DelegateWorkspaceTest(unittest.TestCase):
         self.assertFalse(result['partial_answer_retained'])
 
 
+
+    def test_async_mode_receipt_and_retrieval(self):
+        # §30: 非同期投入は生成完了を待たず受付を返し、結果は
+        # セッション取得で回収できる。
+        # TestClientを文脈として開き、実サーバと同じくイベントループを
+        # リクエスト跨ぎで維持する（背景生成が継続する前提）。
+        self.client.__enter__()
+        self.addCleanup(lambda: self.client.__exit__(None, None, None))
+        self.ask_mode = 'slow'
+        result, error = self.call('delegate_planning', {
+            'prompt': 'plan', 'async_mode': True,
+            'budget_seconds': 5})
+        self.assertFalse(error, result)
+        self.assertEqual(result['status'], 'running')
+        sid = result['session_id']
+        self.assertTrue(sid)
+        self.ask_mode = 'ok'
+        # 背景生成（30秒sleep）は待たず、受付時点で running 記録がある。
+        got, error = self.call('get_delegation_session',
+                               {'session_id': sid})
+        self.assertFalse(error, got)
+        self.assertEqual(got['status'], 'running')
+        listed, error = self.call('list_delegation_sessions',
+                                  {'status': 'running'})
+        self.assertFalse(error, listed)
+        self.assertIn(sid, [s['session_id'] for s in listed['sessions']])
+
+    def test_async_mode_validation_error_is_immediate(self):
+        # セッション作成前の検証失敗は受付にせずその場でエラーにする。
+        result, error = self.call('delegate_planning', {
+            'prompt': 'plan', 'async_mode': True,
+            'workspace': 'conflict'})
+        self.assertTrue(error, result)
+
 class DelegateFailureMessageTest(unittest.TestCase):
     def test_classification(self):
         cases = [

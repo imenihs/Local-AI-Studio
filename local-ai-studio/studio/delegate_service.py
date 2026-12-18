@@ -51,6 +51,9 @@ class DelegateService:
         # 最小記録。既存の委任セッション記録は壊さない。
         self._work_sessions = WorkSessionStore(
             Path(base).parent / 'runtime' / 'work-sessions.json')
+        # 非同期投入・切断時継続中の生成タスク保持（§30）。完了時に
+        # 必ず集合から外し、例外はセッションへ記録する。
+        self._background_tasks = set()
 
     def web_enabled(self):return self.config.get('web_fetch',{}).get('enabled',True)
     # 依頼文中のURLはローカル側で取得し、本文を参考情報として添付する。
@@ -190,12 +193,87 @@ class DelegateService:
                  for path, _s, _e in file_specs]
         return scope, paths
 
-    async def specialist(self, role, prompt, fetch_urls=True, workspace=None, files=None,
+
+    # 長い委任の結果回収（§30）。呼び出し側の経路（MCP経由約270秒等）が
+    # 生成より先に切れても、結果を失わないことがあるべき姿。非同期投入
+    # ではセッション作成直後に受付を返し、同期経路も切断で生成を取消さ
+    # ない。どちらも結果はセッション記録から回収する。
+    def _track_background(self, task, holder):
+        self._background_tasks.add(task)
+        def _done(done):
+            self._background_tasks.discard(done)
+            if done.cancelled():
+                return
+            error = done.exception()
+            sid = holder.get('session_id')
+            if error is not None and sid:
+                # 予期しない例外で running のまま残さない。既に最終状態が
+                # 記録済みなら上書きしない。
+                current = self._sessions.get(sid) or {}
+                if current.get('status') == 'running':
+                    self._sessions.update(
+                        sid, status='failed', phase='done',
+                        error=str(error)[:500],
+                        failure_code='background_error')
+        task.add_done_callback(_done)
+
+    async def specialist(self, role, prompt, fetch_urls=True, workspace=None,
+                         files=None, model=None, thinking=None,
+                         budget_class=None, budget_seconds=None, purpose=None,
+                         acceptance=None, output_format='prose',
+                         session_id=None, parent_work_session_id=None,
+                         continuation_context=None, async_mode=False):
+        if not isinstance(async_mode, bool):
+            raise ValueError('async_mode must be a boolean')
+        holder = {}
+        ready = asyncio.Event()
+        def _on_session_created(sid, wid):
+            holder.update(session_id=sid, work_session_id=wid)
+            ready.set()
+        task = asyncio.ensure_future(self._specialist_impl(
+            role, prompt, fetch_urls=fetch_urls, workspace=workspace,
+            files=files, model=model, thinking=thinking,
+            budget_class=budget_class, budget_seconds=budget_seconds,
+            purpose=purpose, acceptance=acceptance,
+            output_format=output_format, session_id=session_id,
+            parent_work_session_id=parent_work_session_id,
+            continuation_context=continuation_context,
+            _on_session_created=_on_session_created))
+        self._track_background(task, holder)
+        if async_mode:
+            # セッション作成前（検証・文脈構築）の失敗はその場で返し、
+            # 作成後は生成完了を待たず受付だけを返す。
+            waiter = asyncio.ensure_future(ready.wait())
+            try:
+                await asyncio.wait({task, waiter},
+                                   return_when=asyncio.FIRST_COMPLETED)
+            except asyncio.CancelledError:
+                waiter.cancel()
+                raise
+            waiter.cancel()
+            if task.done():
+                return task.result()
+            return {'status': 'running', 'async_mode': True,
+                    'session_id': holder.get('session_id'),
+                    'work_session_id': holder.get('work_session_id'),
+                    'role': role,
+                    'retrieval': {'how': 'get_delegation_session に '
+                                         'session_id を指定して結果を回収',
+                                  'list': 'list_delegation_sessions'}}
+        try:
+            return await asyncio.shield(task)
+        except asyncio.CancelledError:
+            # 呼び出し側切断では生成を取消さない。タスクは背景で継続し、
+            # 結果はセッション記録から回収できる（§30）。
+            raise
+
+    async def _specialist_impl(self, role, prompt, fetch_urls=True, workspace=None, files=None,
                          model=None, thinking=None, budget_class=None,
                          budget_seconds=None, purpose=None, acceptance=None,
                          output_format='prose', session_id=None,
                          parent_work_session_id=None,
-                         continuation_context=None):
+                         continuation_context=None,
+                         _on_session_created=None):
         if not isinstance(prompt, str) or not 1 <= len(prompt) <= 24000:
             raise ValueError('prompt must be 1-24000 characters')
         if output_format not in ('prose', 'json'):
@@ -346,6 +424,8 @@ class DelegateService:
                 if f.get('truncated') or not f.get('supplied')]}})
         wid = work['work_session_id']
         self._sessions.update(sid, work_session_id=wid)
+        if _on_session_created is not None:
+            _on_session_created(sid, wid)
         head = []
         if purpose:
             head.append('【目的】\n' + purpose)
