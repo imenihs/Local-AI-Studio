@@ -5,6 +5,7 @@
 # §40: 直近20件のカバレッジを併記し、古い欠測と現在の記録品質を分ける。
 # §41: 委任成果の採否（採用/一部採用/不採用）をモデル×役割別に併記する。
 # §42: 未記録の終了済み委任へ記録案内を出し、付け忘れを防ぐ（必須化しない）。
+# §43: 直近20件の記録率を併記し、促しの効果を全体率と分けて読める形にする。
 """Budget guidance aggregated from past delegation sessions."""
 from collections import Counter
 
@@ -137,6 +138,11 @@ def _outcome_bucket(group):
         'records': len(group),
         'recorded': recorded,
         'unrecorded': len(group) - recorded,
+        # 記録率（§43）。全体と直近を同じ定義で比較できるよう
+        # 全ての集計に付ける。対象0件ではnullにして「未記録」と
+        # 「記録率0%」を混同しない。
+        'recorded_rate': (round(recorded / len(group), 3)
+                          if group else None),
         'adopted': counts.get('adopted', 0),
         'partial': counts.get('partial', 0),
         'rejected': counts.get('rejected', 0),
@@ -148,12 +154,15 @@ def _outcome_bucket(group):
     }
 
 
-def _outcome_summary(rows):
-    """モデル×役割別の採否内訳（§41）。
+def _outcome_summary(rows, recent_rows):
+    """モデル×役割別の採否内訳（§41）と直近記録率（§43）。
 
     完了率だけでは成果が使えたか判定できないため、採否記録のある
     ものだけを分母に使えた率を示す。記録が薄い間の率は件数と
-    未記録件数を併記して誤読を防ぎ、自動判定はしない。
+    未記録件数を併記して誤読を防ぎ、自動判定はしない。直近20件
+    （§40と同じ区切り）の記録率を併記し、促しの接点が効いて
+    いるかを全体の過去未記録に埋もれず読める形にする。モデル×
+    役割別の直近細分は、薄い実測がさらに割れるため入れない。
     """
     by_model_role = {}
     for s in rows:
@@ -161,6 +170,10 @@ def _outcome_summary(rows):
         by_model_role.setdefault(key, []).append(s)
     return {
         **_outcome_bucket(rows),
+        'recent': {
+            'window': 'latest_20_finished_by_created_at',
+            **_outcome_bucket(recent_rows),
+        },
         'by_model_role': {
             model_name: {
                 role: _outcome_bucket(group)
@@ -302,7 +315,7 @@ def summarize_budget_history(sessions, model=None, thinking=None):
         'coverage': coverage,
         'recent_coverage': recent_coverage,
         'composition': composition,
-        'outcome_summary': _outcome_summary(rows),
+        'outcome_summary': _outcome_summary(rows, recent_rows),
         'by_budget_class': classes,
         'by_request_band': bands,
         'note': ('過去実績の集計であり、自動で予算は変更しない。'
@@ -316,5 +329,7 @@ def summarize_budget_history(sessions, model=None, thinking=None):
                  '（avg_request_tokens）を併せて読むこと。欠測項目は'
                  '分母から除き、欠測件数を明示する。採否（outcome_summary）'
                  'は記録のあるものだけを分母とし、未記録を不採用と'
-                 '数えない。'),
+                 '数えない。記録の付け忘れ防止の効果は、全体の'
+                 'recorded_rateと直近20件のoutcome_summary.recentの'
+                 'recorded_rateを併せて読むこと。'),
     }

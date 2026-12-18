@@ -646,6 +646,49 @@ class SessionStoreConcurrencyTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 store.record_outcome(a['session_id'], 'unknown')
 
+    def test_outcome_recent_recorded_rate(self):
+        # §43: 直近20件の記録率を全体率と区別して読める。
+        with tempfile.TemporaryDirectory() as tmp:
+            store = SessionStore(Path(tmp) / 'sessions.json')
+            # 古い記録5件は未記録（促し接点の導入前を想定）。
+            for i in range(5):
+                store.create({
+                    'role': 'review', 'model': 'gemma',
+                    'thinking': False, 'status': 'complete',
+                    'created_at': 1000.0 + i,
+                    'manifest': {'budget_class': 'quick'}})
+            # 直近20件は15件記録済み・5件未記録。
+            for i in range(20):
+                rec = store.create({
+                    'role': 'review', 'model': 'gemma',
+                    'thinking': False, 'status': 'complete',
+                    'created_at': 2000.0 + i,
+                    'manifest': {'budget_class': 'quick'}})
+                if i < 15:
+                    store.record_outcome(rec['session_id'], 'adopted')
+            summary = store.list(limit=10)['budget_guidance'][
+                'outcome_summary']
+            self.assertEqual(summary['records'], 25)
+            self.assertEqual(summary['recorded'], 15)
+            self.assertEqual(summary['recorded_rate'], 0.6)
+            recent = summary['recent']
+            self.assertEqual(
+                recent['window'],
+                'latest_20_finished_by_created_at')
+            self.assertEqual(recent['records'], 20)
+            self.assertEqual(recent['recorded'], 15)
+            self.assertEqual(recent['unrecorded'], 5)
+            self.assertEqual(recent['recorded_rate'], 0.75)
+            self.assertEqual(recent['usable_rate'], 1.0)
+            # 対象0件では件数0と率nullを明示する。
+            none = store.budget_guidance(
+                model='qwen', thinking=False)['outcome_summary']
+            self.assertEqual(none['records'], 0)
+            self.assertIsNone(none['recorded_rate'])
+            self.assertEqual(none['recent']['records'], 0)
+            self.assertIsNone(none['recent']['recorded_rate'])
+            self.assertIsNone(none['recent']['usable_rate'])
+
     def test_outcome_prompt_only_unrecorded_finished(self):
         # §42: 案内は未記録の終了済みだけ。記録済み・実行中・
         # 集計対象外の状態では出さず、必須化もしない。
