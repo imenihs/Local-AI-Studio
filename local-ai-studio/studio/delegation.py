@@ -144,6 +144,8 @@ def progress_summary(sink, partial_chars=0, elapsed_seconds=0.0):
         'budget_used_percent': (round(counted / limit * 100, 1)
                                 if limit > 0 else None),
         'budget_extended': bool(sink.get('budget_extended')),
+        'budget_extension_reason': sink.get(
+            'budget_extension_reason'),
         'thinking_chars_per_minute': (round(thinking / elapsed * 60, 1)
                                       if elapsed >= 1.0 else None),
     }

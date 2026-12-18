@@ -390,6 +390,9 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             except asyncio.TimeoutError:
                 partial, _tr = partial_answer_of(sink)
                 answer = partial or answer
+                # 延長後に予算超過で終わっても延長実績を残す（§36）。
+                extended = extended or bool(
+                    phase.get('budget_extended'))
                 counted_total = budget_total
                 final_status = 'partial' if answer else 'budget_exceeded'
                 failure_code = 'deadline_exceeded'

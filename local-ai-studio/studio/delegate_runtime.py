@@ -69,6 +69,7 @@ class DelegateRuntimeMixin:
         phase['budget_limit_seconds'] = float(budget)
         phase['budget_counted_seconds'] = 0.0
         phase['budget_extended'] = False
+        phase['budget_extension_reason'] = None
         kwargs = self._ask_kwargs(sink, phase)
         coro = (self.ask(role, prompt, **kwargs) if model is None and thinking is None
                 else self.ask(role, prompt, model=model, thinking=thinking, **kwargs))
@@ -122,12 +123,18 @@ class DelegateRuntimeMixin:
                     return task.result(), counted, extended
                 if counted >= limit:
                     partial, _tr = partial_answer_of(sink)
-                    if not extended and partial:
+                    # 進展は本文partialと思考量の双方で見る（§36）。
+                    # thinking本文は保存せず量だけを進展とする（§34）。
+                    thinking_chars = int(
+                        phase.get('thinking_chars') or 0)
+                    if not extended and (partial or thinking_chars > 0):
                         # 生成が進展している場合だけ最大50%延長する。
                         extended = True
                         limit += budget * EXTENSION_RATIO
                         phase['budget_limit_seconds'] = limit
                         phase['budget_extended'] = True
+                        phase['budget_extension_reason'] = (
+                            'partial' if partial else 'thinking')
                         continue
                     task.cancel()
                     try:

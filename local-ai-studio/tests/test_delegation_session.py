@@ -699,6 +699,48 @@ class Draft7Test(unittest.TestCase):
         short = progress_summary(sink, elapsed_seconds=0.5)
         self.assertIsNone(short['thinking_chars_per_minute'])
 
+    def test_thinking_progress_extends_budget_once(self):
+        # §36: thinkingのみ進展して本文未到達でも進展として1回延長し、
+        # 延長理由がprogress_summaryで読めること。進展なしは延長しない。
+        import asyncio
+        from studio.delegation import (new_partial_sink, progress_summary,
+                                       record_thinking)
+
+        async def thinking_ask(role, prompt, partial_sink=None,
+                               phase_sink=None, **_kw):
+            record_thinking(phase_sink, 500)
+            await asyncio.sleep(0.25)
+            return '延長後に到達した回答'
+
+        async def stalled_ask(role, prompt, partial_sink=None,
+                              phase_sink=None, **_kw):
+            await asyncio.sleep(30)
+            return '到達しない'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            service = self._service(tmp, ask=thinking_ask)
+            phase = {}
+            answer, counted, extended = asyncio.run(service._run_budgeted(
+                'review', '答えて', None, True, 0.2,
+                new_partial_sink(), phase))
+            self.assertEqual(answer, '延長後に到達した回答')
+            self.assertTrue(extended)
+            self.assertEqual(phase.get('budget_extension_reason'),
+                             'thinking')
+            summary = progress_summary(phase, elapsed_seconds=counted)
+            self.assertTrue(summary['budget_extended'])
+            self.assertEqual(summary['budget_extension_reason'],
+                             'thinking')
+        with tempfile.TemporaryDirectory() as tmp2:
+            service2 = self._service(tmp2, ask=stalled_ask)
+            phase2 = {}
+            with self.assertRaises(asyncio.TimeoutError):
+                asyncio.run(service2._run_budgeted(
+                    'review', '答えて', None, True, 0.2,
+                    new_partial_sink(), phase2))
+            self.assertFalse(phase2.get('budget_extended'))
+            self.assertIsNone(phase2.get('budget_extension_reason'))
+
     def test_quarantine_retention_exceeded_is_explicit(self):
         # §34: 保持目安超過が整理判断材料として明示されること。
         import os as _os
