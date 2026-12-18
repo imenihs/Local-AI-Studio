@@ -595,9 +595,21 @@ class DelegateService:
                 # 最新取得分は残す。
                 omitted = 0
                 summarized = 0
-                while len(fetched_sections) > 1 and estimate(
+                # 単一取得分だけでも上限を超える実例があるため、件数では
+                # なく総量で判定する。最後の1件は要約化せず、収まる範囲へ
+                # 切り詰めて続き取得へ回す（全損させない）。
+                while fetched_sections and estimate(
                         full_prompt + memo
                         + '\n\n'.join(fetched_sections)) > ceiling_tokens - 2800:
+                    if len(fetched_sections) == 1:
+                        available = max(600, ceiling_tokens - 2800
+                                        - estimate(full_prompt + memo))
+                        fetched_sections[0] = fit_text(
+                            fetched_sections[0], available) + (
+                            '\n（文脈予算のため一部のみ供給。続きは'
+                            '追加取得要求で範囲を指定すること）')
+                        summarized += 1
+                        break
                     oldest = fetched_sections.pop(0)
                     if oldest.startswith('【要約'):
                         omitted += 1
