@@ -2,6 +2,8 @@
 
 > 設計ID Mの詳細設計。§6.3の後続判断は§6.1・§6.2の旧契約に優先する。§7以降は設計時点の将来案で、最新の採否・未決は [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md)、実装状態は [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)、確認は [VERIFICATION.md](VERIFICATION.md)。
 
+2026-12-19: 家族限定・事故防止の合意に基づき、§6.3の機能全体閉鎖は現行の運用状態として扱う。管理権限と利用操作の許可を分離する機能別・主体別・対象別の改訂設計は [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) のD・Mで検討再開する。実装・検証前に閉鎖を解除しない。所有者分離と個別認可の要求は維持する。
+
 ## 1. 要求と権限
 
 ユーザーを情報分離の単位とし、管理者・開発者・チャット利用を独立した権限として付与する。管理者だから開発・チャットが利用可能になる包含関係は廃止する。

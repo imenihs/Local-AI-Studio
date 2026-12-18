@@ -5,6 +5,8 @@
 > 実装の状態は [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md)、動作確認は [VERIFICATION.md](VERIFICATION.md) で別に管理する。
 > 既存の実装済み設計・節番号・出典は保持する。採番・移行は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) に従う。
 
+**2026-12-19 改訂方針:** [PRODUCT_PRINCIPLES.md](PRODUCT_PRINCIPLES.md) の現行原則に基づき、下記の固定工程・機能閉鎖・上限は実装時の契約として保持しつつ、恒久要求ではないものを [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) で同一IDにより再検討する。改訂設計の採用・実装・検証まで現在の運用契約は有効。過去の合格は改訂設計の合格を意味しない。
+
 初期記録（2026-12-13）は v0.7.3 時点、§7〜§12はその後の設計記録。v0.10.0 は2026-12-16の当時のhealth確認であり、現行版を示さない。各項目に出典を添える。コードと文書で確認できないことは書かない。
 
 ## 1. 候補ソース方式（稼働版を書き換えない）
@@ -16,7 +18,7 @@
 - 親ジョブの候補を継承できる（`parent_job_id`）。継承時は元の稼働版と候補版のハッシュを検証し、親候補を反映せずに変更を積み上げられる。候補版の Git 履歴は別リポジトリに保存し、既存 Git や稼働版にコミットしない。
 - 正式反映の原則はローカルで一度だけ承認すること。例外として、ローカル設定 `development.allow_auto_promote` を明示有効化した場合に限り、監督 AI 決定的パッチ（§8）の `verification_level` が `none` / `related` の候補は MCP 経由で承認なしに正式反映し、変更ファイルを git commit する（`full` は不可で承認待ちのまま、remote検証との併用も不可）。通常ジョブと `patch` モードは従来どおり `needs_review` で止まる。独立ガード（`localai-supervisor/release_guard.py`、本体とは別フォルダ）で `approve`（差分確認とハッシュ確定）→ 本番停止後に `promote`（反映）する。反映時に元ファイル・候補ファイルの SHA-256 を確認し、他の編集が入っていたら中止する。全対象をバックアップし、ジャーナル（`promotion.json`）を作ってから置換する。
 - 不具合時は本番を停止して `rollback JOB_ID` で戻す。新規ファイルもロールバック可能。ただし OS クラッシュへの完全なトランザクション保証、DB マイグレーションの巻き戻し、自動ヘルスチェックによる無停止切替は未実装。
-- MCP から任意シェル実行はできない。本番反映は上記 auto_promote の例外（決定的パッチ・`none`/`related`・ローカル設定で明示有効化時のみ）を除き MCP からはできず、監督 AI による直接パッチ（patch モード）も候補版のみを更新する。
+- 現行MCPの実行・反映範囲は設計ID Dを参照。候補隔離・基準ハッシュ・復旧は維持し、正式反映の許可単位と承認方式は A の改訂ドラフトで再検討する。
 
 出典: `docs/DEVELOPMENT.md` §4、`docs/archive/RELEASE_073.md`、`local-ai-studio/studio/jobs.py`（`run`、`parent`、`checkpoint`）、`local-ai-studio/studio/integration.py`
 
@@ -42,7 +44,7 @@
 - Mellum はコードの生成と正確な文字列置換を担当する（role: `code`）。コード実行は担当しない。編集は範囲内で一意に一致する置換だけを採用する。
 - Python 側が権限・回数・終了状態・推論予算・ロックを制御する。モデルが提示したコマンドは実行しない。
 - 実装モードは v0.7.3 時点で 3 つ。`auto`（Qwen 計画、Gemma テスト設計、Mellum 実装、必要に応じ Gemma レビュー）、`direct`（監督 AI が plan と acceptance と編集範囲を指定し Mellum へ直接委任）、`patch`（監督 AI が完全一致の置換アンカーまたは新規ファイル全文を指定し候補版のみ更新）。その後 4 つ目 `deterministic_patch` を追加し実装済みである（§8）。
-- 1 ジョブは既存＋新規を合計 8 ファイルまで（決定的パッチのみ §8 の上限）。対象は相対 POSIX 形式、サイズ境界は設計ID Vを参照する。ファイル削除・任意コマンド・無制限の自律操作は提供しない。既存回帰試験、設定、DB、API キー、隠しフォルダ、外部へのリンクは編集対象から除外する。
+- 現行ジョブは既存＋新規を合計8ファイルまで（決定的パッチは §8）。相対POSIXパス・サイズ境界はV。現行はファイル削除・任意コマンドを提供せず、既存回帰試験、設定、DB、APIキー、隠しフォルダ、外部リンクを編集対象から除外する。この実装時の制限は、必要操作を安全に実行する能力を目標にC・G・H・V・AKの改訂ドラフトで再評価する。
 - 検証は非実行構文検査（Python / JSON / TOML / XML・SVG）が基本で、他言語は `unavailable` として固定テストプロファイル等に委ねる。候補版の回帰試験実行は `development.allow_host_test_execution` と `LOCALAI_ENABLE_UNSANDBOXED_TESTS=1` の両方が必要で、自己ワークスペースは `python -m unittest discover -v` 固定、外部ワークスペースは固定テストプロファイルのみ（§7）。未実施の試験は skipped / partial と表示し、合格とは見なさない。
 
 出典: `docs/DEVELOPMENT.md` §1・§3・§5、`docs/archive/RELEASE_073.md`、`local-ai-studio/studio/delegation.py`（`ROLES`、`apply_edits`）、`local-ai-studio/studio/verification.py`、`local-ai-studio/studio/test_runner.py`
@@ -53,7 +55,7 @@
 
 - `/mcp` は `initialize`、`ping`、`tools/list`、`tools/call` を実装した Streamable HTTP の簡易アダプタ。ローカル MCP クライアント用に標準入出力ブリッジ `mcp_bridge.py` を同梱する。
 - MCP公開操作の詳細は [DEVELOPMENT.md](DEVELOPMENT.md) のMCP・Git・リモート開発操作を参照する。実際に公開されるツール名・引数は `tools/list` と実行環境の権限を正とする。チャット・Web UIのgit操作やGitHub固定出口操作を通常のMCP gitツールと混同しない。
-- MCP から任意シェル実行はできない。本番反映は §1 の auto_promote 例外を除き MCP からはできない。実行許可（ホスト試験実行など）をリモート API から変更することもできない。
+- 現行実装では任意シェルを公開せず、正式反映は §1 の auto_promote 例外に限る。通常のMCP経路から自己の実行許可を拡大できない。機能別公開・操作別認可、対象・ブランチ・主体単位の許可と既定値は設計ID Dの改訂ドラフトで設計する。
 - 認証は Bearer。`/mcp` 専用の別キー（環境変数 `LOCALAI_MCP_API_KEY`）を設定でき、本番 API キーを外部 AI に渡さずに済む。外部接続には認証されたプライベート経路または対応する安全な MCP トンネルを使い、生の Ollama / API を公開しない。
 - ローカルの作業履歴をクラウドに自動送信する処理はない。ジョブ結果の確認は接続したクライアント側の責務であり、サーバーが外部 AI の会話を自動再開することはない。
 
@@ -334,7 +336,7 @@ Web UI から git 状態・差分・コミット・revert を操作できるよ�
 
 ### 未決事項（確定にユーザ判断または実機実証が要る）
 
-- 読取専用コマンド環境（任意コマンド実行の隔離）: OSで権限が強制されることの実機実証と、隔離技術の選定。実証まで任意コマンド禁止を解除しない。家族限定・事故防止前提でどこまで隔離するかはユーザ判断。
+- 調査・実行の能力拡張: 対象PC上でAIが調査コマンドを選べることを目標とする。事故防止要件と実行環境の選定、現行禁止の解除条件は AK の改訂ドラフトを正とする。
 - 専門モデル自律委譲の発動条件と、auto固定工程の既定値化で回答品質が下がらないことの比較実測（§21-9の比較試験と接続）。
 - チャット経路撤去の実機確認は認証後本番画面の通し確認とセットで行う（§21-8）。画面確認が済むまで「使える」と扱わない。
 
