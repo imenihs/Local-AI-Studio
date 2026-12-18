@@ -17,6 +17,85 @@ SESSION_KEEP = 200
 # 文脈予約（推定トークン）。取得配分と積み上げ要約化で使う実測初期値。
 FETCH_RESERVE_TOKENS = 2500
 SUMMARIZE_RESERVE_TOKENS = 6700
+# 予約調整の判定基準（§29）。実測記録がこの件数未満では予約を変えない。
+RESERVE_REVIEW_MIN_RECORDS = 10
+
+
+class ResourceWaitTimeout(Exception):
+    """資源待ちが上限を超えた。生成予算とは分けて記録する（§29）。"""
+
+
+def resource_wait_limit(budget_seconds):
+    """資源待ちの実時間上限（秒）。待ちは生成予算に数えないが無制限にしない。
+
+    上限が無いと、GPUロック競合や接続切断でセッションが running のまま
+    残り、呼び出し側は結果も継続入口も得られない（実機確認）。
+    """
+    return max(120.0, float(budget_seconds))
+
+
+def compact_fetched_sections(sections, base_tokens, ceiling_tokens,
+                             reserve_tokens=SUMMARIZE_RESERVE_TOKENS):
+    """追加取得分の積み上げを文脈上限内へ収める（§27/§29）。
+
+    古い取得分は決定的抽出要約へ置換し、要約でも収まらなければ
+    古い要約から本文を省略する。最後の1件は要約化せず収まる範囲へ
+    切り詰める。戻り値は (sections, 要約置換件数, 本文省略件数) で、
+    切り詰めを要約置換と数えない（件数記録の実態合わせ）。
+    """
+    sections = list(sections)
+    summarized = 0
+    omitted = 0
+    limit = ceiling_tokens - reserve_tokens
+    while sections and base_tokens + estimate(
+            '\n\n'.join(sections)) > limit:
+        if len(sections) == 1:
+            available = max(600, limit - base_tokens)
+            sections[0] = fit_text(sections[0], available) + (
+                '\n（文脈予算のため一部のみ供給。続きは'
+                '追加取得要求で範囲を指定すること）')
+            omitted += 1
+            break
+        oldest = sections.pop(0)
+        if oldest.startswith('【要約'):
+            omitted += 1
+            continue
+        sections.insert(0, summarize_fetched_section(oldest))
+        summarized += 1
+        if base_tokens + estimate('\n\n'.join(sections)) > limit:
+            sections.pop(0)
+            omitted += 1
+    return sections, summarized, omitted
+
+
+def summarize_input_breakdowns(records):
+    """入力内訳記録から予約調整の判定材料を集計する（§29）。
+
+    records は manifest.input_breakdown と context_summarization を
+    持つ辞書の列。判定基準: 記録が RESERVE_REVIEW_MIN_RECORDS 件
+    未満では予約を変えず 'insufficient_records' とする。件数が足りた
+    場合も自動では予約を変えず、切り詰め・要約置換・省略の発生率を
+    根拠として返す（調整は実測を見て人が決める）。
+    """
+    rows = [r for r in records if isinstance(r, dict)
+            and isinstance(r.get('input_breakdown'), dict)]
+    n = len(rows)
+    def rate(key):
+        return (sum(1 for r in rows
+                    if (r.get('context_summarization') or {}).get(key))
+                / n) if n else 0.0
+    return {
+        'records': n,
+        'min_records': RESERVE_REVIEW_MIN_RECORDS,
+        'decision': ('insufficient_records'
+                     if n < RESERVE_REVIEW_MIN_RECORDS else 'reviewable'),
+        'avg_full_prompt_tokens': (
+            sum(r['input_breakdown'].get('full_prompt_tokens', 0)
+                for r in rows) / n) if n else 0.0,
+        'summarized_rate': rate('summarized'),
+        'omitted_rate': rate('omitted'),
+        'fetch_reserve_tokens': FETCH_RESERVE_TOKENS,
+        'summarize_reserve_tokens': SUMMARIZE_RESERVE_TOKENS}
 
 # セッション状態。予算切れ・無応答・資源待ち・形式エラーを混同しない。
 STATUSES = ('complete', 'partial', 'budget_exceeded', 'model_idle',
@@ -572,9 +651,15 @@ class SessionStore:
         out = []
         for s in reversed(sessions[-limit:]):
             manifest = s.get('manifest') or {}
+            # 接続切断・再起動で running のまま残った記録を、結果回収時に
+            # 見分けられるよう stale を付ける（状態自体は書き換えない）。
+            updated = s.get('updated_at') or s.get('created_at') or 0
+            stale = (s.get('status') == 'running'
+                     and time.time() - updated > 900)
             out.append({
                 'session_id': s.get('session_id'),
                 'status': s.get('status'), 'phase': s.get('phase'),
+                'stale': stale,
                 'role': s.get('role'), 'model': s.get('model'),
                 'workspace': manifest.get('workspace'),
                 'purpose': manifest.get('purpose'),
