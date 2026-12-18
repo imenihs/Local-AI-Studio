@@ -18,6 +18,8 @@ A/C/B等の実効可否は対象登録とローカル設定に依存する。認
 | [MCP_REMOTE.md](MCP_REMOTE.md) | 自宅サーバー経由の外部接続（Web UI / MCP / IDE）の構成・手順・キー管理 |
 | [VSCODE.md](VSCODE.md) | VS Code / Continue 連携の設計・設定・API |
 | [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) | 開発文書体系と設計→実装の進め方、ブランチ・承認ルールの正本 |
+| [PRODUCT_PRINCIPLES.md](PRODUCT_PRINCIPLES.md) | アプリのあるべき姿（全修正判断の根拠、パッチ当て禁止） |
+| [INVENTORY_20261218.md](INVENTORY_20261218.md) | 2026-12-18棚卸し結果と優先順位 |
 | [DESIGN_RECORD.md](DESIGN_RECORD.md) | 確定し実装された設計の記録 |
 | [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) | 採用しなかった設計案と理由 |
 | [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) | 設計中・実装中の設計と工程チェックリスト（完了分は設計記録へ移動） |
