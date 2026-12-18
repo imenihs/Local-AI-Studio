@@ -172,7 +172,9 @@ class DelegateService:
     async def specialist(self, role, prompt, fetch_urls=True, workspace=None, files=None,
                          model=None, thinking=None, budget_class=None,
                          budget_seconds=None, purpose=None, acceptance=None,
-                         output_format='prose', session_id=None):
+                         output_format='prose', session_id=None,
+                         parent_work_session_id=None,
+                         continuation_context=None):
         if not isinstance(prompt, str) or not 1 <= len(prompt) <= 24000:
             raise ValueError('prompt must be 1-24000 characters')
         if output_format not in ('prose', 'json'):
@@ -301,7 +303,8 @@ class DelegateService:
             'goal': (purpose or prompt)[:500], 'acceptance': acceptance,
             'status': 'running', 'workspace': workspace,
             'role': role, 'model': resolved_model,
-            'parent_work_session_id': (previous or {}).get('work_session_id'),
+            'parent_work_session_id': (parent_work_session_id
+                                       or (previous or {}).get('work_session_id')),
             'parent_delegation_id': session_id,
             'delegation_ids': [sid], 'job_ids': [],
             'evidence_refs': evidence_from_manifest(manifest_files),
@@ -327,6 +330,8 @@ class DelegateService:
             if prev_answer:
                 head.append('【前回回答】却下理由を踏まえて直すこと。\n'
                             + prev_answer[:8000])
+        if continuation_context:
+            head.append('【checkpoint継続】\n' + continuation_context)
         if instructions is not None:
             head.append(instructions['text']
                         + '\n（指示同士、または指示と依頼が矛盾する場合は、勝手に'
@@ -336,13 +341,19 @@ class DelegateService:
                         + files_section)
         truncated_paths = [f['path'] for f in manifest_files
                            if f.get('truncated') or not f.get('supplied')]
+        # 範囲指定供給は切り捨てではないが範囲外は未供給。範囲外の
+        # 不存在を断定させないため、カバレッジ申告の対象に含める。
+        partial_entries = [f for f in manifest_files
+                           if f.get('partial_range') and f.get('supplied')]
+        partial_paths = [f['path'] for f in partial_entries]
         guidance = ''
         if workspace:
             # カバレッジ表と追加取得ガイダンスは依頼文の後（最終指示位置）
             # に置く。本文の直後・依頼の前では依頼文に支配されて誘導が
             # 発動しなかった（Q-01実例）。実パスを埋めた例を示し、モデル
             # は範囲調整だけをすればよい形にする。
-            example_paths = truncated_paths or [f['path'] for f in manifest_files[:1]]
+            example_paths = (truncated_paths or partial_paths
+                             or [f['path'] for f in manifest_files[:1]])
             example = json.dumps({'fetch_requests': [
                 {'path': p, 'start': 1, 'end': 400, 'reason': '未供給範囲の確認'}
                 for p in example_paths]}, ensure_ascii=False)
@@ -365,7 +376,18 @@ class DelegateService:
                      '申告せず、続きを取得するか未確認と申告すること。'
                      '申告が無い回答は差し戻される。未確認と申告した場合は'
                      '部分回答として記録される。'
-                   if truncated_paths else ''))
+                   if truncated_paths else '')
+                + ('\n範囲指定供給ファイル（' + ', '.join(partial_paths)
+                   + '）は供給範囲の外が未供給である。範囲外にある定義・'
+                     'メソッド等の不存在を断定してはならない。範囲外が'
+                     '必要なら追加取得を要求し、結論が供給範囲内のみで'
+                     '成立する場合は冒頭に '
+                     '[カバレッジ: 実パス=範囲内のみ] の申告を付けること。'
+                     '範囲外を取得した場合は '
+                     '[カバレッジ: 実パス=追加取得済]、判断できない場合は '
+                     '[カバレッジ: 実パス=未確認] と申告すること。'
+                     '申告が無い回答は差し戻される。'
+                   if partial_paths else ''))
         if output_format == 'json':
             head.append('出力はJSONオブジェクトだけにすること。'
                         'カバレッジ申告は coverage オブジェクト'
@@ -392,6 +414,10 @@ class DelegateService:
         fetched_paths = set()
         incomplete_paths = set()
         next_starts = {}
+        for f in partial_entries:
+            outside = f.get('outside_ranges') or []
+            if outside:
+                next_starts[f['path']] = outside[0][0]
         supplied_ranges = [
             {'path': f['path'], 'range': f['supplied_range']}
             for f in manifest_files if f.get('supplied_range')]
@@ -568,9 +594,27 @@ class DelegateService:
                 # カバレッジ申告の網羅検証（形式のみ、意味判断はしない）。
                 required = [p for p in truncated_paths
                             if p not in fetched_paths]
+                # 範囲外が全て供給済みになった部分供給だけを申告対象
+                # から外す。一部だけ取得した場合は申告を要求し続ける。
+                partial_uncovered = []
+                for f in partial_entries:
+                    covered = True
+                    for a, b in f.get('outside_ranges') or []:
+                        pos = a
+                        for r in sorted(
+                                (x['range'][0], x['range'][1])
+                                for x in supplied_ranges
+                                if x.get('path') == f['path'] and x.get('range')):
+                            if r[0] <= pos <= r[1] + 1:
+                                pos = max(pos, r[1] + 1)
+                        if pos <= b:
+                            covered = False
+                    if not covered and f['path'] not in required:
+                        partial_uncovered.append(f['path'])
+                required += partial_uncovered
                 missing, declared_unconfirmed = validate_coverage(
                     answer, output_format, required,
-                    incomplete_paths=incomplete_paths)
+                    incomplete_paths=incomplete_paths | set(partial_uncovered))
                 if missing and corrections < CORRECTION_MAX:
                     corrections += 1
                     attempts.append({'kind': 'correction',
@@ -678,10 +722,62 @@ class DelegateService:
         return self._work_sessions.list(limit=limit, status=status)
 
     def get_work_session(self, work_session_id):
-        found = self._work_sessions.get(work_session_id)
+        # 対象と子孫の実取得証拠を重複なく統合して返す（第二スライス）。
+        found = self._work_sessions.get_aggregated(work_session_id)
         if found is None:
             raise ValueError('Unknown work session: ' + str(work_session_id))
         return found
+
+    async def continue_work_session(self, work_session_id, prompt, role=None,
+                                    workspace=None, files=None, model=None,
+                                    thinking=None, budget_class=None,
+                                    budget_seconds=None, output_format='prose'):
+        """checkpointから作業を継続する入口（第二スライス）。
+
+        元の目標・受入条件・checkpointの未達条件・統合証拠参照を
+        引き継いで次の委任を開始する。所有者・認可の束縛は主体が
+        確定する入口の実装と合わせるため、ここでは新しい許可を
+        発明せず現行の入口側認可を弱めない。
+        """
+        work = self._work_sessions.get_aggregated(work_session_id)
+        if work is None:
+            raise ValueError('Unknown work session: ' + str(work_session_id))
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise ValueError('prompt is required for continuation')
+        role = role or work.get('role') or 'review'
+        if role not in DELEGATION_ROLES:
+            raise ValueError('Unknown role: ' + str(role))
+        workspace = workspace if workspace is not None else work.get('workspace')
+        if files is None:
+            # 統合証拠のうち実供給されたファイルだけを既定の文脈にする。
+            files, seen = [], set()
+            for ref in work.get('aggregated_evidence_refs') or []:
+                path = ref.get('path')
+                if ref.get('supplied') and path and path not in seen:
+                    seen.add(path)
+                    files.append(path)
+            files = files[:10]
+        checkpoint = work.get('checkpoint') or {}
+        evidence_lines = []
+        for ref in (work.get('aggregated_evidence_refs') or [])[:20]:
+            evidence_lines.append('- %s 範囲%s 供給%s' % (
+                ref.get('path'), ref.get('range'), bool(ref.get('supplied'))))
+        context = ('継続元作業: ' + str(work.get('goal') or '')
+                   + '\n未達条件: '
+                   + json.dumps(checkpoint.get('unconfirmed') or [],
+                                ensure_ascii=False)
+                   + '\n前回状態: ' + str(work.get('status'))
+                   + ('\n統合証拠参照（実取得ファイルのみ）:\n'
+                      + '\n'.join(evidence_lines) if evidence_lines else ''))
+        delegation_ids = work.get('delegation_ids') or []
+        return await self.specialist(
+            role, prompt, workspace=workspace, files=files, model=model,
+            thinking=thinking, budget_class=budget_class,
+            budget_seconds=budget_seconds, purpose=work.get('goal'),
+            acceptance=work.get('acceptance'), output_format=output_format,
+            session_id=delegation_ids[-1] if delegation_ids else None,
+            parent_work_session_id=work_session_id,
+            continuation_context=context)
 
     def get_delegation_session(self, session_id):
         found = self._sessions.get(session_id)

@@ -34,6 +34,28 @@ class WorkSessionStoreTest(unittest.TestCase):
         self.assertNotIn('text', refs[0])
         self.assertFalse(refs[1]['supplied'])
 
+    def test_aggregated_evidence_dedupes_descendants(self):
+        # 親の取得で子孫の実取得証拠が重複なく統合されること。
+        with tempfile.TemporaryDirectory() as tmp:
+            store = WorkSessionStore(Path(tmp) / 'work.json')
+            ref = {'kind': 'file_read', 'path': 'a.py', 'sha256': 'x' * 64,
+                   'range': [1, 10], 'supplied': True, 'truncated': False,
+                   'via': 'initial'}
+            parent = store.create({'goal': '親', 'evidence_refs': [ref]})
+            child = store.create({
+                'goal': '子',
+                'parent_work_session_id': parent['work_session_id'],
+                'evidence_refs': [dict(ref),
+                                  {**ref, 'path': 'b.py', 'range': [1, 5]}]})
+            store.create({
+                'goal': '孫',
+                'parent_work_session_id': child['work_session_id'],
+                'evidence_refs': [{**ref, 'path': 'c.py', 'range': [2, 3]}]})
+            got = store.get_aggregated(parent['work_session_id'])
+            self.assertEqual(got['aggregated_evidence_count'], 3)
+            self.assertEqual(len(got['descendant_work_session_ids']), 2)
+            self.assertIsNone(store.get_aggregated('unknown'))
+
     def test_status_map(self):
         self.assertEqual(STATUS_MAP['complete'], 'completed')
         self.assertEqual(STATUS_MAP['budget_exceeded'], 'budget_exhausted')

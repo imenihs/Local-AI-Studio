@@ -1,4 +1,4 @@
-# 共通作業セッション第一スライス（設計ID B/T）。
+# 共通作業セッション第一・第二スライス（設計ID B/T）。
 # 既存の委任セッションを壊さず、作業の最小記録と親子リンクを足す層。
 # 証拠は実操作結果の参照だけを登録し、モデルの生成文を証拠にしない。
 """Common work session minimal records (first slice)."""
@@ -72,6 +72,53 @@ class WorkSessionStore:
             if s.get('work_session_id') == work_session_id:
                 return s
         return None
+
+    def descendants(self, work_session_id):
+        """対象を根とする子孫作業セッションを親子リンクでたどる。"""
+        sessions = self._load()
+        by_parent = {}
+        for s in sessions:
+            by_parent.setdefault(s.get('parent_work_session_id'), []).append(s)
+        out, seen, queue = [], {work_session_id}, [work_session_id]
+        while queue:
+            current = queue.pop(0)
+            for child in by_parent.get(current, []):
+                cid = child.get('work_session_id')
+                if cid and cid not in seen:
+                    seen.add(cid)
+                    out.append(child)
+                    queue.append(cid)
+        return out
+
+    def get_aggregated(self, work_session_id):
+        """対象と子孫の実取得証拠参照を重複なく統合して返す。
+
+        証拠は実取得ファイルの参照だけであり、モデルの生成文は含めない。
+        同一参照（種別・パス・SHA・範囲・供給状態・取得経路）は1件に除く。
+        """
+        found = self.get(work_session_id)
+        if found is None:
+            return None
+        children = self.descendants(work_session_id)
+        aggregated, seen = [], set()
+        for record in [found] + children:
+            for ref in record.get('evidence_refs') or []:
+                if not isinstance(ref, dict):
+                    continue
+                rng = ref.get('range')
+                key = (ref.get('kind'), ref.get('path'), ref.get('sha256'),
+                       tuple(rng) if isinstance(rng, list) else rng,
+                       bool(ref.get('supplied')), bool(ref.get('truncated')),
+                       ref.get('via'))
+                if key not in seen:
+                    seen.add(key)
+                    aggregated.append(ref)
+        result = dict(found)
+        result['descendant_work_session_ids'] = [
+            c.get('work_session_id') for c in children]
+        result['aggregated_evidence_refs'] = aggregated
+        result['aggregated_evidence_count'] = len(aggregated)
+        return result
 
     def list(self, limit=20, status=None):
         if type(limit) is not int or not 1 <= limit <= 100:

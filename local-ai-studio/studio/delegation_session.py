@@ -162,6 +162,18 @@ def build_file_context(reader, files, token_budget):
                  'chars_total': len(text), 'tokens_total': estimate(text),
                  'total_lines': got.get('total_lines'),
                  'range': [got_start, got_end]}
+        # 範囲指定供給は切り捨てではないが、ファイル全体の供給でもない。
+        # 範囲外を「存在しない」と誤認させないため、部分供給として
+        # 範囲外範囲をmanifestへ明示し、カバレッジ申告の対象にする。
+        total_lines = got.get('total_lines')
+        outside = []
+        if type(total_lines) is int and total_lines > 0:
+            if got_start > 1:
+                outside.append([1, got_start - 1])
+            if got_end < total_lines:
+                outside.append([got_end + 1, total_lines])
+        entry['partial_range'] = bool(outside)
+        entry['outside_ranges'] = outside
         if estimate(text) <= remaining:
             entry.update({'chars_supplied': len(text),
                           'tokens_supplied': estimate(text),
@@ -313,14 +325,19 @@ def coverage_table(manifest_files):
             state = '未供給'
         elif f.get('truncated'):
             state = '切り捨て（先頭のみ供給）'
+        elif f.get('partial_range'):
+            state = '範囲指定供給（範囲外未供給）'
         else:
             state = '供給済'
         total = f.get('total_lines')
         nxt = f.get('next_start')
-        lines.append('- %s: %s（範囲 %s-%s行%s%s）' % (
+        outside = f.get('outside_ranges') or []
+        lines.append('- %s: %s（範囲 %s-%s行%s%s%s）' % (
             f['path'], state, rng[0], rng[1],
             '／全%s行' % total if total else '',
-            '／続きは%s行から' % nxt if nxt else ''))
+            '／続きは%s行から' % nxt if nxt else '',
+            '／範囲外 ' + '・'.join('%s-%s行' % (a, b) for a, b in outside)
+            if outside else ''))
     return '\n'.join(lines)
 
 

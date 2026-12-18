@@ -102,6 +102,33 @@ class ManifestTest(unittest.TestCase):
         self.assertIn('続きは%s行から' % entry['next_start'],
                       coverage_table(manifest))
 
+    def test_range_supply_is_partial_with_outside_ranges(self):
+        # 範囲指定供給は切り捨てではないが範囲外未供給として明示され、
+        # 範囲外の不存在を断定させない申告対象になること。
+        lines = ['line %d' % i for i in range(1, 101)]
+        text = '\n'.join(lines[0:40]) + '\n'
+        manifest, section = build_file_context(
+            lambda p, start=1, end=None: {'text': text,
+                                           'total_lines': 100,
+                                           'start': start, 'end': 40},
+            ['a.py:1-40'], 100000)
+        entry = manifest[0]
+        self.assertFalse(entry['truncated'])
+        self.assertTrue(entry['partial_range'])
+        self.assertEqual(entry['outside_ranges'], [[41, 100]])
+        table = coverage_table(manifest)
+        self.assertIn('範囲指定供給（範囲外未供給）', table)
+        self.assertIn('範囲外 41-100行', table)
+        missing, unconf = validate_coverage(
+            'updateは存在しません', 'prose', ['a.py'],
+            incomplete_paths={'a.py'})
+        self.assertEqual(missing, ['a.py'])
+        missing, unconf = validate_coverage(
+            '[カバレッジ: a.py=範囲内のみ] 範囲内では未確認', 'prose',
+            ['a.py'], incomplete_paths={'a.py'})
+        self.assertEqual(missing, [])
+        self.assertEqual(unconf, [])
+
     def test_file_spec_range_parsing(self):
         self.assertEqual(parse_file_spec('a/b.py'), ('a/b.py', 1, None))
         self.assertEqual(parse_file_spec('a/b.py:10-40'), ('a/b.py', 10, 40))
