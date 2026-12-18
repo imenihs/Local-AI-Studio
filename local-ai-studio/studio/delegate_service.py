@@ -6,6 +6,7 @@ Web取得（公開URL専用）を担う。REST/MCPの入口登録は integration
 """
 import asyncio
 import inspect
+import json
 import time
 from pathlib import Path, PurePosixPath
 
@@ -19,9 +20,10 @@ from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure,
 from .context import ceiling
 from .delegation_session import (CORRECTION_MAX, EXTENSION_RATIO, FETCH_MAX,
                                  SessionStore, build_file_context,
-                                 evidence_refs, parse_fetch_requests,
-                                 parse_file_spec, resolve_budget,
-                                 sha256_text, validate_answer)
+                                 coverage_table, evidence_refs,
+                                 parse_fetch_requests, parse_file_spec,
+                                 resolve_budget, sha256_text,
+                                 validate_answer, validate_coverage)
 from .project_instructions import collect_instructions, require_instructions
 from .textutil import estimate, fit_text
 
@@ -290,27 +292,43 @@ class DelegateService:
         if files_section:
             head.append('【供給ファイル本文】根拠引用は [根拠: path] 形式。\n'
                         + files_section)
+        truncated_paths = [f['path'] for f in manifest_files
+                           if f.get('truncated') or not f.get('supplied')]
+        guidance = ''
         if workspace:
-            truncated_paths = [f['path'] for f in manifest_files
-                               if f.get('truncated') or not f.get('supplied')]
+            # カバレッジ表と追加取得ガイダンスは依頼文の後（最終指示位置）
+            # に置く。本文の直後・依頼の前では依頼文に支配されて誘導が
+            # 発動しなかった（Q-01実例）。実パスを埋めた例を示し、モデル
+            # は範囲調整だけをすればよい形にする。
+            example_paths = truncated_paths or [f['path'] for f in manifest_files[:1]]
+            example = json.dumps({'fetch_requests': [
+                {'path': p, 'start': 1, 'end': 400, 'reason': '未供給範囲の確認'}
+                for p in example_paths]}, ensure_ascii=False)
             guidance = (
-                '情報が不足する場合は、推測せず '
-                '{"fetch_requests":[{"path":"...","start":1,"end":400,'
-                '"reason":"..."}]} だけを返して追加取得を要求できる。'
-                'start/endは索引の行番号から対象定義を含む範囲を指定すること。')
-            if truncated_paths:
-                guidance += (
-                    '次のファイルは本文が切り捨て/未供給であり、未供給範囲の'
-                    '内容（関数シグネチャ等）を推測で書いてはならない: '
-                    + ', '.join(truncated_paths)
-                    + '。対象が未供給範囲にある場合は、回答の前にまず'
-                      'fetch_requestsだけを返して取得すること。')
-            head.append(guidance)
+                '【カバレッジと追加取得】\n' + coverage_table(manifest_files)
+                + '\n情報が不足する場合は推測せず、追加取得を要求できる。'
+                  '要求は次の形式のJSONを含めること（前後に短いメモを'
+                  '書いてよく、メモは次回へ引き継がれる）: ' + example
+                + '\nstart/endは索引の行番号から対象定義を含む範囲を指定する'
+                  'こと（1回最大400行、追加取得は最大'
+                + str(FETCH_MAX) + '回）。'
+                + ('\n切り捨て/未供給ファイル（' + ', '.join(truncated_paths)
+                   + '）の未供給範囲の内容を推測で書いてはならない。'
+                     '最終回答では、これら全件について冒頭に '
+                     '[カバレッジ: path=追加取得済] または '
+                     '[カバレッジ: path=未確認] の申告を付けること。'
+                     '申告が無い回答は差し戻される。未確認と申告した場合は'
+                     '部分回答として記録される。'
+                   if truncated_paths else ''))
         if output_format == 'json':
-            head.append('出力はJSONオブジェクトだけにすること。')
+            head.append('出力はJSONオブジェクトだけにすること。'
+                        'カバレッジ申告は coverage オブジェクト'
+                        '（path: 追加取得済/未確認）で示すこと。')
         # 追加文脈が無い場合は依頼文をそのまま渡す（従来挙動の維持）。
-        full_prompt = ('\n\n'.join(head + ['【依頼】\n' + base_prompt])
-                       if head else base_prompt)
+        parts = head + ['【依頼】\n' + base_prompt]
+        if guidance:
+            parts.append(guidance)
+        full_prompt = '\n\n'.join(parts) if head or guidance else base_prompt
         attempts = []
         answer = ''
         parse_error = None
@@ -324,6 +342,8 @@ class DelegateService:
         fetches = 0
         seen_fetch = set()
         fetched_sections = []
+        fetched_paths = set()
+        declared_unconfirmed = []
         last_error = None
         current_prompt = full_prompt
         # 根拠引用の対象は供給ファイルと注入済み指示書の双方。指示書は
@@ -392,6 +412,7 @@ class DelegateService:
                             f"--- {r['path']} ({start}-{got['end']}行) ---\n"
                             + got['text'])
                         manifest_paths.add(r['path'])
+                        fetched_paths.add(r['path'])
                         manifest_files.append(
                             {'path': r['path'], 'supplied': True,
                              'sha256': sha256_text(got['text']),
@@ -404,17 +425,59 @@ class DelegateService:
                 attempts.append({'kind': 'fetch', 'requests': fresh})
                 # 取得結果は往復ごとに積み上げる（前回分を落とさない）。
                 fetched_sections.extend(got_sections)
-                current_prompt = (full_prompt + '\n\n【追加取得結果】\n'
+                # fetch応答のメモを破棄せず引き継ぐ（思考破棄コストで
+                # 追加取得を避ける形にしない）。
+                memo = answer[:2000]
+                current_prompt = (full_prompt + '\n\n【前回メモ】\n' + memo
+                                  + '\n\n【追加取得結果】\n'
                                   + '\n\n'.join(fetched_sections)
                                   + '\n\n上記を踏まえて依頼へ回答すること。'
-                                    'まだ不足する場合は再度fetch_requestsだけを返すこと。')
+                                    'まだ不足する場合は再度fetch_requestsを'
+                                    '含めて返すこと。')
                 continue
             if reqs and not fresh:
+                # 重複要求で進展しない回答を complete にしない。
                 attempts.append({'kind': 'fetch', 'status': 'no_progress'})
+                final_status = 'partial'
+                failure_code = 'fetch_no_progress'
+                break
+            if reqs and fetches >= FETCH_MAX:
+                attempts.append({'kind': 'fetch', 'status': 'exhausted'})
+                final_status = 'partial'
+                failure_code = 'fetch_exhausted'
+                break
             # 形式検証と訂正ループ。失敗しても回答は捨てない。
             problem = validate_answer(answer, output_format, manifest_paths)
             if problem is None:
-                final_status = 'complete'
+                # カバレッジ申告の網羅検証（形式のみ、意味判断はしない）。
+                required = [p for p in truncated_paths
+                            if p not in fetched_paths]
+                missing, declared_unconfirmed = validate_coverage(
+                    answer, output_format, required)
+                if missing and corrections < CORRECTION_MAX:
+                    corrections += 1
+                    attempts.append({'kind': 'correction',
+                                     'error': 'coverage_missing: '
+                                              + ', '.join(missing),
+                                     'attempt': corrections})
+                    example = json.dumps({'fetch_requests': [
+                        {'path': p, 'start': 1, 'end': 400,
+                         'reason': '未供給範囲の確認'} for p in missing]},
+                        ensure_ascii=False)
+                    current_prompt = (
+                        full_prompt + '\n\n【前回回答】\n' + answer[:12000]
+                        + '\n\n【差し戻し】次の切り捨て/未供給ファイルに'
+                          'カバレッジ申告が無い: ' + ', '.join(missing)
+                        + '。追加取得する場合は ' + example
+                        + ' の形式で要求すること。取得せず回答する場合は'
+                          '各ファイルに [カバレッジ: path=未確認] を付けて'
+                          '再回答すること。黙って欠落させてはならない。')
+                    continue
+                if missing:
+                    declared_unconfirmed = missing
+                final_status = 'partial' if declared_unconfirmed else 'complete'
+                if declared_unconfirmed:
+                    failure_code = 'coverage_unconfirmed'
                 parse_error = None
                 break
             parse_error = problem[0]
@@ -449,7 +512,10 @@ class DelegateService:
             'fetch_rounds': fetches,
             'evidence_refs': evidence_refs(answer),
             'unconfirmed': ([t['path'] + ': ' + str(t.get('reason'))
-                             for t in manifest['truncations']]
+                             for t in manifest['truncations']
+                             if t['path'] not in fetched_paths]
+                            + [p + ': 未確認申告' for p in declared_unconfirmed
+                               if p not in truncated_paths]
                             + (['本文未到達'] if not answer else [])),
             'context_manifest': manifest,
             'continuation': ({'session_id': sid,

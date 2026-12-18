@@ -6,9 +6,9 @@ from pathlib import Path
 
 from studio.delegation_session import (
     BUDGET_CLASSES, MEANING_JUDGMENT_INVENTORY, SessionStore,
-    build_file_context, evidence_refs, parse_fetch_requests,
-    parse_file_spec, resolve_budget,
-    validate_answer)
+    build_file_context, coverage_declarations, coverage_table,
+    evidence_refs, parse_fetch_requests, parse_file_spec,
+    resolve_budget, validate_answer, validate_coverage)
 
 
 class BudgetTest(unittest.TestCase):
@@ -93,6 +93,42 @@ class CorrectionTest(unittest.TestCase):
             '不足です {"fetch_requests":[{"path":"b.py","start":5,'
             '"end":9,"reason":"対象[関数]が未供給"}]}')
         self.assertEqual(reqs[0]['path'], 'b.py')
+
+
+class CoverageTest(unittest.TestCase):
+    def test_coverage_declaration_required_for_truncated(self):
+        # 切り捨てファイルへの申告が無ければ未申告として差し戻し対象。
+        missing, unconf = validate_coverage(
+            '部分棚卸しです', 'prose', ['b.py', 'c.py'])
+        self.assertEqual(missing, ['b.py', 'c.py'])
+        self.assertEqual(unconf, [])
+        missing, unconf = validate_coverage(
+            '[カバレッジ: b.py=未確認] [カバレッジ: c.py=追加取得済] 本文',
+            'prose', ['b.py', 'c.py'])
+        self.assertEqual(missing, [])
+        self.assertEqual(unconf, ['b.py'])
+        self.assertEqual(
+            coverage_declarations('{"coverage":{"b.py":"未確認"}}', 'json'),
+            {'b.py': '未確認'})
+
+    def test_coverage_table_shows_state(self):
+        table = coverage_table([
+            {'path': 'a.py', 'supplied': True, 'truncated': False,
+             'range': [1, 10], 'total_lines': 10},
+            {'path': 'b.py', 'supplied': False, 'truncated': True,
+             'range': [1, 99], 'total_lines': 99}])
+        self.assertIn('a.py: 供給済', table)
+        self.assertIn('b.py: 未供給', table)
+
+    def test_fair_allocation_keeps_later_files(self):
+        # 先頭の大きなファイルが予算を使い切らず、後方にも本文が残る。
+        data = {'big.py': 'x' * 4000, 'later.py': 'y' * 400}
+        manifest, section = build_file_context(
+            lambda p, start=1, end=None: {'text': data[p], 'total_lines': 1,
+                                           'start': start, 'end': 1},
+            ['big.py', 'later.py'], 600)
+        self.assertTrue(manifest[0]['truncated'])
+        self.assertGreater(manifest[1]['chars_supplied'], 0)
 
 
 class SessionStoreTest(unittest.TestCase):

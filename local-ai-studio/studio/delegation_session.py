@@ -117,7 +117,8 @@ def build_file_context(reader, files, token_budget):
     manifest = []
     sections = []
     remaining = max(0, int(token_budget))
-    for spec in files or []:
+    specs = list(files or [])
+    for index, spec in enumerate(specs):
         path, start, end = parse_file_spec(spec)
         try:
             got = reader(path, start, end)
@@ -155,6 +156,13 @@ def build_file_context(reader, files, token_budget):
             # 索引→追加取得で対象範囲だけを足す形にする。
             body_budget = min(max(0, remaining - estimate(outline_text)),
                               max(1200, remaining // 2))
+            # 順序バイアス防止: 後方のファイルにも配分を残す。先頭の
+            # 大きなファイルが予算を使い切り、後方が構造的に未供給に
+            # なる形を避ける（索引は全件分を先に確保する二段配分の代替）。
+            files_left = len(specs) - index
+            if files_left > 1:
+                body_budget = min(body_budget,
+                                  max(200, remaining // files_left))
             body = fit_text(text, body_budget) if body_budget else ''
             supplied_lines = body.count('\n')
             entry.update({'chars_supplied': len(body),
@@ -185,6 +193,66 @@ def build_file_context(reader, files, token_budget):
 
 
 _EVIDENCE_RE = re.compile(r'\[根拠:\s*([^\]]+)\]')
+_COVERAGE_RE = re.compile(r'\[カバレッジ:\s*([^=\]]+)=([^\]]+)\]')
+
+
+def coverage_declarations(answer, output_format='prose'):
+    """回答中のカバレッジ申告 {path: 状態} を取り出す。意味は判定しない。
+
+    散文では [カバレッジ: path=供給済|追加取得済|未確認]、JSONでは
+    coverage オブジェクトで申告する。申告はモデルの自己申告であり、
+    システムは形式と網羅だけを決定的に検証する（T-03追加取得誘導）。
+    """
+    if not isinstance(answer, str):
+        return {}
+    if output_format == 'json':
+        text = answer.strip()
+        if text.startswith('```') and text.endswith('```') and '\n' in text:
+            text = text.split('\n', 1)[1].rsplit('```', 1)[0].strip()
+        try:
+            obj = json.loads(text)
+        except ValueError:
+            return {}
+        cov = obj.get('coverage') if isinstance(obj, dict) else None
+        if isinstance(cov, dict):
+            return {str(k).strip(): str(v).strip() for k, v in cov.items()}
+        return {}
+    return {m.group(1).strip(): m.group(2).strip()
+            for m in _COVERAGE_RE.finditer(answer)}
+
+
+def validate_coverage(answer, output_format, required_paths):
+    """切り捨て/未供給ファイルの申告網羅を検証する。
+
+    戻り値は (未申告パス一覧, 未確認申告パス一覧)。未申告は差し戻し
+    対象、未確認申告は回答を受け入れるが partial として記録する。
+    モデルが「不要」と判断する自由は残し、黙った欠落だけを防ぐ。
+    """
+    declared = coverage_declarations(answer, output_format)
+    missing = [p for p in required_paths if p not in declared]
+    unconfirmed = [p for p in required_paths
+                   if declared.get(p, '').startswith('未確認')]
+    return missing, unconfirmed
+
+
+def coverage_table(manifest_files):
+    """モデル向けカバレッジ表。供給状態と未供給範囲を実値で示す。"""
+    lines = []
+    for f in manifest_files:
+        rng = f.get('range') or [None, None]
+        if f.get('via') == 'fetch_request':
+            state = '追加取得済'
+        elif not f.get('supplied'):
+            state = '未供給'
+        elif f.get('truncated'):
+            state = '切り捨て（先頭のみ供給）'
+        else:
+            state = '供給済'
+        total = f.get('total_lines')
+        lines.append('- %s: %s（範囲 %s-%s行%s）' % (
+            f['path'], state, rng[0], rng[1],
+            '／全%s行' % total if total else ''))
+    return '\n'.join(lines)
 
 
 def parse_fetch_requests(answer):
