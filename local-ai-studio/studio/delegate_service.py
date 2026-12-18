@@ -19,13 +19,15 @@ from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure,
                          partial_answer_of, validate_override)
 from .context import ceiling
 from .delegation_session import (CORRECTION_MAX, EXTENSION_RATIO, FETCH_MAX,
+                                 FETCH_RESERVE_TOKENS, ResourceWaitTimeout,
                                  SessionStore, build_file_context,
+                                 compact_fetched_sections,
                                  continuation_slice, coverage_table,
                                  derive_coverage,
                                  evidence_refs, fetch_share,
                                  normalize_carried_answer,
                                  parse_fetch_requests, parse_file_spec,
-                                 summarize_fetched_section,
+                                 resource_wait_limit,
                                  SUMMARIZE_RESERVE_TOKENS,
                                  progress_extension,
                                  resolve_budget, sha256_text,
@@ -120,12 +122,27 @@ class DelegateService:
         limit = float(budget)
         extended = False
         counted = 0.0
+        waited = 0.0
+        wait_limit = resource_wait_limit(budget)
         last = time.monotonic()
         try:
             while True:
                 done, _ = await asyncio.wait({task}, timeout=0.05)
                 now = time.monotonic()
-                if phase.get('phase') not in ('waiting_resource', 'loading'):
+                if phase.get('phase') in ('waiting_resource', 'loading'):
+                    # 資源待ちは生成予算に数えないが、実時間上限を超えたら
+                    # waiting_resource として返し継続入口を残す（§29）。
+                    # 無制限だと接続切断と区別できず running が残る。
+                    waited += now - last
+                    if waited >= wait_limit and task not in done:
+                        task.cancel()
+                        try:
+                            await task
+                        except (asyncio.CancelledError, Exception):
+                            pass
+                        raise ResourceWaitTimeout(
+                            'resource wait exceeded %.0fs' % wait_limit)
+                else:
                     counted += now - last
                 last = now
                 if task in done:
@@ -423,7 +440,7 @@ class DelegateService:
             'guidance_tokens': estimate(guidance),
             'full_prompt_tokens': estimate(full_prompt),
             'ceiling_tokens': ceiling_tokens,
-            'fetch_reserve_tokens': 2500,
+            'fetch_reserve_tokens': FETCH_RESERVE_TOKENS,
             'summarize_reserve_tokens': SUMMARIZE_RESERVE_TOKENS}
         attempts = []
         answer = ''
@@ -475,6 +492,18 @@ class DelegateService:
                     role, current_prompt, model, thinking, remaining, sink, phase)
                 counted_total += counted
                 extended = extended or ext
+            except ResourceWaitTimeout as e:
+                partial, _tr = partial_answer_of(sink)
+                answer = partial or answer
+                final_status = 'waiting_resource'
+                failure_code = 'resource_wait_timeout'
+                last_error = str(e)[:500]
+                attempts.append({'kind': 'generate',
+                                 'status': 'waiting_resource',
+                                 'error': last_error,
+                                 'elapsed_seconds': round(
+                                     time.monotonic() - attempt_started, 3)})
+                break
             except asyncio.TimeoutError:
                 partial, _tr = partial_answer_of(sink)
                 answer = partial or answer
@@ -606,38 +635,13 @@ class DelegateService:
                 # 古い取得分は黙って捨てず決定的抽出要約へ置換し（§27）、
                 # 要約でも収まらなければ古い要約から落として件数を明示する。
                 # 最新取得分は残す。
-                omitted = 0
-                summarized = 0
-                # 単一取得分だけでも上限を超える実例があるため、件数では
-                # なく総量で判定する。最後の1件は要約化せず、収まる範囲へ
-                # 切り詰めて続き取得へ回す（全損させない）。予約6700は
-                # 生成2048+余白256+full_prompt外のsystem/役割指示分
-                # （実測で約2000）+推定誤差の分。
-                while fetched_sections and estimate(
-                        full_prompt + memo
-                        + '\n\n'.join(fetched_sections)) > ceiling_tokens - SUMMARIZE_RESERVE_TOKENS:
-                    if len(fetched_sections) == 1:
-                        available = max(600, ceiling_tokens - SUMMARIZE_RESERVE_TOKENS
-                                        - estimate(full_prompt + memo))
-                        fetched_sections[0] = fit_text(
-                            fetched_sections[0], available) + (
-                            '\n（文脈予算のため一部のみ供給。続きは'
-                            '追加取得要求で範囲を指定すること）')
-                        summarized += 1
-                        break
-                    oldest = fetched_sections.pop(0)
-                    if oldest.startswith('【要約'):
-                        omitted += 1
-                    else:
-                        fetched_sections.insert(
-                            0, summarize_fetched_section(oldest))
-                        summarized += 1
-                        if estimate(full_prompt + memo + '\n\n'.join(
-                                fetched_sections)) <= ceiling_tokens - SUMMARIZE_RESERVE_TOKENS:
-                            break
-                        fetched_sections.pop(0)
-                        omitted += 1
-                    omitted += 1
+                # 積み上げ制御は純関数へ分離し、要約置換と本文省略の
+                # 件数を実態どおり数える（§29）。単一取得分の切り詰めは
+                # 要約置換ではない。
+                fetched_sections, summarized, omitted = \
+                    compact_fetched_sections(
+                        fetched_sections,
+                        estimate(full_prompt + memo), ceiling_tokens)
                 summarized_total += summarized
                 omitted_total += omitted
                 if summarized or omitted:
@@ -654,8 +658,13 @@ class DelegateService:
                                   + '\n\n【追加取得結果】\n'
                                   + '\n\n'.join(fetched_sections)
                                   + '\n\n上記を踏まえて依頼へ回答すること。'
-                                    'まだ不足する場合は再度fetch_requestsを'
-                                    '含めて返すこと。')
+                                    + ('追加取得は上限に到達したため、'
+                                       'これ以上fetch_requestsを返さず、'
+                                       '取得済み範囲で回答し未確認範囲を'
+                                       '明示すること。'
+                                       if fetches >= FETCH_MAX else
+                                       'まだ不足する場合は再度'
+                                       'fetch_requestsを含めて返すこと。'))
                 continue
             if reqs and not fresh:
                 # 重複要求で進展しない回答を complete にしない。
@@ -746,6 +755,12 @@ class DelegateService:
                             + (['本文未到達'] if not answer else [])),
             'coverage': system_coverage,
             'coverage_source': 'system_manifest',
+            # 範囲内のみ申告は意味判断であり、範囲外不存在の断定が
+            # 本文に混ざっていないかは形式で検知できない（§29）。
+            'coverage_note': (
+                '範囲内のみ申告: 結論の範囲限定が本文にも現れているか、'
+                '範囲外の不存在を断定していないかを呼び出し側で確認すること'
+                if '範囲内のみ' in system_coverage.values() else None),
             'context_summarization': {'summarized': summarized_total,
                                       'omitted': omitted_total},
             'context_manifest': manifest,
