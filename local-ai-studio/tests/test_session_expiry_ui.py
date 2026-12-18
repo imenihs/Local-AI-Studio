@@ -6,6 +6,7 @@ API（担当AI）が返す session_expires_at / 残り秒数を画面側が表�
 """
 import pathlib
 import unittest
+from tests.static_text import read_static
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -13,7 +14,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 class SessionExpiryUiTest(unittest.TestCase):
     def setUp(self):
         self.html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
-        self.css = (ROOT / "static" / "index.css").read_text(encoding="utf-8")
+        self.css = read_static("index.css")
         self.ui = (ROOT / "static" / "index-ui.js").read_text(encoding="utf-8")
 
     def test_header_has_countdown_element_without_live_announcements(self):

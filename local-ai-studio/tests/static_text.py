@@ -1,0 +1,27 @@
+"""画面単位で分割された静的ファイルを読むテスト用ヘルパー（設計ID R）。
+
+JS/CSSは機能分割されているため、文字列検査は分割前の画面単位で
+連結して読む。読み込み順はHTMLのlink/script順と同じにする。
+"""
+import pathlib
+
+_STATIC = pathlib.Path(__file__).resolve().parents[1] / "static"
+
+_GROUPS = {
+    "dev.html": ("dev.html", "dev-core.js", "dev-jobs.js",
+                 "dev-workflows.js"),
+    "dev.css": ("dev.css", "dev-components.css", "dev-accessibility.css"),
+    "remote.js": ("remote.js", "remote-ops.js", "remote-admin.js"),
+    "remote-settings.js": ("remote-settings.js", "remote-settings-save.js",
+                           "remote-settings-grants.js"),
+    "remote.css": ("remote.css", "remote-components.css",
+                   "remote-accessibility.css"),
+    "index.css": ("index.css", "index-components.css",
+                  "index-accessibility.css"),
+}
+
+
+def read_static(name):
+    """分割ファイル群を画面単位で連結して返す。"""
+    return "".join((_STATIC / f).read_text(encoding="utf-8")
+                   for f in _GROUPS.get(name, (name,)))

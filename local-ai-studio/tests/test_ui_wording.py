@@ -6,12 +6,13 @@
 """
 import unittest
 from pathlib import Path
+from tests.static_text import read_static
 
 ROOT = Path(__file__).resolve().parents[1] / "static"
 
 
 def read(name):
-    return (ROOT / name).read_text(encoding="utf-8")
+    return read_static(name)
 
 
 class UiWordingTest(unittest.TestCase):

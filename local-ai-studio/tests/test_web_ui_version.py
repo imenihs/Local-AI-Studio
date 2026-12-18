@@ -2,6 +2,7 @@
 import pathlib
 import re
 import unittest
+from tests.static_text import read_static
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -11,7 +12,7 @@ class WebUiVersionTest(unittest.TestCase):
         self.html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
         # 画面の JS は index.html から static/index-*.js へ分離済み
         self.js = "".join(
-            (ROOT / "static" / name).read_text(encoding="utf-8")
+            read_static(name)
             for name in ("index-core.js", "index-history.js", "index-run.js",
                          "index-ui.js", "index-render.js",
                          "index-handlers.js"))
@@ -34,7 +35,7 @@ class WebUiVersionTest(unittest.TestCase):
 
     def test_dev_version_not_hardcoded(self):
         # 開発管理画面 (dev.html) もハードコードせず health の version を表示すること
-        dev = (ROOT / "static" / "dev.html").read_text(encoding="utf-8")
+        dev = read_static("dev.html")
         self.assertNotRegex(dev, r"Local AI Studio <small>v[0-9]")
         self.assertIn('id="appVersion"', dev)
         self.assertIn("text('appVersion','v'+h.version)", dev)
@@ -68,9 +69,8 @@ class WebUiVersionTest(unittest.TestCase):
         # /remote は方式ごとの手順（登録→有効化→接続確認）で進められ、
         # 登録済み設定を編集でき、エラー時に次の一手が出ること。
         html = (ROOT / "static" / "remote.html").read_text(encoding="utf-8")
-        js = (ROOT / "static" / "remote.js").read_text(encoding="utf-8")
-        settings = (ROOT / "static" / "remote-settings.js").read_text(
-            encoding="utf-8")
+        js = read_static("remote.js")
+        settings = read_static("remote-settings.js")
         for step in ("ssh-1", "ssh-2", "ssh-3", "agent-1", "agent-2",
                      "agent-3", "gh-1", "gh-2", "gh-3"):
             self.assertIn(f'data-step="{step}"', html)
