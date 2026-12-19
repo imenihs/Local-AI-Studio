@@ -12,7 +12,7 @@
 | 完了 | 設計ID | 対象・項目 | 詳細設計への参照 | 状態・根拠・残作業 | 動作確認への引継ぎ |
 | --- | --- | --- | --- | --- | --- |
 | 部分確認 | A-01 | MCP候補方式維持、正式反映はローカル承認 | A（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18現行照合・同日更新: 候補方式は実働。auto_promote有効化（config.local.json）により、related/none検証の候補は承認なしで正式反映・コミットされるのが現行の確定運用。full検証はneeds_reviewで止まりローカル承認が要る。旧記述「正式反映はローカル承認」はfull分にのみ当てはまる | VERIFICATION.md |
-| 進行中 | A-03 | 自動適用の出口条件（main/master/detached停止、既存保護テスト変更候補の停止） | DESIGN_RECORD.md §50 | 2026-12-19監査ドラフトから判断不要な部分だけ確定。設定作業ブランチ一致確認と試験なし文書範囲は判断待ち | VERIFICATION.md A-03 |
+| 部分確認 | A-03 | 自動適用の出口条件（main/master/detached停止、既存保護テスト変更候補の停止） | DESIGN_RECORD.md §50 | 2026-12-19実装（v0.34.48）: promotion.pyに反映前出口条件を追加し、新規テスト追加・未変更継承は止めない。関係274件合格・skip19、再起動後health v0.34.48、通常候補の自動適用を実機確認。設定作業ブランチ一致確認と試験なし文書範囲は判断待ち | VERIFICATION.md A-03 |
 | 未実装 | A-02 | 候補変更セット・正式反映/復旧契約 | [EXECUTION_CAPABILITIES_DESIGN.md](EXECUTION_CAPABILITIES_DESIGN.md) §4 | 2026-12-19設計確定。候補範囲の追加、削除/改名、保護試験、基準SHA、反映・復旧の能力別契約。実装/確認については未着手扱い（既存基盤の実績は旧行を参照） | 実装完了時に A-02 の確認項目を登録 |
 | 部分確認 | B-01 | 共通作業セッション・可変計画と状態遷移 | [AUTONOMOUS_WORK_DESIGN.md](AUTONOMOUS_WORK_DESIGN.md) §2–3、DESIGN_RECORD.md §24 | 2026-12-19第一スライス実装（v0.34.16）: 作業の最小記録（goal・受入条件・状態・関連委任ID・証拠参照・checkpoint）と親子リンク、list/get_work_session。実機委任2件で記録・親子リンク・証拠参照を確認。可変計画は未実装。専門委任親子状態はDESIGN_RECORD §26で確定しv0.34.20で実装（委任リンク記録・子要約・状態別件数、実機継続委任で確認）。第二スライス（checkpoint継続実行・証拠統合）は2026-12-19にDESIGN_RECORD §25へ確定移動しv0.34.17で実装、実機continue_work_sessionで子作業・親子リンク、get_work_sessionで子孫証拠の重複排除統合を確認。所有者・認可束縛は主体確定入口の実装と合わせるため切り分けて残す | VERIFICATION.md B-01 |
 | 未照合 | C-01 | 修正はどんどん、操作を止めない、Claude主導、委任時のみ細かい確認 | C（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 旧記録：完了（運用ルール）／現行再照合未実施；CLAUDE.md、DEVELOPMENT_PROCESS §7；旧#11、2026-12-13の照合。残: なし（継続運用） | VERIFICATION.md |
@@ -110,7 +110,7 @@
 | 未実装 | AD-02 | チャット/開発/IDE/MCP共通作業APIと状態表示 | [AUTONOMOUS_WORK_DESIGN.md](AUTONOMOUS_WORK_DESIGN.md) §7 | 2026-12-19設計確定。本人認可、承認・取消・続行・証拠閲覧、既存入口互換。実装/確認については未着手扱い（既存基盤の実績は旧行を参照） | 実装完了時に AD-02 の確認項目を登録 |
 | 部分確認 | AE-01 | IDE連携 | AE（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18現行照合: ide_api系（設定生成・completion・履歴記録）とVSCODE.md未対応範囲の明示、テスト18件を確認。残: 実Continueでの承認・Edit/Apply・Tool Calling確認。個別IDE資格はM-03参照 | 該当する設計IDの動作確認 |
 | 部分確認 | AF-01 | 全回帰・環境差検証 | AF（DESIGN_RECORD.md / DESIGN_IN_PROGRESS.md） | 2026-12-18現行照合: 全回帰最新記録はv0.34.1で1361件・skip49・失敗0。以後の変更は関係回帰のみで現行版のfull記録なし。skip49はWindows未実施、Linux代替は一部のみ。残: 現行版full実行と記録、環境差（Linux）全量検証 | 該当する設計IDの動作確認 |
-| 進行中 | AF-02 | 既知全件回帰failureの修正（テスト参照先の分割対応） | DESIGN_RECORD.md §50 | 2026-12-19監査で1432件中1 failureを確認。実施間隔は判断待ち | VERIFICATION.md AF-02 |
+| 部分確認 | AF-02 | 既知全件回帰failureの修正（テスト参照先の分割対応） | DESIGN_RECORD.md §50 | 2026-12-19修正（v0.34.48）: test_v074_first_outputをread_static連結へ移し、関係試験274件合格・skip19に含まれることを確認。全件回帰の再実行と実施間隔は未実施・判断待ち | VERIFICATION.md AF-02 |
 | 未実装 | AK-01 | 対象環境での自律コマンド実行能力 | [EXECUTION_CAPABILITIES_DESIGN.md](EXECUTION_CAPABILITIES_DESIGN.md) §3 | 2026-12-19設計確定。契約採用済み。対象OSの方式選定と実機での隔離・副作用・資源制御の実証は未実施。実装/確認については未着手扱い（既存基盤の実績は旧行を参照） | 実装完了時に AK-01 の確認項目を登録 |
 
 設計確定時と実装完了時の登録は同じ変更に含める。
