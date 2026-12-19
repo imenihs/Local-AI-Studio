@@ -319,6 +319,52 @@ class CorrectionTest(unittest.TestCase):
             summary['instruction_files'][0]['supplied_range'], [1, 80])
         self.assertIn('存在確認のみ', summary['outline_note'])
 
+    def test_informal_citation_unchecked_and_receipt_material(self):
+        # 形式外引用の未照合提示と投入時判断材料（§49）。
+        from studio.delegation_session import (
+            evidence_ref_checks, manifest_summary)
+        manifest_files = [
+            {'path': 'a.py', 'supplied': True,
+             'supplied_range': [446, 485], 'truncated': True,
+             'next_start': 486},
+            {'path': 'docs/DESIGN_RECORD.md', 'supplied': True,
+             'supplied_range': [1, 68], 'truncated': True,
+             'outline_lines': [631, 640]}]
+        answer = ('結論 [根拠: a.py:446-460]。補足として a.py:446-460 と '
+                  'docs/DESIGN_RECORD.md 631-647行 と a.py (470-485行) '
+                  'と docs/DESIGN_RECORD.md §48 を参照。a.py の説明。')
+        checks = evidence_ref_checks(answer, manifest_files, [])
+        formal = [c for c in checks if c['format'] == 'formal']
+        informal = [c for c in checks if c['format'] == 'informal']
+        self.assertEqual([c['basis'] for c in formal], ['supplied'])
+        # 正式引用と同一パス・同一範囲は重複提示せず、行範囲なし
+        # 言及（§48・パス単独）は対象にしない。
+        self.assertEqual(
+            [(c['path'], [r['range'] for r in c['ranges']])
+             for c in informal],
+            [('docs/DESIGN_RECORD.md', [[631, 647]]),
+             ('a.py', [[470, 485]])])
+        self.assertTrue(all(c['basis'] == 'unchecked'
+                            and all(r['basis'] == 'unchecked'
+                                    for r in c['ranges'])
+                            for c in informal))
+        # 形式外表記は訂正対象にならない（到達状態を変えない）。
+        self.assertIsNone(validate_answer(
+            answer, 'prose', {'a.py', 'docs/DESIGN_RECORD.md'},
+            supplied_ranges=evidence_ranges(manifest_files, [])))
+        # manifest要点に依頼量・予算クラスが出て、欠測はnull。
+        summary = manifest_summary({
+            'files': manifest_files, 'instruction_files': [],
+            'budget_class': 'quick', 'budget_seconds': 120,
+            'input_breakdown': {'full_prompt_tokens': 7942}})
+        self.assertEqual(summary['full_prompt_tokens'], 7942)
+        self.assertEqual(summary['budget_class'], 'quick')
+        self.assertEqual(summary['budget_seconds'], 120)
+        self.assertEqual(summary['truncated_count'], 2)
+        missing = manifest_summary({'files': [], 'instruction_files': []})
+        self.assertIsNone(missing['full_prompt_tokens'])
+        self.assertIsNone(missing['budget_class'])
+
     def test_outline_lines_recorded_in_manifest(self):
         # 切り捨て時の索引行がmanifestへ記録され照合対象になる（§47）。
         lines = ['def head():', '    pass'] + ['# filler'] * 300 \

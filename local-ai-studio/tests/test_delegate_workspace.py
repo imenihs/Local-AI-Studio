@@ -342,6 +342,12 @@ class DelegateWorkspaceTest(unittest.TestCase):
             'budget_seconds': 5})
         self.assertFalse(error, result)
         self.assertEqual(result['status'], 'running')
+        # 受付時点で文脈manifest要点と依頼量・予算が読める（§49）。
+        receipt_manifest = result['context_manifest']
+        self.assertEqual(receipt_manifest['detail'], 'summary')
+        self.assertIn('truncated_count', receipt_manifest)
+        self.assertIn('full_prompt_tokens', receipt_manifest)
+        self.assertEqual(receipt_manifest['budget_seconds'], 5)
         sid = result['session_id']
         self.assertTrue(sid)
         self.ask_mode = 'ok'

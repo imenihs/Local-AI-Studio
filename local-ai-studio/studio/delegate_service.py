@@ -146,6 +146,12 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             # 変えない。
             created = self._sessions.get(holder.get('session_id')) or {}
             return {'status': 'running', 'async_mode': True,
+                    # 投入時点で切り捨て・未供給と依頼量・予算クラス
+                    # を読める形にする（§49）。取消・範囲を絞った
+                    # 再投入・予算変更の判断材料であり、自動で予算は
+                    # 変えず推奨判定もしない。
+                    'context_manifest': manifest_summary(
+                        created.get('manifest') or {}),
                     'budget_guidance': self._sessions.budget_guidance(
                         model=created.get('model'),
                         thinking=created.get('thinking'),

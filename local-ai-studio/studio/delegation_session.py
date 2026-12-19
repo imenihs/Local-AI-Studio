@@ -393,6 +393,12 @@ def manifest_summary(manifest):
         'supplied_range': entry.get('supplied_range'),
         'truncated': bool(entry.get('truncated')),
     } for entry in manifest.get('instruction_files') or []]
+    # 依頼量と予算クラスも要点で読める形にする（§49）。切り捨て
+    # 文脈の到達は読込の冷温差と追加取得往復数が律速で、投入時点で
+    # 監督側が取消・範囲を絞った再投入・予算変更を判断する材料に
+    # なる。依頼量が欠測の記録ではnullと明示し、推奨判定はしない。
+    breakdown = manifest.get('input_breakdown') or {}
+    full_prompt_tokens = breakdown.get('full_prompt_tokens')
     summary = {
         'detail': 'summary',
         'files': files,
@@ -404,6 +410,11 @@ def manifest_summary(manifest):
         'context_token_budget': manifest.get('context_token_budget'),
         'context_ceiling_tokens': manifest.get(
             'context_ceiling_tokens'),
+        'full_prompt_tokens': (full_prompt_tokens
+                               if isinstance(full_prompt_tokens,
+                                             (int, float)) else None),
+        'budget_class': manifest.get('budget_class'),
+        'budget_seconds': manifest.get('budget_seconds'),
         'detail_via': 'get_delegation_session の manifest',
     }
     if has_outline:
@@ -773,14 +784,68 @@ def evidence_ranges(manifest_files, instruction_files=()):
                 manifest_files, instruction_files).items()}
 
 
+# 形式外の引用らしい表記（§49）。[根拠:]形式の外にある
+# 「manifest実在パス＋行範囲」の隣接表記だけを対象にし、行範囲の
+# 無いパス言及（単なる注釈と区別できない）は対象にしない。
+_INFORMAL_RANGE_RE = re.compile(
+    r'^(?:\s*[:：#]\s*L?\d+(?:\s*[-~〜]\s*L?\d+)?'
+    r'(?:\s*[,、]\s*L?\d+(?:\s*[-~〜]\s*L?\d+)?)*'
+    r'|\s*\(\s*\d+(?:\s*[-~〜]\s*\d+)?\s*行?'
+    r'(?:\s*[,、]\s*\d+(?:\s*[-~〜]\s*\d+)?\s*行?)*\s*\)'
+    r'|\s+L\d+(?:\s*[-~〜]\s*L?\d+)?'
+    r'|\s+\d+\s*[-~〜]\s*\d+\s*行'
+    r'|\s+\d+\s*行目?)')
+
+
+def _informal_evidence_checks(answer, allowed_paths, formal_keys):
+    """形式外のパス＋行範囲表記を未照合として列挙する（§49）。
+
+    訂正ループへは回さず引用形式も必須化しない。正式引用と同一
+    パス・同一範囲の重複と、形式外同士の重複は除く。意味的妥当性
+    は判定せず、照合済みとの誤認だけを防ぐ提示である。
+    """
+    if not isinstance(answer, str) or not allowed_paths:
+        return []
+    # 正式引用とカバレッジ申告の内側は形式外として数えない。
+    text = _COVERAGE_RE.sub(' ', _EVIDENCE_RE.sub(' ', answer))
+    found = []
+    seen = set(formal_keys)
+    for path in sorted(allowed_paths, key=len, reverse=True):
+        for match in re.finditer(re.escape(path), text):
+            # より長いパスの末尾一致は、そのパスの言及ではない。
+            before = text[match.start() - 1] if match.start() else ''
+            if before and (before.isalnum() or before in '/._-'):
+                continue
+            tail = _INFORMAL_RANGE_RE.match(text[match.end():])
+            if not tail:
+                continue
+            ref = (path + tail.group(0)).strip()
+            parsed = parse_evidence_ref_ranges(ref, allowed_paths)
+            if not parsed or not parsed[1]:
+                continue
+            key = (path, tuple(parsed[1]))
+            if key in seen:
+                continue
+            seen.add(key)
+            found.append({
+                'ref': ref, 'path': path,
+                'ranges': [{'range': [start, end],
+                            'basis': 'unchecked'}
+                           for start, end in parsed[1]],
+                'basis': 'unchecked', 'format': 'informal'})
+    return found
+
+
 def evidence_ref_checks(answer, manifest_files, instruction_files=()):
-    """根拠参照ごとの照合結果を要点で辿れる形にする（§48）。
+    """根拠参照ごとの照合結果を要点で辿れる形にする（§48・§49）。
 
     各範囲の根拠種別は supplied（供給/追加取得）・outline（索引行）・
     instruction（指示書）・mixed（和集合でのみ成立）・outside
-    （範囲外）。行番号なしはpath_only、未知パスはunknown。引用の
-    意味的妥当性は判定しない。1参照1件の短い形に留め、提示密度を
-    太らせない。
+    （範囲外）。行番号なしはpath_only、未知パスはunknown。正式引用
+    にはformat=formalを付け、[根拠:]形式の外にあるパス＋行範囲の
+    隣接表記はformat=informal・basis=uncheckedとして併記する
+    （§49、訂正対象にはしない）。引用の意味的妥当性は判定しない。
+    1参照1件の短い形に留め、提示密度を太らせない。
     """
     sources = evidence_range_sources(manifest_files, instruction_files)
     allowed_paths = {entry.get('path') for entry in manifest_files or []
@@ -792,12 +857,12 @@ def evidence_ref_checks(answer, manifest_files, instruction_files=()):
         parsed = parse_evidence_ref_ranges(ref, allowed_paths)
         if parsed is None:
             checks.append({'ref': ref, 'path': None, 'ranges': [],
-                           'basis': 'unknown'})
+                           'basis': 'unknown', 'format': 'formal'})
             continue
         path, ranges = parsed
         if not ranges:
             checks.append({'ref': ref, 'path': path, 'ranges': [],
-                           'basis': 'path_only'})
+                           'basis': 'path_only', 'format': 'formal'})
             continue
         kinds = sources.get(path) or {'supplied': [], 'outline': [],
                                        'instruction': []}
@@ -817,7 +882,14 @@ def evidence_ref_checks(answer, manifest_files, instruction_files=()):
         checks.append({'ref': ref, 'path': path,
                        'ranges': range_checks,
                        'basis': (bases.pop() if len(bases) == 1
-                                 else 'multiple')})
+                                 else 'multiple'),
+                       'format': 'formal'})
+    # 形式外の引用らしい表記は未照合として併記する（§49）。
+    formal_keys = {(c['path'], tuple(
+        tuple(r['range']) for r in c['ranges']))
+        for c in checks if c.get('path') and c.get('ranges')}
+    checks.extend(_informal_evidence_checks(
+        answer, allowed_paths, formal_keys))
     return checks
 
 
