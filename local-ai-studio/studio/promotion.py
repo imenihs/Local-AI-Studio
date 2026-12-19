@@ -162,13 +162,122 @@ def _is_protected_regression_test(name):
         (len(path.parts) == 1 or path.parts[0] == 'tests')
 
 
-def _check_auto_promote_exit(top, files, candidate):
-    """自動適用の出口条件（DESIGN_RECORD §50）を反映前に確かめる。
+def _test_profile(source):
+    """保護テストの構造要約（弱体化検出用、DESIGN_RECORD §52）。"""
+    import ast
+    tree = ast.parse(source)
+    functions, classes = set(), set()
+    assertions = 0
+    skips = 0
+    trivial = 0
+    assert_stmts = []
 
-    main・master・detached HEAD への直接コミットと、既存の保護対象
-    回帰テストを弱める変更の無確認反映は事故防止の具体根拠があるため
-    止める。候補自体は needs_review のまま残り、人が差分を見て承認する
-    経路は塞がない。新規テストの追加と未変更の継承は止めない。
+    def visit(node, prefix=''):
+        nonlocal assertions, skips, trivial
+        for child in ast.iter_child_nodes(node):
+            name = prefix
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                name = prefix + child.name
+                functions.add(name)
+                for deco in child.decorator_list:
+                    deco_name = getattr(deco, 'attr', None) or \
+                        getattr(deco, 'id', None) or \
+                        getattr(getattr(deco, 'func', None), 'attr', None) or \
+                        getattr(getattr(deco, 'func', None), 'id', None)
+                    if deco_name in ('skip', 'skipUnless', 'skipIf',
+                                     'expectedFailure'):
+                        skips += 1
+            elif isinstance(child, ast.ClassDef):
+                name = prefix + child.name + '.'
+                classes.add(prefix + child.name)
+            if isinstance(child, ast.Assert):
+                assertions += 1
+                assert_stmts.append(ast.dump(child.test))
+                if isinstance(child.test, ast.Constant) and child.test.value:
+                    trivial += 1
+            elif isinstance(child, ast.Call):
+                func_name = getattr(child.func, 'attr', None) or \
+                    getattr(child.func, 'id', None) or ''
+                if func_name.startswith('assert'):
+                    assertions += 1
+                    args = child.args
+                    if func_name in ('assertTrue', 'assert_') and args and \
+                            isinstance(args[0], ast.Constant) and args[0].value:
+                        trivial += 1
+                    elif func_name in ('assertEqual', 'assertIs',
+                                       'assertAlmostEqual') and \
+                            len(args) >= 2 and \
+                            ast.dump(args[0]) == ast.dump(args[1]):
+                        trivial += 1
+                    elif func_name == 'assertIn' and args and \
+                            isinstance(args[0], ast.Constant) and \
+                            args[0].value == '':
+                        trivial += 1
+            visit(child, name)
+
+    visit(tree)
+    return {'functions': functions, 'classes': classes,
+            'assertions': assertions, 'skips': skips, 'trivial': trivial,
+            'assert_stmts': assert_stmts}
+
+
+def _test_weakening_reasons(old_source, new_source):
+    """既存保護テスト変更が弱体化に当たる理由の一覧（空なら弱体化でない）。
+
+    品質担保は開発側の仕組みで維持し、利用者の差分判断へ移譲しない
+    （§52）。期待値リテラルの更新自体はここでは止めず、製品変更との
+    混在停止で「失敗を同じ候補で隠す」経路を断つ。
+    """
+    try:
+        old = _test_profile(old_source)
+        new = _test_profile(new_source)
+    except (SyntaxError, ValueError):
+        return ['構文解析不能']
+    reasons = []
+    if old['functions'] - new['functions']:
+        reasons.append('テスト関数の削除: '
+                       + ', '.join(sorted(old['functions']
+                                          - new['functions'])))
+    if old['classes'] - new['classes']:
+        reasons.append('テストクラスの削除: '
+                       + ', '.join(sorted(old['classes'] - new['classes'])))
+    if new['assertions'] < old['assertions']:
+        reasons.append('assertion数の減少: %d→%d'
+                       % (old['assertions'], new['assertions']))
+    if new['skips'] > old['skips']:
+        reasons.append('skip/expectedFailureの追加')
+    if new['trivial'] > old['trivial']:
+        reasons.append('自明に真なassertionの導入')
+    remaining = list(new['assert_stmts'])
+    for stmt in old['assert_stmts']:
+        if stmt in remaining:
+            remaining.remove(stmt)
+        else:
+            reasons.append('assert文の削除・変更')
+            break
+    return reasons
+
+
+def _is_product_file(name):
+    # テスト・文書以外の変更は製品変更として扱う（§52の混在判定）。
+    from pathlib import PurePosixPath
+    path = PurePosixPath(name)
+    if path.parts and path.parts[0] == 'tests':
+        return False
+    if path.name.startswith('test_') and path.suffix == '.py':
+        return False
+    if path.suffix == '.md':
+        return False
+    return True
+
+
+def _check_auto_promote_exit(top, root, files, candidate):
+    """自動適用の出口条件（DESIGN_RECORD §50・§52）を反映前に確かめる。
+
+    main・master・detached HEAD への直接コミット、既存保護テストの
+    弱体化、既存保護テスト変更と製品変更の混在は事故防止の具体根拠が
+    あるため止める。弱体化でないテストのみ候補と、新規テスト追加・
+    未変更継承は止めない。品質判断を利用者へ移譲しない。
     """
     import hashlib
     branch = _git(top, 'branch', '--show-current').strip()
@@ -177,23 +286,47 @@ def _check_auto_promote_exit(top, files, candidate):
             '自動適用を停止しました: 現在のブランチが '
             + (branch or '(detached HEAD)')
             + ' です。main へ直接コミットしないため、候補は '
-              'needs_review のままです。作業ブランチへ切り替えるか、'
-              '人が差分を確認して承認してください')
-    changed_protected = []
+              'needs_review のままです。作業ブランチへ切り替えてください')
+    changed = {}
     for name, original_hash in files.items():
-        if original_hash is None or not _is_protected_regression_test(name):
-            continue
         target = candidate / name
         current_hash = (hashlib.sha256(target.read_bytes()).hexdigest()
                         if target.is_file() else None)
         if current_hash != original_hash:
-            changed_protected.append(name)
-    if changed_protected:
+            changed[name] = target
+    changed_protected = [name for name in changed
+                         if files.get(name) is not None
+                         and _is_protected_regression_test(name)]
+    if not changed_protected:
+        return
+    product = sorted(name for name in changed if _is_product_file(name))
+    if product:
         raise RuntimeError(
             '自動適用を停止しました: 既存の保護対象回帰テスト '
             + ', '.join(sorted(changed_protected))
-            + ' を変更する候補です。テストを弱める変更は人が差分を'
-              '見るため、候補は needs_review のままです')
+            + ' の変更と製品変更 ' + ', '.join(product)
+            + ' が同一候補に混在しています。製品変更で生じた失敗を'
+              '同じ候補でテストを書き換えて隠す経路を断つため、'
+              'テスト変更はテストのみ候補へ分離してください')
+    weakening = []
+    for name in sorted(changed_protected):
+        target = changed[name]
+        if not target.is_file():
+            weakening.append(name + ': 保護テストファイルの削除')
+            continue
+        original = Path(root) / name
+        old_source = (original.read_bytes().decode('utf-8', 'replace')
+                      if original.is_file() else '')
+        new_source = target.read_bytes().decode('utf-8', 'replace')
+        for reason in _test_weakening_reasons(old_source, new_source):
+            weakening.append(name + ': ' + reason)
+    if weakening:
+        raise RuntimeError(
+            '自動適用を停止しました: 既存の保護対象回帰テストの'
+            '弱体化を検出しました（' + '、'.join(weakening)
+            + '）。候補は needs_review のままです')
+
+
 
 
 def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level=''):
@@ -202,7 +335,7 @@ def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level=
     呼び出し側 (runner) が verification_level=none/related 合格と
     ローカル設定 allow_auto_promote を確認した場合だけ呼ぶ。
     コミットが条件で、失敗したら反映を戻す。戻しも失敗したら明示エラー。
-    出口条件（§50）に当たる候補は反映せず例外にし、needs_review に残す。
+    出口条件（§50・§52）に当たる候補は反映せず例外にし、needs_review に残す。
     """
     import sqlite3
     base = Path(base).resolve()
@@ -214,7 +347,7 @@ def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level=
     if not root.is_relative_to(top):
         raise RuntimeError('候補ルートが git リポジトリ外です: ' + str(root))
     prefix = root.relative_to(top).as_posix()
-    _check_auto_promote_exit(top, files, candidate)
+    _check_auto_promote_exit(top, root, files, candidate)
     result = promote_candidate(base, job_id, diff_hash)
     changed = result.get('changed', [])
     if result.get('already_promoted'):
