@@ -22,6 +22,7 @@ from .retention import (DEFAULT_AUDIT_RETENTION_DAYS,
 from .ssh_executor import SshExecutor, SshTargetConfig
 from .target_descriptor import (DESCRIPTOR_VERSION,
                                 build_target_descriptors)
+from .permission_status import permission_status
 from .test_runner import host_execution_enabled
 
 
@@ -56,6 +57,7 @@ class RemoteService:
             'worktree_retention_days': self.remote.get(
                 'worktree_retention_days', DEFAULT_WORKTREE_RETENTION_DAYS),
             'host_test_execution_enabled': host_execution_enabled(self.config),
+            'permissions': permission_status(self.config),
             'permissions_editable_via_api': False,
             'settings_editable_via': 'allowed_network_or_admin_session_web_ui',
         }

@@ -429,6 +429,7 @@ async function loadStatus() {
     else renderSettingsAgents(agents);
   }
   renderTargetCapabilities(s.targets);
+  renderPermissionStatus(s.permissions);
   updateStepBadges();
 }
 // 対象・環境の能力表示（DESIGN_RECORD §27）。remote_statusのtargetsを
@@ -458,6 +459,27 @@ function renderTargetCapabilities(targets) {
        t.online === false ? "オフライン" : "接続状態不明") +
       "</td><td>" + capText(t) + "</td><td>" + envText(t) +
       "</td></tr>").join("") + "</table>";
+}
+// 許可の実効状態（DESIGN_RECORD §51）。表示専用で変更入口は増やさない。
+// 設定値と実効状態が食い違うものは理由を併記し、実効判定不明は
+// 不明と明示する。値は必ずエスケープする。
+function renderPermissionStatus(permissions) {
+  const box = $("permission-status");
+  if (!box) return;
+  if (!Array.isArray(permissions) || !permissions.length) {
+    box.innerHTML = "<p class='note'>許可の実効状態を取得できませんでした。状態を更新してください。</p>";
+    return;
+  }
+  const state = (v) => v === true ? "有効" : v === false ? "無効" : "不明";
+  box.innerHTML = "<table><caption>許可の設定値と実効状態</caption>" +
+    "<tr><th scope='col'>対象</th><th scope='col'>許可</th>" +
+    "<th scope='col'>設定値</th><th scope='col'>実効状態</th>" +
+    "<th scope='col'>理由</th></tr>" +
+    permissions.map((p) => "<tr><td>" + htmlText(p.scope) + "</td><td>" +
+      htmlText(p.label) + "（" + htmlText(p.key) + "）</td><td>" +
+      state(p.configured) + "</td><td>" + state(p.effective) +
+      "</td><td>" + htmlText(p.reason || "") + "</td></tr>").join("") +
+    "</table>";
 }
 // 端末ジョブ一覧の取得失敗は生エラーだけにせず、表示中が前回取得分
 // か切替前の端末分か初回未表示かと、次アクションを示す（タスクBH）。
