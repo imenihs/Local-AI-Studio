@@ -152,12 +152,57 @@ def _restore_index(top, paths, saved):
              *saved['assume_unchanged'])
 
 
+def _is_protected_regression_test(name):
+    # 定義は studio/jobs/paths.py の is_regression_test と同一に保つ。
+    # promotion から jobs パッケージを import すると循環と重い初期化を
+    # 招くため、判定だけをここに置き、等価性はテストで照合する。
+    from pathlib import PurePosixPath
+    path = PurePosixPath(name)
+    return path.name.startswith('test_') and \
+        (len(path.parts) == 1 or path.parts[0] == 'tests')
+
+
+def _check_auto_promote_exit(top, files, candidate):
+    """自動適用の出口条件（DESIGN_RECORD §50）を反映前に確かめる。
+
+    main・master・detached HEAD への直接コミットと、既存の保護対象
+    回帰テストを弱める変更の無確認反映は事故防止の具体根拠があるため
+    止める。候補自体は needs_review のまま残り、人が差分を見て承認する
+    経路は塞がない。新規テストの追加と未変更の継承は止めない。
+    """
+    import hashlib
+    branch = _git(top, 'branch', '--show-current').strip()
+    if branch in ('', 'main', 'master'):
+        raise RuntimeError(
+            '自動適用を停止しました: 現在のブランチが '
+            + (branch or '(detached HEAD)')
+            + ' です。main へ直接コミットしないため、候補は '
+              'needs_review のままです。作業ブランチへ切り替えるか、'
+              '人が差分を確認して承認してください')
+    changed_protected = []
+    for name, original_hash in files.items():
+        if original_hash is None or not _is_protected_regression_test(name):
+            continue
+        target = candidate / name
+        current_hash = (hashlib.sha256(target.read_bytes()).hexdigest()
+                        if target.is_file() else None)
+        if current_hash != original_hash:
+            changed_protected.append(name)
+    if changed_protected:
+        raise RuntimeError(
+            '自動適用を停止しました: 既存の保護対象回帰テスト '
+            + ', '.join(sorted(changed_protected))
+            + ' を変更する候補です。テストを弱める変更は人が差分を'
+              '見るため、候補は needs_review のままです')
+
+
 def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level=''):
     """承認なし自動適用: 正式反映して git コミットまで行う。
 
     呼び出し側 (runner) が verification_level=none/related 合格と
     ローカル設定 allow_auto_promote を確認した場合だけ呼ぶ。
     コミットが条件で、失敗したら反映を戻す。戻しも失敗したら明示エラー。
+    出口条件（§50）に当たる候補は反映せず例外にし、needs_review に残す。
     """
     import sqlite3
     base = Path(base).resolve()
@@ -169,6 +214,7 @@ def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level=
     if not root.is_relative_to(top):
         raise RuntimeError('候補ルートが git リポジトリ外です: ' + str(root))
     prefix = root.relative_to(top).as_posix()
+    _check_auto_promote_exit(top, files, candidate)
     result = promote_candidate(base, job_id, diff_hash)
     changed = result.get('changed', [])
     if result.get('already_promoted'):

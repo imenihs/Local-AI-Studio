@@ -5,6 +5,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from studio.telemetry import Trace
+from tests.static_text import read_static
 
 
 class Clock:
@@ -141,8 +142,9 @@ class TestFirstOutputTiming(unittest.TestCase):
 
 class TestFirstOutputUI(unittest.TestCase):
     def test_job_timeout_and_current_step_are_used_for_no_output_timer(self):
-        page = Path(__file__).resolve().parents[1] / "static" / "dev.html"
-        source = page.read_text(encoding="utf-8")
+        # R-02分割後は処理がdev-jobs.js側にある。画面単位で連結して読む
+        # 分割対応ヘルパーを使い、次の分割でも参照先がずれない形にする。
+        source = read_static("dev.html")
         terminal = re.search(r"const terminalEvent=.*?;const live=", source)
         self.assertIsNotNone(terminal)
         self.assertIn("'job_timeout'", terminal.group(0))

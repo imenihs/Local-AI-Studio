@@ -187,6 +187,8 @@ class AutoPromoteIndexRestoreTest(unittest.TestCase):
         git(self.repo, 'init', '-q')
         git(self.repo, 'config', 'user.email', 't@example.com')
         git(self.repo, 'config', 'user.name', 't')
+        # §50: 自動適用は作業ブランチ上でのみ成立する。
+        git(self.repo, 'checkout', '-q', '-b', 'feat/work')
         self.job_id = 'c' * 32
 
     def write_job(self, files):

@@ -41,6 +41,8 @@ class AutoPromoteTest(unittest.TestCase):
         git(self.repo, 'config', 'user.name', 't')
         git(self.repo, 'add', '-A')
         git(self.repo, 'commit', '-qm', 'initial')
+        # §50: 自動適用は作業ブランチ上でのみ成立する。
+        git(self.repo, 'checkout', '-q', '-b', 'feat/work')
         self.job_id = 'c' * 32
         folder = self.base / '.localai-work' / self.job_id
         candidate = folder / 'candidate'
@@ -82,6 +84,87 @@ class AutoPromoteTest(unittest.TestCase):
         status = subprocess.run([GIT, '-C', str(self.repo), 'status', '--porcelain'],
                                 capture_output=True, text=True, encoding='utf-8').stdout
         self.assertNotIn('sample.py', status)
+
+    def _rewrite_job(self, files):
+        """候補・manifest・ジョブ記録を files={名前:(旧,新)} へ書き換える。"""
+        folder = self.base / '.localai-work' / self.job_id
+        candidate = folder / 'candidate'
+        manifest_files, candidate_hashes = {}, {}
+        for name, (old, new) in files.items():
+            if old is not None:
+                dest = self.base / name
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(old)
+            cand = candidate / name
+            cand.parent.mkdir(parents=True, exist_ok=True)
+            if new is None:
+                cand.unlink(missing_ok=True)
+                candidate_hashes[name] = None
+            else:
+                cand.write_bytes(new)
+                candidate_hashes[name] = hashlib.sha256(new).hexdigest()
+            manifest_files[name] = (hashlib.sha256(old).hexdigest()
+                                    if old is not None else None)
+        diff = 'diff\n'
+        (folder / 'changes.diff').write_text(diff, encoding='utf-8',
+                                            newline='\n')
+        self.diff_hash = hashlib.sha256(diff.encode()).hexdigest()
+        (folder / 'manifest.json').write_text(json.dumps(
+            {'root': str(self.base), 'files': manifest_files}),
+            encoding='utf-8', newline='\n')
+        result = {'verification': {'status': 'partial'},
+                  'diff_hash': self.diff_hash,
+                  'candidate_hashes': candidate_hashes}
+        conn = sqlite3.connect(self.base / 'chats.sqlite3')
+        conn.execute('UPDATE dev_jobs SET result=? WHERE id=?',
+                     (json.dumps(result), self.job_id))
+        conn.commit(); conn.close()
+
+    def test_auto_promote_refuses_main_and_detached(self):
+        # §50: main・detached HEAD へは自動適用で直接コミットしない。
+        for checkout in (['checkout', '-q', '-B', 'main'],
+                         ['checkout', '-q', '--detach', 'HEAD']):
+            git(self.repo, *checkout)
+            with self.assertRaisesRegex(RuntimeError, '自動適用を停止'):
+                auto_promote_candidate(self.base, self.job_id,
+                                       self.diff_hash, goal='x',
+                                       verification_level='related')
+            self.assertEqual((self.base / 'sample.py').read_text(),
+                             'VALUE = 1\n')
+            self.assertIsNone(promotion_status(self.base, self.job_id))
+
+    def test_auto_promote_refuses_existing_regression_test_change(self):
+        # §50: 既存の保護対象回帰テストを変える候補は人が差分を見る。
+        self._rewrite_job({
+            'sample.py': (b'VALUE = 1\n', b'VALUE = 2\n'),
+            'tests/test_sample.py': (b'assert True\n', b'assert False\n')})
+        with self.assertRaisesRegex(RuntimeError, '保護対象回帰テスト'):
+            auto_promote_candidate(self.base, self.job_id, self.diff_hash,
+                                   goal='x', verification_level='related')
+        self.assertEqual((self.base / 'sample.py').read_text(), 'VALUE = 1\n')
+        self.assertIsNone(promotion_status(self.base, self.job_id))
+
+    def test_auto_promote_allows_new_regression_test(self):
+        # §50: 新規テストの追加は止めない（既存の書き換えだけを止める）。
+        self._rewrite_job({
+            'sample.py': (b'VALUE = 1\n', b'VALUE = 2\n'),
+            'tests/test_new_sample.py': (None, b'assert True\n')})
+        result = auto_promote_candidate(self.base, self.job_id,
+                                        self.diff_hash, goal='x',
+                                        verification_level='related')
+        self.assertTrue(result['committed'])
+        self.assertIn('local-ai-studio/tests/test_new_sample.py',
+                      result['paths'])
+
+    def test_protected_test_predicate_matches_jobs_paths(self):
+        # promotion 側の判定が jobs/paths.py の定義とずれないこと。
+        from studio.jobs.paths import is_regression_test
+        from studio.promotion import _is_protected_regression_test
+        for name in ('test_a.py', 'tests/test_a.py', 'tests/sub/test_a.py',
+                     'studio/test_runner.py', 'tests/helper.py',
+                     'sample.py'):
+            self.assertEqual(_is_protected_regression_test(name),
+                             is_regression_test(name), name)
 
 
 @unittest.skipUnless(GIT, 'git not available')
