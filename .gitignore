@@ -25,5 +25,3 @@ backup/
 .localai-work/
 *.json.tmp
 
-# Local design rules (not part of the repository)
-CLAUDE.md
