@@ -1275,8 +1275,11 @@ class AccessibilityUiTest(unittest.TestCase):
                           dev)
         remote = (ROOT / "static" / "remote.html").read_text(
             encoding="utf-8")
-        self.assertEqual(remote.count('class="table-scroll" tabindex="0"'),
-                         8)
+        # 固定件数は置かない（§52）。全スクロール領域がキーボードで
+        # 到達できることと、領域自体が存在することを検証する。
+        self.assertGreater(remote.count('class="table-scroll"'), 0)
+        self.assertEqual(remote.count('class="table-scroll"'),
+                         remote.count('class="table-scroll" tabindex="0"'))
         self.assertIn('aria-label="監査ログ一覧（横スクロール可能）"',
                       remote)
         self.assertIn('<pre id="ssh-result" class="result" tabindex="0"',

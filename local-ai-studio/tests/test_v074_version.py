@@ -31,7 +31,10 @@ class TestApplicationVersion(unittest.TestCase):
             sys.modules.pop(module_name, None)
 
     def test_current_version_is_0_34_0(self):
-        self.assertEqual(APP_VERSION, "0.34.48")
+        # 現在版の固定値は置かない（§52）。版上げのたびにテストを
+        # 書き換える形は品質と無関係な停止を生むため、形式と
+        # CHANGELOG節の一致（別テスト）で検証する。
+        self.assertRegex(APP_VERSION, r"^\d+\.\d+\.\d+$")
 
     def test_version_is_recorded_in_changelog(self):
         root = Path(__file__).resolve().parents[1]
