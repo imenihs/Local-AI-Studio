@@ -747,6 +747,17 @@ Web UI から git 状態・差分・コミット・revert を操作できるよ�
 - 受入条件: 未設定時はREST・チャットの既存実効が変わらないこと。機能/操作スイッチ明示無効で、REST同等入口とチャット入口が理由付きで止まり、他操作は継続すること。必要条件ゲートだけが無効な場合は他入口の既存実効が変わらないこと。状態読取が読めること。関係テストが通り、再起動後healthで確認できること。
 - 残り: 資源別grant、単発/範囲承認・失効（D-02）、IDE入口・Web UI管理面の共通判定、既存テスト編集許可を戻す判断、認証後本番画面の通し確認は未実施として分けて記録する。
 
+## 59. IDE入口・推論入口・Web UI管理面の共通判定への寄せ（2026-12-20 確定）
+
+設計ID: D（D-01）。§58第四スライスの後続。確定契約は [CAPABILITY_AUTH_DESIGN.md](CAPABILITY_AUTH_DESIGN.md) §2・§3・§4.1・§7を正とし、本節は既存の所有者・admin・確認判定と等価な範囲で、§58で対象外だったIDE入口・推論入口・Web UI管理面を共通判定へ寄せる移行スライスの範囲を確定する。新しい許可は発明せず、未設定時の既存実効を変えない。制限は事故防止（機能/操作スイッチで止めたつもりでもIDE・OpenAI互換・Web UIチャット・管理面から同じ操作が実行できること、正規操作が未登録で無効化設定が未知キー扱いになり黙って効かないこと）の具体根拠があるものだけに置く。
+
+- あるべき姿: 同じ操作は入口（MCP/REST/Web UI/CLI/IDE/チャット/OpenAI互換）が違っても同じ認可で判定され、無効化した機能・操作はどの入口からも理由付きで止まる。AIと所有者が必要な操作を自分で選んで実行できることは維持し、許可済み操作へ追加確認を増やさない。資源別grant・承認は後続で置き換える。
+- 現状との差（入口棚卸し120ルートで確認）: IDE入口（/ide/{id}/v1/models・chat/completions）、OpenAI互換入口（/v1/models・chat/completions・/api/v1/tasks）、Web UIチャット（/api/chat）は model.infer がレジストリ未登録で共通判定を通らない。Web UI管理面（バックアップ作成・監査検索・モデル更新・資源割当書込・ユーザ作成/変更/削除・エージェント登録/失効/改名）とREST正式反映（promote）も、対応する正規操作（service.backup・admin.audit_read・model.update・admin.resource_assign・admin.user_manage・service.agent_register/revoke・release.apply）が未登録または未配線で、スイッチ無効化を迂回できる。
+- 対策の判定: 未登録だった正規操作（model.infer・model.update・service.backup・service.agent_register・service.agent_revoke・admin.user_manage・admin.resource_assign・admin.audit_read）をスイッチの既知操作として登録し、上記入口は handler 到達前に operation単位の共通判定（authorize_operation）を通して、機能/操作スイッチの明示無効（不正値含む）なら理由付き403で止める。モデル一覧は model.diagnostics、推論・永続タスク投入・Web UIチャットは model.infer、正式反映は release.apply に対応づける。これは既存の所有者・admin・確認判定へのANDであり、置き換えない。必要条件ゲート（allow_*）は§58と同じ理由で他入口では強制しない。
+- 対象外の判定: 状態読取（health・status・backup/model更新のstatus・資源割当とユーザの一覧/診断）、認証（ログイン・ログアウト・本人確認・パスワード変更）、管理設定の保存（remote/settings）、エージェント内部配送（poll・heartbeat・結果回収）は対象外を維持する。誤設定の診断・復旧と実行中配送を締め出さないためであり、スイッチを戻す経路（設定保存とローカル上書きの直接編集）が残る。データ操作（チャット・文書・添付・プロジェクトのCRUD）と資源別grant・単発/範囲承認は後続とし、本節では発明しない。
+- 受入条件: 未設定時はIDE・OpenAI互換・Web UIチャット・管理面の既存実効が変わらないこと。機能/操作スイッチ明示無効で、対象入口が理由付きで止まり他操作は継続すること。新規登録操作の無効化設定が未知キー扱いにならないこと。状態読取・認証・設定保存がスイッチ無効時も読める/使えること。関係テストが通り、再起動後healthで確認できること。
+- 残り: 資源別grant、単発/範囲承認・失効（D-02）、データ操作の共通判定、既存テスト編集許可を戻す判断、認証後本番画面の通し確認は未実施として分けて記録する。
+
 ## 旧文書の扱い
 
 - `docs/v07_design.md`（v0.7 初期の機能設計案。`ModelRouter` / `AutoVerifier` / `VRAMManager` 等の未実装案を含む）は、実装が別形で確定し本記録と [DEVELOPMENT.md](DEVELOPMENT.md) に移ったため、2026-12-13 の文書整理で削除した。専門モデル委任・自動検証・VRAM 実測という目標自体は §3・§4 と DEVELOPMENT.md §1・§5・§8 に引き継がれている。
