@@ -89,7 +89,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 内部配送は対象外（診断・復旧と実行中配送を締め出さない）。
     def _require_capability(alias):
         decision=authorize_alias(config,alias)
-        if decision['switch_blocked']:
+        if decision['switch_blocked'] or decision['principal_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     def _require_operation(operation_id):
         decision=authorize_operation(config,operation_id)
@@ -115,12 +115,12 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def _require_resource(alias,args):
         known,error=remote.agent_resource_ids()
         decision=authorize_alias(config,alias,_agent_resources(alias,args,known,error),extra_known_resources=known,known_error=error)
-        if decision['resource_blocked']:
+        if decision['resource_blocked'] or decision['principal_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     def _require_operation_resource(operation_id,resource_ids):
         known,error=remote.agent_resource_ids()
         decision=authorize_operation(config,operation_id,resource_ids,extra_known_resources=known,known_error=error)
-        if decision['resource_blocked']:
+        if decision['resource_blocked'] or decision['principal_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     # §63ジョブ経由の資源解決: ジョブ記録のrequestから資源を導出して
     # 資源×操作の明示拒否をANDする。所有者判定の後に呼ぶこと
@@ -133,8 +133,18 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def _require_job_resource(alias,id,overrides=None):
         known,error=remote.agent_resource_ids()
         decision=authorize_alias(config,alias,_job_resource_ids(id,overrides),extra_known_resources=known,known_error=error)
-        if decision['resource_blocked']:
+        if decision['resource_blocked'] or decision['principal_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
+    def _known_principals():
+        # §67: DB登録user全件（無効化済み含む）を既知主体として渡す。
+        # ユーザ名は出さず不変user_idのみ。読取失敗は診断を落とさず
+        # (ids, error) で返す。状態確認で空DBは作らない。
+        try:
+            with closing(db()) as c:
+                rows=c.execute('SELECT user_id FROM auth_users').fetchall()
+            return ['user:'+str(r[0]) for r in rows if r[0]],None
+        except Exception as e:
+            return [],str(e)[:500]
     def _require_grant(request,workspace):
         p=_individual(request)
         if p is None:return None
@@ -380,7 +390,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # ヘルス情報は有効化フラグや件数などのメタ情報のみを返し、
     # 鍵や設定値そのものは含めない。外部から到達範囲を確認するための面。
     def health():
-        return {'version':APP_VERSION,'development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':effective_permission(config.get('development',{}),'allow_source_read'),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':effective_permission(config.get('development',{}),'allow_supervisor_patch'),'deterministic_patch_enabled':jobs.deterministic_patch_enabled(),'auto_promote_enabled':effective_permission(config.get('development',{}),'allow_auto_promote'),'mcp_restart_enabled':control.restart_enabled(),'supervisor_patch_max_files':jobs.supervisor_patch_max_files(),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch','deterministic_patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'git_pull_enabled':git.settings()[0] and git.pull_enabled(),'git_push_enabled':git.settings()[0] and git.push_enabled(),'web_tools':['read_web_page','summarize_web_page','fetch_url_raw'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config),'permissions':permission_status(config),'capability_registry':capability_registry_summary(config,[t['name'] for t in build_mcp_tools()],extra_known_resources=remote.agent_resource_ids()[0],known_error=remote.agent_resource_ids()[1]),'full_regression':full_regression_summary(base),'work_branch_configured':bool(str(config.get('development',{}).get('work_branch') or '').strip()),'record_stores':delegate_service.record_health(),'delegation':{'models':[{'alias':a,'thinking_supported':a in config.get('thinking_models',['qwen','gemma'])} for a in sorted(config.get('models',{}))],'role_models':{r:delegation_model(r,config) for r in DELEGATION_ROLES if _role_model_ok(r,config)}},'remote':remote.status()}
+        return {'version':APP_VERSION,'development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':effective_permission(config.get('development',{}),'allow_source_read'),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':effective_permission(config.get('development',{}),'allow_supervisor_patch'),'deterministic_patch_enabled':jobs.deterministic_patch_enabled(),'auto_promote_enabled':effective_permission(config.get('development',{}),'allow_auto_promote'),'mcp_restart_enabled':control.restart_enabled(),'supervisor_patch_max_files':jobs.supervisor_patch_max_files(),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch','deterministic_patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'git_pull_enabled':git.settings()[0] and git.pull_enabled(),'git_push_enabled':git.settings()[0] and git.push_enabled(),'web_tools':['read_web_page','summarize_web_page','fetch_url_raw'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config),'permissions':permission_status(config),'capability_registry':capability_registry_summary(config,[t['name'] for t in build_mcp_tools()],extra_known_resources=remote.agent_resource_ids()[0],known_error=remote.agent_resource_ids()[1],extra_known_principals=_known_principals()[0],principal_known_error=_known_principals()[1]),'full_regression':full_regression_summary(base),'work_branch_configured':bool(str(config.get('development',{}).get('work_branch') or '').strip()),'record_stores':delegate_service.record_health(),'delegation':{'models':[{'alias':a,'thinking_supported':a in config.get('thinking_models',['qwen','gemma'])} for a in sorted(config.get('models',{}))],'role_models':{r:delegation_model(r,config) for r in DELEGATION_ROLES if _role_model_ok(r,config)}},'remote':remote.status()}
     @app.post('/api/v1/dev/workflows',status_code=202)
     async def submit_workflow(p:dict):
         _require_capability('submit_development_workflow')
