@@ -16,7 +16,13 @@
 # §62でREST同等入口・チャット入口へも資源判定を配線する。
 # §63でジョブID入口もジョブ記録から資源を解決して判定する。
 # §65でDB登録agentを既知資源として渡せるようにする。
+# §67で主体×操作の明示拒否（capability_principals）を共通判定へ
+# 足す。主体はサーバ導出のみで、未設定・定義なしは既存実効不変、
+# trueは新規付与しない。
 """Capability registry: canonical operation descriptors for MCP entry points."""
+from .capability_principals import (current_principal_ids,
+                                     principal_block_reasons,
+                                     principal_state)
 from .capability_resources import (JOB_ID_ALIASES,
                                    resource_block_reasons,
                                    resource_ids_for_alias,
@@ -325,7 +331,9 @@ def _switch_block_reasons(state, row):
     return reasons
 
 def authorize_alias(config, alias, resource_ids=None,
-                    extra_known_resources=None, known_error=None):
+                    extra_known_resources=None, known_error=None,
+                    principal_ids=None, extra_known_principals=None,
+                    principal_known_error=None):
     """入口aliasの共通判定（§56）。
 
     gate_mode=all の入口だけが既存ゲートで止まる。これはhandler内
@@ -355,27 +363,42 @@ def authorize_alias(config, alias, resource_ids=None,
                                resource_ids, _known_operations(),
                                extra_known=extra_known_resources,
                                known_error=known_error)
+    # §67主体×操作の明示拒否。明示引数が無ければPrincipalResolver
+    # 状態（認証ミドルウェアが設定）を読む。状態読取は対象外。
+    principals = current_principal_ids() if principal_ids is None \
+        else list(principal_ids)
+    principal_reasons = [] if alias in _SWITCH_EXEMPT else \
+        principal_block_reasons(
+            config, row['operation_id'], principals,
+            _known_operations(), extra_known=extra_known_principals,
+            known_error=principal_known_error)
     enforcement = {'all': 'common', 'conditional': 'legacy',
                    'none': 'none'}[mode]
-    if switch_reasons or resource_reasons:
+    if switch_reasons or resource_reasons or principal_reasons:
         enforcement = 'common'
     gate_reasons = reasons if mode == 'all' else []
     return {'registered': True, 'alias': alias,
             'operation_id': row['operation_id'],
             'feature_id': row['feature_id'],
             'allowed': not switch_reasons and not resource_reasons
+            and not principal_reasons
             and (mode != 'all' or not blocked),
             'gate_mode': mode, 'enforcement': enforcement,
             'gates': list(row['gates']), 'blocked_gates': blocked,
             'switch_blocked': bool(switch_reasons),
             'resource_blocked': bool(resource_reasons),
             'resource_ids': list(resource_ids or []),
+            'principal_blocked': bool(principal_reasons),
+            'principal_ids': principals,
             'reasons': switch_reasons + resource_reasons
-            + gate_reasons}
+            + principal_reasons + gate_reasons}
 
 
 def authorize_operation(config, operation_id, resource_ids=None,
-                        extra_known_resources=None, known_error=None):
+                        extra_known_resources=None, known_error=None,
+                        principal_ids=None,
+                        extra_known_principals=None,
+                        principal_known_error=None):
     """operation_id単位のスイッチ判定（§58）。
 
     MCP aliasを持たない入口（チャット固有ツール・Web UI操作）用。
@@ -399,16 +422,28 @@ def authorize_operation(config, operation_id, resource_ids=None,
     resource_reasons = resource_block_reasons(
         config, operation_id, resource_ids, _known_operations(),
         extra_known=extra_known_resources, known_error=known_error)
-    reasons = switch_reasons + resource_reasons
+    # §67主体×操作の明示拒否。状態読取（service.status）は診断入口
+    # として対象外とし、明示引数が無ければResolver状態を読む。
+    principals = current_principal_ids() if principal_ids is None \
+        else list(principal_ids)
+    principal_reasons = [] if operation_id == 'service.status' else \
+        principal_block_reasons(
+            config, operation_id, principals, _known_operations(),
+            extra_known=extra_known_principals,
+            known_error=principal_known_error)
+    reasons = switch_reasons + resource_reasons + principal_reasons
     return {'registered': True, 'operation_id': operation_id,
             'feature_id': feature_id, 'allowed': not reasons,
             'switch_blocked': bool(switch_reasons),
             'resource_blocked': bool(resource_reasons),
             'resource_ids': list(resource_ids or []),
+            'principal_blocked': bool(principal_reasons),
+            'principal_ids': principals,
             'reasons': reasons}
 
 
-def require_operation_switch(config, operation_id, resource_ids=None):
+def require_operation_switch(config, operation_id, resource_ids=None,
+                             principal_ids=None):
     """operation単位スイッチの入口配線用helper（§59）。
 
     明示無効（不正値含む）なら理由付き403で止める。未設定時は
@@ -417,7 +452,8 @@ def require_operation_switch(config, operation_id, resource_ids=None):
     配線しない（診断・復旧を締め出さないため）。
     """
     decision = authorize_operation(config or {}, operation_id,
-                                   resource_ids)
+                                   resource_ids,
+                                   principal_ids=principal_ids)
     if not decision['allowed']:
         from fastapi import HTTPException
         raise HTTPException(
@@ -425,7 +461,9 @@ def require_operation_switch(config, operation_id, resource_ids=None):
 
 
 def registry_summary(config, entry_names=None,
-                     extra_known_resources=None, known_error=None):
+                     extra_known_resources=None, known_error=None,
+                     extra_known_principals=None,
+                     principal_known_error=None):
     """health用のregistry要約と、既存許可とのshadow比較を返す。
 
     shadowは読み取り専用で、強制結果は変えない。ゲートなし操作は
@@ -463,7 +501,11 @@ def registry_summary(config, entry_names=None,
                'resources': resource_state(
                    config, _known_operations(),
                    extra_known=extra_known_resources,
-                   known_error=known_error)}
+                   known_error=known_error),
+               'principals': principal_state(
+                   config, _known_operations(),
+                   extra_known=extra_known_principals,
+                   known_error=principal_known_error)}
     if entry_names is not None:
         cov = coverage(entry_names)
         summary['coverage'] = {'entry_count': cov['entry_count'],
