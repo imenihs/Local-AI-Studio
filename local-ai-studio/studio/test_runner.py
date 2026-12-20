@@ -7,6 +7,7 @@
 import ast, asyncio, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
+from .permission_status import effective_permission
 from agent.process_tree import (JobObjectError, normalize_limits,
                                 spawn_with_tree_guard)
 
@@ -60,7 +61,7 @@ def _run_guarded(argv, candidate, env, timeout, output, limits):
 # サーバ起動時に意図して有効化した事実を、設定変更だけでは作れない形にする。
 def host_execution_enabled(config):
     """Both local opt-ins: the config flag and LOCALAI_ENABLE_UNSANDBOXED_TESTS=1 at server start."""
-    return bool(config.get('development',{}).get('allow_host_test_execution',False)) and os.getenv('LOCALAI_ENABLE_UNSANDBOXED_TESTS')=='1'
+    return effective_permission(config.get('development',{}),'allow_host_test_execution') and os.getenv('LOCALAI_ENABLE_UNSANDBOXED_TESTS')=='1'
 
 # 自プロジェクト用: 候補内の unittest スイートを実行する。
 # 環境変数は許可リスト方式で引き継ぎ、鍵類を含む変数は子へ渡さない。

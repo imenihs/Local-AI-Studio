@@ -33,6 +33,7 @@ from pathlib import Path, PurePosixPath
 
 # パス単位の拒否リスト。実行時データ・鍵・DB・候補作業領域は、
 # 読み取り対象としてもコミット対象としても扱わない。
+from .permission_status import effective_permission
 from .git_tools_safety import (  # noqa: F401 互換再輸出
     DENY_NAMES, DENY_PARTS, DENY_SUFFIXES, GitToolsSafetyMixin,
     MAX_PATHS, MAX_SCAN_BYTES, TRAILER)
@@ -99,15 +100,15 @@ class GitTools(GitToolsSafetyMixin):
     # 閉じる、という段階的な権限付与ができるように分けてある。
     def settings(self):
         dev = self.config.get('development', {})
-        return bool(dev.get('git_tools', False)), bool(dev.get('allow_git_commit', False))
+        return bool(dev.get('git_tools', False)), effective_permission(dev, 'allow_git_commit')
 
     def pull_enabled(self):
-        return bool(self.config.get('development', {}).get('allow_git_pull', False))
+        return effective_permission(self.config.get('development', {}), 'allow_git_pull')
 
     # pushは外向きのためpullとは別ゲート。キー不在（配布configに
     # 未記載）も含め、明示的にtrueでなければ無効として扱う。
     def push_enabled(self):
-        return bool(self.config.get('development', {}).get('allow_git_push', False))
+        return effective_permission(self.config.get('development', {}), 'allow_git_push')
 
     # 全操作の共通ゲート。fetch/pull はさらに専用許可を要求する
     # （外部ネットワークと作業ツリー更新を伴うため）。

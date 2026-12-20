@@ -10,6 +10,7 @@ import json, os
 from pathlib import Path
 from .paths import DENY, MAX_FILE, digest, require_editable_file, safe_name, source_path
 from ..remote_ops.masking import mask_secrets
+from ..permission_status import effective_permission
 
 
 class JobWorkspaceMixin:
@@ -17,7 +18,7 @@ class JobWorkspaceMixin:
     # manifest に記録された範囲内に限り、行数・文字数にも上限を設ける。
     def candidate_source(self,id,name,start=1,end=120):
         row=self.get(id)
-        if not self.config.get('development',{}).get('allow_source_read',False):raise ValueError('Source reading disabled')
+        if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source reading disabled')
         if type(start)!=int or type(end)!=int or not 1<=start<=end or end-start>399:raise ValueError('Read at most 400 lines')
         folder=self.base/'.localai-work'/id;manifest=json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
         name=safe_name(name)
@@ -27,7 +28,7 @@ class JobWorkspaceMixin:
         if len(text)>24000:raise ValueError('Line range too large')
         return {'id':id,'file':name,'start':start,'end':min(end,len(lines)),'total_lines':len(lines),'text':text}
     def deterministic_patch_enabled(self):
-        return bool(self.config.get('development',{}).get('allow_deterministic_patch',False))
+        return effective_permission(self.config.get('development',{}),'allow_deterministic_patch')
     def supervisor_patch_max_files(self):
         try:value=int(self.config.get('development',{}).get('supervisor_patch_max_files',32))
         except (TypeError,ValueError):raise ValueError('development.supervisor_patch_max_files must be an integer')

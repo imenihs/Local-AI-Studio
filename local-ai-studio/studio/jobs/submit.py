@@ -9,6 +9,7 @@ import asyncio, json, re, sqlite3, time, uuid
 from contextlib import closing
 from ..delegation import apply_edits
 from ..full_regression import is_docs_only
+from ..permission_status import effective_permission
 from ..test_runner import resolve_test_profile
 from ..remote_ops.protocol import MAX_FILES_PER_OP
 from .paths import (DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
@@ -95,7 +96,7 @@ class JobSubmitMixin:
         if mode not in ('auto','direct','patch',DETERMINISTIC_MODE):raise ValueError('Unknown development mode')
         # パッチ系モードは通常の開発許可とは別のローカル許可を要求する。
         # 外部から任意の置換を流し込める経路なので、既定では閉じておく。
-        if mode=='patch' and not cfg.get('allow_supervisor_patch',False):raise ValueError('Supervisor patch mode disabled locally')
+        if mode=='patch' and not effective_permission(cfg,'allow_supervisor_patch'):raise ValueError('Supervisor patch mode disabled locally')
         if deterministic and not self.deterministic_patch_enabled():raise ValueError('Deterministic supervisor patch disabled locally; enable development.allow_deterministic_patch in local config')
         files=[safe_name(x) for x in files];new_files=[safe_name(x) for x in new_files]
         # project ワークスペース (プロジェクトルート) は start.bat / CLAUDE.md /
@@ -129,7 +130,7 @@ class JobSubmitMixin:
                 and name in request.get('patches',{}))
             # 自プロジェクトの既存回帰テスト編集は、明示許可が無い限り拒否する。
             # 親候補で新規作成されたテストだけは引き継ぎ編集を許す例外扱い。
-            if root==self.base.resolve() and is_regression_test(name) and (name not in inherited or inherited[name] is not None) and not cfg.get('allow_existing_test_edits',False):raise ValueError('Existing regression tests protected: '+name)
+            if root==self.base.resolve() and is_regression_test(name) and (name not in inherited or inherited[name] is not None) and not effective_permission(cfg,'allow_existing_test_edits'):raise ValueError('Existing regression tests protected: '+name)
             base_hashes[name]=digest(p.read_bytes())
         plan=request.get('plan');acceptance=request.get('acceptance');ranges=request.get('ranges',{});patches=request.get('patches',{})
         if deterministic:
@@ -176,7 +177,7 @@ class JobSubmitMixin:
         if auto_promote:
             if not deterministic:raise ValueError('auto_promote requires deterministic_patch mode')
             if verification_level not in ('none','related'):raise ValueError('auto_promote requires verification_level none or related; full stays approval-waiting')
-            if not cfg.get('allow_auto_promote',False):raise ValueError('Auto promote disabled locally; enable development.allow_auto_promote in local config')
+            if not effective_permission(cfg,'allow_auto_promote'):raise ValueError('Auto promote disabled locally; enable development.allow_auto_promote in local config')
             # §53: 試験なし none の自動適用は docs 配下の .md だけ。
             if verification_level=='none' and not is_docs_only(files+new_files):raise ValueError('verification_level=none auto_promote is limited to docs/**/*.md; use related or full for code, CHANGELOG, or instruction files')
         review=request.get('local_review',mode=='auto')

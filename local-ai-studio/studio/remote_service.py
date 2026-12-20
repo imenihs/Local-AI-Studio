@@ -22,7 +22,7 @@ from .retention import (DEFAULT_AUDIT_RETENTION_DAYS,
 from .ssh_executor import SshExecutor, SshTargetConfig
 from .target_descriptor import (DESCRIPTOR_VERSION,
                                 build_target_descriptors)
-from .permission_status import permission_status
+from .permission_status import effective_permission, permission_status
 from .test_runner import host_execution_enabled
 
 
@@ -46,11 +46,11 @@ class RemoteService:
         github = self.remote.get('github_sources', {})
         agent = self.remote.get('agent', {})
         result = {
-            'ssh_enabled': bool(self.remote.get('allow_ssh', False)),
+            'ssh_enabled': effective_permission(self.config.get('development', {}) if isinstance(self.config, dict) else {}, 'allow_ssh', self.remote.get('allow_ssh', False)),
             'ssh_targets': sorted(ssh) if isinstance(ssh, dict) else [],
             'agent_enabled': bool(agent.get('enabled', False)) if isinstance(agent, dict) else False,
             'agents': self._agents(),
-            'github_enabled': bool(self.remote.get('allow_github_source', False)),
+            'github_enabled': effective_permission(self.config.get('development', {}) if isinstance(self.config, dict) else {}, 'allow_github_source', self.remote.get('allow_github_source', False)),
             'github_sources': sorted(github) if isinstance(github, dict) else [],
             'audit_retention_days': self.remote.get(
                 'audit_retention_days', DEFAULT_AUDIT_RETENTION_DAYS),
