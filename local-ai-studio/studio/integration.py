@@ -26,7 +26,7 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
 from .agent_server import AgentError
 from .full_regression import health_summary as full_regression_summary
 from .permission_status import effective_permission, permission_status
-from .capability_registry import registry_summary as capability_registry_summary
+from .capability_registry import authorize_alias, registry_summary as capability_registry_summary
 from .promotion import promote_candidate
 from .studio_control import StudioControl
 from .chat_agent import ChatAgentTools
@@ -586,6 +586,12 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 # 実行可能ツールは定義済み一覧に限定する。名前の前方一致などで
                 # 想定外の処理へ到達する経路を作らないためのホワイトリスト。
                 if name not in {t['name'] for t in tools}:raise ValueError('Unknown tool')
+                # §56共通判定: 無条件に必要なゲート（gate_mode=all）が
+                # 実効無効ならhandler到達前に理由付きで止める。handler内
+                # 既存ゲートの必要条件のANDで、実効は変えない。
+                # conditional（mode依存）とゲートなしは従来経路のまま。
+                _decision=authorize_alias(config,name)
+                if _decision['enforcement']=='common' and not _decision['allowed']:raise ValueError('共通判定で停止: '+'; '.join(_decision['reasons']))
                 if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False))
                 elif name=='list_delegation_sessions':result=list_delegation_sessions(args.get('limit',20),args.get('status'))
                 elif name=='get_delegation_session':result=get_delegation_session(args.get('session_id'))

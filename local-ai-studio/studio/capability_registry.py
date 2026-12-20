@@ -1,8 +1,9 @@
-# 正規操作レジストリ第一スライス（DESIGN_RECORD §55、設計ID D-01）。
+# 正規操作レジストリ（DESIGN_RECORD §55・§56、設計ID D-01）。
 # 全MCP入口を一意のoperation_idへ対応づけるコード正本。
-# 強制経路は変えず、coverage検出とhealthのshadow比較だけに使う。
-# 既存権限は移行・検証終了まで維持し（CAPABILITY_AUTH_DESIGN冒頭）、
-# 食い違いが見えてから入口共通判定へ切り替える。
+# §56で共通判定authorize_aliasを追加し、無条件に必要なゲート
+# （gate_mode=all）だけを入口共通判定で強制する。これはhandler内
+# 既存ゲートの必要条件のANDであり、既存権限の実効は変えない。
+# mode依存（conditional）とゲートなし（none）は従来経路のまま。
 """Capability registry: canonical operation descriptors for MCP entry points."""
 from .permission_status import permission_status
 
@@ -30,19 +31,25 @@ _DESCRIPTORS = (
     ('record_delegation_outcome', 'task.continue', 'task', 'write', ()),
     ('get_vram_status', 'model.diagnostics', 'model', 'read', ()),
     ('verify_code', 'exec.inspect', 'execution', 'read', ()),
+    # mode依存ゲート（patch=監督、deterministic=決定的、auto/directは
+    # どちらも不要）。共通判定では止めずhandler内判定が正（§56）。
     ('submit_development_job', 'candidate.create', 'candidate', 'write',
-     (_D + 'allow_deterministic_patch',)),
+     (_D + 'allow_supervisor_patch', _D + 'allow_deterministic_patch')),
     ('get_development_job', 'task.read', 'task', 'read', ()),
     ('cancel_development_job', 'task.cancel', 'task', 'write', ()),
+    # 実ゲートは決定的パッチ許可のみ（§56食い違い修正）。
     ('submit_supervisor_patch', 'candidate.edit', 'candidate', 'write',
-     (_D + 'allow_supervisor_patch', _D + 'allow_deterministic_patch')),
+     (_D + 'allow_deterministic_patch',)),
     ('remote_status', 'service.status', 'service', 'read', ()),
     ('ssh_operation', 'exec.inspect', 'execution', 'execute',
      (_R + 'allow_ssh',)),
     ('ssh_plan', 'exec.inspect', 'execution', 'read', (_R + 'allow_ssh',)),
-    ('agent_submit_operation', 'exec.test', 'execution', 'execute', ()),
-    ('agent_list_jobs', 'task.read', 'task', 'read', ()),
-    ('agent_cancel_job', 'task.cancel', 'task', 'write', ()),
+    ('agent_submit_operation', 'exec.test', 'execution', 'execute',
+     (_R + 'agent_enabled',)),
+    ('agent_list_jobs', 'task.read', 'task', 'read',
+     (_R + 'agent_enabled',)),
+    ('agent_cancel_job', 'task.cancel', 'task', 'write',
+     (_R + 'agent_enabled',)),
     ('github_verify_sha', 'git.verify', 'git', 'read',
      (_R + 'allow_github_source',)),
     ('github_exit_status', 'git.verify', 'git', 'read',
@@ -70,9 +77,9 @@ _DESCRIPTORS = (
     ('studio_status', 'service.status', 'service', 'read', ()),
     ('studio_restart', 'service.restart', 'service', 'execute',
      (_D + 'allow_mcp_restart',)),
-    ('git_status', 'git.status', 'git', 'read', ()),
-    ('git_log', 'git.log', 'git', 'read', ()),
-    ('git_diff', 'git.diff', 'git', 'read', ()),
+    ('git_status', 'git.status', 'git', 'read', (_D + 'git_tools',)),
+    ('git_log', 'git.log', 'git', 'read', (_D + 'git_tools',)),
+    ('git_diff', 'git.diff', 'git', 'read', (_D + 'git_tools',)),
     # fetchとpullは現行設定を共有する（CAPABILITY_AUTH_DESIGN §1）。
     # 操作IDは分けて登録し、共有はshadow比較で見える形にする。
     ('git_fetch', 'git.fetch', 'git', 'external', (_D + 'allow_git_pull',)),
@@ -106,8 +113,8 @@ def descriptors():
 def lookup_alias(alias):
     """入口aliasからDescriptorを引く。未登録は理由付きで返す。
 
-    未知操作を暗黙に許可しないための材料であり、本スライスでは
-    強制には使わない（§55）。"""
+    未知操作を暗黙に許可しないための材料。強制はauthorize_alias
+    （§56）が担う。"""
     for row in descriptors():
         if row['alias'] == alias:
             return {'registered': True, 'descriptor': row}
@@ -125,30 +132,106 @@ def coverage(entry_names):
             'extra': sorted(registered - set(entries))}
 
 
+# 引数・mode依存でhandler内判定が正の入口。共通判定では止めず、
+# 従来経路のゲート（mode別の許可・対象個別許可・確認）に委ねる。
+_CONDITIONAL = frozenset({'submit_development_job'})
+
+
+def _gate_mode(row):
+    if row['alias'] in _CONDITIONAL:
+        return 'conditional'
+    return 'all' if row['gates'] else 'none'
+
+
+def _effective_map(config):
+    """ゲート名→実効状態。permission_statusの実効（期限・git_tools
+    連動を含む）を正とし、方式有効化の疑似ゲートを重ねる。"""
+    config = config if isinstance(config, dict) else {}
+    dev = config.get('development')
+    dev = dev if isinstance(dev, dict) else {}
+    remote = dev.get('remote')
+    remote = remote if isinstance(remote, dict) else {}
+    agent = remote.get('agent')
+    agent = agent if isinstance(agent, dict) else {}
+    effective, reasons = {}, {}
+    for row in permission_status(config):
+        key = row['scope'] + ':' + row['key']
+        effective[key] = bool(row['effective'])
+        if row.get('reason'):
+            reasons[key] = row['reason']
+    effective['development:git_tools'] = bool(dev.get('git_tools', False))
+    reasons.setdefault('development:git_tools',
+                       'development.git_tools が無効のため実効は無効')
+    effective['development.remote:agent_enabled'] = bool(
+        agent.get('enabled', False))
+    reasons.setdefault(
+        'development.remote:agent_enabled',
+        'エージェント方式（development.remote.agent.enabled）が無効')
+    return effective, reasons
+
+
+def authorize_alias(config, alias):
+    """入口aliasの共通判定（§56）。
+
+    gate_mode=all の入口だけが共通判定で止まる。これはhandler内
+    既存ゲートの必要条件のANDであり、実効は変えない。conditional
+    とnoneは従来経路を通し、判定材料として blocked_gates を返す。
+    未知aliasは未登録として拒否材料を返す（暗黙許可しない）。
+    """
+    found = lookup_alias(alias)
+    if not found['registered']:
+        return {'registered': False, 'alias': alias, 'allowed': False,
+                'gate_mode': None, 'enforcement': 'common',
+                'gates': [], 'blocked_gates': [],
+                'reasons': [found['reason']]}
+    row = found['descriptor']
+    mode = _gate_mode(row)
+    effective, gate_reasons = _effective_map(config)
+    blocked = [gate for gate in row['gates']
+               if not effective.get(gate, False)]
+    reasons = [gate_reasons.get(gate, gate + ' が無効のため実効は無効')
+               for gate in blocked]
+    enforcement = {'all': 'common', 'conditional': 'legacy',
+                   'none': 'none'}[mode]
+    return {'registered': True, 'alias': alias,
+            'operation_id': row['operation_id'],
+            'feature_id': row['feature_id'],
+            'allowed': mode != 'all' or not blocked,
+            'gate_mode': mode, 'enforcement': enforcement,
+            'gates': list(row['gates']), 'blocked_gates': blocked,
+            'reasons': reasons if mode == 'all' else []}
+
+
 def registry_summary(config, entry_names=None):
     """health用のregistry要約と、既存許可とのshadow比較を返す。
 
     shadowは読み取り専用で、強制結果は変えない。ゲートなし操作は
     隠さず一覧に出し、移行時の判断材料にする。"""
-    rows = permission_status(config)
-    effective = {(row['scope'] + ':' + row['key']): bool(row['effective'])
-                 for row in rows}
+    effective, _reasons = _effective_map(config)
     gate_effective, gate_ineffective, ungated = [], [], []
+    common_enforced, conditional = [], []
     features = {}
     for row in descriptors():
         features[row['feature_id']] = features.get(row['feature_id'], 0) + 1
-        if not row['gates']:
+        mode = _gate_mode(row)
+        if mode == 'conditional':
+            conditional.append(row['alias'])
+        elif mode == 'none':
             ungated.append(row['alias'])
         elif all(effective.get(gate, False) for gate in row['gates']):
             gate_effective.append(row['alias'])
+            common_enforced.append(row['alias'])
         else:
             gate_ineffective.append(row['alias'])
+            common_enforced.append(row['alias'])
     summary = {'descriptor_version': DESCRIPTOR_VERSION,
                'operation_count': len(_DESCRIPTORS),
                'features': features,
                'shadow': {'gate_effective': sorted(gate_effective),
                           'gate_ineffective': sorted(gate_ineffective),
-                          'ungated': sorted(ungated)}}
+                          'ungated': sorted(ungated),
+                          'common_enforced': sorted(common_enforced),
+                          'conditional': sorted(conditional)}}
     if entry_names is not None:
         cov = coverage(entry_names)
         summary['coverage'] = {'entry_count': cov['entry_count'],

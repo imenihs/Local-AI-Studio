@@ -11,6 +11,11 @@
 - 各候補でCHANGELOGとGitコミットを更新する。版数は形式とCHANGELOG節の一致で検証し、現在版の固定値をテストに置かない（§52）。
 - 節は版数の降順に並べる（設計ID Z、2026-12-18整理）。0.31.0節から0.9.0節は `docs/archive/CHANGELOG-0.9.0-0.31.0.md` に保持し、旧候補節0.8.0・0.7.4は末尾アーカイブ節の直前に置く。履歴は削除しない。
 
+## 0.34.53（2026-12-20）
+
+- 共通判定への切替（DESIGN_RECORD §56、D-01）: レジストリへ共通判定authorize_aliasとgate_mode（all=無条件に必要なゲート、conditional=mode依存でhandler内判定が正、none=ゲートなし明示）を追加し、MCP tools/callのdispatchでgate_mode=allの実効無効を理由付きで止める形にした。handler内既存ゲートの必要条件のANDであり既存許可の実効は変えていない。shadow照合で見つかったDescriptor食い違い（submit_supervisor_patchは決定的パッチ許可のみ、submit_development_jobはmode依存、git読取はgit_tools必須、エージェント入口は方式有効化必須）を実態へ修正し、healthのshadowへ共通判定の強制範囲（common_enforced/conditional）を出した。機能/操作スイッチ・資源別grant・他入口共通判定・承認は後続。
+- 認証後本番画面の通し確認は未実施。
+
 ## 0.34.52（2026-12-20）
 
 - 正規操作レジストリ第一スライス（DESIGN_RECORD §55、D-01）: 全MCPツールを一意のoperation_id・feature・effect_class・対応する既存allow_*ゲート（またはゲートなし明示）で登録するコード正本studio/capability_registry.pyを追加し、入口追加時の登録漏れを回帰テストで検出する形にした。healthへregistry要約（操作数・feature別件数・未マップ入口）と既存許可とのshadow比較（ゲート実効/無効/なしの操作一覧）を読み取り専用で出した。強制経路は変えていない。機能/操作スイッチ・資源別grant・全入口共通判定は後続。
