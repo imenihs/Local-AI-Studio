@@ -115,7 +115,7 @@ class JobWorkspaceMixin:
         # E/V: 一覧はカーソルで続きを取得できる。固定500件で調査対象
         # 全体を切らない。総数と続き位置を明示する。
         root=self.workspace_root(workspace)
-        if not self.config.get('development',{}).get('allow_source_read',False):raise ValueError('Source listing/reading disabled; enable locally')
+        if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source listing/reading disabled; enable locally')
         if type(limit)!=int or not 1<=limit<=500:raise ValueError('limit must be an integer 1-500')
         if cursor is not None and not isinstance(cursor,str):raise ValueError('cursor must be a string')
         names,scan_truncated=self._all_workspace_files(root)
@@ -129,7 +129,7 @@ class JobWorkspaceMixin:
         # E/V: 許可範囲のリテラル全文検索。一致行・位置・続きカーソルを
         # 返し、秘密・許可外は既存の読取境界（source_path/DENY）で拒否する。
         root=self.workspace_root(workspace)
-        if not self.config.get('development',{}).get('allow_source_read',False):raise ValueError('Source listing/reading disabled; enable locally')
+        if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source listing/reading disabled; enable locally')
         if not isinstance(terms,list) or not 1<=len(terms)<=4 or any(not isinstance(t,str) or not 2<=len(t.strip())<=64 or not t.isprintable() for t in terms):
             raise ValueError('terms requires 1-4 literal strings of 2-64 characters')
         if type(max_hits)!=int or not 1<=max_hits<=50:raise ValueError('max_hits must be an integer 1-50')
@@ -165,7 +165,7 @@ class JobWorkspaceMixin:
                 'skipped':skipped,'truncated':truncated,'next_cursor':next_cursor}
     def read_source(self,workspace,name,start=1,end=120):
         root=self.workspace_root(workspace)
-        if not self.config.get('development',{}).get('allow_source_read',False):raise ValueError('Source reading disabled; enable locally')
+        if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source reading disabled; enable locally')
         path=source_path(root,name)
         require_editable_file(path,name)
         if type(start)!=int or type(end)!=int or not 1<=start<=end or end-start>399:raise ValueError('Read at most 400 lines')

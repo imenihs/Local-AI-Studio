@@ -89,7 +89,7 @@ class RemoteService:
 
     # --- A: SSH ---
     def ssh_executor(self, target):
-        if not self.remote.get('allow_ssh', False):
+        if not effective_permission(self.config.get('development', {}) if isinstance(self.config, dict) else {}, 'allow_ssh', self.remote.get('allow_ssh', False)):
             raise ValueError('SSH方式は無効です。ローカルconfigの development.remote.allow_ssh を有効化してください')
         targets = self.remote.get('ssh_targets', {})
         if not isinstance(targets, dict) or target not in targets:
@@ -245,7 +245,7 @@ class RemoteService:
         """
         method = spec.get('method')
         if method == 'ssh':
-            if not self.remote.get('allow_ssh', False):
+            if not effective_permission(self.config.get('development', {}) if isinstance(self.config, dict) else {}, 'allow_ssh', self.remote.get('allow_ssh', False)):
                 raise ValueError(
                     'SSH方式は無効です。ローカルconfigの '
                     'development.remote.allow_ssh を有効化してください')

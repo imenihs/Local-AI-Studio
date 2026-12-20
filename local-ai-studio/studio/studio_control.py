@@ -23,6 +23,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .permission_status import effective_permission
 from .remote_ops.masking import mask_secrets
 from .version import APP_VERSION
 
@@ -57,8 +58,8 @@ class StudioControl:
 
     # --- 設定・状態 ---
     def restart_enabled(self):
-        return bool((self.config.get('development') or {})
-                    .get('allow_mcp_restart', False))
+        return effective_permission(
+            self.config.get('development') or {}, 'allow_mcp_restart')
 
     def _active(self):
         job_ids = sorted(getattr(self.jobs, 'active', {}) or {})
