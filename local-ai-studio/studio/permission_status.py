@@ -31,6 +31,23 @@ def _row(scope, key, label, configured, effective, reason='', until=None):
                                  or until is not None) else ''}
 
 
+def parse_deadline(text, now=None):
+    """ISO8601期限文字列の解釈（§54）。戻り値は (期限切れか, 不正か)。
+
+    タイムゾーンなしはローカル時刻として扱い、期限到達時点で
+    期限切れとする。資源×操作拒否の期限（§64）も同じ解釈を使う。
+    """
+    try:
+        deadline = datetime.fromisoformat(text.replace('Z', '+00:00'))
+    except ValueError:
+        return False, True
+    if deadline.tzinfo is None:
+        deadline = deadline.replace(
+            tzinfo=datetime.now().astimezone().tzinfo)
+    current = now or datetime.now(timezone.utc)
+    return deadline <= current, False
+
+
 def permission_deadline(dev, key, now=None):
     """development.permission_until の期限判定（§54）。
 
@@ -51,14 +68,10 @@ def permission_deadline(dev, key, now=None):
     if not isinstance(value, str) or not value.strip():
         return str(value), True, '期限の形式が不正なため実効は無効'
     text = value.strip()
-    try:
-        deadline = datetime.fromisoformat(text.replace('Z', '+00:00'))
-    except ValueError:
+    expired, invalid = parse_deadline(text, now=now)
+    if invalid:
         return text, True, '期限の形式が不正なため実効は無効'
-    if deadline.tzinfo is None:
-        deadline = deadline.replace(tzinfo=datetime.now().astimezone().tzinfo)
-    current = now or datetime.now(timezone.utc)
-    if deadline <= current:
+    if expired:
         return text, True, '期限切れのため実効は無効'
     return text, False, ''
 

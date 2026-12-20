@@ -5,7 +5,10 @@
 # 既存ゲート・割当が正である。主体別grant・confirm・期限付き
 # grantは後続スライスで置き換える。
 # §63でジョブ記録のrequestから資源を導出するhelperを足す。
+# §64で拒否へ期限（{"until": ISO8601}）を付けられるようにする。
+# 期限後は拒否なしとして既存実効へ戻り、新規付与はしない。
 """Resource-scoped explicit deny for the common authorization check."""
+from .permission_status import parse_deadline
 
 
 def _dev(config):
@@ -36,7 +39,27 @@ def known_resource_ids(config):
     return sorted(ids)
 
 
-def resource_state(config, known_operations):
+def _until_state(value, now=None):
+    """期限付き拒否の値判定（§64）。
+
+    戻り値は (状態, 期限文字列)。状態は active（期限内・拒否中）、
+    expired（期限後・拒否なし）、invalid（不正・当該操作だけ
+    実効無効）。until以外のキー・until欠落・不正な期限文字列は
+    誤記で止めたつもり・戻したつもりを防ぐためinvalidに倒す。
+    """
+    if set(value) != {'until'}:
+        return 'invalid', None
+    until = value.get('until')
+    if not isinstance(until, str) or not until.strip():
+        return 'invalid', None
+    text = until.strip()
+    expired, invalid = parse_deadline(text, now=now)
+    if invalid:
+        return 'invalid', None
+    return ('expired' if expired else 'active'), text
+
+
+def resource_state(config, known_operations, now=None):
     """資源×操作設定の実効状態をまとめる（§61）。
 
     未知のresource_id・operation_idは無効化に使わず一覧に出す
@@ -45,7 +68,8 @@ def resource_state(config, known_operations):
     """
     raw = _dev(config).get('capability_resource_operations')
     state = {'known_resources': known_resource_ids(config),
-             'denied': [], 'invalid': [], 'unknown_resources': [],
+             'denied': [], 'expired': [], 'invalid': [],
+             'unknown_resources': [],
              'unknown_operations': [], 'map_errors': []}
     if raw is None:
         return state
@@ -72,7 +96,23 @@ def resource_state(config, known_operations):
             elif operations[operation_id] is False:
                 state['denied'].append(
                     {'resource_id': resource_id,
-                     'operation_id': operation_id})
+                     'operation_id': operation_id, 'until': None})
+            elif isinstance(operations[operation_id], dict):
+                # §64期限付き拒否。期限内は拒否中、期限後は拒否なし。
+                until_state, until = _until_state(
+                    operations[operation_id], now=now)
+                if until_state == 'active':
+                    state['denied'].append(
+                        {'resource_id': resource_id,
+                         'operation_id': operation_id, 'until': until})
+                elif until_state == 'expired':
+                    state['expired'].append(
+                        {'resource_id': resource_id,
+                         'operation_id': operation_id, 'until': until})
+                else:
+                    state['invalid'].append(
+                        {'resource_id': resource_id,
+                         'operation_id': operation_id})
             elif operations[operation_id] is not True:
                 state['invalid'].append(
                     {'resource_id': resource_id,
@@ -91,16 +131,18 @@ def resource_block_reasons(config, operation_id, resource_ids,
         return []
     state = resource_state(config, known_operations)
     reasons = list(state['map_errors'])
-    denied = {(row['resource_id'], row['operation_id'])
+    denied = {(row['resource_id'], row['operation_id']): row.get('until')
               for row in state['denied']}
     invalid = {(row['resource_id'], row['operation_id'])
                for row in state['invalid']}
     for resource_id in resource_ids:
         if (resource_id, operation_id) in denied:
+            until = denied[(resource_id, operation_id)]
             reasons.append(
                 '資源 ' + resource_id + ' の操作 ' + operation_id
                 + ' がcapability_resource_operationsで'
-                '無効化されています')
+                '無効化されています'
+                + ('（期限 ' + until + '）' if until else ''))
         if (resource_id, None) in invalid:
             reasons.append(
                 '資源 ' + resource_id
