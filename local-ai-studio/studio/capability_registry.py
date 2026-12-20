@@ -19,9 +19,13 @@
 # §67で主体×操作の明示拒否（capability_principals）を共通判定へ
 # 足す。主体はサーバ導出のみで、未設定・定義なしは既存実効不変、
 # trueは新規付与しない。
+# §70で主体×操作の確認付き許可（confirm）を共通判定へ足す。
+# 明示拒否が最優先で、次にconfirmation_requiredを返す。共通判定は
+# 呼出し引数のconfirmフラグを読まない。
 """Capability registry: canonical operation descriptors for MCP entry points."""
 from .capability_principals import (current_principal_ids,
                                      principal_block_reasons,
+                                     principal_confirm_reasons,
                                      principal_state)
 from .capability_resources import (JOB_ID_ALIASES,
                                    resource_block_reasons,
@@ -372,17 +376,29 @@ def authorize_alias(config, alias, resource_ids=None,
             config, row['operation_id'], principals,
             _known_operations(), extra_known=extra_known_principals,
             known_error=principal_known_error)
+    # §70確認付き許可。明示拒否・スイッチ・資源拒否が最優先で、
+    # 拒否がある場合はconfirm理由を重ねない。
+    confirm_reasons = [] if (alias in _SWITCH_EXEMPT
+                             or switch_reasons or resource_reasons
+                             or principal_reasons) else \
+        principal_confirm_reasons(
+            config, row['operation_id'], principals,
+            _known_operations(), extra_known=extra_known_principals,
+            known_error=principal_known_error)
     enforcement = {'all': 'common', 'conditional': 'legacy',
                    'none': 'none'}[mode]
-    if switch_reasons or resource_reasons or principal_reasons:
+    if switch_reasons or resource_reasons or principal_reasons \
+            or confirm_reasons:
         enforcement = 'common'
     gate_reasons = reasons if mode == 'all' else []
     return {'registered': True, 'alias': alias,
             'operation_id': row['operation_id'],
             'feature_id': row['feature_id'],
             'allowed': not switch_reasons and not resource_reasons
-            and not principal_reasons
+            and not principal_reasons and not confirm_reasons
             and (mode != 'all' or not blocked),
+            'confirmation_required': bool(confirm_reasons),
+            'confirmation_reasons': confirm_reasons,
             'gate_mode': mode, 'enforcement': enforcement,
             'gates': list(row['gates']), 'blocked_gates': blocked,
             'switch_blocked': bool(switch_reasons),
@@ -391,7 +407,7 @@ def authorize_alias(config, alias, resource_ids=None,
             'principal_blocked': bool(principal_reasons),
             'principal_ids': principals,
             'reasons': switch_reasons + resource_reasons
-            + principal_reasons + gate_reasons}
+            + principal_reasons + confirm_reasons + gate_reasons}
 
 
 def authorize_operation(config, operation_id, resource_ids=None,
@@ -431,9 +447,20 @@ def authorize_operation(config, operation_id, resource_ids=None,
             config, operation_id, principals, _known_operations(),
             extra_known=extra_known_principals,
             known_error=principal_known_error)
-    reasons = switch_reasons + resource_reasons + principal_reasons
+    # §70確認付き許可。拒否が最優先で、状態読取は対象外。
+    confirm_reasons = [] if (operation_id == 'service.status'
+                             or switch_reasons or resource_reasons
+                             or principal_reasons) else \
+        principal_confirm_reasons(
+            config, operation_id, principals,
+            _known_operations(), extra_known=extra_known_principals,
+            known_error=principal_known_error)
+    reasons = switch_reasons + resource_reasons + principal_reasons \
+        + confirm_reasons
     return {'registered': True, 'operation_id': operation_id,
             'feature_id': feature_id, 'allowed': not reasons,
+            'confirmation_required': bool(confirm_reasons),
+            'confirmation_reasons': confirm_reasons,
             'switch_blocked': bool(switch_reasons),
             'resource_blocked': bool(resource_reasons),
             'resource_ids': list(resource_ids or []),

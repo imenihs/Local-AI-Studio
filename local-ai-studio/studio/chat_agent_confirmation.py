@@ -7,6 +7,9 @@
 §69（D-02）で単発承認の既存等価部分として、保留へ300秒期限と
 引数全体digestへの束縛を足す。許可済み操作へ新しい確認は増やさず、
 確認が既に要る入口の提示と実行の一致だけを強める。
+§70（D-02）で主体×操作の確認付き許可（confirm）を同じ保留記録で
+満たす。同意は次ターンのユーザー発言だけが根拠であり、モデルの
+confirm=true自己申告では成立しない。
 """
 import hashlib
 import json
@@ -81,6 +84,23 @@ class ConfirmationMixin:
         """
         if not isinstance(turn, dict) or not turn.get('turn_id'):
             return
+        # §70: confirm付与の同意を引き継いだ場合は、既存確認の
+        # 同意語判定だけを行い保留を二重消費しない。引き継ぎ印は
+        # 同じturn辞書内だけにあり、同意語が合わなければ消費しない。
+        marker = turn.get('_capability_confirmed')
+        if isinstance(marker, set) and key[0] in marker:
+            text = str(turn.get('user_text') or '')
+            negations = ('やめて', 'しないで', 'するな', 'だめ', 'ダメ',
+                         '却下', '差し戻し')
+            if any(word in text and word not in keywords
+                   for word in negations):
+                raise ValueError('ユーザーの同意が確認できません')
+            if keywords and not any(word in text for word in keywords):
+                raise ValueError(
+                    'ユーザーの明示的な同意が発言から確認できません。'
+                    '同意を得てから confirm=true で再実行してください')
+            marker.discard(key[0])
+            return
         with self._pending_lock:
             pending = self._pending.get((self._turn_key(scope, turn), key))
         if pending is None:
@@ -132,3 +152,73 @@ class ConfirmationMixin:
                 'のみ confirm=true で再実行すること。')
         self._require_confirmation(scope, turn, key, self._AGREE_WORDS)
         return None
+
+    _GRANT_AGREE_WORDS = _AGREE_WORDS + (
+        '承認', '却下', '差し戻し', '反映して', '実行して', '適用して')
+    _GRANT_NEGATIONS = ('承認しない', '実行しない', 'やめて',
+                        'しないで', 'するな', 'だめ', 'ダメ')
+
+    def _capability_confirmation(self, scope, turn, name, args,
+                                 has_confirm_arg):
+        """confirm付与（§70）の提示と同意判定。
+
+        確認が要る場合は結果dict、同意が成立して実行してよい場合は
+        Noneを返す。提示は§69と同じ保留ストア・サーバ時刻・300秒
+        期限・引数全体digest束縛を使う。同意は次ターンのユーザー
+        発言だけが根拠で、同一ターン・同意語なし・否定・期限切れ・
+        引数変更では実行しない。同意成立時は保留消費と既存確認へ
+        の引き継ぎ印の設定を同じロック内で行い、二重消費しない。
+        """
+        key = ('capability_confirm',) + self._confirmation_key(name, args)
+        summary = {'tool': name,
+                   'args': {k: v for k, v in (args or {}).items()
+                            if k != 'confirm' and isinstance(
+                                v, (str, int, float, bool))},
+                   'arg_keys': sorted(
+                       k for k in (args or {}) if k != 'confirm')}
+        instruction = (
+            'この操作は確認付き許可です。要約をユーザーへ提示し、'
+            '明示同意を得た後の応答でのみ、同じ引数で再実行する'
+            'こと。引数を変えた場合は確認からやり直すこと。')
+        if not isinstance(turn, dict) or not turn.get('turn_id'):
+            # turn文脈が無い直接呼び出しでは同意の根拠が無い。
+            return {'status': 'confirmation_required',
+                    'summary': summary, 'instruction': instruction,
+                    'expires_in_seconds': self.CONFIRMATION_TTL_SECONDS}
+        now = time.time()
+        with self._pending_lock:
+            self._prune_expired_pending(now)
+            pending = self._pending.get(
+                (self._turn_key(scope, turn), key))
+            if pending is not None and \
+                    pending.get('turn_id') != turn.get('turn_id'):
+                text = str(turn.get('user_text') or '')
+                agreed = any(word in text
+                             for word in self._GRANT_AGREE_WORDS) \
+                    and not any(word in text
+                                for word in self._GRANT_NEGATIONS)
+                if agreed:
+                    # 保留消費と引き継ぎ印を原子的に行う（§70）。
+                    self._pending.pop(
+                        (self._turn_key(scope, turn), key), None)
+                    if has_confirm_arg:
+                        args['confirm'] = True
+                        marker = turn.setdefault(
+                            '_capability_confirmed', set())
+                        marker.add(name)
+                    return None
+                # 同意が無い再呼出しでは提示を更新せず、残り時間で
+                # 再提示する（同意の鮮度を延ばさない）。
+                remaining = int(self.CONFIRMATION_TTL_SECONDS
+                                - (now - pending.get('created', now)))
+                return {'status': 'confirmation_required',
+                        'summary': summary, 'instruction': instruction,
+                        'expires_in_seconds': max(0, remaining)}
+            if pending is not None:
+                remaining = int(self.CONFIRMATION_TTL_SECONDS
+                                - (now - pending.get('created', now)))
+                return {'status': 'confirmation_required',
+                        'summary': summary, 'instruction': instruction,
+                        'expires_in_seconds': max(0, remaining)}
+        return self._confirmation_required(
+            scope, turn, key, summary, instruction)

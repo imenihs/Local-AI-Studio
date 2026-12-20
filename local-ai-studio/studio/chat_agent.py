@@ -367,7 +367,8 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                 decision = authorize_operation(
                     self.config, _CAPABILITY_OPERATIONS[name],
                     principal_ids=principals)
-                if not decision['allowed']:
+                if not decision['allowed'] and not decision.get(
+                        'confirmation_required'):
                     raise ValueError('共通判定で停止: '
                                      + '; '.join(decision['reasons']))
             else:
@@ -383,6 +384,16 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                         or decision['principal_blocked']:
                     raise ValueError('共通判定で停止: '
                                      + '; '.join(decision['reasons']))
+            # §70: 主体×操作の確認付き許可は既存チャット確認で満たす。
+            # 設定した主体×操作だけが対象で、許可済み操作へ新しい
+            # 確認は増やさない。同意成立時はargsへconfirmを引き継ぐ。
+            if decision.get('confirmation_required'):
+                has_confirm = 'confirm' in TOOL_DEFINITIONS[name][1][
+                    'properties']
+                pending = self._capability_confirmation(
+                    scope, turn, name, args, has_confirm)
+                if pending is not None:
+                    return pending
             level = access_level(scope)
             connection = turn.get('development_connection') if isinstance(turn, dict) else None
             if connection is not None:

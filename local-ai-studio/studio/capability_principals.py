@@ -4,11 +4,13 @@
 # 定義の欠如を拒否と解釈しない。trueは新規付与ではなく無操作で、
 # 既存のカテゴリ・割当・所有者判定が正である。主体は認証済み主体
 # からサーバが導出し、呼出し本文からは受け入れない。
-# confirm付与・allow付与・単発/範囲承認は後続スライスで置き換える。
+# §70でconfirm付与（"confirm"・期限付きconfirm）を足す。
+# allow付与・範囲承認は後続スライスで置き換える。
 """Principal-scoped explicit deny for the common authorization check."""
 from contextvars import ContextVar
 
 from .capability_resources import _until_state
+from .permission_status import parse_deadline
 
 # 共有資格の主体。個別ユーザーは不変user_idで user:<user_id> とし、
 # 中継経由（gateway_user）と直接ログイン（user）は同一主体にする。
@@ -82,7 +84,8 @@ def principal_state(config, known_operations, now=None,
     """
     raw = _dev(config).get('capability_principal_operations')
     state = {'known_principals': known_principal_ids(extra_known),
-             'denied': [], 'expired': [], 'invalid': [],
+             'denied': [], 'expired': [], 'confirm': [],
+             'confirm_expired': [], 'invalid': [],
              'unknown_principals': [],
              'unknown_operations': [], 'map_errors': [],
              'known_error': known_error}
@@ -112,6 +115,28 @@ def principal_state(config, known_operations, now=None,
                 state['denied'].append(
                     {'principal_id': principal_id,
                      'operation_id': operation_id, 'until': None})
+            elif operations[operation_id] == 'confirm':
+                # §70確認付き許可。期限なし。
+                state['confirm'].append(
+                    {'principal_id': principal_id,
+                     'operation_id': operation_id, 'until': None})
+            elif isinstance(operations[operation_id], dict) and \
+                    operations[operation_id].get('effect') == 'confirm':
+                # §70期限付きconfirm。期限後は確認なしの既存実効へ戻る。
+                confirm_state, until = _confirm_until_state(
+                    operations[operation_id], now=now)
+                if confirm_state == 'active':
+                    state['confirm'].append(
+                        {'principal_id': principal_id,
+                         'operation_id': operation_id, 'until': until})
+                elif confirm_state == 'expired':
+                    state['confirm_expired'].append(
+                        {'principal_id': principal_id,
+                         'operation_id': operation_id, 'until': until})
+                else:
+                    state['invalid'].append(
+                        {'principal_id': principal_id,
+                         'operation_id': operation_id})
             elif isinstance(operations[operation_id], dict):
                 # 期限付き拒否。期限内は拒否中、期限後は拒否なし。
                 until_state, until = _until_state(
@@ -182,5 +207,55 @@ def principal_block_reasons(config, operation_id, principal_ids,
             reasons.append(
                 '主体 ' + principal_id + ' の操作 ' + operation_id
                 + ' のcapability_principal_operations値が'
-                '真偽でないため実効は無効')
+                '真偽・confirmでないため実効は無効')
+    return reasons
+
+
+def _confirm_until_state(value, now=None):
+    """期限付きconfirmの値判定（§70）。
+
+    {effect: confirm, until: ISO8601} だけを正とし、余分なキー・
+    until欠落・不正な期限は誤記で確認付きのつもりを防ぐため
+    invalidに倒す（当該操作だけ実効無効）。
+    """
+    if set(value) != {'effect', 'until'}:
+        return 'invalid', None
+    until = value.get('until')
+    if not isinstance(until, str) or not until.strip():
+        return 'invalid', None
+    text = until.strip()
+    expired, invalid = parse_deadline(text, now=now)
+    if invalid:
+        return 'invalid', None
+    return ('expired' if expired else 'active'), text
+
+
+def principal_confirm_reasons(config, operation_id, principal_ids,
+                              known_operations, extra_known=None,
+                              known_error=None):
+    """この主体×操作の確認付き許可（confirm）の理由一覧（§70）。
+
+    明示拒否・不正の判定は principal_block_reasons が正であり、
+    呼び出し側は拒否を最優先してから本理由を使う。共通判定は
+    呼出し引数のconfirmフラグを読まない。確認の成立はチャット
+    確認の明示同意だけであり、自己申告では通らない。
+    """
+    if not principal_ids:
+        return []
+    state = principal_state(
+        config, known_operations,
+        extra_known=list(extra_known or []) + list(principal_ids),
+        known_error=known_error)
+    confirm = {(row['principal_id'], row['operation_id']):
+               row.get('until') for row in state['confirm']}
+    reasons = []
+    for principal_id in principal_ids:
+        if (principal_id, operation_id) in confirm:
+            until = confirm[(principal_id, operation_id)]
+            reasons.append(
+                'APPROVAL_REQUIRED: 主体 ' + principal_id + ' の操作 '
+                + operation_id + ' は確認付き許可（confirm）です'
+                + ('（期限 ' + until + '）' if until else '')
+                + '。チャット確認で内容を提示し、明示同意を得て'
+                'ください')
     return reasons
