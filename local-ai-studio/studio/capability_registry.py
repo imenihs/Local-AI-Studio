@@ -5,6 +5,9 @@
 # 既存ゲートの必要条件のANDであり、既存権限の実効は変えない。
 # mode依存（conditional）とゲートなし（none）は従来経路のまま。
 # §57で機能/操作スイッチ（未設定=有効、明示無効のみ停止）を追加。
+# §58でMCP aliasを持たない正規操作のスイッチ判定
+# （authorize_operation）を追加し、REST同等入口・チャット入口も
+# 同じ共通判定へ寄せる。
 """Capability registry: canonical operation descriptors for MCP entry points."""
 from .permission_status import permission_status
 
@@ -171,6 +174,19 @@ def _effective_map(config):
     return effective, reasons
 
 
+# MCP aliasを持たない正規操作（operation_id→feature_id）。チャット固有
+# ツールやWeb UI操作が到達する操作で、スイッチの既知操作として登録する。
+# ここに無いと未知キー扱いになり、無効化設定が黙って効かない（§58）。
+_EXTRA_OPERATIONS = {
+    'candidate.delete_path': 'candidate',
+    'candidate.discard': 'candidate',
+    'exec.cancel': 'execution',
+    'git.revert': 'git',
+    'release.apply': 'release',
+    'release.rollback': 'release',
+}
+
+
 # 状態読取は誤設定の診断入口であり、スイッチで締め出さない（§57）。
 # falseを設定しても効かず、その旨をhealthのswitchesに出す。
 _SWITCH_EXEMPT = frozenset(
@@ -204,8 +220,10 @@ def _switch_state(config):
     features, feature_error = _switch_map(dev, 'capability_features')
     operations, operation_error = _switch_map(
         dev, 'capability_operations')
-    known_features = {row[2] for row in _DESCRIPTORS}
-    known_operations = {row[1] for row in _DESCRIPTORS}
+    known_features = ({row[2] for row in _DESCRIPTORS}
+                      | set(_EXTRA_OPERATIONS.values()))
+    known_operations = ({row[1] for row in _DESCRIPTORS}
+                        | set(_EXTRA_OPERATIONS))
     disabled_features, invalid_features = [], []
     for key in sorted(features):
         if key not in known_features:
@@ -296,6 +314,32 @@ def authorize_alias(config, alias):
             'gates': list(row['gates']), 'blocked_gates': blocked,
             'switch_blocked': bool(switch_reasons),
             'reasons': switch_reasons + gate_reasons}
+
+
+def authorize_operation(config, operation_id):
+    """operation_id単位のスイッチ判定（§58）。
+
+    MCP aliasを持たない入口（チャット固有ツール・Web UI操作）用。
+    既存allow_*ゲートはalias側の判定が正であり、ここでは機能/操作
+    スイッチ（未設定=有効、明示無効のみ停止）だけを評価する。
+    未知operationは未登録として拒否材料を返す。"""
+    feature_id = _EXTRA_OPERATIONS.get(operation_id)
+    if feature_id is None:
+        for row in descriptors():
+            if row['operation_id'] == operation_id:
+                feature_id = row['feature_id']
+                break
+    if feature_id is None:
+        return {'registered': False, 'operation_id': operation_id,
+                'allowed': False,
+                'reasons': ['未登録の操作です。Descriptorへ登録してから'
+                            '公開してください']}
+    row = {'alias': '', 'operation_id': operation_id,
+           'feature_id': feature_id}
+    reasons = _switch_block_reasons(_switch_state(config), row)
+    return {'registered': True, 'operation_id': operation_id,
+            'feature_id': feature_id, 'allowed': not reasons,
+            'switch_blocked': bool(reasons), 'reasons': reasons}
 
 
 def registry_summary(config, entry_names=None):

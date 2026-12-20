@@ -26,7 +26,7 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
 from .agent_server import AgentError
 from .full_regression import health_summary as full_regression_summary
 from .permission_status import effective_permission, permission_status
-from .capability_registry import authorize_alias, registry_summary as capability_registry_summary
+from .capability_registry import authorize_alias, authorize_operation, registry_summary as capability_registry_summary
 from .promotion import promote_candidate
 from .studio_control import StudioControl
 from .chat_agent import ChatAgentTools
@@ -81,6 +81,20 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 and p.get('role') != 'admin':
             return p
         return None
+    # §58共通判定: REST同等入口もMCPと同じスイッチ判定を通す。
+    # allow_*必要条件は他入口の既存ゲート（admin・確認等）と異なるため
+    # ここでは強制せず、スイッチ明示無効だけを止める（実効不変）。
+    # 既存の所有者・割当・確認判定へのANDであり置き換えない。
+    # 未設定時は実効不変。管理設定・正式反映承認面・エージェント
+    # 内部配送は対象外（診断・復旧と実行中配送を締め出さない）。
+    def _require_capability(alias):
+        decision=authorize_alias(config,alias)
+        if decision['switch_blocked']:
+            raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
+    def _require_operation(operation_id):
+        decision=authorize_operation(config,operation_id)
+        if not decision['allowed']:
+            raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     def _require_grant(request,workspace):
         p=_individual(request)
         if p is None:return None
@@ -214,13 +228,16 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             await asyncio.gather(policy_task,return_exceptions=True)
 
     @app.get('/api/v1/vram/policy')
-    async def vram_policy():return await refresh_policy()
+    async def vram_policy():
+        _require_capability('get_vram_policy');return await refresh_policy()
     @app.get('/api/v1/vram')
-    async def vram():return await gpu()
+    async def vram():
+        _require_capability('get_vram_status');return await gpu()
     @app.post('/api/v1/vram/benchmark')
     # ベンチマークは明示実行のみ。モデルとコンテキストは設定上限内の
     # 既定候補からだけ選べ、GPUロックで通常推論と競合させない。
     async def benchmark(p:dict):
+        _require_capability('benchmark_vram')
         if probe is None:raise HTTPException(503,'Benchmark unavailable')
         alias=p.get('model');ctx=p.get('num_ctx')
         kind=p.get('kind','short')
@@ -237,6 +254,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return result
     @app.get('/api/v1/vram/history')
     def vram_history():
+        _require_capability('get_vram_history')
         with closing(db()) as c:rows=[r[0] for r in c.execute('SELECT measurement FROM vram_measurements ORDER BY id DESC LIMIT 30')]
         return [rec if rec is not None else {'data_corrupt':True,'error':'measurement record is not a JSON object'} for rec in (_measurement_record(row) for row in rows)]
     @app.post('/api/v1/delegate')
@@ -244,6 +262,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # ValueError は400、未知IDは404へ写すだけに留める。
     # ここに個別の許可判定を増やすと、MCP側と基準がずれる危険がある。
     async def delegate(p:dict,request:Request):
+        # generalはMCP aliasが無いためoperation単位で判定する（§58）。
+        if p.get('role') in ('planning','code','design','review','test_design'):
+            _require_capability('delegate_'+p['role'])
+        elif p.get('role')=='general':_require_operation('model.delegate')
         if p.get('workspace') is not None:_require_grant(request,p.get('workspace'))
         elif _individual(request) is not None and p.get('files'):_require_grant(request,'self')
         try:return await specialist(p.get('role'),p.get('prompt'),workspace=p.get('workspace'),files=p.get('files'),model=p.get('model'),thinking=p.get('thinking'),budget_class=p.get('budget_class'),budget_seconds=p.get('budget_seconds'),purpose=p.get('purpose'),acceptance=p.get('acceptance'),output_format=p.get('output_format','prose'),session_id=p.get('session_id'),async_mode=p.get('async_mode',False))
@@ -251,26 +273,28 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/verify')
     async def verify(p:dict):
+        _require_capability('verify_code')
         if not isinstance(p.get('name'),str) or not isinstance(p.get('text'),str) or len(p['text'])>200000:raise HTTPException(400,'name and bounded text required')
         return verify_text(p['name'],p['text'])
     @app.get('/api/v1/dev/workspaces/{workspace}/files')
     def list_sources(workspace:str,request:Request):
-        _require_grant(request,workspace)
+        _require_grant(request,workspace);_require_capability('list_workspace_files')
         try:return jobs.workspace_files(workspace)
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/read-source')
     def read_source(p:dict,request:Request):
-        _require_grant(request,p.get('workspace','self'))
+        _require_grant(request,p.get('workspace','self'));_require_capability('read_workspace_source')
         try:return jobs.read_source(p.get('workspace','self'),p.get('file'),p.get('start',1),p.get('end',120))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs',status_code=202)
     async def submit(p:dict,request:Request):
+        _require_capability('submit_development_job')
         payload,owner_id=_execution_payload(request,p)
         try:return jobs.submit(payload,owner_id=owner_id)
         except (ValueError,KeyError,OSError) as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/jobs/{id}')
     def status(id:str,request:Request):
-        _require_own_job(request,id)
+        _require_own_job(request,id);_require_capability('get_development_job')
         try:return jobs.get(id)
         except KeyError:raise HTTPException(404,'Unknown job')
     @app.get('/api/v1/dev/jobs')
@@ -279,6 +303,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         # 個別ユーザーで本人IDが無い場合は全件へ倒さず閉じる。
         if p is not None and not p.get('user_id'):
             raise HTTPException(403,'開発権限がありません')
+        _require_capability('list_development_jobs')
         try:
             # 本人フィルタは取得層（SQL）でLIMIT前に効かせる。
             return jobs.list(limit,offset,status,q,
@@ -286,13 +311,13 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except ValueError as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/jobs/{id}/events')
     def job_events(id:str,request:Request,after:int=0,limit:int=100):
-        _require_own_job(request,id)
+        _require_own_job(request,id);_require_capability('get_development_events')
         try:return jobs.events(id,after,limit)
         except KeyError:raise HTTPException(404,'Unknown job')
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs/{id}/retry',status_code=202)
     async def retry(id:str,p:dict,request:Request):
-        _require_own_job(request,id)
+        _require_own_job(request,id);_require_capability('retry_development_job')
         if _individual(request) is not None:
             if p.get('confirm') is not True:raise HTTPException(400,'実行前確認が必要です（confirm=true）')
             if p.get('auto_promote') or p.get('remote'):raise HTTPException(403,'個別ユーザーはauto_promote/remoteを使えません')
@@ -302,12 +327,13 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except (ValueError,OSError) as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs/{id}/source')
     def candidate_source(id:str,p:dict,request:Request):
-        _require_own_job(request,id)
+        _require_own_job(request,id);_require_capability('read_candidate_source')
         try:return jobs.candidate_source(id,p.get('file'),p.get('start',1),p.get('end',120))
         except KeyError:raise HTTPException(404,'Unknown job')
         except (ValueError,OSError) as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/ide-diagnostics')
-    def ide_diagnostics():return jobs.events_store.ide_history()
+    def ide_diagnostics():
+        _require_capability('get_ide_diagnostics');return jobs.events_store.ide_history()
     @app.get('/api/v1/dev/health')
     # ヘルス情報は有効化フラグや件数などのメタ情報のみを返し、
     # 鍵や設定値そのものは含めない。外部から到達範囲を確認するための面。
@@ -315,23 +341,28 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return {'version':APP_VERSION,'development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':effective_permission(config.get('development',{}),'allow_source_read'),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':effective_permission(config.get('development',{}),'allow_supervisor_patch'),'deterministic_patch_enabled':jobs.deterministic_patch_enabled(),'auto_promote_enabled':effective_permission(config.get('development',{}),'allow_auto_promote'),'mcp_restart_enabled':control.restart_enabled(),'supervisor_patch_max_files':jobs.supervisor_patch_max_files(),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch','deterministic_patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'git_pull_enabled':git.settings()[0] and git.pull_enabled(),'git_push_enabled':git.settings()[0] and git.push_enabled(),'web_tools':['read_web_page','summarize_web_page','fetch_url_raw'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config),'permissions':permission_status(config),'capability_registry':capability_registry_summary(config,[t['name'] for t in build_mcp_tools()]),'full_regression':full_regression_summary(base),'work_branch_configured':bool(str(config.get('development',{}).get('work_branch') or '').strip()),'record_stores':delegate_service.record_health(),'delegation':{'models':[{'alias':a,'thinking_supported':a in config.get('thinking_models',['qwen','gemma'])} for a in sorted(config.get('models',{}))],'role_models':{r:delegation_model(r,config) for r in DELEGATION_ROLES if _role_model_ok(r,config)}},'remote':remote.status()}
     @app.post('/api/v1/dev/workflows',status_code=202)
     async def submit_workflow(p:dict):
+        _require_capability('submit_development_workflow')
         try:return workflows.submit(p)
         except (ValueError,OSError,KeyError) as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/workflows')
     def list_workflows(limit:int=30,offset:int=0):
+        _require_capability('list_development_workflows')
         try:return workflows.list(limit,offset)
         except ValueError as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/workflows/{id}')
     def get_workflow(id:str):
+        _require_capability('get_development_workflow')
         try:return workflows.get(id)
         except KeyError:raise HTTPException(404,'Unknown workflow')
     @app.post('/api/v1/dev/workflows/{id}/resume',status_code=202)
     async def resume_workflow(id:str):
+        _require_capability('resume_development_workflow')
         try:return workflows.resume(id)
         except KeyError:raise HTTPException(404,'Unknown workflow')
         except ValueError as e:raise HTTPException(400,str(e))
     @app.delete('/api/v1/dev/workflows/{id}')
     async def cancel_workflow(id:str):
+        _require_capability('cancel_development_workflow')
         try:return workflows.cancel(id)
         except KeyError:raise HTTPException(404,'Unknown workflow')
     @app.get('/dev')
@@ -357,7 +388,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         app.get('/static/'+_name)(_serve_static)
     @app.get('/api/v1/dev/jobs/{id}/diff')
     def job_diff(id:str,request:Request,offset:int=0,limit:int=12000):
-        _require_own_job(request,id)
+        _require_own_job(request,id);_require_capability('get_development_diff')
         try:return jobs.diff(id,offset,limit)
         except KeyError:raise HTTPException(404,'Unknown job')
         except ValueError as e:raise HTTPException(400,str(e))
@@ -379,29 +410,29 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 許可ネットワーク直接アクセス、または admin ユーザセッションだけ許可する。任意コマンドは受けない。
     @app.get('/api/v1/dev/git/status')
     def git_ui_status(request:Request,workspace:str|None=None,limit:int=20):
-        _require_allowed_network(request)
+        _require_allowed_network(request);_require_capability('git_status')
         try:return git_for(workspace).ui_status(limit)
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/dev/git/diff')
     def git_ui_diff(p:dict,request:Request):
-        _require_allowed_network(request)
+        _require_allowed_network(request);_require_capability('git_diff')
         try:return git_for(p.get('workspace')).diff(p.get('paths'),bool(p.get('staged',False)),p.get('commit'),p.get('offset',0),p.get('limit',12000))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/dev/git/commit')
     def git_ui_commit(p:dict,request:Request):
-        _require_allowed_network(request)
+        _require_allowed_network(request);_require_capability('git_commit')
         if p.get('confirm') is not True:raise HTTPException(400,'コミットには確認（confirm=true）が必要です')
         try:return git_for(p.get('workspace')).commit(p.get('paths'),p.get('message'))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/dev/git/revert')
     def git_ui_revert(p:dict,request:Request):
-        _require_allowed_network(request)
+        _require_allowed_network(request);_require_operation('git.revert')
         if p.get('confirm') is not True:raise HTTPException(400,'revertには確認（confirm=true）が必要です')
         try:return git_for(p.get('workspace')).revert(p.get('commit'))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.delete('/api/v1/dev/jobs/{id}')
     async def cancel(id:str,request:Request):
-        _require_own_job(request,id)
+        _require_own_job(request,id);_require_capability('cancel_development_job')
         try:return jobs.cancel(id)
         except KeyError:raise HTTPException(404,'Unknown job')
     # MCPツール定義は studio/mcp_tools.py（設計ID Rで分割）。
@@ -483,26 +514,32 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return renamed
     @app.post('/api/v1/remote/ssh/plan')
     def remote_ssh_plan(p:dict):
+        _require_capability('ssh_plan')
         try:return remote.ssh_plan(p['target'],p['job_id'],p.get('files') or [],p.get('profile'),p.get('base_sha'))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/ssh/operation')
     async def remote_ssh_operation(p:dict):
+        _require_capability('ssh_operation')
         try:return await asyncio.to_thread(remote.ssh_operation,p['target'],p['operation'],p.get('params'),p.get('job_id'),p.get('base_sha'),p.get('files'))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.get('/api/v1/remote/agent/jobs')
     def remote_agent_jobs(agent_id:str|None=None,status:str|None=None,limit:int=50):
+        _require_capability('agent_list_jobs')
         try:return {'jobs':remote.agent_jobs(agent_id,status,limit)}
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/agent/jobs')
     def remote_agent_submit(p:dict):
+        _require_capability('agent_submit_operation')
         try:return remote.agent_submit(p['agent_id'],p['operation'],p.get('args'),p.get('operation_id'))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.delete('/api/v1/remote/agent/jobs/{job_id}')
     def remote_agent_cancel(job_id:str):
+        _require_capability('agent_cancel_job')
         try:return remote.agent_cancel(job_id)
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/github/verify')
     async def remote_github_verify(p:dict):
+        _require_capability('github_verify_sha')
         try:return await asyncio.to_thread(remote.github_verify,p['source'],p['sha'],p['job_id'],p.get('profile','default'))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     # B方式の出口実行REST。書き込みは allow_github_write + confirm=true が
@@ -510,22 +547,27 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # /api/v1/remote/ 配下として operator の remote カテゴリになる。
     @app.post('/api/v1/remote/github/exit-status')
     async def remote_github_exit_status(p:dict):
+        _require_capability('github_exit_status')
         try:return await asyncio.to_thread(remote.github_exit_status,p['source'],p.get('job_id'),p.get('profile','default'))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/github/branch/create')
     async def remote_github_branch_create(p:dict):
+        _require_capability('github_create_work_branch')
         try:return await asyncio.to_thread(remote.github_create_branch,p['source'],p['base_sha'],p['job_id'],p.get('confirm',False),p.get('dry_run',False))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/github/pull-request/create')
     async def remote_github_pr_create(p:dict):
+        _require_capability('github_create_pull_request')
         try:return await asyncio.to_thread(remote.github_create_pr,p['source'],p['sha'],p['job_id'],p['title'],p.get('body',''),p.get('profile','default'),p.get('confirm',False),p.get('dry_run',False))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/github/pull-request/merge')
     async def remote_github_pr_merge(p:dict):
+        _require_capability('github_merge_pull_request')
         try:return await asyncio.to_thread(remote.github_merge_pr,p['source'],p['pr_number'],p['sha'],p['job_id'],p.get('profile','default'),p.get('method','merge'),p.get('confirm',False),p.get('dry_run',False))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/github/branch/delete')
     async def remote_github_branch_delete(p:dict):
+        _require_capability('github_delete_work_branch')
         try:return await asyncio.to_thread(remote.github_delete_branch,p['source'],p.get('sha'),p.get('job_id'),p.get('confirm',False),p.get('dry_run',False))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     # エージェント側からの外向きpolling用。認証はMCP共通キーと分離し、Agent単位トークンで検証する。

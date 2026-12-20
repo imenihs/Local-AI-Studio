@@ -56,6 +56,7 @@ from .chat_agent_definitions import (ADMIN_ONLY_TOOLS, ALL_TOOLS,
 from .chat_agent_execution import ExecutionMixin
 from .chat_agent_jobs import JobSubmitMixin
 from .chat_agent_tests import CandidateTestsMixin
+from .capability_registry import authorize_alias, authorize_operation
 
 # 機能分割後も既存 import（engine・integration・tests 等）がそのまま
 # 使えるよう、公開シンボルはこのモジュールから再 export する。
@@ -68,6 +69,19 @@ __all__ = [
     'access_level', 'allowed_tool_names', 'chat_agent_config',
     'parse_tool_call', 'tool_definitions',
 ]
+
+
+# §58共通判定への対応表。同名ツールはMCP alias、チャット固有ツールは
+# operation_idで判定する。未設定時は実効不変で、既存の権限・確認判定
+# へのANDとしてだけ働く。
+_CAPABILITY_OPERATIONS = {
+    'run_candidate_tests': 'exec.test',
+    'get_candidate_test_result': 'task.read',
+    'reject_candidate_job': 'task.reject',
+    'approve_candidate_job': 'release.apply',
+    'get_execution_result': 'task.read',
+}
+_CAPABILITY_ALIASES = {'submit_candidate_patch': 'submit_supervisor_patch'}
 
 
 class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
@@ -302,6 +316,21 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                 raise ValueError('Tool not available for this account: %s' % (name,))
             if not isinstance(args, dict):
                 raise ValueError('tool arguments must be an object')
+            # §58: MCP/RESTと同じスイッチ判定。明示無効では理由付きで
+            # 止め、他操作は継続する。allow_*はチャットの既存ゲート
+            # （admin・確認）と異なるためここでは強制しない。
+            if name in _CAPABILITY_OPERATIONS:
+                decision = authorize_operation(
+                    self.config, _CAPABILITY_OPERATIONS[name])
+                if not decision['allowed']:
+                    raise ValueError('共通判定で停止: '
+                                     + '; '.join(decision['reasons']))
+            else:
+                decision = authorize_alias(
+                    self.config, _CAPABILITY_ALIASES.get(name, name))
+                if decision['switch_blocked']:
+                    raise ValueError('共通判定で停止: '
+                                     + '; '.join(decision['reasons']))
             level = access_level(scope)
             connection = turn.get('development_connection') if isinstance(turn, dict) else None
             if connection is not None:
