@@ -150,6 +150,92 @@ def progress_summary(sink, partial_chars=0, elapsed_seconds=0.0):
                                       if elapsed >= 1.0 else None),
     }
 
+# 推論試行の記録（設計ID T、DESIGN_IN_PROGRESS T 対策3）。
+# engine.checked は上限到達（length）で上限を倍にして作り直すが、従来は
+# 途中の試行の終わり方が記録に残らず、作り直しの頻度・捨てた時間・実測
+# 速度を後から確かめられなかった。phase sink の 'inference_attempts' に
+# 試行ごとの上限・終了理由・トークン数・速度を積み、委任記録へ写す。
+# thinking_frames / content_frames は Ollama のストリーム断片数で、ほぼ
+# トークン数に相当する近似値（Ollama は思考と本文の内訳を返さないため）。
+# generation_tokens 等の正確な値は、完了フレームが届いた試行だけに付く。
+INFERENCE_ATTEMPTS_MAX = 10
+
+def _ns_seconds(value):
+    return (round(value / 1e9, 3)
+            if isinstance(value, (int, float)) and value >= 0 else None)
+
+def _per_second(count, duration_ns):
+    if (isinstance(count, (int, float)) and isinstance(duration_ns, (int, float))
+            and duration_ns > 0):
+        return round(count / (duration_ns / 1e9), 2)
+    return None
+
+def start_inference_attempt(sink, attempt, plan):
+    """推論試行の開始を記録する。sink が無ければ何もしない。"""
+    if sink is None:
+        return
+    plan = plan if isinstance(plan, dict) else {}
+    options = plan.get('options') if isinstance(plan.get('options'), dict) else {}
+    records = sink.setdefault('inference_attempts', [])
+    records.append({
+        'attempt': int(attempt) + 1,
+        'num_predict': options.get('num_predict'),
+        'num_ctx': options.get('num_ctx'),
+        'think': bool(plan.get('think')),
+        'finish': 'running',
+        'thinking_frames': 0,
+        'content_frames': 0,
+        # 経過計算用の単調時計。記録へ写すときに取り除く。
+        '_started': time.monotonic()})
+    del records[:-INFERENCE_ATTEMPTS_MAX]
+
+def count_inference_frame(sink, thinking=False, content=False):
+    records = (sink or {}).get('inference_attempts')
+    if not records:
+        return
+    if thinking:
+        records[-1]['thinking_frames'] += 1
+    if content:
+        records[-1]['content_frames'] += 1
+
+def finish_inference_attempt(sink, finish, frame=None):
+    """実行中の最新試行を終了理由と Ollama の実測値で閉じる。"""
+    records = (sink or {}).get('inference_attempts')
+    if not records or records[-1].get('finish') != 'running':
+        return
+    record = records[-1]
+    record['finish'] = str(finish)
+    record['elapsed_seconds'] = round(
+        time.monotonic() - record.get('_started', time.monotonic()), 3)
+    data = frame if isinstance(frame, dict) else {}
+    if isinstance(data.get('eval_count'), int):
+        record['generation_tokens'] = data['eval_count']
+    if isinstance(data.get('prompt_eval_count'), int):
+        record['prompt_tokens'] = data['prompt_eval_count']
+    rates = {'generation_tps': _per_second(data.get('eval_count'), data.get('eval_duration')),
+             'prompt_tps': _per_second(data.get('prompt_eval_count'),
+                                       data.get('prompt_eval_duration')),
+             'load_seconds': _ns_seconds(data.get('load_duration'))}
+    record.update({k: v for k, v in rates.items() if v is not None})
+
+def take_inference_attempts(sink, terminal):
+    """記録用の写しを返し、sink 側を空にする。
+
+    取消・時間切れ・例外で完了フレームが届かなかった試行は、呼び出し側が
+    知っている終わり方（terminal）で閉じる。
+    """
+    records = (sink or {}).pop('inference_attempts', None) or []
+    out = []
+    for record in records:
+        item = dict(record)
+        started = item.pop('_started', None)
+        if item.get('finish') == 'running':
+            item['finish'] = terminal
+            if isinstance(started, float):
+                item['elapsed_seconds'] = round(time.monotonic() - started, 3)
+        out.append(item)
+    return out
+
 def classify_delegate_failure(error):
     """例外から (原因コード, 再試行案内) を返す。未知は model_error。"""
     text=str(error);low=text.lower();name=type(error).__name__

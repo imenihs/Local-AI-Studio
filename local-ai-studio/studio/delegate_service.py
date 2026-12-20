@@ -15,7 +15,7 @@ from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure,
                          delegate_failure_message,
                          model_for as delegation_model, new_partial_sink,
                          partial_answer_of, progress_summary,
-                         record_phase,
+                         record_phase, take_inference_attempts,
                          validate_override)
 from .delegation_session import (EXTENSION_RATIO, ResourceWaitTimeout,
                                  SessionStore, evidence_ref_checks,
@@ -355,6 +355,15 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
         manifest_paths = {f['path'] for f in manifest_files if f.get('supplied')}
         if instructions is not None:
             manifest_paths.update(f['path'] for f in instructions['files'])
+        # 生成1回分の記録に、その回の推論試行（上限到達による作り直しを
+        # 含む）を付ける（設計ID T）。完了フレームが届かなかった試行は
+        # terminal の終わり方で閉じる。推論に入らなかった回は付けない。
+        def _generate_entry(entry, terminal):
+            inference = take_inference_attempts(phase, terminal)
+            if inference:
+                entry['inference'] = inference
+            return entry
+
         def _save_progress(sink, phase):
             partial, _tr = partial_answer_of(sink)
             partial = self.jobs.events_store.clean(partial)
@@ -383,6 +392,8 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             if sid in self._active:
                 self._active[sid]['sink'] = sink
             attempt_started = time.monotonic()
+            # 前の回の試行記録を持ち越さない。
+            phase.pop('inference_attempts', None)
             remaining = budget_total - counted_total
             if remaining <= 0:
                 final_status = 'partial' if answer else 'budget_exceeded'
@@ -400,11 +411,12 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 final_status = 'waiting_resource'
                 failure_code = 'resource_wait_timeout'
                 last_error = str(e)[:500]
-                attempts.append({'kind': 'generate',
+                attempts.append(_generate_entry({'kind': 'generate',
                                  'status': 'waiting_resource',
                                  'error': last_error,
                                  'elapsed_seconds': round(
-                                     time.monotonic() - attempt_started, 3)})
+                                     time.monotonic() - attempt_started, 3)},
+                                 'waiting_resource'))
                 break
             except asyncio.TimeoutError:
                 partial, _tr = partial_answer_of(sink)
@@ -415,19 +427,19 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 counted_total = budget_total
                 final_status = 'partial' if answer else 'budget_exceeded'
                 failure_code = 'deadline_exceeded'
-                attempts.append({'kind': 'generate', 'status': final_status,
+                attempts.append(_generate_entry({'kind': 'generate', 'status': final_status,
                                  'elapsed_seconds': round(time.monotonic() - attempt_started, 3),
-                                 'partial_chars': len(answer)})
+                                 'partial_chars': len(answer)}, 'budget_exceeded'))
                 break
             except asyncio.CancelledError:
                 # 取消入口（§31）・資源待ち取消のどちらでも到達点を
                 # 残す。最終状態が既に記録済みなら上書きしない。
                 partial, _tr = partial_answer_of(sink)
                 partial = self.jobs.events_store.clean(partial or answer)
-                attempts.append({'kind': 'generate', 'status': 'cancelled',
+                attempts.append(_generate_entry({'kind': 'generate', 'status': 'cancelled',
                                  'elapsed_seconds': round(
                                      time.monotonic() - attempt_started, 3),
-                                 'partial_chars': len(partial)})
+                                 'partial_chars': len(partial)}, 'cancelled'))
                 self._sessions.update_if_status(
                     sid, 'running', status='cancelled', phase='done',
                     failure_code='cancelled_by_caller', attempts=attempts,
@@ -454,15 +466,16 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 final_status = ('model_idle' if code == 'model_idle'
                                 else 'partial' if answer else 'failed')
                 last_error = str(e)[:500]
-                attempts.append({'kind': 'generate', 'status': final_status,
+                attempts.append(_generate_entry({'kind': 'generate', 'status': final_status,
                                  'error': last_error,
-                                 'elapsed_seconds': round(time.monotonic() - attempt_started, 3)})
+                                 'elapsed_seconds': round(time.monotonic() - attempt_started, 3)},
+                                 'error'))
                 break
-            attempts.append({'kind': 'generate', 'status': 'answered',
+            attempts.append(_generate_entry({'kind': 'generate', 'status': 'answered',
                              'elapsed_seconds': round(time.monotonic() - attempt_started, 3),
                              'answer_chars': len(answer),
                              'thinking_chars': phase.get(
-                                 'thinking_chars', 0)})
+                                 'thinking_chars', 0)}, 'stop'))
             # 追加取得・形式検証は delegate_loop へ分割（§34）。
             # 可変コレクションは共有し、スカラーは戻り値で受け取る。
             (action, current_prompt, budget_total, extended, fetches,

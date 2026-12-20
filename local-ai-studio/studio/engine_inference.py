@@ -10,8 +10,10 @@ import json
 import httpx
 
 from .context import ceiling as _context_ceiling, plan as _context_plan
-from .delegation import (record_partial_answer, record_phase,
-                         record_thinking, reset_partial_answer)
+from .delegation import (count_inference_frame, finish_inference_attempt,
+                         record_partial_answer, record_phase,
+                         record_thinking, reset_partial_answer,
+                         start_inference_attempt)
 from .ide_protocol import context_cost
 from .inference import native_chat
 from .ollama_servers import OllamaServers
@@ -54,7 +56,9 @@ def install(S):
 
     # 推論ストリームの検品。length 到達・異常終了・空応答は Incomplete にする。
     # 再試行はユーザーに見える出力が出る前だけ（見えた後の再試行は二重表示になるため）。
-    async def checked(h,model,messages,stage='answer',request=None,buffered=False,allow_length=False,generation_cap=None,resolved_plan=None,partial_sink=None,**extra):
+    # metrics_sink を渡すと、試行ごとの上限・終了理由・トークン数・速度を
+    # 'inference_attempts' に積む（設計ID T。作り直しの頻度を記録で確かめるため）。
+    async def checked(h,model,messages,stage='answer',request=None,buffered=False,allow_length=False,generation_cap=None,resolved_plan=None,partial_sink=None,metrics_sink=None,**extra):
         # Retry only before user-visible answer content or tool calls have escaped.
         request=request or Policy()
         last_length=None
@@ -72,9 +76,11 @@ def install(S):
             done=False; visible=False; thought=False; pending=[]
             # 再試行時は前試行の部分回答を捨てる（新旧本文の混在・二重化防止）。
             reset_partial_answer(partial_sink)
+            start_inference_attempt(metrics_sink,attempt,plan)
             async for d in S.infer(h,model,messages,True,**opts,**extra):
                 if trace:trace.frame(d)
                 msg=d.get('message',{}); thought=thought or bool(msg.get('thinking'))
+                count_inference_frame(metrics_sink,thinking=bool(msg.get('thinking')),content=bool(msg.get('content')))
                 if msg.get('thinking'):
                     yield {'progress':'thinking','chars':len(msg['thinking']),'text':msg['thinking'],'attempt':attempt+1}
                 if msg.get('content') or msg.get('tool_calls'):
@@ -90,6 +96,7 @@ def install(S):
                     else:yield d
                 if d.get('done'):
                     done=True
+                    finish_inference_attempt(metrics_sink,d.get('done_reason') or 'stop',d)
                     if d.get('done_reason')=='length':
                         last_length={**d,'message':{}}
                         if allow_length and (generation_cap is not None or visible or not request.auto_retry or attempt==2):
@@ -101,7 +108,9 @@ def install(S):
                     if not visible:raise Incomplete(f'{stage}: empty response')
                     for item in pending:yield item
                     yield {**d,'message':{}};return
-            if not done:raise Incomplete(f'{stage}: upstream stream ended without done')
+            if not done:
+                finish_inference_attempt(metrics_sink,'upstream_ended')
+                raise Incomplete(f'{stage}: upstream stream ended without done')
         raise Incomplete(f'{stage}: retry exhausted')
 
     # バッファして全文を受け取る短い中間処理用（分類・要約など）。空応答は失敗として扱う。
@@ -112,7 +121,7 @@ def install(S):
         out=''
         # 読込・入力処理中はloadingとし、thinking/本文開始で移す（§33）。
         record_phase(phase_sink,'loading')
-        async for d in S.checked(h,model,messages,stage,request,buffered=True,partial_sink=partial_sink,**extra):
+        async for d in S.checked(h,model,messages,stage,request,buffered=True,partial_sink=partial_sink,metrics_sink=phase_sink,**extra):
             if phase_sink is not None:
                 # thinkingは本文を保存せず文字数だけを進展として出す（§34）。
                 if d.get('progress')=='thinking':record_thinking(phase_sink,d.get('chars'))
