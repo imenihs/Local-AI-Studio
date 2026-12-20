@@ -33,16 +33,8 @@ class ExecutionMixin:
                                  status=status, target=target,
                                  detail=detail)
 
-    @staticmethod
-    def _args_key(tool, args):
-        # 確認提示と confirm 実行で引数が1つでも違えば別物として扱う。
-        # confirm 自体は除く。ファイル本文もハッシュにだけ入り、
-        # 保留記録・監査・要約へ本文は残らない。
-        payload = {k: v for k, v in args.items() if k != 'confirm'}
-        digest = hashlib.sha256(json.dumps(
-            payload, sort_keys=True, ensure_ascii=False,
-            default=str).encode('utf-8')).hexdigest()
-        return (tool, digest)
+    # 確認キーは §69 で確認判定側（_confirmation_key）へ共通化した。
+    # 引数全体（confirm除く）のdigestであり、本文は残らない。
 
     def _execution_confirmation(self, scope, level, tool, args, turn,
                                 summary, keywords=()):
@@ -53,7 +45,7 @@ class ExecutionMixin:
         """
         if level != 'admin':
             raise ValueError('実行系ツールは admin のみ実行できます')
-        key = self._args_key(tool, args)
+        key = self._confirmation_key(tool, args)
         if args.get('confirm') is not True:
             try:
                 self._audit_record(

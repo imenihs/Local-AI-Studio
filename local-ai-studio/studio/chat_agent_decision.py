@@ -134,7 +134,11 @@ class CandidateDecisionMixin:
                 '確認し、修正指示で再候補を作ってください')
         if args.get('confirm') is not True:
             return self._confirmation_required(
-                scope, turn, ('approve', args['id']), summary,
+                scope, turn,
+                self._confirmation_key(
+                    'approve_candidate_job',
+                    {'id': args['id'],
+                     'diff_hash': result['diff_hash']}), summary,
                 '差分要約（summary.diff_summary_text をそのまま含める）・'
                 '検証要約（未実行の検証があればその旨も）を'
                 'ユーザーへ提示し、明示的な承認を得た後の応答でのみ '
@@ -144,7 +148,10 @@ class CandidateDecisionMixin:
                 '正式反映にはチャット内での確認提示とユーザーの'
                 '明示承認が必要です')
         self._require_confirmation(
-            scope, turn, ('approve', args['id']),
+            scope, turn,
+            self._confirmation_key(
+                'approve_candidate_job',
+                {'id': args['id'], 'diff_hash': result['diff_hash']}),
             ('承認', '正式反映', '反映して', '適用して', 'approve'))
         if self.promote is None:
             raise ValueError('正式反映の実行経路が接続されていません')
@@ -164,7 +171,12 @@ class CandidateDecisionMixin:
                    'reason': args.get('reason')}
         if args.get('confirm') is not True:
             return self._confirmation_required(
-                scope, turn, ('reject', args['id']), summary,
+                scope, turn,
+                self._confirmation_key(
+                    'reject_candidate_job',
+                    {'id': args['id'],
+                     'diff_hash': result['diff_hash'],
+                     'reason': args.get('reason')}), summary,
                 '差分要約（summary.diff_summary_text をそのまま含める）・'
                 '検証要約をユーザーへ提示し、明示的な却下・'
                 '差し戻し指示を得た後の応答でのみ confirm=true で'
@@ -174,7 +186,11 @@ class CandidateDecisionMixin:
                 '却下にはチャット内での確認提示とユーザーの明示指示が'
                 '必要です')
         self._require_confirmation(
-            scope, turn, ('reject', args['id']),
+            scope, turn,
+            self._confirmation_key(
+                'reject_candidate_job',
+                {'id': args['id'], 'diff_hash': result['diff_hash'],
+                 'reason': args.get('reason')}),
             ('却下', '差し戻し', '差し戻して', 'reject'))
         self._rejected[args['id']] = result['diff_hash']
         self._record_event(args['id'], 'candidate_rejected',

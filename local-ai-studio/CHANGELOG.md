@@ -11,6 +11,11 @@
 - 各候補でCHANGELOGとGitコミットを更新する。版数は形式とCHANGELOG節の一致で検証し、現在版の固定値をテストに置かない（§52）。
 - 節は版数の降順に並べる（設計ID Z、2026-12-18整理）。0.31.0節から0.9.0節は `docs/archive/CHANGELOG-0.9.0-0.31.0.md` に保持し、旧候補節0.8.0・0.7.4は末尾アーカイブ節の直前に置く。履歴は削除しない。
 
+## 0.34.64（2026-12-20）
+
+- 単発承認の既存等価部分（CAPABILITY_AUTH_DESIGN §9・§69、D-02）: チャット確認保留へ300秒期限と引数全体・候補差分への束縛を足した。期限切れconfirmは保留を消して理由付きで拒否し再提示を要求し、confirmation_required応答へ有効秒数を出す。確認キーは引数全体（confirm除く）のdigestへ統一し、承認・却下は提示時点のdiff_hash、ジョブ投入・候補パッチ・再試行・テスト実行は引数全体、実行系は同型として共通化した。提示後に引数・パッチ本文・差分が変わったconfirmは通らない。許可済み操作へ新しい確認は増やさず、同意語不一致では保留を消費せず、成功時は一回消費する。§68照合で中核D-02を進めると判定し記録した。confirm付与・allow付与・範囲承認は後続。
+- 認証後本番画面の通し確認は未実施。
+
 ## 0.34.63（2026-12-20）
 
 - 主体別grantの既存等価部分（CAPABILITY_AUTH_DESIGN §8・§67、D-01）: 主体×操作の明示拒否を共通判定へ足した。ローカル上書きの`development.capability_principal_operations`に`{principal_id: {operation_id: 真偽または{"until": ISO8601期限}}}`を置け、明示`false`と期限内の期限付き拒否だけがその主体×操作を理由付きで止める。principal_idはサーバ導出のみ（`service:mcp_key`・`service:api_key`・`service:gateway_key`・`user:<不変user_id>`、中継経由と直接ログインは同一主体）で、認証ミドルウェアのPrincipalResolver状態経由でMCP・REST・Web UI・IDE・データ操作の既存共通判定入口へANDし、チャット入口はscopeから明示する。未設定・定義なしは既存実効の維持で、`true`は無操作で新規付与しない。未知キー・不正粒度はhealthのprincipalsへ出し、状態読取・認証・内部配送は対象外。confirm付与・単発/範囲承認は後続。

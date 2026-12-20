@@ -38,7 +38,9 @@ class CandidateTestsMixin:
                    else '関係回帰（変更ファイルに関係するテストのみ）'}
         pending = self._operator_confirmation(
             scope, level, args, turn,
-            ('tests', args['id'], profile), summary)
+            self._confirmation_key(
+                'run_candidate_tests',
+                {'id': args['id'], 'test_profile': profile}), summary)
         if pending is not None:
             return pending
         with self._test_lock:
