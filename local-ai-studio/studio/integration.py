@@ -95,6 +95,17 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         decision=authorize_operation(config,operation_id)
         if not decision['allowed']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
+    # §62資源判定: 引数から資源を導出できるREST入口で、資源×操作の
+    # 明示拒否（不正値含む）だけを併せて止める。未設定時は実効不変で、
+    # allow_*必要条件は§58どおり他入口では強制しない。
+    def _require_resource(alias,args):
+        decision=authorize_alias(config,alias,resource_ids_for_alias(alias,args))
+        if decision['resource_blocked']:
+            raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
+    def _require_operation_resource(operation_id,resource_ids):
+        decision=authorize_operation(config,operation_id,resource_ids)
+        if decision['resource_blocked']:
+            raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     def _require_grant(request,workspace):
         p=_individual(request)
         if p is None:return None
@@ -264,8 +275,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     async def delegate(p:dict,request:Request):
         # generalはMCP aliasが無いためoperation単位で判定する（§58）。
         if p.get('role') in ('planning','code','design','review','test_design'):
-            _require_capability('delegate_'+p['role'])
-        elif p.get('role')=='general':_require_operation('model.delegate')
+            _require_capability('delegate_'+p['role']);_require_resource('delegate_'+p['role'],p)
+        elif p.get('role')=='general':
+            _require_operation('model.delegate')
+            if p.get('workspace'):_require_operation_resource('model.delegate',['workspace:'+str(p['workspace'])])
         if p.get('workspace') is not None:_require_grant(request,p.get('workspace'))
         elif _individual(request) is not None and p.get('files'):_require_grant(request,'self')
         try:return await specialist(p.get('role'),p.get('prompt'),workspace=p.get('workspace'),files=p.get('files'),model=p.get('model'),thinking=p.get('thinking'),budget_class=p.get('budget_class'),budget_seconds=p.get('budget_seconds'),purpose=p.get('purpose'),acceptance=p.get('acceptance'),output_format=p.get('output_format','prose'),session_id=p.get('session_id'),async_mode=p.get('async_mode',False))
@@ -278,17 +291,17 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return verify_text(p['name'],p['text'])
     @app.get('/api/v1/dev/workspaces/{workspace}/files')
     def list_sources(workspace:str,request:Request):
-        _require_grant(request,workspace);_require_capability('list_workspace_files')
+        _require_grant(request,workspace);_require_capability('list_workspace_files');_require_resource('list_workspace_files',{'workspace':workspace})
         try:return jobs.workspace_files(workspace)
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/read-source')
     def read_source(p:dict,request:Request):
-        _require_grant(request,p.get('workspace','self'));_require_capability('read_workspace_source')
+        _require_grant(request,p.get('workspace','self'));_require_capability('read_workspace_source');_require_resource('read_workspace_source',p)
         try:return jobs.read_source(p.get('workspace','self'),p.get('file'),p.get('start',1),p.get('end',120))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs',status_code=202)
     async def submit(p:dict,request:Request):
-        _require_capability('submit_development_job')
+        _require_capability('submit_development_job');_require_resource('submit_development_job',p)
         payload,owner_id=_execution_payload(request,p)
         try:return jobs.submit(payload,owner_id=owner_id)
         except (ValueError,KeyError,OSError) as e:raise HTTPException(400,str(e))
@@ -410,23 +423,23 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 許可ネットワーク直接アクセス、または admin ユーザセッションだけ許可する。任意コマンドは受けない。
     @app.get('/api/v1/dev/git/status')
     def git_ui_status(request:Request,workspace:str|None=None,limit:int=20):
-        _require_allowed_network(request);_require_capability('git_status')
+        _require_allowed_network(request);_require_capability('git_status');_require_resource('git_status',{'workspace':workspace or 'project'})
         try:return git_for(workspace).ui_status(limit)
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/dev/git/diff')
     def git_ui_diff(p:dict,request:Request):
-        _require_allowed_network(request);_require_capability('git_diff')
+        _require_allowed_network(request);_require_capability('git_diff');_require_resource('git_diff',{'workspace':p.get('workspace') or 'project'})
         try:return git_for(p.get('workspace')).diff(p.get('paths'),bool(p.get('staged',False)),p.get('commit'),p.get('offset',0),p.get('limit',12000))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/dev/git/commit')
     def git_ui_commit(p:dict,request:Request):
-        _require_allowed_network(request);_require_capability('git_commit')
+        _require_allowed_network(request);_require_capability('git_commit');_require_resource('git_commit',{'workspace':p.get('workspace') or 'project'})
         if p.get('confirm') is not True:raise HTTPException(400,'コミットには確認（confirm=true）が必要です')
         try:return git_for(p.get('workspace')).commit(p.get('paths'),p.get('message'))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/dev/git/revert')
     def git_ui_revert(p:dict,request:Request):
-        _require_allowed_network(request);_require_operation('git.revert')
+        _require_allowed_network(request);_require_operation('git.revert');_require_operation_resource('git.revert',['workspace:'+str(p.get('workspace') or 'project')])
         if p.get('confirm') is not True:raise HTTPException(400,'revertには確認（confirm=true）が必要です')
         try:return git_for(p.get('workspace')).revert(p.get('commit'))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
@@ -514,12 +527,12 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return renamed
     @app.post('/api/v1/remote/ssh/plan')
     def remote_ssh_plan(p:dict):
-        _require_capability('ssh_plan')
+        _require_capability('ssh_plan');_require_resource('ssh_plan',p)
         try:return remote.ssh_plan(p['target'],p['job_id'],p.get('files') or [],p.get('profile'),p.get('base_sha'))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/ssh/operation')
     async def remote_ssh_operation(p:dict):
-        _require_capability('ssh_operation')
+        _require_capability('ssh_operation');_require_resource('ssh_operation',p)
         try:return await asyncio.to_thread(remote.ssh_operation,p['target'],p['operation'],p.get('params'),p.get('job_id'),p.get('base_sha'),p.get('files'))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.get('/api/v1/remote/agent/jobs')
@@ -539,7 +552,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/github/verify')
     async def remote_github_verify(p:dict):
-        _require_capability('github_verify_sha')
+        _require_capability('github_verify_sha');_require_resource('github_verify_sha',p)
         try:return await asyncio.to_thread(remote.github_verify,p['source'],p['sha'],p['job_id'],p.get('profile','default'))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     # B方式の出口実行REST。書き込みは allow_github_write + confirm=true が
@@ -547,27 +560,27 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # /api/v1/remote/ 配下として operator の remote カテゴリになる。
     @app.post('/api/v1/remote/github/exit-status')
     async def remote_github_exit_status(p:dict):
-        _require_capability('github_exit_status')
+        _require_capability('github_exit_status');_require_resource('github_exit_status',p)
         try:return await asyncio.to_thread(remote.github_exit_status,p['source'],p.get('job_id'),p.get('profile','default'))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/github/branch/create')
     async def remote_github_branch_create(p:dict):
-        _require_capability('github_create_work_branch')
+        _require_capability('github_create_work_branch');_require_resource('github_create_work_branch',p)
         try:return await asyncio.to_thread(remote.github_create_branch,p['source'],p['base_sha'],p['job_id'],p.get('confirm',False),p.get('dry_run',False))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/github/pull-request/create')
     async def remote_github_pr_create(p:dict):
-        _require_capability('github_create_pull_request')
+        _require_capability('github_create_pull_request');_require_resource('github_create_pull_request',p)
         try:return await asyncio.to_thread(remote.github_create_pr,p['source'],p['sha'],p['job_id'],p['title'],p.get('body',''),p.get('profile','default'),p.get('confirm',False),p.get('dry_run',False))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/github/pull-request/merge')
     async def remote_github_pr_merge(p:dict):
-        _require_capability('github_merge_pull_request')
+        _require_capability('github_merge_pull_request');_require_resource('github_merge_pull_request',p)
         try:return await asyncio.to_thread(remote.github_merge_pr,p['source'],p['pr_number'],p['sha'],p['job_id'],p.get('profile','default'),p.get('method','merge'),p.get('confirm',False),p.get('dry_run',False))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/github/branch/delete')
     async def remote_github_branch_delete(p:dict):
-        _require_capability('github_delete_work_branch')
+        _require_capability('github_delete_work_branch');_require_resource('github_delete_work_branch',p)
         try:return await asyncio.to_thread(remote.github_delete_branch,p['source'],p.get('sha'),p.get('job_id'),p.get('confirm',False),p.get('dry_run',False))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     # エージェント側からの外向きpolling用。認証はMCP共通キーと分離し、Agent単位トークンで検証する。

@@ -13,6 +13,7 @@
 # §60でデータ操作の正規操作を登録する。
 # §61で資源×操作の明示拒否（capability_resources）を共通判定へ
 # 足す。未設定・定義なしは既存実効不変で、trueは新規付与しない。
+# §62でREST同等入口・チャット入口へも資源判定を配線する。
 """Capability registry: canonical operation descriptors for MCP entry points."""
 from .capability_resources import (resource_block_reasons,
                                    resource_ids_for_alias,
@@ -396,7 +397,7 @@ def authorize_operation(config, operation_id, resource_ids=None):
             'reasons': reasons}
 
 
-def require_operation_switch(config, operation_id):
+def require_operation_switch(config, operation_id, resource_ids=None):
     """operation単位スイッチの入口配線用helper（§59）。
 
     明示無効（不正値含む）なら理由付き403で止める。未設定時は
@@ -404,7 +405,8 @@ def require_operation_switch(config, operation_id):
     であり、置き換えない。状態読取・認証・設定保存の入口には
     配線しない（診断・復旧を締め出さないため）。
     """
-    decision = authorize_operation(config or {}, operation_id)
+    decision = authorize_operation(config or {}, operation_id,
+                                   resource_ids)
     if not decision['allowed']:
         from fastapi import HTTPException
         raise HTTPException(

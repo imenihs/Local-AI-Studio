@@ -11,6 +11,11 @@
 - 各候補でCHANGELOGとGitコミットを更新する。版数は形式とCHANGELOG節の一致で検証し、現在版の固定値をテストに置かない（§52）。
 - 節は版数の降順に並べる（設計ID Z、2026-12-18整理）。0.31.0節から0.9.0節は `docs/archive/CHANGELOG-0.9.0-0.31.0.md` に保持し、旧候補節0.8.0・0.7.4は末尾アーカイブ節の直前に置く。履歴は削除しない。
 
+## 0.34.59（2026-12-20）
+
+- 他入口への資源判定配線（DESIGN_RECORD §62、D-01）: 資源×操作の明示拒否をREST同等入口・チャット入口へも配線した。RESTは委任・ソース一覧/読取・ジョブ投入（remote SSH対象含む）・Web UI Git（状態・差分・コミット・revert、未指定はworkspace:project）・SSH plan/operation・GitHub出口で引数から資源を導出して判定し、チャットは同名ツール・候補パッチでaliasから資源を導出する。未設定時は既存実効を変えず、allow_*は他入口の既存ゲートと異なるため強制しない。候補job系operation・IDE入口・agent資源は対象外を明記し後続。require_operation_switchへ資源指定の任意引数を追加。
+- 認証後本番画面の通し確認は未実施。
+
 ## 0.34.58（2026-12-20）
 
 - 資源別grantの既存等価部分（DESIGN_RECORD §61、D-01）: 資源×操作の明示拒否を共通判定へ足した。ローカル上書きの`development.capability_resource_operations`に`{resource_id: {operation_id: 真偽}}`を置け、明示`false`だけがその資源×操作を理由付きで止める。未設定・定義なしは既存実効の維持で定義の欠如を拒否と解釈せず、`true`は新規付与ではなく無操作。既知資源は登録済みworkspaces・ssh_targets・github_sourcesから導出し、未知キー・不正値はhealthへ出して黙って効かない状態を作らない。不正粒度は資源マップ不正=当該資源の全操作、操作値不正=当該操作のみ。強制はまずMCP dispatchで引数から資源を導出できる入口（workspace引数・SSH target・GitHub source・候補投入のremote SSH対象）に配線し、agent資源（DB登録）と他入口配線・主体別grant・confirmは後続。状態読取は診断入口として対象外。

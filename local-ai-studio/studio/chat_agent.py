@@ -56,7 +56,8 @@ from .chat_agent_definitions import (ADMIN_ONLY_TOOLS, ALL_TOOLS,
 from .chat_agent_execution import ExecutionMixin
 from .chat_agent_jobs import JobSubmitMixin
 from .chat_agent_tests import CandidateTestsMixin
-from .capability_registry import authorize_alias, authorize_operation
+from .capability_registry import (authorize_alias, authorize_operation,
+                                  resource_ids_for_alias)
 
 # 機能分割後も既存 import（engine・integration・tests 等）がそのまま
 # 使えるよう、公開シンボルはこのモジュールから再 export する。
@@ -319,6 +320,9 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             # §58: MCP/RESTと同じスイッチ判定。明示無効では理由付きで
             # 止め、他操作は継続する。allow_*はチャットの既存ゲート
             # （admin・確認）と異なるためここでは強制しない。
+            # §62: alias入口は引数から資源を導出して資源×操作の
+            # 明示拒否も併せて判定する。候補job系operationは対象資源が
+            # ジョブ記録側にあるため本節ではスイッチ判定のみ。
             if name in _CAPABILITY_OPERATIONS:
                 decision = authorize_operation(
                     self.config, _CAPABILITY_OPERATIONS[name])
@@ -326,9 +330,12 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                     raise ValueError('共通判定で停止: '
                                      + '; '.join(decision['reasons']))
             else:
+                alias = _CAPABILITY_ALIASES.get(name, name)
                 decision = authorize_alias(
-                    self.config, _CAPABILITY_ALIASES.get(name, name))
-                if decision['switch_blocked']:
+                    self.config, alias,
+                    resource_ids_for_alias(alias, args))
+                if decision['switch_blocked'] \
+                        or decision['resource_blocked']:
                     raise ValueError('共通判定で停止: '
                                      + '; '.join(decision['reasons']))
             level = access_level(scope)
