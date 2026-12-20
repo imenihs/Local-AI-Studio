@@ -10,8 +10,18 @@
 # 同じ共通判定へ寄せる。
 # §59でIDE入口・推論入口・Web UI管理面の正規操作を登録し、
 # require_operation_switchで同じ判定を各入口へ配線する。
+# §60でデータ操作の正規操作を登録する。
+# §61で資源×操作の明示拒否（capability_resources）を共通判定へ
+# 足す。未設定・定義なしは既存実効不変で、trueは新規付与しない。
 """Capability registry: canonical operation descriptors for MCP entry points."""
+from .capability_resources import (resource_block_reasons,
+                                   resource_ids_for_alias,
+                                   resource_state)
 from .permission_status import permission_status
+
+__all__ = ['authorize_alias', 'authorize_operation', 'coverage',
+           'descriptors', 'lookup_alias', 'registry_summary',
+           'require_operation_switch', 'resource_ids_for_alias']
 
 DESCRIPTOR_VERSION = 1
 
@@ -281,6 +291,10 @@ def _switch_state(config):
     }
 
 
+def _known_operations():
+    return ({row[1] for row in _DESCRIPTORS} | set(_EXTRA_OPERATIONS))
+
+
 def _switch_block_reasons(state, row):
     """この入口を止めるスイッチ理由の一覧。状態読取は対象外。"""
     if row['alias'] in _SWITCH_EXEMPT:
@@ -303,7 +317,7 @@ def _switch_block_reasons(state, row):
                        '実効は無効')
     return reasons
 
-def authorize_alias(config, alias):
+def authorize_alias(config, alias, resource_ids=None):
     """入口aliasの共通判定（§56）。
 
     gate_mode=all の入口だけが既存ゲートで止まる。これはhandler内
@@ -327,23 +341,30 @@ def authorize_alias(config, alias):
     reasons = [gate_reasons.get(gate, gate + ' が無効のため実効は無効')
                for gate in blocked]
     switch_reasons = _switch_block_reasons(_switch_state(config), row)
+    # §61資源×操作の明示拒否。状態読取は診断入口として対象外。
+    resource_reasons = [] if alias in _SWITCH_EXEMPT else \
+        resource_block_reasons(config, row['operation_id'],
+                               resource_ids, _known_operations())
     enforcement = {'all': 'common', 'conditional': 'legacy',
                    'none': 'none'}[mode]
-    if switch_reasons:
+    if switch_reasons or resource_reasons:
         enforcement = 'common'
     gate_reasons = reasons if mode == 'all' else []
     return {'registered': True, 'alias': alias,
             'operation_id': row['operation_id'],
             'feature_id': row['feature_id'],
-            'allowed': not switch_reasons
+            'allowed': not switch_reasons and not resource_reasons
             and (mode != 'all' or not blocked),
             'gate_mode': mode, 'enforcement': enforcement,
             'gates': list(row['gates']), 'blocked_gates': blocked,
             'switch_blocked': bool(switch_reasons),
-            'reasons': switch_reasons + gate_reasons}
+            'resource_blocked': bool(resource_reasons),
+            'resource_ids': list(resource_ids or []),
+            'reasons': switch_reasons + resource_reasons
+            + gate_reasons}
 
 
-def authorize_operation(config, operation_id):
+def authorize_operation(config, operation_id, resource_ids=None):
     """operation_id単位のスイッチ判定（§58）。
 
     MCP aliasを持たない入口（チャット固有ツール・Web UI操作）用。
@@ -363,10 +384,16 @@ def authorize_operation(config, operation_id):
                             '公開してください']}
     row = {'alias': '', 'operation_id': operation_id,
            'feature_id': feature_id}
-    reasons = _switch_block_reasons(_switch_state(config), row)
+    switch_reasons = _switch_block_reasons(_switch_state(config), row)
+    resource_reasons = resource_block_reasons(
+        config, operation_id, resource_ids, _known_operations())
+    reasons = switch_reasons + resource_reasons
     return {'registered': True, 'operation_id': operation_id,
             'feature_id': feature_id, 'allowed': not reasons,
-            'switch_blocked': bool(reasons), 'reasons': reasons}
+            'switch_blocked': bool(switch_reasons),
+            'resource_blocked': bool(resource_reasons),
+            'resource_ids': list(resource_ids or []),
+            'reasons': reasons}
 
 
 def require_operation_switch(config, operation_id):
@@ -418,10 +445,13 @@ def registry_summary(config, entry_names=None):
                           'common_enforced': sorted(common_enforced),
                           'conditional': sorted(conditional),
                           'switch_disabled': sorted(switch_disabled)},
-               'switches': switch_state}
+               'switches': switch_state,
+               'resources': resource_state(config,
+                                           _known_operations())}
     if entry_names is not None:
         cov = coverage(entry_names)
         summary['coverage'] = {'entry_count': cov['entry_count'],
                                'unmapped': cov['unmapped'],
                                'extra': cov['extra']}
     return summary
+

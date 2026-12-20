@@ -26,7 +26,7 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
 from .agent_server import AgentError
 from .full_regression import health_summary as full_regression_summary
 from .permission_status import effective_permission, permission_status
-from .capability_registry import authorize_alias, authorize_operation, registry_summary as capability_registry_summary
+from .capability_registry import authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias
 from .promotion import promote_candidate
 from .studio_control import StudioControl
 from .chat_agent import ChatAgentTools
@@ -634,7 +634,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 # conditional（mode依存）とゲートなしは従来経路のまま。
                 # §57機能/操作スイッチの明示無効はgate_modeによらず
                 # ここで止まる（未設定は有効、状態読取は対象外）。
-                _decision=authorize_alias(config,name)
+                # §61資源×操作の明示拒否も同じ共通判定で止める。
+                # 資源は引数から導出し、導出できない入口は従来判定。
+                _decision=authorize_alias(config,name,resource_ids_for_alias(name,args))
                 if _decision['enforcement']=='common' and not _decision['allowed']:raise ValueError('共通判定で停止: '+'; '.join(_decision['reasons']))
                 if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False))
                 elif name=='list_delegation_sessions':result=list_delegation_sessions(args.get('limit',20),args.get('status'))

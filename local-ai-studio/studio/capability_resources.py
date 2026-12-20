@@ -1,0 +1,147 @@
+# 資源×操作の明示拒否（DESIGN_RECORD §61、設計ID D-01）。
+# 資源別grantの既存等価部分として、特定の資源に対する特定の操作
+# だけを共通判定で止める。未設定・定義なしは既存実効の維持であり、
+# 定義の欠如を拒否と解釈しない。trueは新規付与ではなく無操作で、
+# 既存ゲート・割当が正である。主体別grant・confirm・期限付き
+# grantは後続スライスで置き換える。
+"""Resource-scoped explicit deny for the common authorization check."""
+
+
+def _dev(config):
+    config = config if isinstance(config, dict) else {}
+    dev = config.get('development')
+    return dev if isinstance(dev, dict) else {}
+
+
+def known_resource_ids(config):
+    """config登録済み資源のID一覧を返す（§61）。
+
+    資源IDは対象表示（§26）と同じ形。agent資源はDB登録で名前解決
+    が別経路のためここには含めず、DB側の割当・失効が主である。
+    """
+    dev = _dev(config)
+    remote = dev.get('remote')
+    remote = remote if isinstance(remote, dict) else {}
+    workspaces = dev.get('workspaces')
+    if not isinstance(workspaces, dict):
+        workspaces = {'self': ''}
+    ids = ['workspace:' + str(name) for name in workspaces]
+    targets = remote.get('ssh_targets')
+    if isinstance(targets, dict):
+        ids += ['ssh:' + str(name) for name in targets]
+    sources = remote.get('github_sources')
+    if isinstance(sources, dict):
+        ids += ['github:' + str(name) for name in sources]
+    return sorted(ids)
+
+
+def resource_state(config, known_operations):
+    """資源×操作設定の実効状態をまとめる（§61）。
+
+    未知のresource_id・operation_idは無効化に使わず一覧に出す
+    （落とすと設定したつもりの誤読が残るため）。不正の粒度は、
+    資源側マップ不正=当該資源の全操作、操作値不正=当該操作のみ。
+    """
+    raw = _dev(config).get('capability_resource_operations')
+    state = {'known_resources': known_resource_ids(config),
+             'denied': [], 'invalid': [], 'unknown_resources': [],
+             'unknown_operations': [], 'map_errors': []}
+    if raw is None:
+        return state
+    if not isinstance(raw, dict):
+        state['map_errors'].append(
+            'capability_resource_operations がオブジェクトでないため'
+            '実効は無効')
+        return state
+    known = set(state['known_resources'])
+    for resource_id in sorted(raw, key=str):
+        if resource_id not in known:
+            state['unknown_resources'].append(str(resource_id))
+            continue
+        operations = raw[resource_id]
+        if not isinstance(operations, dict):
+            state['invalid'].append(
+                {'resource_id': resource_id, 'operation_id': None})
+            continue
+        for operation_id in sorted(operations, key=str):
+            if operation_id not in known_operations:
+                state['unknown_operations'].append(
+                    {'resource_id': resource_id,
+                     'operation_id': str(operation_id)})
+            elif operations[operation_id] is False:
+                state['denied'].append(
+                    {'resource_id': resource_id,
+                     'operation_id': operation_id})
+            elif operations[operation_id] is not True:
+                state['invalid'].append(
+                    {'resource_id': resource_id,
+                     'operation_id': operation_id})
+    return state
+
+
+def resource_block_reasons(config, operation_id, resource_ids,
+                           known_operations):
+    """この資源×操作を止める明示拒否・不正の理由一覧（§61）。
+
+    資源を指定しない判定では止めない。定義なし・trueは止めない
+    （既存の分散許可と割当が正であり、新規付与もしない）。
+    """
+    if not resource_ids:
+        return []
+    state = resource_state(config, known_operations)
+    reasons = list(state['map_errors'])
+    denied = {(row['resource_id'], row['operation_id'])
+              for row in state['denied']}
+    invalid = {(row['resource_id'], row['operation_id'])
+               for row in state['invalid']}
+    for resource_id in resource_ids:
+        if (resource_id, operation_id) in denied:
+            reasons.append(
+                '資源 ' + resource_id + ' の操作 ' + operation_id
+                + ' がcapability_resource_operationsで'
+                '無効化されています')
+        if (resource_id, None) in invalid:
+            reasons.append(
+                '資源 ' + resource_id
+                + ' のcapability_resource_operations値が'
+                'オブジェクトでないため実効は無効')
+        elif (resource_id, operation_id) in invalid:
+            reasons.append(
+                '資源 ' + resource_id + ' の操作 ' + operation_id
+                + ' のcapability_resource_operations値が'
+                '真偽でないため実効は無効')
+    return reasons
+
+
+# workspace引数が資源を決める入口。既定値selfの入口と、指定時のみ
+# 資源が定まる入口（委任・継続）を区別する。
+_WORKSPACE_DEFAULT = frozenset({
+    'submit_development_job', 'submit_supervisor_patch',
+    'list_workspace_files', 'read_workspace_source',
+    'search_workspace_text', 'git_status', 'git_log', 'git_diff',
+    'git_commit', 'git_fetch', 'git_pull', 'git_push'})
+_WORKSPACE_OPTIONAL = frozenset({'continue_work_session'})
+
+
+def resource_ids_for_alias(alias, args):
+    """MCP入口の引数から対象資源IDを導出する（§61）。
+
+    導出できない入口は空を返し、従来判定のまま通す。agent入口は
+    DB登録資源のため本節の対象外。導出後も共通判定の全工程を通る。
+    """
+    args = args if isinstance(args, dict) else {}
+    ids = []
+    if alias in _WORKSPACE_DEFAULT:
+        ids.append('workspace:' + str(args.get('workspace') or 'self'))
+    elif alias in _WORKSPACE_OPTIONAL or alias.startswith('delegate_'):
+        if args.get('workspace'):
+            ids.append('workspace:' + str(args['workspace']))
+    if alias in ('ssh_operation', 'ssh_plan') and args.get('target'):
+        ids.append('ssh:' + str(args['target']))
+    if alias.startswith('github_') and args.get('source'):
+        ids.append('github:' + str(args['source']))
+    remote = args.get('remote')
+    if isinstance(remote, dict) and remote.get('method') == 'ssh' \
+            and remote.get('target'):
+        ids.append('ssh:' + str(remote['target']))
+    return ids
