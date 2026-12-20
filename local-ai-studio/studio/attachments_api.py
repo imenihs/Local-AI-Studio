@@ -22,6 +22,7 @@ import pypdfium2 as pdfium
 from fastapi import File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
+from .capability_registry import require_operation_switch
 from .documents import MAX_TEXT, MAX_UPLOAD, extract
 from .ownership import request_scope
 from .schemas import PdfPage
@@ -50,6 +51,7 @@ def install(S):
     # アップロード中に所属が変わる場合に備え、保存直前にプロジェクト所属を再確認する。
     @S.app.post('/api/chats/{id}/attachments')
     async def upload_attachment(id:str,request:Request,file:UploadFile=File(...),scope:str=Form('chat')):
+        require_operation_switch(S.CONFIG, 'data.document_write')
         owner_scope=request_scope(request)
         if scope not in ('chat','project'):raise HTTPException(400,'Invalid scope')
         with closing(S.db()) as c:
@@ -88,6 +90,7 @@ def install(S):
             (chat_id,ch['project_id'],ch['owner_id'])).fetchall()
     @S.app.get('/api/chats/{id}/attachments')
     def list_attachments(id:str,request:Request):
+        require_operation_switch(S.CONFIG, 'data.document_read')
         with closing(S.db()) as c:rows=[dict(x) for x in S.available(c,id,request_scope(request))]
         # アップロード応答と同じ切り捨て判定を一覧にも付け、UI表示を揃える。
         for r in rows:r['possibly_truncated']=r['indexed_chars']>=MAX_TEXT
@@ -96,6 +99,7 @@ def install(S):
     # PDF 描画は PDF_LOCK で直列化しスレッドで実行する（イベントループを塞がない）。解像度上限で巨大画像化を防ぐ。
     @S.app.post('/api/chats/{id}/attachments/{aid}/page-image')
     async def pdf_page_image(id:str,aid:str,p:PdfPage,request:Request):
+        require_operation_switch(S.CONFIG, 'data.document_write')
         owner_scope=request_scope(request)
         with closing(S.db()) as c:
             if aid not in {r['id'] for r in S.available(c,id,owner_scope)}:raise HTTPException(404,'添付なし')
@@ -128,6 +132,7 @@ def install(S):
     # ダウンロード前に参照範囲を再確認する。ファイル名は RFC 5987 形式でエンコードし、ヘッダ注入を防ぐ。
     @S.app.get('/api/chats/{id}/attachments/{aid}/download')
     def download_attachment(id:str,aid:str,request:Request):
+        require_operation_switch(S.CONFIG, 'data.document_read')
         with closing(S.db()) as c:
             if aid not in {r['id'] for r in S.available(c,id,request_scope(request))}:raise HTTPException(404,'添付なし')
             r=c.execute('SELECT name,kind,body FROM attachments WHERE id=?',(aid,)).fetchone()
@@ -135,6 +140,7 @@ def install(S):
             return Response(r['body'],media_type='application/octet-stream',headers={'Content-Disposition':"attachment; filename*=UTF-8''"+quote(name,safe='')})
     @S.app.delete('/api/chats/{id}/attachments/{aid}')
     def remove_attachment(id:str,aid:str,request:Request):
+        require_operation_switch(S.CONFIG, 'data.document_delete')
         owner_scope=request_scope(request)
         # 所有確認を推論中チェックより先に行い、他人のチャットの存在や
         # 生成中であることを漏らさない。削除は所有チャットに束縛する

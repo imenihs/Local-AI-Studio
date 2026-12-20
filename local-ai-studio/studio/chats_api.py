@@ -97,6 +97,7 @@ def install(S):
     # q なし／空白のみは従来どおり全件（上限なし・追加項目なし）。
     @S.app.get('/api/chats')
     def chats(request: Request, q: str | None = None):
+        require_operation_switch(S.CONFIG, 'data.chat_read')
         scope = request_scope(request)
         clause, args = scope.sql_filter('chats.owner_id')
         tokens = []
@@ -154,6 +155,7 @@ def install(S):
 
     @S.app.get('/api/chats/development-targets')
     def development_targets(request: Request):
+        require_operation_switch(S.CONFIG, 'task.read')
         agent = getattr(getattr(S, 'dev_jobs', None), 'chat_agent', None)
         if agent is None:
             return {'can_develop': False, 'local': [], 'ssh': []}
@@ -161,6 +163,7 @@ def install(S):
 
     @S.app.post('/api/chats')
     def create(request: Request, p: dict = None):
+        require_operation_switch(S.CONFIG, 'data.chat_write')
         scope = request_scope(request)
         chat_id = str(uuid.uuid4())
         with closing(S.db()) as c:
@@ -182,6 +185,7 @@ def install(S):
     # 記録し実体は含めない（形式の定義は studio/chat_transfer.py）。
     @S.app.get('/api/chats/{id}/export')
     def export_chat(id: str, request: Request, format: str = 'json'):
+        require_operation_switch(S.CONFIG, 'data.export')
         if format not in ('json', 'markdown'):
             raise HTTPException(
                 400, 'format は json か markdown を指定してください')
@@ -229,6 +233,7 @@ def install(S):
     # 場合だけ（他人の ID は 404）。本文上限は body_limit の既定 4MiB。
     @S.app.post('/api/chats/import')
     def import_chat(request: Request, p: dict = None):
+        require_operation_switch(S.CONFIG, 'data.chat_import')
         scope = request_scope(request)
         try:
             parsed = parse_import(p)
@@ -257,6 +262,7 @@ def install(S):
 
     @S.app.get('/api/chats/{id}')
     def history(id: str, request: Request):
+        require_operation_switch(S.CONFIG, 'data.chat_read')
         scope = request_scope(request)
         with closing(S.db()) as c:
             S.get_chat(c, id, scope)
@@ -276,6 +282,7 @@ def install(S):
     @S.app.get('/api/chats/{id}/messages')
     def history_page(id: str, request: Request,
                      before: int | None = None, after: int | None = None):
+        require_operation_switch(S.CONFIG, 'data.chat_read')
         scope = request_scope(request)
         if before is not None and after is not None:
             raise HTTPException(400, '履歴の取得方向を一つ指定してください')
@@ -318,6 +325,7 @@ def install(S):
     # して孤児を残さない。
     @S.app.delete('/api/chats/{id}')
     async def delete(id: str, request: Request):
+        require_operation_switch(S.CONFIG, 'data.chat_delete')
         scope = request_scope(request)
         with closing(S.db()) as c:
             S.get_chat(c, id, scope)
@@ -367,6 +375,7 @@ def install(S):
     async def chat(p: Chat, request: Request):
         # §59共通判定: Web UIチャット生成はmodel.inferのスイッチで止まる。
         require_operation_switch(S.CONFIG, 'model.infer')
+        require_operation_switch(S.CONFIG, 'data.chat_write')
         scope = request_scope(request)
         S.validate_mode(p.mode)
         with closing(S.db()) as c:

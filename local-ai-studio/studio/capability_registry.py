@@ -196,6 +196,21 @@ _EXTRA_OPERATIONS = {
     'admin.user_manage': 'admin',
     'admin.resource_assign': 'admin',
     'admin.audit_read': 'admin',
+    # §60: データ操作入口が到達する正規操作。削除・インポート・
+    # エクスポートは別IDとし、プロジェクトは文書と混同しない。
+    'data.chat_read': 'data',
+    'data.chat_write': 'data',
+    'data.chat_delete': 'data',
+    'data.chat_import': 'data',
+    'data.export': 'data',
+    'data.document_read': 'data',
+    'data.document_write': 'data',
+    'data.document_delete': 'data',
+    'data.memory_read': 'data',
+    'data.memory_write': 'data',
+    'data.project_read': 'data',
+    'data.project_write': 'data',
+    'data.project_delete': 'data',
 }
 
 

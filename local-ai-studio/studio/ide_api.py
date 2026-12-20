@@ -92,6 +92,7 @@ def install(S):
 
     @S.app.get('/api/chats/{id}/continue-rule')
     def continue_rule(id:str,request:Request):
+        require_operation_switch(S.CONFIG, 'data.chat_read')
         with closing(S.db()) as c:ch=S.get_chat(c,id,request_scope(request))
         return Response(S.ide_rule_text(id,normalize_chat_title(ch['title'])),media_type='text/markdown; charset=utf-8',
                         headers={'Content-Disposition':'attachment; filename="local-ai-studio.md"','Cache-Control':'no-store'})
@@ -114,10 +115,13 @@ def install(S):
         data=r.json();return {'code':data['code'],'expires':data['expires'],'url':data.get('url',url)}
 
     @S.app.get('/api/chats/{id}/ide')
-    def get_ide(id:str,request:Request):return S.ide_settings(id,request_scope(request))
+    def get_ide(id:str,request:Request):
+        require_operation_switch(S.CONFIG, 'data.chat_read')
+        return S.ide_settings(id,request_scope(request))
 
     @S.app.put('/api/chats/{id}/ide')
     def put_ide(id:str,p:IdeSettings,request:Request):
+        require_operation_switch(S.CONFIG, 'data.chat_write')
         scope=request_scope(request)
         with closing(S.db()) as c:
             S.get_chat(c,id,scope);c.execute('INSERT INTO ide_settings VALUES (?,?) ON CONFLICT(chat_id) DO UPDATE SET record=excluded.record',(id,int(p.record)));c.commit()

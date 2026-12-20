@@ -15,6 +15,7 @@ from contextlib import closing
 import httpx
 from fastapi import HTTPException, Request
 
+from .capability_registry import require_operation_switch
 from .ownership import request_scope
 from .retrieval import retrieve as retrieve_scoped, summary_cursor, summary_text
 from .runtime import SYSTEM
@@ -141,6 +142,7 @@ def install(S):
             S.get_chat(c,id,scope);r=c.execute('SELECT * FROM summaries WHERE chat_id=?',(id,)).fetchone();return dict(r) if r else {'content':'','through_id':0,'updated':None}
     @S.app.get('/api/chats/{id}/summary')
     def get_summary_route(id:str,request:Request):
+        require_operation_switch(S.CONFIG, 'data.memory_read')
         return get_summary(id,request_scope(request))
     async def update_summary(id,scope=None):
         with closing(S.db()) as c:S.get_chat(c,id,scope)
@@ -151,6 +153,8 @@ def install(S):
         return get_summary(id,scope)
     @S.app.post('/api/chats/{id}/summary')
     async def update_summary_route(id:str,request:Request):
+        require_operation_switch(S.CONFIG, 'data.memory_write')
+        require_operation_switch(S.CONFIG, 'model.infer')
         return await update_summary(id,request_scope(request))
     def edit_summary(id,p,scope=None):
         # 所有確認を推論中チェックより先に行い、存在を漏らさない。
@@ -162,6 +166,7 @@ def install(S):
         return get_summary(id,scope)
     @S.app.put('/api/chats/{id}/summary')
     def edit_summary_route(id:str,p:Rules,request:Request):
+        require_operation_switch(S.CONFIG, 'data.memory_write')
         return edit_summary(id,p,request_scope(request))
 
     S.build_context = build_context

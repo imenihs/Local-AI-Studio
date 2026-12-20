@@ -11,6 +11,7 @@ from contextlib import closing
 
 from fastapi import HTTPException, Request
 
+from .capability_registry import require_operation_switch
 from .ownership import decorate_owner, request_scope
 from .schemas import ChatUpdate, Links, Project, Rules
 from .storage import normalize_chat_title
@@ -47,6 +48,7 @@ def _ensure_project_name_available(c, owner_id, name, exclude_id=None):
 def install(S):
     @S.app.get('/api/projects')
     def projects(request: Request):
+        require_operation_switch(S.CONFIG, 'data.project_read')
         scope = request_scope(request)
         clause, args = scope.sql_filter('projects.owner_id')
         chat_clause, chat_args = scope.sql_filter('chats.owner_id')
@@ -67,6 +69,7 @@ def install(S):
 
     @S.app.post('/api/projects')
     def add_project(p: Project, request: Request):
+        require_operation_switch(S.CONFIG, 'data.project_write')
         scope = request_scope(request)
         name = _normalize_project_name(p.name)
         project_id = str(uuid.uuid4())
@@ -81,6 +84,7 @@ def install(S):
 
     @S.app.put('/api/projects/{id}')
     def edit_project(id: str, p: Project, request: Request):
+        require_operation_switch(S.CONFIG, 'data.project_write')
         scope = request_scope(request)
         name = _normalize_project_name(p.name)
         with closing(S.db()) as c:
@@ -98,6 +102,7 @@ def install(S):
 
     @S.app.delete('/api/projects/{id}')
     def delete_project(id: str, request: Request):
+        require_operation_switch(S.CONFIG, 'data.project_delete')
         scope = request_scope(request)
         with closing(S.db()) as c:
             project = S.get_project(c, id, scope)
@@ -141,6 +146,7 @@ def install(S):
     # （旧プロジェクトの文脈漏れ防止）。
     @S.app.patch('/api/chats/{id}')
     def update_chat(id: str, p: ChatUpdate, request: Request):
+        require_operation_switch(S.CONFIG, 'data.chat_write')
         scope = request_scope(request)
         with closing(S.db()) as c:
             old = S.get_chat(c, id, scope)
@@ -168,6 +174,7 @@ def install(S):
 
     @S.app.get('/api/chats/{id}/links')
     def get_links(id: str, request: Request):
+        require_operation_switch(S.CONFIG, 'data.chat_read')
         scope = request_scope(request)
         with closing(S.db()) as c:
             target = S.get_chat(c, id, scope)
@@ -183,6 +190,7 @@ def install(S):
     # （他人の文脈混入防止）。他人のチャット ID は存在しない扱い（404）。
     @S.app.put('/api/chats/{id}/links')
     def put_links(id: str, p: Links, request: Request):
+        require_operation_switch(S.CONFIG, 'data.chat_write')
         scope = request_scope(request)
         with closing(S.db()) as c:
             c.execute('BEGIN IMMEDIATE')
