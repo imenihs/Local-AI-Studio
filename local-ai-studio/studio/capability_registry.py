@@ -14,15 +14,20 @@
 # §61で資源×操作の明示拒否（capability_resources）を共通判定へ
 # 足す。未設定・定義なしは既存実効不変で、trueは新規付与しない。
 # §62でREST同等入口・チャット入口へも資源判定を配線する。
+# §63でジョブID入口もジョブ記録から資源を解決して判定する。
 """Capability registry: canonical operation descriptors for MCP entry points."""
-from .capability_resources import (resource_block_reasons,
+from .capability_resources import (JOB_ID_ALIASES,
+                                   resource_block_reasons,
                                    resource_ids_for_alias,
+                                   resource_ids_for_job_request,
                                    resource_state)
 from .permission_status import permission_status
 
-__all__ = ['authorize_alias', 'authorize_operation', 'coverage',
-           'descriptors', 'lookup_alias', 'registry_summary',
-           'require_operation_switch', 'resource_ids_for_alias']
+__all__ = ['JOB_ID_ALIASES', 'authorize_alias',
+           'authorize_operation', 'coverage', 'descriptors',
+           'lookup_alias', 'registry_summary',
+           'require_operation_switch', 'resource_ids_for_alias',
+           'resource_ids_for_job_request']
 
 DESCRIPTOR_VERSION = 1
 

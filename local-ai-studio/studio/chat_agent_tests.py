@@ -26,6 +26,7 @@ class CandidateTestsMixin:
                 '対して行えます。現在の状態: %s' % row.get('status'))
         workspace = (row.get('request') or {}).get('workspace', 'self')
         self._require_workspace(scope, level, workspace)
+        self._require_job_resource('exec.test', args['id'])
         profile = args.get('test_profile')
         if profile is not None and (
                 not isinstance(profile, str)
@@ -159,6 +160,7 @@ class CandidateTestsMixin:
                 'あります。未実行・合格とは扱わないでください）')
         if level == 'operator' and record.get('owner_id') != scope.owner_id:
             raise ValueError('Unknown test_run_id')
+        self._require_job_resource('task.read', record['job_id'])
         return {'test_run_id': record['test_run_id'],
                 'id': record['job_id'], 'status': record['status'],
                 'test_profile': record.get('test_profile'),

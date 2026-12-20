@@ -4,6 +4,7 @@
 # 定義の欠如を拒否と解釈しない。trueは新規付与ではなく無操作で、
 # 既存ゲート・割当が正である。主体別grant・confirm・期限付き
 # grantは後続スライスで置き換える。
+# §63でジョブ記録のrequestから資源を導出するhelperを足す。
 """Resource-scoped explicit deny for the common authorization check."""
 
 
@@ -145,3 +146,35 @@ def resource_ids_for_alias(alias, args):
             and remote.get('target'):
         ids.append('ssh:' + str(remote['target']))
     return ids
+
+
+# ジョブIDだけを受け、対象資源がジョブ記録側にあるMCP入口（§63）。
+JOB_ID_ALIASES = frozenset({
+    'get_development_job', 'cancel_development_job',
+    'get_development_diff', 'get_development_events',
+    'read_candidate_source', 'retry_development_job'})
+
+
+def resource_ids_for_job_request(request, overrides=None):
+    """ジョブ記録のrequestから対象資源IDを導出する（§63）。
+
+    workspace未指定は投入時の既定self、remoteのSSH対象も資源に
+    含める。再試行のoverridesでworkspace・remoteが上書きされる
+    場合は上書き先も判定対象にし、古い資源だけ見て迂回させない。
+    requestが読めない場合は空を返し、従来のエラー経路を変えない
+    （壊れた記録で取消・回収や診断読取を締め出さないため）。"""
+    if not isinstance(request, dict):
+        return []
+    ids = []
+    for source in (request, overrides):
+        if not isinstance(source, dict):
+            continue
+        workspace = source.get('workspace')
+        if source is request or workspace:
+            ids.append('workspace:' + str(workspace or 'self'))
+        remote = source.get('remote')
+        if isinstance(remote, dict) \
+                and remote.get('method') == 'ssh' \
+                and remote.get('target'):
+            ids.append('ssh:' + str(remote['target']))
+    return list(dict.fromkeys(ids))

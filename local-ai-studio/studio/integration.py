@@ -26,7 +26,7 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
 from .agent_server import AgentError
 from .full_regression import health_summary as full_regression_summary
 from .permission_status import effective_permission, permission_status
-from .capability_registry import authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias
+from .capability_registry import JOB_ID_ALIASES, authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request
 from .promotion import promote_candidate
 from .studio_control import StudioControl
 from .chat_agent import ChatAgentTools
@@ -104,6 +104,18 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     def _require_operation_resource(operation_id,resource_ids):
         decision=authorize_operation(config,operation_id,resource_ids)
+        if decision['resource_blocked']:
+            raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
+    # §63ジョブ経由の資源解決: ジョブ記録のrequestから資源を導出して
+    # 資源×操作の明示拒否をANDする。所有者判定の後に呼ぶこと
+    # （他者の資源IDを拒否理由へ出さない）。未知ジョブ・壊れた
+    # requestでは導出せず従来のエラー経路を変えない。
+    def _job_resource_ids(id,overrides=None):
+        try:request=jobs.raw_request(id)
+        except Exception:return []
+        return resource_ids_for_job_request(request,overrides)
+    def _require_job_resource(alias,id,overrides=None):
+        decision=authorize_alias(config,alias,_job_resource_ids(id,overrides))
         if decision['resource_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     def _require_grant(request,workspace):
@@ -307,7 +319,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except (ValueError,KeyError,OSError) as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/jobs/{id}')
     def status(id:str,request:Request):
-        _require_own_job(request,id);_require_capability('get_development_job')
+        _require_own_job(request,id);_require_capability('get_development_job');_require_job_resource('get_development_job',id)
         try:return jobs.get(id)
         except KeyError:raise HTTPException(404,'Unknown job')
     @app.get('/api/v1/dev/jobs')
@@ -324,13 +336,13 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except ValueError as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/jobs/{id}/events')
     def job_events(id:str,request:Request,after:int=0,limit:int=100):
-        _require_own_job(request,id);_require_capability('get_development_events')
+        _require_own_job(request,id);_require_capability('get_development_events');_require_job_resource('get_development_events',id)
         try:return jobs.events(id,after,limit)
         except KeyError:raise HTTPException(404,'Unknown job')
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs/{id}/retry',status_code=202)
     async def retry(id:str,p:dict,request:Request):
-        _require_own_job(request,id);_require_capability('retry_development_job')
+        _require_own_job(request,id);_require_capability('retry_development_job');_require_job_resource('retry_development_job',id,p if isinstance(p,dict) else None)
         if _individual(request) is not None:
             if p.get('confirm') is not True:raise HTTPException(400,'実行前確認が必要です（confirm=true）')
             if p.get('auto_promote') or p.get('remote'):raise HTTPException(403,'個別ユーザーはauto_promote/remoteを使えません')
@@ -340,7 +352,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except (ValueError,OSError) as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs/{id}/source')
     def candidate_source(id:str,p:dict,request:Request):
-        _require_own_job(request,id);_require_capability('read_candidate_source')
+        _require_own_job(request,id);_require_capability('read_candidate_source');_require_job_resource('read_candidate_source',id)
         try:return jobs.candidate_source(id,p.get('file'),p.get('start',1),p.get('end',120))
         except KeyError:raise HTTPException(404,'Unknown job')
         except (ValueError,OSError) as e:raise HTTPException(400,str(e))
@@ -401,7 +413,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         app.get('/static/'+_name)(_serve_static)
     @app.get('/api/v1/dev/jobs/{id}/diff')
     def job_diff(id:str,request:Request,offset:int=0,limit:int=12000):
-        _require_own_job(request,id);_require_capability('get_development_diff')
+        _require_own_job(request,id);_require_capability('get_development_diff');_require_job_resource('get_development_diff',id)
         try:return jobs.diff(id,offset,limit)
         except KeyError:raise HTTPException(404,'Unknown job')
         except ValueError as e:raise HTTPException(400,str(e))
@@ -410,7 +422,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # ユーザセッション (プロキシ経由含む) で、差分確認 (diff_hash一致) と確認 (confirm=true) を
     # 経た場合だけ release_guard 経由で反映する。MCPからは到達できない。
     async def promote_job(id:str,p:dict,request:Request):
-        _require_allowed_network(request);_require_operation('release.apply')
+        _require_allowed_network(request);_require_operation('release.apply');_require_operation_resource('release.apply',_job_resource_ids(id))
         if p.get('confirm') is not True:
             raise HTTPException(400,'正式反映には差分確認後の確認（confirm=true）が必要です')
         try:
@@ -445,7 +457,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.delete('/api/v1/dev/jobs/{id}')
     async def cancel(id:str,request:Request):
-        _require_own_job(request,id);_require_capability('cancel_development_job')
+        _require_own_job(request,id);_require_capability('cancel_development_job');_require_job_resource('cancel_development_job',id)
         try:return jobs.cancel(id)
         except KeyError:raise HTTPException(404,'Unknown job')
     # MCPツール定義は studio/mcp_tools.py（設計ID Rで分割）。
@@ -649,7 +661,12 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 # ここで止まる（未設定は有効、状態読取は対象外）。
                 # §61資源×操作の明示拒否も同じ共通判定で止める。
                 # 資源は引数から導出し、導出できない入口は従来判定。
-                _decision=authorize_alias(config,name,resource_ids_for_alias(name,args))
+                # §63: ジョブID入口はジョブ記録から資源を解決する。
+                # 未知・壊れた記録では導出せず従来エラー経路のまま。
+                _resources=resource_ids_for_alias(name,args)
+                if name in JOB_ID_ALIASES:
+                    _resources+=_job_resource_ids(args.get('id'),args.get('overrides') if name=='retry_development_job' else None)
+                _decision=authorize_alias(config,name,_resources)
                 if _decision['enforcement']=='common' and not _decision['allowed']:raise ValueError('共通判定で停止: '+'; '.join(_decision['reasons']))
                 if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False))
                 elif name=='list_delegation_sessions':result=list_delegation_sessions(args.get('limit',20),args.get('status'))

@@ -57,7 +57,8 @@ from .chat_agent_execution import ExecutionMixin
 from .chat_agent_jobs import JobSubmitMixin
 from .chat_agent_tests import CandidateTestsMixin
 from .capability_registry import (authorize_alias, authorize_operation,
-                                  resource_ids_for_alias)
+                                  resource_ids_for_alias,
+                                  resource_ids_for_job_request)
 
 # 機能分割後も既存 import（engine・integration・tests 等）がそのまま
 # 使えるよう、公開シンボルはこのモジュールから再 export する。
@@ -217,6 +218,22 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                 # 割当が無い資源は存在自体を漏らさず一律に拒否する。
                 raise ValueError('RESOURCE_NOT_AVAILABLE')
 
+    def _require_job_resource(self, operation_id, job_id,
+                              overrides=None):
+        # §63: 所有者判定の後に呼ぶ。ジョブ記録のrequestから資源を
+        # 導出し、資源×操作の明示拒否だけをANDする。未知・壊れた
+        # 記録では導出せず従来のエラー経路を変えない。
+        try:
+            request = self.jobs.raw_request(job_id)
+        except Exception:
+            return
+        decision = authorize_operation(
+            self.config, operation_id,
+            resource_ids_for_job_request(request, overrides))
+        if decision['resource_blocked']:
+            raise ValueError('共通判定で停止: '
+                             + '; '.join(decision['reasons']))
+
     def _require_own_job(self, scope, level, job_id):
         if level == 'operator':
             try:
@@ -321,8 +338,9 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             # 止め、他操作は継続する。allow_*はチャットの既存ゲート
             # （admin・確認）と異なるためここでは強制しない。
             # §62: alias入口は引数から資源を導出して資源×操作の
-            # 明示拒否も併せて判定する。候補job系operationは対象資源が
-            # ジョブ記録側にあるため本節ではスイッチ判定のみ。
+            # 明示拒否も併せて判定する。候補job系operationは§63で
+            # 所有者判定の後にジョブ記録から資源を解決して判定する
+            # （所有者判定前に解決して他者の資源IDを漏らさない）。
             if name in _CAPABILITY_OPERATIONS:
                 decision = authorize_operation(
                     self.config, _CAPABILITY_OPERATIONS[name])
@@ -375,9 +393,11 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                 owner_id=scope.owner_id if level == 'operator' else None)}
         if name == 'get_development_job':
             self._require_own_job(scope, level, args['id'])
+            self._require_job_resource('task.read', args['id'])
             return self._job_summary(jobs.get(args['id']))
         if name == 'get_development_diff':
             self._require_own_job(scope, level, args['id'])
+            self._require_job_resource('candidate.diff', args['id'])
             return jobs.diff(args['id'], args.get('offset', 0),
                              args.get('limit', 8000))
         if name == 'get_development_health':
@@ -400,6 +420,7 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             return self._submit(scope, level, args, turn)
         if name == 'read_candidate_source':
             self._require_own_job(scope, level, args['id'])
+            self._require_job_resource('candidate.read', args['id'])
             start = args.get('start', 1)
             end = args.get('end', start + 119 if type(start) is int else 120)
             return jobs.candidate_source(args['id'], args.get('file'),

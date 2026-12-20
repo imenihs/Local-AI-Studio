@@ -79,6 +79,7 @@ class JobSubmitMixin:
 
     def _retry(self, scope, level, args, turn=None):
         self._require_own_job(scope, level, args['id'])
+        self._require_job_resource('task.retry', args['id'])
         summary = {'id': args['id'], 'goal': args.get('goal')}
         pending = self._operator_confirmation(
             scope, level, args, turn, ('retry', args['id']), summary)

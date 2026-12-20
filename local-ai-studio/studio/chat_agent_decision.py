@@ -114,6 +114,7 @@ class CandidateDecisionMixin:
         if level != 'admin':
             raise ValueError('正式反映は admin のみ実行できます')
         row, result = self._candidate_for_decision(args['id'])
+        self._require_job_resource('release.apply', args['id'])
         summary = self._decision_summary(row, result)
         if args.get('diff_hash') \
                 and args['diff_hash'] != result['diff_hash']:
@@ -157,6 +158,7 @@ class CandidateDecisionMixin:
 
     def _reject(self, scope, level, args, turn=None):
         self._require_own_job(scope, level, args['id'])
+        self._require_job_resource('task.reject', args['id'])
         row, result = self._candidate_for_decision(args['id'])
         summary = {**self._decision_summary(row, result),
                    'reason': args.get('reason')}
