@@ -715,6 +715,16 @@ Web UI から git 状態・差分・コミット・revert を操作できるよ�
 - 受入条件: 全MCPツールがDescriptorに登録され、未マップが0であることが回帰テストで固定されること。未知操作lookupが未登録として返ること。healthでregistry要約とshadow比較（ゲート実効/無効/なし）が読め、既存許可の実効状態と一致すること。関係テストが通り、再起動後healthで確認できること。
 - 残り: 機能/操作スイッチ・資源別grant・全入口共通判定への切替、単発/範囲承認・失効（D-02）、既存テスト編集許可を戻す判断、認証後本番画面の通し確認は未実施として分けて記録する。
 
+## 56. 共通判定への切替（MCP入口・必要条件ゲート）（2026-12-20 確定）
+
+設計ID: D（D-01）。§55第一スライスの後続。確定契約は [CAPABILITY_AUTH_DESIGN.md](CAPABILITY_AUTH_DESIGN.md) §2・§4.1・§7を正とし、本節は既存allow_*を保ったまま共通判定へ寄せる移行スライスの範囲を確定する。新しい許可は発明せず、既存ゲートの実効を変えない。制限は事故防止（入口ごとに分散した判定の漏れ、未登録操作の暗黙許可、Descriptorと実ゲートの食い違いが見えないこと）の具体根拠があるものだけに置く。
+
+- あるべき姿: 全入口が同じ認可サービスで判定され、操作ごとに「どの許可が要り、なぜ止まったか」が一か所で読める。AIが必要な操作を自分で選んで実行できることは維持し、許可済み操作へ追加確認を増やさない。機能/操作スイッチ・資源別grant・承認は後続で置き換える。
+- 現状との差と食い違い（shadow照合で確認）: (1) `submit_supervisor_patch` のDescriptorは監督パッチ許可も列挙していたが、実ゲートは決定的パッチ許可のみ。(2) `submit_development_job` のゲートはmode依存（patchは監督パッチ許可、deterministic_patchは決定的パッチ許可、auto/directはどちらも不要）で、無条件ゲートとして強制するとauto/directを誤って止める。(3) `git_status`・`git_log`・`git_diff` はgit_tools有効化が必須だがゲートなしと表示されていた。(4) `agent_submit_operation`・`agent_list_jobs`・`agent_cancel_job` はエージェント方式有効化が必須だがゲートなしと表示されていた。
+- 対策の判定: Descriptorへ `gate_mode`（all=無条件に必要なゲート、conditional=引数・mode依存でhandler内判定が正、none=対応ゲートなし明示）を追加し、上記食い違いを実態へ修正する。共通判定 `authorize_alias(config, alias)` をレジストリに置き、permission_statusの実効状態（期限・git_tools連動を含む）と方式有効化（git_tools・エージェント方式）で評価して、登録有無・可否・止めたゲートと理由を返す。未知aliasは未登録として拒否材料を返す。MCP `tools/call` のdispatchでは、gate_mode=allで共通判定が不可の場合だけhandler到達前に理由付きで止める。これはhandler内既存ゲートの必要条件のANDであり、実効は変えない（handler内ゲートは残し、対象個別許可・確認・所有者判定は従来どおり）。conditionalとnoneは従来経路のまま通し、共通判定はshadow・health表示の材料にする。healthのshadowはgate_mode別（共通判定で強制する入口・条件付き入口・ゲートなし入口）も読める形にする。
+- 受入条件: 共通判定が、許可有効時は従来どおり通し、無効・期限切れ時は理由付きで止めること。conditional入口（submit_development_jobのauto/direct）が決定的パッチ許可なしでも共通判定で止まらないこと。未知aliasが未登録として返ること。healthで共通判定の強制範囲が読め、既存許可の実効状態と一致すること。関係テストが通り、再起動後healthで確認できること。
+- 残り: 機能/操作スイッチ・資源別grant・REST/Web UI/CLI/IDE/チャット入口の共通判定、単発/範囲承認・失効（D-02）、既存テスト編集許可を戻す判断、認証後本番画面の通し確認は未実施として分けて記録する。
+
 ## 旧文書の扱い
 
 - `docs/v07_design.md`（v0.7 初期の機能設計案。`ModelRouter` / `AutoVerifier` / `VRAMManager` 等の未実装案を含む）は、実装が別形で確定し本記録と [DEVELOPMENT.md](DEVELOPMENT.md) に移ったため、2026-12-13 の文書整理で削除した。専門モデル委任・自動検証・VRAM 実測という目標自体は §3・§4 と DEVELOPMENT.md §1・§5・§8 に引き継がれている。
