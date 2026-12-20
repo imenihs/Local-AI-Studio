@@ -271,8 +271,9 @@ def _is_product_file(name):
     return True
 
 
-def _check_auto_promote_exit(top, root, files, candidate):
-    """自動適用の出口条件（DESIGN_RECORD §50・§52）を反映前に確かめる。
+def _check_auto_promote_exit(top, root, files, candidate,
+                             verification_level='', work_branch=None):
+    """自動適用の出口条件（DESIGN_RECORD §50・§52・§53）を反映前に確かめる。
 
     main・master・detached HEAD への直接コミット、既存保護テストの
     弱体化、既存保護テスト変更と製品変更の混在は事故防止の具体根拠が
@@ -281,6 +282,14 @@ def _check_auto_promote_exit(top, root, files, candidate):
     """
     import hashlib
     branch = _git(top, 'branch', '--show-current').strip()
+    # §53: 設定作業ブランチがある場合は一致必須。未設定時は従来の
+    # main・master・detached HEAD停止のみ（main直接コミットは止まる）。
+    if isinstance(work_branch, str) and work_branch.strip() and \
+            branch != work_branch.strip():
+        raise RuntimeError(
+            '自動適用を停止しました: 現在のブランチが ' + (branch or '(detached HEAD)')
+            + ' で、設定された作業ブランチ ' + work_branch.strip()
+            + ' と一致しません。候補は needs_review のままです')
     if branch in ('', 'main', 'master'):
         raise RuntimeError(
             '自動適用を停止しました: 現在のブランチが '
@@ -294,6 +303,16 @@ def _check_auto_promote_exit(top, root, files, candidate):
                         if target.is_file() else None)
         if current_hash != original_hash:
             changed[name] = target
+    # §53: 試験なし none の自動適用は docs 配下の .md だけに限る。
+    if verification_level == 'none' and changed:
+        from .full_regression import is_docs_only
+        if not is_docs_only(sorted(changed)):
+            raise RuntimeError(
+                '自動適用を停止しました: 試験なし（verification_level=none）'
+                'の自動適用は docs 配下の .md だけに限ります。変更 '
+                + ', '.join(sorted(changed))
+                + ' には related 以上の検証が必要です。'
+                  '候補は needs_review のままです')
     changed_protected = [name for name in changed
                          if files.get(name) is not None
                          and _is_protected_regression_test(name)]
@@ -329,7 +348,8 @@ def _check_auto_promote_exit(top, root, files, candidate):
 
 
 
-def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level=''):
+def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level='',
+                           work_branch=None):
     """承認なし自動適用: 正式反映して git コミットまで行う。
 
     呼び出し側 (runner) が verification_level=none/related 合格と
@@ -347,7 +367,9 @@ def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level=
     if not root.is_relative_to(top):
         raise RuntimeError('候補ルートが git リポジトリ外です: ' + str(root))
     prefix = root.relative_to(top).as_posix()
-    _check_auto_promote_exit(top, root, files, candidate)
+    _check_auto_promote_exit(top, root, files, candidate,
+                             verification_level=verification_level,
+                             work_branch=work_branch)
     result = promote_candidate(base, job_id, diff_hash)
     changed = result.get('changed', [])
     if result.get('already_promoted'):
@@ -405,8 +427,18 @@ def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level=
         journal_path.write_text(json.dumps(journal, indent=2), encoding='utf-8')
     except (OSError, ValueError):
         pass
+    # §53: 最終合格以降の自動適用回数を数える。記録失敗でコミット済みの
+    # 反映を失敗扱いにしないが、失敗は結果に明示する。
+    record_error = None
+    try:
+        from .full_regression import record_auto_promote
+        record_auto_promote(base)
+    except Exception as error:
+        record_error = str(error)[:500]
     return {**result, 'auto_promoted': True, 'committed': True,
             'commit': head, 'paths': paths,
+            **({'full_regression_record_error': record_error}
+               if record_error else {}),
             'detail': '承認なしで正式反映し、gitコミットしました。'
                       '戻す場合はこのコミットを revert してください。'
                       '稼働中プロセスは旧コードのままなので再起動が必要です'}

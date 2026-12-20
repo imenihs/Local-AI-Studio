@@ -149,6 +149,14 @@ class JobRunnerMixin:
     async def _run_verification_tests(self,candidate,profile,timeout,scope,req,deterministic):
         level=req.get('verification_level') or ('related' if deterministic else 'full')
         if req.get('full_regression'):level='full'
+        # §53: 自動適用候補は、記録なし・前回失敗・10回・12時間超で
+        # 検証を全件へ自動昇格する。文書のみ候補は免除して持ち越す。
+        escalated=None
+        if req.get('auto_promote') and not profile and level in ('none','related'):
+            from ..full_regression import escalation_reason,is_docs_only,load_state
+            if not is_docs_only(scope):
+                escalated=escalation_reason(load_state(self.base))
+                if escalated:level='full'
         if level=='none':
             reason='verification_level=none 明示指定のため回帰テスト未実行 (合格ではない)。構文チェックのみ実施'
             return {'status':'not_applicable','test_count':0,'test_scope':'none','selected_tests':[],'selection_reason':reason,'verification_level':'none','detail':reason}
@@ -159,7 +167,16 @@ class JobRunnerMixin:
             result=await run_test_profile(candidate,self.config,profile,None)
             result.setdefault('verification_level',level);result.setdefault('test_scope','profile')
             return result
-        return await run_regressions(candidate,self.config,timeout,changed_files=scope,full_regression=bool(req.get('full_regression')),verification_level=level)
+        result=await run_regressions(candidate,self.config,timeout,changed_files=scope,full_regression=(level=='full'),verification_level=level)
+        # §53: 全件実行の結果は永続記録し、失敗時は合格まで昇格を続ける。
+        if result.get('test_scope')=='full' and result.get('status') in ('pass','fail','error','timeout'):
+            from ..full_regression import record_full_result
+            try:record_full_result(self.base,result)
+            except Exception as e:result['full_regression_record_error']=str(e)[:500]
+        if escalated:
+            result['full_regression_escalated']=escalated
+            result['requested_verification_level']=req.get('verification_level')
+        return result
     # 実行本体。候補スナップショット作成→編集→検証→レビューの順に進み、
     # どの段階で失敗しても実ソースには触れず、候補と差分だけが残る。
     async def run(self,id,root,req):
@@ -396,7 +413,7 @@ class JobRunnerMixin:
             if status=='needs_review' and req.get('auto_promote') and not req.get('remote'):
                 from ..promotion import auto_promote_candidate
                 try:
-                    applied=await asyncio.to_thread(auto_promote_candidate,self.base,id,result['diff_hash'],req.get('goal',''),req.get('verification_level',''))
+                    applied=await asyncio.to_thread(auto_promote_candidate,self.base,id,result['diff_hash'],req.get('goal',''),req.get('verification_level',''),work_branch=(self.config.get('development',{}) or {}).get('work_branch'))
                     result['auto_promotion']=applied;stage='auto-promoted and committed'
                     self.events_store.add(id,'auto_promoted',commit=applied.get('commit'),changed=applied.get('changed',[]),verification_level=req.get('verification_level'))
                 except Exception as e:

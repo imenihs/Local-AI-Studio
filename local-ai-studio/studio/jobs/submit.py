@@ -8,6 +8,7 @@
 import asyncio, json, re, sqlite3, time, uuid
 from contextlib import closing
 from ..delegation import apply_edits
+from ..full_regression import is_docs_only
 from ..test_runner import resolve_test_profile
 from ..remote_ops.protocol import MAX_FILES_PER_OP
 from .paths import (DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
@@ -176,6 +177,8 @@ class JobSubmitMixin:
             if not deterministic:raise ValueError('auto_promote requires deterministic_patch mode')
             if verification_level not in ('none','related'):raise ValueError('auto_promote requires verification_level none or related; full stays approval-waiting')
             if not cfg.get('allow_auto_promote',False):raise ValueError('Auto promote disabled locally; enable development.allow_auto_promote in local config')
+            # §53: 試験なし none の自動適用は docs 配下の .md だけ。
+            if verification_level=='none' and not is_docs_only(files+new_files):raise ValueError('verification_level=none auto_promote is limited to docs/**/*.md; use related or full for code, CHANGELOG, or instruction files')
         review=request.get('local_review',mode=='auto')
         if type(review)!=bool:raise ValueError('local_review must be boolean')
         # 決定論パッチはモデルを使わないことが前提のため、レビュー有効化は
