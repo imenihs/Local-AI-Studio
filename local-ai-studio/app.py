@@ -48,6 +48,8 @@ from studio.body_limit import BodyLimitMiddleware
 from studio.schemas import Chat, Policy
 from studio.storage import (initialize_chat_db, normalize_chat_title,
                               open_db)
+from studio.capability_principals import (reset_current_principal,
+                                          set_current_principal)
 from studio.version import APP_VERSION
 
 BASE = Path(__file__).resolve().parent
@@ -144,6 +146,17 @@ async def protect(request: Request, call_next):
     # 応答にはキャッシュ禁止・nosniff・フレーム埋め込み禁止を付ける。
     path = request.url.path
 
+    async def run():
+        # §67: 認証済みprincipalをPrincipalResolver状態へ入れ、共通
+        # 判定が主体×操作の明示拒否を評価できるようにする。主体は
+        # サーバ導出のみで、リクエスト終了時に必ず復元する。
+        token = set_current_principal(
+            getattr(request.state, 'principal', None))
+        try:
+            return finish(await call_next(request))
+        finally:
+            reset_current_principal(token)
+
     def finish(response):
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
@@ -153,7 +166,7 @@ async def protect(request: Request, call_next):
     if path in PUBLIC_PAGES or (request.method, path) in AUTH_PUBLIC:
         request.state.principal = {'kind': 'public', 'username': None,
                                    'user_id': None, 'role': None}
-        return finish(await call_next(request))
+        return await run()
     agent_route = (request.method == 'POST'
                    and AGENT_ROUTE.fullmatch(path) is not None)
     if agent_route:
