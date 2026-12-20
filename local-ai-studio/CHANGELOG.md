@@ -11,6 +11,11 @@
 - 各候補でCHANGELOGとGitコミットを更新する。版数は形式とCHANGELOG節の一致で検証し、現在版の固定値をテストに置かない（§52）。
 - 節は版数の降順に並べる（設計ID Z、2026-12-18整理）。0.31.0節から0.9.0節は `docs/archive/CHANGELOG-0.9.0-0.31.0.md` に保持し、旧候補節0.8.0・0.7.4は末尾アーカイブ節の直前に置く。履歴は削除しない。
 
+## 0.34.54（2026-12-20）
+
+- 機能/操作スイッチ（DESIGN_RECORD §57、D-01）: ローカル上書きのdevelopment.capability_features{feature_id:真偽}とcapability_operations{operation_id:真偽}で、機能・操作を個別に停止できる形にした。未設定は有効で既存実効は変えず、明示無効はgate_mode（all/conditional/none）によらずMCP dispatchで理由付きで止める。スイッチ判定はgate_mode判定より上位。不正値・マップ不正型は理由付きで実効無効にし、未知キーは無効化に使わずhealthのswitchesへ出した。状態読取（health等）は誤設定の診断入口として対象外。資源別grant・他入口共通判定・承認は後続。
+- 認証後本番画面の通し確認は未実施。
+
 ## 0.34.53（2026-12-20）
 
 - 共通判定への切替（DESIGN_RECORD §56、D-01）: レジストリへ共通判定authorize_aliasとgate_mode（all=無条件に必要なゲート、conditional=mode依存でhandler内判定が正、none=ゲートなし明示）を追加し、MCP tools/callのdispatchでgate_mode=allの実効無効を理由付きで止める形にした。handler内既存ゲートの必要条件のANDであり既存許可の実効は変えていない。shadow照合で見つかったDescriptor食い違い（submit_supervisor_patchは決定的パッチ許可のみ、submit_development_jobはmode依存、git読取はgit_tools必須、エージェント入口は方式有効化必須）を実態へ修正し、healthのshadowへ共通判定の強制範囲（common_enforced/conditional）を出した。機能/操作スイッチ・資源別grant・他入口共通判定・承認は後続。

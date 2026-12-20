@@ -1,9 +1,10 @@
-# 正規操作レジストリ（DESIGN_RECORD §55・§56、設計ID D-01）。
+# 正規操作レジストリ（DESIGN_RECORD §55・§56・§57、設計ID D-01）。
 # 全MCP入口を一意のoperation_idへ対応づけるコード正本。
 # §56で共通判定authorize_aliasを追加し、無条件に必要なゲート
 # （gate_mode=all）だけを入口共通判定で強制する。これはhandler内
 # 既存ゲートの必要条件のANDであり、既存権限の実効は変えない。
 # mode依存（conditional）とゲートなし（none）は従来経路のまま。
+# §57で機能/操作スイッチ（未設定=有効、明示無効のみ停止）を追加。
 """Capability registry: canonical operation descriptors for MCP entry points."""
 from .permission_status import permission_status
 
@@ -170,13 +171,102 @@ def _effective_map(config):
     return effective, reasons
 
 
+# 状態読取は誤設定の診断入口であり、スイッチで締め出さない（§57）。
+# falseを設定しても効かず、その旨をhealthのswitchesに出す。
+_SWITCH_EXEMPT = frozenset(
+    {'get_development_health', 'studio_status', 'remote_status'})
+
+
+def _switch_map(dev, key):
+    """スイッチ設定マップを読む。戻り値は (マップ, 不正理由)。
+
+    未設定は空マップ（全て有効＝既存実効不変）。マップ自体が
+    オブジェクトでない場合は不正として返し、呼び出し側で
+    状態読取以外を止める（黙って無視して有効だと思い込まない）。
+    """
+    raw = dev.get(key)
+    if raw is None:
+        return {}, ''
+    if not isinstance(raw, dict):
+        return {}, key + ' がオブジェクトでないため実効は無効'
+    return raw, ''
+
+
+def _switch_state(config):
+    """機能/操作スイッチの実効状態をまとめる（§57）。
+
+    未知のfeature_id/operation_idは無効化に使わず一覧に出す
+    （落とすと設定したつもりの誤読が残るため）。
+    """
+    config = config if isinstance(config, dict) else {}
+    dev = config.get('development')
+    dev = dev if isinstance(dev, dict) else {}
+    features, feature_error = _switch_map(dev, 'capability_features')
+    operations, operation_error = _switch_map(
+        dev, 'capability_operations')
+    known_features = {row[2] for row in _DESCRIPTORS}
+    known_operations = {row[1] for row in _DESCRIPTORS}
+    disabled_features, invalid_features = [], []
+    for key in sorted(features):
+        if key not in known_features:
+            continue
+        if features[key] is False:
+            disabled_features.append(key)
+        elif features[key] is not True:
+            invalid_features.append(key)
+    disabled_operations, invalid_operations = [], []
+    for key in sorted(operations):
+        if key not in known_operations:
+            continue
+        if operations[key] is False:
+            disabled_operations.append(key)
+        elif operations[key] is not True:
+            invalid_operations.append(key)
+    return {
+        'disabled_features': disabled_features,
+        'disabled_operations': disabled_operations,
+        'invalid_features': invalid_features,
+        'invalid_operations': invalid_operations,
+        'unknown_features': sorted(
+            k for k in features if k not in known_features),
+        'unknown_operations': sorted(
+            k for k in operations if k not in known_operations),
+        'map_errors': [e for e in (feature_error, operation_error) if e],
+        'exempt_aliases': sorted(_SWITCH_EXEMPT),
+    }
+
+
+def _switch_block_reasons(state, row):
+    """この入口を止めるスイッチ理由の一覧。状態読取は対象外。"""
+    if row['alias'] in _SWITCH_EXEMPT:
+        return []
+    reasons = []
+    reasons.extend(state['map_errors'])
+    if row['feature_id'] in state['disabled_features']:
+        reasons.append('機能 ' + row['feature_id']
+                       + ' がcapability_featuresで無効化されています')
+    if row['feature_id'] in state['invalid_features']:
+        reasons.append('機能 ' + row['feature_id']
+                       + ' のcapability_features値が真偽でないため'
+                       '実効は無効')
+    if row['operation_id'] in state['disabled_operations']:
+        reasons.append('操作 ' + row['operation_id']
+                       + ' がcapability_operationsで無効化されています')
+    if row['operation_id'] in state['invalid_operations']:
+        reasons.append('操作 ' + row['operation_id']
+                       + ' のcapability_operations値が真偽でないため'
+                       '実効は無効')
+    return reasons
+
 def authorize_alias(config, alias):
     """入口aliasの共通判定（§56）。
 
-    gate_mode=all の入口だけが共通判定で止まる。これはhandler内
+    gate_mode=all の入口だけが既存ゲートで止まる。これはhandler内
     既存ゲートの必要条件のANDであり、実効は変えない。conditional
     とnoneは従来経路を通し、判定材料として blocked_gates を返す。
-    未知aliasは未登録として拒否材料を返す（暗黙許可しない）。
+    機能/操作スイッチ（§57）の明示無効はgate_modeによらず止める。
+    未設定は有効であり、新規付与ではない。未知aliasは未登録として
+    拒否材料を返す（暗黙許可しない）。
     """
     found = lookup_alias(alias)
     if not found['registered']:
@@ -191,15 +281,21 @@ def authorize_alias(config, alias):
                if not effective.get(gate, False)]
     reasons = [gate_reasons.get(gate, gate + ' が無効のため実効は無効')
                for gate in blocked]
+    switch_reasons = _switch_block_reasons(_switch_state(config), row)
     enforcement = {'all': 'common', 'conditional': 'legacy',
                    'none': 'none'}[mode]
+    if switch_reasons:
+        enforcement = 'common'
+    gate_reasons = reasons if mode == 'all' else []
     return {'registered': True, 'alias': alias,
             'operation_id': row['operation_id'],
             'feature_id': row['feature_id'],
-            'allowed': mode != 'all' or not blocked,
+            'allowed': not switch_reasons
+            and (mode != 'all' or not blocked),
             'gate_mode': mode, 'enforcement': enforcement,
             'gates': list(row['gates']), 'blocked_gates': blocked,
-            'reasons': reasons if mode == 'all' else []}
+            'switch_blocked': bool(switch_reasons),
+            'reasons': switch_reasons + gate_reasons}
 
 
 def registry_summary(config, entry_names=None):
@@ -208,12 +304,15 @@ def registry_summary(config, entry_names=None):
     shadowは読み取り専用で、強制結果は変えない。ゲートなし操作は
     隠さず一覧に出し、移行時の判断材料にする。"""
     effective, _reasons = _effective_map(config)
+    switch_state = _switch_state(config)
     gate_effective, gate_ineffective, ungated = [], [], []
-    common_enforced, conditional = [], []
+    common_enforced, conditional, switch_disabled = [], [], []
     features = {}
     for row in descriptors():
         features[row['feature_id']] = features.get(row['feature_id'], 0) + 1
         mode = _gate_mode(row)
+        if _switch_block_reasons(switch_state, row):
+            switch_disabled.append(row['alias'])
         if mode == 'conditional':
             conditional.append(row['alias'])
         elif mode == 'none':
@@ -231,7 +330,9 @@ def registry_summary(config, entry_names=None):
                           'gate_ineffective': sorted(gate_ineffective),
                           'ungated': sorted(ungated),
                           'common_enforced': sorted(common_enforced),
-                          'conditional': sorted(conditional)}}
+                          'conditional': sorted(conditional),
+                          'switch_disabled': sorted(switch_disabled)},
+               'switches': switch_state}
     if entry_names is not None:
         cov = coverage(entry_names)
         summary['coverage'] = {'entry_count': cov['entry_count'],

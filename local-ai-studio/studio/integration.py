@@ -590,6 +590,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 # 実効無効ならhandler到達前に理由付きで止める。handler内
                 # 既存ゲートの必要条件のANDで、実効は変えない。
                 # conditional（mode依存）とゲートなしは従来経路のまま。
+                # §57機能/操作スイッチの明示無効はgate_modeによらず
+                # ここで止まる（未設定は有効、状態読取は対象外）。
                 _decision=authorize_alias(config,name)
                 if _decision['enforcement']=='common' and not _decision['allowed']:raise ValueError('共通判定で停止: '+'; '.join(_decision['reasons']))
                 if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False))
