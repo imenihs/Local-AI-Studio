@@ -357,9 +357,15 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             # 明示拒否も併せて判定する。候補job系operationは§63で
             # 所有者判定の後にジョブ記録から資源を解決して判定する
             # （所有者判定前に解決して他者の資源IDを漏らさない）。
+            # §67: チャット主体はscopeから明示する。共有資格
+            # （unrestricted）はResolver状態のservice主体を使う。
+            principals = None if getattr(scope, 'unrestricted', False) \
+                else (['user:' + str(scope.owner_id)]
+                      if getattr(scope, 'owner_id', None) else [])
             if name in _CAPABILITY_OPERATIONS:
                 decision = authorize_operation(
-                    self.config, _CAPABILITY_OPERATIONS[name])
+                    self.config, _CAPABILITY_OPERATIONS[name],
+                    principal_ids=principals)
                 if not decision['allowed']:
                     raise ValueError('共通判定で停止: '
                                      + '; '.join(decision['reasons']))
@@ -369,9 +375,11 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                 decision = authorize_alias(
                     self.config, alias,
                     resource_ids_for_alias(alias, args),
-                    extra_known_resources=known, known_error=error)
+                    extra_known_resources=known, known_error=error,
+                    principal_ids=principals)
                 if decision['switch_blocked'] \
-                        or decision['resource_blocked']:
+                        or decision['resource_blocked'] \
+                        or decision['principal_blocked']:
                     raise ValueError('共通判定で停止: '
                                      + '; '.join(decision['reasons']))
             level = access_level(scope)
