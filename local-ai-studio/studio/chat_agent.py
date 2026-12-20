@@ -227,12 +227,28 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             request = self.jobs.raw_request(job_id)
         except Exception:
             return
+        known, error = self._agent_known()
         decision = authorize_operation(
             self.config, operation_id,
-            resource_ids_for_job_request(request, overrides))
+            resource_ids_for_job_request(request, overrides),
+            extra_known_resources=known, known_error=error)
         if decision['resource_blocked']:
             raise ValueError('共通判定で停止: '
                              + '; '.join(decision['reasons']))
+
+    def _agent_known(self):
+        # §65: DB登録agentを既知資源として渡す。差し替えremoteで
+        # 入口が無い場合は従来判定のままにする。
+        getter = getattr(self.remote, 'agent_resource_ids', None)
+        if getter is None:
+            return [], None
+        try:
+            known, error = getter()
+        except Exception as e:
+            return [], str(e)[:500]
+        if not isinstance(known, (list, tuple)):
+            return [], None
+        return list(known), error if isinstance(error, str) else None
 
     def _require_own_job(self, scope, level, job_id):
         if level == 'operator':
@@ -349,9 +365,11 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                                      + '; '.join(decision['reasons']))
             else:
                 alias = _CAPABILITY_ALIASES.get(name, name)
+                known, error = self._agent_known()
                 decision = authorize_alias(
                     self.config, alias,
-                    resource_ids_for_alias(alias, args))
+                    resource_ids_for_alias(alias, args),
+                    extra_known_resources=known, known_error=error)
                 if decision['switch_blocked'] \
                         or decision['resource_blocked']:
                     raise ValueError('共通判定で停止: '

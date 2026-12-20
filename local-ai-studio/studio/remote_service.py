@@ -231,6 +231,38 @@ class RemoteService:
     def agent_cancel(self, job_id):
         return self.agent_server().request_cancel(job_id)
 
+    def agent_resource_ids(self):
+        """§65: DB登録agent全件（失効済み含む）の資源IDと読取失敗。
+
+        状態確認で空DBを作らない。読取失敗は診断を落とさず
+        (ids, error) で返し、拒否設定がある場合の安全側判定は
+        共通判定側で行う。
+        """
+        agents = self._agents()
+        ids = ['agent:' + str(a['agent_id']) for a in agents
+               if isinstance(a, dict) and a.get('agent_id')]
+        error = next((str(a['error']) for a in agents
+                      if isinstance(a, dict) and a.get('error')), None)
+        return ids, error
+
+    def agent_job_agent_id(self, job_id):
+        """§65: 取消用にjob_idからagent_idを解決する。
+
+        未知ジョブ・DB無しは (None, None) で従来エラー経路を
+        変えない。読取失敗は (None, error) で返す。
+        """
+        agent = self.remote.get('agent', {})
+        db_path = (agent.get('db_path') if isinstance(agent, dict)
+                   else None) or str(
+                       self.base.parent / 'runtime'
+                       / 'agent-server.sqlite3')
+        if self._agent_server is None and not Path(db_path).is_file():
+            return None, None
+        try:
+            return self.agent_server_for_admin().job_agent_id(job_id), None
+        except Exception as e:
+            return None, str(e)[:500]
+
     # --- ジョブ本体への固定操作列組み込み（A/C共通の実行口） ---
     # 開発ジョブは方式によらずこの2口だけを使う。操作列の順序と
     # 合格判定は jobs/remote_verify.py 側で固定し、ここは対象の

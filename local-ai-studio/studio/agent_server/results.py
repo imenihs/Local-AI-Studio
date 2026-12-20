@@ -73,6 +73,12 @@ class ResultsMixin:
             job['duplicate'] = False
             return job
 
+    def job_agent_id(self, job_id):
+        """§65: job_idの所有agent_id。未知ジョブはNone。"""
+        with self._lock:
+            row = self._job_row(job_id)
+        return row['agent_id'] if row is not None else None
+
     def request_cancel(self, job_id):
         """キャンセル要求。pending は即時 cancelled、実行中はフラグで伝達する。"""
         now = self._now()

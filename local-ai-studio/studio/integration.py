@@ -98,12 +98,28 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # §62資源判定: 引数から資源を導出できるREST入口で、資源×操作の
     # 明示拒否（不正値含む）だけを併せて止める。未設定時は実効不変で、
     # allow_*必要条件は§58どおり他入口では強制しない。
+    def _agent_resources(alias,args,known,error):
+        # §65: agent_id未指定一覧は全登録agentを判定対象にし、
+        # 取消はjob_idからagentを解決する。未知ジョブは導出せず
+        # 従来エラー経路を変えない。
+        args=args if isinstance(args,dict) else {}
+        if alias=='agent_list_jobs' and not args.get('agent_id'):
+            return list(known) or (['agent:*'] if error else [])
+        if alias in ('agent_submit_operation','agent_list_jobs') and args.get('agent_id'):
+            return ['agent:'+str(args['agent_id'])]
+        if alias=='agent_cancel_job':
+            agent_id,job_error=remote.agent_job_agent_id(args.get('job_id'))
+            if agent_id:return ['agent:'+str(agent_id)]
+            return ['agent:*'] if job_error else []
+        return resource_ids_for_alias(alias,args)
     def _require_resource(alias,args):
-        decision=authorize_alias(config,alias,resource_ids_for_alias(alias,args))
+        known,error=remote.agent_resource_ids()
+        decision=authorize_alias(config,alias,_agent_resources(alias,args,known,error),extra_known_resources=known,known_error=error)
         if decision['resource_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     def _require_operation_resource(operation_id,resource_ids):
-        decision=authorize_operation(config,operation_id,resource_ids)
+        known,error=remote.agent_resource_ids()
+        decision=authorize_operation(config,operation_id,resource_ids,extra_known_resources=known,known_error=error)
         if decision['resource_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     # §63ジョブ経由の資源解決: ジョブ記録のrequestから資源を導出して
@@ -115,7 +131,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except Exception:return []
         return resource_ids_for_job_request(request,overrides)
     def _require_job_resource(alias,id,overrides=None):
-        decision=authorize_alias(config,alias,_job_resource_ids(id,overrides))
+        known,error=remote.agent_resource_ids()
+        decision=authorize_alias(config,alias,_job_resource_ids(id,overrides),extra_known_resources=known,known_error=error)
         if decision['resource_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     def _require_grant(request,workspace):
@@ -363,7 +380,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # ヘルス情報は有効化フラグや件数などのメタ情報のみを返し、
     # 鍵や設定値そのものは含めない。外部から到達範囲を確認するための面。
     def health():
-        return {'version':APP_VERSION,'development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':effective_permission(config.get('development',{}),'allow_source_read'),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':effective_permission(config.get('development',{}),'allow_supervisor_patch'),'deterministic_patch_enabled':jobs.deterministic_patch_enabled(),'auto_promote_enabled':effective_permission(config.get('development',{}),'allow_auto_promote'),'mcp_restart_enabled':control.restart_enabled(),'supervisor_patch_max_files':jobs.supervisor_patch_max_files(),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch','deterministic_patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'git_pull_enabled':git.settings()[0] and git.pull_enabled(),'git_push_enabled':git.settings()[0] and git.push_enabled(),'web_tools':['read_web_page','summarize_web_page','fetch_url_raw'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config),'permissions':permission_status(config),'capability_registry':capability_registry_summary(config,[t['name'] for t in build_mcp_tools()]),'full_regression':full_regression_summary(base),'work_branch_configured':bool(str(config.get('development',{}).get('work_branch') or '').strip()),'record_stores':delegate_service.record_health(),'delegation':{'models':[{'alias':a,'thinking_supported':a in config.get('thinking_models',['qwen','gemma'])} for a in sorted(config.get('models',{}))],'role_models':{r:delegation_model(r,config) for r in DELEGATION_ROLES if _role_model_ok(r,config)}},'remote':remote.status()}
+        return {'version':APP_VERSION,'development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':effective_permission(config.get('development',{}),'allow_source_read'),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':effective_permission(config.get('development',{}),'allow_supervisor_patch'),'deterministic_patch_enabled':jobs.deterministic_patch_enabled(),'auto_promote_enabled':effective_permission(config.get('development',{}),'allow_auto_promote'),'mcp_restart_enabled':control.restart_enabled(),'supervisor_patch_max_files':jobs.supervisor_patch_max_files(),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch','deterministic_patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'git_pull_enabled':git.settings()[0] and git.pull_enabled(),'git_push_enabled':git.settings()[0] and git.push_enabled(),'web_tools':['read_web_page','summarize_web_page','fetch_url_raw'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config),'permissions':permission_status(config),'capability_registry':capability_registry_summary(config,[t['name'] for t in build_mcp_tools()],extra_known_resources=remote.agent_resource_ids()[0],known_error=remote.agent_resource_ids()[1]),'full_regression':full_regression_summary(base),'work_branch_configured':bool(str(config.get('development',{}).get('work_branch') or '').strip()),'record_stores':delegate_service.record_health(),'delegation':{'models':[{'alias':a,'thinking_supported':a in config.get('thinking_models',['qwen','gemma'])} for a in sorted(config.get('models',{}))],'role_models':{r:delegation_model(r,config) for r in DELEGATION_ROLES if _role_model_ok(r,config)}},'remote':remote.status()}
     @app.post('/api/v1/dev/workflows',status_code=202)
     async def submit_workflow(p:dict):
         _require_capability('submit_development_workflow')
@@ -549,17 +566,17 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.get('/api/v1/remote/agent/jobs')
     def remote_agent_jobs(agent_id:str|None=None,status:str|None=None,limit:int=50):
-        _require_capability('agent_list_jobs')
+        _require_capability('agent_list_jobs');_require_resource('agent_list_jobs',{'agent_id':agent_id})
         try:return {'jobs':remote.agent_jobs(agent_id,status,limit)}
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/agent/jobs')
     def remote_agent_submit(p:dict):
-        _require_capability('agent_submit_operation')
+        _require_capability('agent_submit_operation');_require_resource('agent_submit_operation',p)
         try:return remote.agent_submit(p['agent_id'],p['operation'],p.get('args'),p.get('operation_id'))
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.delete('/api/v1/remote/agent/jobs/{job_id}')
     def remote_agent_cancel(job_id:str):
-        _require_capability('agent_cancel_job')
+        _require_capability('agent_cancel_job');_require_resource('agent_cancel_job',{'job_id':job_id})
         try:return remote.agent_cancel(job_id)
         except Exception as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/remote/github/verify')
@@ -663,10 +680,11 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 # 資源は引数から導出し、導出できない入口は従来判定。
                 # §63: ジョブID入口はジョブ記録から資源を解決する。
                 # 未知・壊れた記録では導出せず従来エラー経路のまま。
-                _resources=resource_ids_for_alias(name,args)
+                _known,_known_error=remote.agent_resource_ids()
+                _resources=_agent_resources(name,args,_known,_known_error)
                 if name in JOB_ID_ALIASES:
                     _resources+=_job_resource_ids(args.get('id'),args.get('overrides') if name=='retry_development_job' else None)
-                _decision=authorize_alias(config,name,_resources)
+                _decision=authorize_alias(config,name,_resources,extra_known_resources=_known,known_error=_known_error)
                 if _decision['enforcement']=='common' and not _decision['allowed']:raise ValueError('共通判定で停止: '+'; '.join(_decision['reasons']))
                 if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False))
                 elif name=='list_delegation_sessions':result=list_delegation_sessions(args.get('limit',20),args.get('status'))

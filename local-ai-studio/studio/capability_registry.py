@@ -15,6 +15,7 @@
 # 足す。未設定・定義なしは既存実効不変で、trueは新規付与しない。
 # §62でREST同等入口・チャット入口へも資源判定を配線する。
 # §63でジョブID入口もジョブ記録から資源を解決して判定する。
+# §65でDB登録agentを既知資源として渡せるようにする。
 """Capability registry: canonical operation descriptors for MCP entry points."""
 from .capability_resources import (JOB_ID_ALIASES,
                                    resource_block_reasons,
@@ -323,7 +324,8 @@ def _switch_block_reasons(state, row):
                        '実効は無効')
     return reasons
 
-def authorize_alias(config, alias, resource_ids=None):
+def authorize_alias(config, alias, resource_ids=None,
+                    extra_known_resources=None, known_error=None):
     """入口aliasの共通判定（§56）。
 
     gate_mode=all の入口だけが既存ゲートで止まる。これはhandler内
@@ -350,7 +352,9 @@ def authorize_alias(config, alias, resource_ids=None):
     # §61資源×操作の明示拒否。状態読取は診断入口として対象外。
     resource_reasons = [] if alias in _SWITCH_EXEMPT else \
         resource_block_reasons(config, row['operation_id'],
-                               resource_ids, _known_operations())
+                               resource_ids, _known_operations(),
+                               extra_known=extra_known_resources,
+                               known_error=known_error)
     enforcement = {'all': 'common', 'conditional': 'legacy',
                    'none': 'none'}[mode]
     if switch_reasons or resource_reasons:
@@ -370,7 +374,8 @@ def authorize_alias(config, alias, resource_ids=None):
             + gate_reasons}
 
 
-def authorize_operation(config, operation_id, resource_ids=None):
+def authorize_operation(config, operation_id, resource_ids=None,
+                        extra_known_resources=None, known_error=None):
     """operation_id単位のスイッチ判定（§58）。
 
     MCP aliasを持たない入口（チャット固有ツール・Web UI操作）用。
@@ -392,7 +397,8 @@ def authorize_operation(config, operation_id, resource_ids=None):
            'feature_id': feature_id}
     switch_reasons = _switch_block_reasons(_switch_state(config), row)
     resource_reasons = resource_block_reasons(
-        config, operation_id, resource_ids, _known_operations())
+        config, operation_id, resource_ids, _known_operations(),
+        extra_known=extra_known_resources, known_error=known_error)
     reasons = switch_reasons + resource_reasons
     return {'registered': True, 'operation_id': operation_id,
             'feature_id': feature_id, 'allowed': not reasons,
@@ -418,7 +424,8 @@ def require_operation_switch(config, operation_id, resource_ids=None):
             403, '共通判定で停止: ' + '; '.join(decision['reasons']))
 
 
-def registry_summary(config, entry_names=None):
+def registry_summary(config, entry_names=None,
+                     extra_known_resources=None, known_error=None):
     """health用のregistry要約と、既存許可とのshadow比較を返す。
 
     shadowは読み取り専用で、強制結果は変えない。ゲートなし操作は
@@ -453,8 +460,10 @@ def registry_summary(config, entry_names=None):
                           'conditional': sorted(conditional),
                           'switch_disabled': sorted(switch_disabled)},
                'switches': switch_state,
-               'resources': resource_state(config,
-                                           _known_operations())}
+               'resources': resource_state(
+                   config, _known_operations(),
+                   extra_known=extra_known_resources,
+                   known_error=known_error)}
     if entry_names is not None:
         cov = coverage(entry_names)
         summary['coverage'] = {'entry_count': cov['entry_count'],

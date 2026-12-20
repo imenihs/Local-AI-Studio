@@ -7,6 +7,7 @@
 # §63でジョブ記録のrequestから資源を導出するhelperを足す。
 # §64で拒否へ期限（{"until": ISO8601}）を付けられるようにする。
 # 期限後は拒否なしとして既存実効へ戻り、新規付与はしない。
+# §65でDB登録agent（失効済み含む）を既知資源として渡せるようにする。
 """Resource-scoped explicit deny for the common authorization check."""
 from .permission_status import parse_deadline
 
@@ -17,11 +18,12 @@ def _dev(config):
     return dev if isinstance(dev, dict) else {}
 
 
-def known_resource_ids(config):
+def known_resource_ids(config, extra_known=None):
     """config登録済み資源のID一覧を返す（§61）。
 
-    資源IDは対象表示（§26）と同じ形。agent資源はDB登録で名前解決
-    が別経路のためここには含めず、DB側の割当・失効が主である。
+    資源IDは対象表示（§26）と同じ形。agent資源はDB登録のため
+    extra_knownで明示的に渡す（§65、失効済み含む）。DB側の
+    登録・失効が正であり、ここは既知判定の材料だけを持つ。
     """
     dev = _dev(config)
     remote = dev.get('remote')
@@ -36,7 +38,8 @@ def known_resource_ids(config):
     sources = remote.get('github_sources')
     if isinstance(sources, dict):
         ids += ['github:' + str(name) for name in sources]
-    return sorted(ids)
+    ids += [str(item) for item in (extra_known or [])]
+    return sorted(set(ids))
 
 
 def _until_state(value, now=None):
@@ -59,7 +62,8 @@ def _until_state(value, now=None):
     return ('expired' if expired else 'active'), text
 
 
-def resource_state(config, known_operations, now=None):
+def resource_state(config, known_operations, now=None,
+                   extra_known=None, known_error=None):
     """資源×操作設定の実効状態をまとめる（§61）。
 
     未知のresource_id・operation_idは無効化に使わず一覧に出す
@@ -67,10 +71,11 @@ def resource_state(config, known_operations, now=None):
     資源側マップ不正=当該資源の全操作、操作値不正=当該操作のみ。
     """
     raw = _dev(config).get('capability_resource_operations')
-    state = {'known_resources': known_resource_ids(config),
+    state = {'known_resources': known_resource_ids(config, extra_known),
              'denied': [], 'expired': [], 'invalid': [],
              'unknown_resources': [],
-             'unknown_operations': [], 'map_errors': []}
+             'unknown_operations': [], 'map_errors': [],
+             'known_error': known_error}
     if raw is None:
         return state
     if not isinstance(raw, dict):
@@ -121,7 +126,8 @@ def resource_state(config, known_operations, now=None):
 
 
 def resource_block_reasons(config, operation_id, resource_ids,
-                           known_operations):
+                           known_operations, extra_known=None,
+                           known_error=None):
     """この資源×操作を止める明示拒否・不正の理由一覧（§61）。
 
     資源を指定しない判定では止めない。定義なし・trueは止めない
@@ -129,8 +135,18 @@ def resource_block_reasons(config, operation_id, resource_ids,
     """
     if not resource_ids:
         return []
-    state = resource_state(config, known_operations)
+    state = resource_state(config, known_operations,
+                           extra_known=extra_known,
+                           known_error=known_error)
     reasons = list(state['map_errors'])
+    # §65: DB読取失敗時は、agent資源への拒否設定がある場合だけ
+    # 安全側へ倒す。拒否設定が無ければ従来のhandler経路に委ねる。
+    raw = _dev(config).get('capability_resource_operations')
+    if known_error and isinstance(raw, dict) and any(
+            str(key).startswith('agent:') for key in raw) and any(
+            str(item).startswith('agent:') for item in resource_ids):
+        reasons.append('agent登録の読取に失敗したため、agent資源への'
+                       '拒否設定を判定できず実効は無効')
     denied = {(row['resource_id'], row['operation_id']): row.get('until')
               for row in state['denied']}
     invalid = {(row['resource_id'], row['operation_id'])
@@ -169,8 +185,9 @@ _WORKSPACE_OPTIONAL = frozenset({'continue_work_session'})
 def resource_ids_for_alias(alias, args):
     """MCP入口の引数から対象資源IDを導出する（§61）。
 
-    導出できない入口は空を返し、従来判定のまま通す。agent入口は
-    DB登録資源のため本節の対象外。導出後も共通判定の全工程を通る。
+    導出できない入口は空を返し、従来判定のまま通す。§65で
+    agent入口（agent_id引数）も導出する。agent_id未指定一覧の
+    全件判定と取消のjob_id解決は呼び出し側で資源を補う。
     """
     args = args if isinstance(args, dict) else {}
     ids = []
@@ -184,9 +201,11 @@ def resource_ids_for_alias(alias, args):
     if alias.startswith('github_') and args.get('source'):
         ids.append('github:' + str(args['source']))
     remote = args.get('remote')
-    if isinstance(remote, dict) and remote.get('method') == 'ssh' \
-            and remote.get('target'):
-        ids.append('ssh:' + str(remote['target']))
+    if isinstance(remote, dict) and remote.get('target'):
+        if remote.get('method') == 'ssh':
+            ids.append('ssh:' + str(remote['target']))
+        elif remote.get('method') == 'agent':
+            ids.append('agent:' + str(remote['target']))
     return ids
 
 
@@ -215,8 +234,9 @@ def resource_ids_for_job_request(request, overrides=None):
         if source is request or workspace:
             ids.append('workspace:' + str(workspace or 'self'))
         remote = source.get('remote')
-        if isinstance(remote, dict) \
-                and remote.get('method') == 'ssh' \
-                and remote.get('target'):
-            ids.append('ssh:' + str(remote['target']))
+        if isinstance(remote, dict) and remote.get('target'):
+            if remote.get('method') == 'ssh':
+                ids.append('ssh:' + str(remote['target']))
+            elif remote.get('method') == 'agent':
+                ids.append('agent:' + str(remote['target']))
     return list(dict.fromkeys(ids))
