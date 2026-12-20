@@ -66,6 +66,8 @@ from urllib.parse import urlsplit
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from .capability_registry import require_operation_switch
+
 # ロール定義。カテゴリ集合の包含関係がそのまま権限の強弱になる。
 ROLE_CATEGORIES = {
     'chat': frozenset({'chat'}),
@@ -888,6 +890,9 @@ def install(S):
     @S.app.post('/api/auth/users', status_code=201)
     def users_create(p: dict, request: Request):
         require_local_admin(request)
+        # §59共通判定: 認証・一覧は対象外、ユーザ書込だけ止める。
+        # 復旧はローカルCLIと設定保存が残る。
+        require_operation_switch(S.CONFIG, 'admin.user_manage')
         if p.get('confirm') is not True:
             raise HTTPException(400, 'ユーザ登録には内容確認（confirm=true）が必要です')
         try:
@@ -899,6 +904,7 @@ def install(S):
     @S.app.patch('/api/auth/users/{username}')
     def users_update(username: str, p: dict, request: Request):
         require_local_admin(request)
+        require_operation_switch(S.CONFIG, 'admin.user_manage')
         if p.get('confirm') is not True:
             raise HTTPException(400, 'ユーザ変更には内容確認（confirm=true）が必要です')
         try:
@@ -911,6 +917,7 @@ def install(S):
     @S.app.delete('/api/auth/users/{username}')
     def users_delete(username: str, request: Request):
         require_local_admin(request)
+        require_operation_switch(S.CONFIG, 'admin.user_manage')
         try:
             return store.delete_user(username)
         except UserAuthError as e:

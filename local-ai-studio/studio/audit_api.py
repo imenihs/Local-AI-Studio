@@ -21,6 +21,7 @@ AuditLog.search の結果をそのまま明示し、黙って欠落させない�
 import re
 from pathlib import Path
 
+from .capability_registry import require_operation_switch
 from .remote_ops import AuditLog, mask_secrets
 from .remote_settings import SettingsError, require_allowed_client
 from .retention import DEFAULT_AUDIT_RETENTION_DAYS
@@ -154,6 +155,8 @@ def install_audit(app, base, config):
     @app.get('/api/v1/admin/audit/search')
     def audit_search(request: Request):
         require_audit_admin(request, config)
+        # §59共通判定: 監査検索はadmin.audit_readのスイッチで止まる。
+        require_operation_switch(config, 'admin.audit_read')
         try:
             return search_audit(base, config, dict(request.query_params))
         except AuditSearchError as exc:

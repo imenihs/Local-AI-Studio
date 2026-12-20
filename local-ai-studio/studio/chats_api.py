@@ -19,6 +19,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
+from .capability_registry import require_operation_switch
 from .chat_runs import ChatRuns
 from .chat_transfer import (TransferError, build_export,
                             export_filename, parse_import,
@@ -364,6 +365,8 @@ def install(S):
     # 開始者に束縛し、他ユーザは購読・キャンセルできない。
     @S.app.post('/api/chat')
     async def chat(p: Chat, request: Request):
+        # §59共通判定: Web UIチャット生成はmodel.inferのスイッチで止まる。
+        require_operation_switch(S.CONFIG, 'model.infer')
         scope = request_scope(request)
         S.validate_mode(p.mode)
         with closing(S.db()) as c:

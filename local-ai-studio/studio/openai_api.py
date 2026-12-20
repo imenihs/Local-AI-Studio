@@ -19,6 +19,7 @@ from contextlib import closing
 from fastapi import HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from .capability_registry import require_operation_switch
 from .ownership import normalize_scope, request_scope
 from .runtime import MODES
 from .schemas import Chat, Completion
@@ -26,7 +27,10 @@ from .schemas import Chat, Completion
 
 def install(S):
     @S.app.get('/v1/models')
-    def list_models():return {'object':'list','data':[{'id':m,'object':'model','created':0,'owned_by':'local'} for m in MODES]}
+    def list_models():
+        # §59共通判定: モデル一覧はmodel.diagnosticsのスイッチで止まる。
+        require_operation_switch(S.CONFIG,'model.diagnostics')
+        return {'object':'list','data':[{'id':m,'object':'model','created':0,'owned_by':'local'} for m in MODES]}
     # OpenAI 互換の入口。役割を検証し、失敗は 502／エラーチャンクで返す（黙って空回答にしない）。
     # scope は HTTP ハンドラ／IDE 経路から引き継ぐ所有者判定。省略は
     # 内部呼び出し専用。
@@ -61,6 +65,8 @@ def install(S):
         return {'id':cid,'object':'chat.completion','created':created,'model':p.model,'choices':[{'index':0,'message':{'role':'assistant','content':answer},'finish_reason':finish}]}
     @S.app.post('/v1/chat/completions')
     async def completion_route(p:Completion,request:Request):
+        # §59共通判定: OpenAI互換推論はmodel.inferのスイッチで止まる。
+        require_operation_switch(S.CONFIG,'model.infer')
         return await completion(p,request_scope(request))
 
     # Persistent results; a restarted process never silently replays a request.
@@ -108,6 +114,8 @@ def install(S):
         return {'id':id,'status':'queued'}
     @S.app.post('/api/v1/tasks',status_code=202)
     async def submit_task_route(p:Completion,request:Request):
+        # §59共通判定: 永続タスク投入もmodel.inferのスイッチで止まる。
+        require_operation_switch(S.CONFIG,'model.infer')
         return await submit_task(p,request_scope(request))
     def task_status(id,scope=None):
         scope=normalize_scope(scope)

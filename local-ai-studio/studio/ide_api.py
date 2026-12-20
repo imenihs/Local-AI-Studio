@@ -27,6 +27,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 import local_config
+from .capability_registry import require_operation_switch
 from .ownership import request_scope
 from .ide_protocol import (compact_ide_results, ide_cost, ide_latest,
                            native_ide_messages)
@@ -140,6 +141,8 @@ def install(S):
 
     @S.app.get('/ide/{id}/v1/models')
     def ide_models(id:str,request:Request):
+        # §59共通判定: モデル一覧はmodel.diagnosticsのスイッチで止まる。
+        require_operation_switch(S.CONFIG,'model.diagnostics')
         if id!=IDE_AUTO:S.ide_settings(id,request_scope(request))
         return {'object':'list','data':[{'id':m,'object':'model','created':0,'owned_by':'local'} for m in IDE_MODES]}
 
@@ -270,6 +273,10 @@ def install(S):
     # 生成が切り捨てられた場合は部分的なツール呼び出しを出さない。
     @S.app.post('/ide/{id}/v1/chat/completions')
     async def ide_completion(id:str,request:Request):
+        # §59共通判定: IDE推論はmodel.inferのスイッチで止まる。
+        # IDE入口のエラー形式（OpenAI形式）で理由を返す。
+        try:require_operation_switch(S.CONFIG,'model.infer')
+        except HTTPException as e:return S.ide_error(str(e.detail),403)
         scope=request_scope(request);p=None
         if id!=IDE_AUTO:settings=S.ide_settings(id,scope)
         try:

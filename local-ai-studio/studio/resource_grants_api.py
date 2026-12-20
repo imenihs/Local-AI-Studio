@@ -12,6 +12,7 @@ from contextlib import closing
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from .capability_registry import require_operation_switch
 from .remote_settings import SettingsError, require_allowed_client
 from .resource_grants import ResourceGrantError, WorkspaceGrants
 
@@ -79,6 +80,8 @@ def install_resource_grants(app, db, base, config):
     @app.post('/api/v1/admin/resource-grants/confirmations')
     def issue_confirmation(request: Request, p: dict):
         actor = require_direct_admin(request)
+        # §59共通判定: 一覧・診断は対象外、割当書込だけ止める。
+        require_operation_switch(config, 'admin.resource_assign')
         user = target(p.get('user_id'))
         if user is None:
             return _error(404, 'RESOURCE_NOT_AVAILABLE', '対象ユーザーがいません')
@@ -95,6 +98,7 @@ def install_resource_grants(app, db, base, config):
     @app.post('/api/v1/admin/resource-grants/confirmations/{confirmation_id}/confirm')
     def confirm_confirmation(request: Request, confirmation_id: str, p: dict):
         actor = require_direct_admin(request)
+        require_operation_switch(config, 'admin.resource_assign')
         if p.get('confirm') is not True:
             return _error(400, 'GRANT_CONFLICT', 'confirm=trueが必要です')
         try:
@@ -107,6 +111,7 @@ def install_resource_grants(app, db, base, config):
     @app.put('/api/v1/admin/resource-grants/{user_id}')
     def admin_replace(request: Request, user_id: str, p: dict):
         actor = require_direct_admin(request)
+        require_operation_switch(config, 'admin.resource_assign')
         user = target(user_id)
         if user is None:
             return _error(404, 'RESOURCE_NOT_AVAILABLE', '対象ユーザーがいません')

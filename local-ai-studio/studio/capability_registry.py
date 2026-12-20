@@ -8,6 +8,8 @@
 # §58でMCP aliasを持たない正規操作のスイッチ判定
 # （authorize_operation）を追加し、REST同等入口・チャット入口も
 # 同じ共通判定へ寄せる。
+# §59でIDE入口・推論入口・Web UI管理面の正規操作を登録し、
+# require_operation_switchで同じ判定を各入口へ配線する。
 """Capability registry: canonical operation descriptors for MCP entry points."""
 from .permission_status import permission_status
 
@@ -184,6 +186,16 @@ _EXTRA_OPERATIONS = {
     'git.revert': 'git',
     'release.apply': 'release',
     'release.rollback': 'release',
+    # §59: IDE入口・推論入口・Web UI管理面が到達する正規操作。
+    # ここに無いと無効化設定が未知キー扱いで黙って効かない。
+    'model.infer': 'model',
+    'model.update': 'model',
+    'service.backup': 'service',
+    'service.agent_register': 'service',
+    'service.agent_revoke': 'service',
+    'admin.user_manage': 'admin',
+    'admin.resource_assign': 'admin',
+    'admin.audit_read': 'admin',
 }
 
 
@@ -340,6 +352,21 @@ def authorize_operation(config, operation_id):
     return {'registered': True, 'operation_id': operation_id,
             'feature_id': feature_id, 'allowed': not reasons,
             'switch_blocked': bool(reasons), 'reasons': reasons}
+
+
+def require_operation_switch(config, operation_id):
+    """operation単位スイッチの入口配線用helper（§59）。
+
+    明示無効（不正値含む）なら理由付き403で止める。未設定時は
+    既存実効を変えない。既存の所有者・admin・確認判定へのAND
+    であり、置き換えない。状態読取・認証・設定保存の入口には
+    配線しない（診断・復旧を締め出さないため）。
+    """
+    decision = authorize_operation(config or {}, operation_id)
+    if not decision['allowed']:
+        from fastapi import HTTPException
+        raise HTTPException(
+            403, '共通判定で停止: ' + '; '.join(decision['reasons']))
 
 
 def registry_summary(config, entry_names=None):

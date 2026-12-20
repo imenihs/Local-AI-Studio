@@ -16,6 +16,7 @@
 """
 import json
 
+from .capability_registry import require_operation_switch
 from .model_updates import ModelUpdateError, ModelUpdateService
 from .remote_settings import SettingsError, require_allowed_client
 from .user_auth import is_admin_session
@@ -107,6 +108,8 @@ def install_model_updates(app, config, servers, gpu_lock=None,
     @app.post('/api/v1/admin/models/update')
     async def models_update(request: Request):
         require_model_admin(request, config)
+        # §59共通判定: 状態表示は診断入口として対象外、更新だけ止める。
+        require_operation_switch(config, 'model.update')
         try:
             body = await request.json()
         except ValueError:

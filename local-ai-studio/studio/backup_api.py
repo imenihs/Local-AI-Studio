@@ -24,6 +24,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import backup as backup_core
+from .capability_registry import require_operation_switch
 from .remote_settings import SettingsError, require_allowed_client
 from .user_auth import is_admin_session
 
@@ -362,6 +363,8 @@ def install_backup(app, base, config_provider, config=None,
     @app.post('/api/v1/admin/backup/create')
     def backup_create(request: Request, payload: dict):
         require_admin(request)
+        # §59共通判定: 状態表示は診断入口として対象外、作成だけ止める。
+        require_operation_switch(config, 'service.backup')
         if not isinstance(payload, dict) \
                 or payload.get('confirm') is not True:
             return JSONResponse(

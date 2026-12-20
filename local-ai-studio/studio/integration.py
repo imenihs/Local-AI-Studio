@@ -397,7 +397,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # ユーザセッション (プロキシ経由含む) で、差分確認 (diff_hash一致) と確認 (confirm=true) を
     # 経た場合だけ release_guard 経由で反映する。MCPからは到達できない。
     async def promote_job(id:str,p:dict,request:Request):
-        _require_allowed_network(request)
+        _require_allowed_network(request);_require_operation('release.apply')
         if p.get('confirm') is not True:
             raise HTTPException(400,'正式反映には差分確認後の確認（confirm=true）が必要です')
         try:
@@ -478,7 +478,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # エージェント登録も確認必須。トークン平文はこの応答で一度だけ返し、
     # 監査ログにはIDと名前だけを残して秘密を記録しない。
     def remote_agent_register(p:dict,request:Request):
-        _require_local_settings(request)
+        _require_local_settings(request);_require_operation('service.agent_register')
         if p.get('confirm') is not True:
             raise HTTPException(400,'エージェント登録には内容確認（confirm=true）が必要です')
         # 配置バンドル指定時は登録と生成を一体で行い、トークンは
@@ -496,7 +496,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return registered
     @app.post('/api/v1/remote/agents/{agent_id}/revoke')
     def remote_agent_revoke(agent_id:str,p:dict,request:Request):
-        _require_local_settings(request)
+        _require_local_settings(request);_require_operation('service.agent_revoke')
         if p.get('confirm') is not True:
             raise HTTPException(400,'エージェント失効には内容確認（confirm=true）が必要です')
         try:revoked=remote.agent_revoke(agent_id)
@@ -505,7 +505,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return revoked
     @app.post('/api/v1/remote/agents/{agent_id}/rename')
     def remote_agent_rename(agent_id:str,p:dict,request:Request):
-        _require_local_settings(request)
+        _require_local_settings(request);_require_operation('service.agent_register')
         if p.get('confirm') is not True:
             raise HTTPException(400,'エージェント名変更には内容確認（confirm=true）が必要です')
         try:renamed=remote.agent_rename(agent_id,p.get('name'))
