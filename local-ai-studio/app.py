@@ -173,7 +173,7 @@ async def protect(request: Request, call_next):
         # 認証はハンドラ側のエージェント固有トークンに委ねる（従来どおり）。
         request.state.principal = {'kind': 'agent', 'username': None,
                                    'user_id': None, 'role': None}
-        return finish(await call_next(request))
+        return await run()
     authorization = request.headers.get('authorization', '')
     mcp_key = os.environ.get('LOCALAI_MCP_API_KEY', '')
     if (path == '/mcp' and mcp_key
@@ -181,7 +181,7 @@ async def protect(request: Request, call_next):
         # 共有資格は admin 相当（全データ可、新規作成は所有者なし）。
         request.state.principal = {'kind': 'mcp_key', 'username': None,
                                    'user_id': None, 'role': 'admin'}
-        return finish(await call_next(request))
+        return await run()
     if authorization:
         # 明示された Bearer 資格が違う場合はセッションへ落とさず拒否する。
         if not hmac.compare_digest(authorization, 'Bearer ' + S.API_KEY):
@@ -214,7 +214,7 @@ async def protect(request: Request, call_next):
                     user_auth.forbidden_payload(
                         role=role,
                         required=user_auth.required_category(path)), 403))
-            return finish(await call_next(request))
+            return await run()
         if request.headers.get(user_auth.GATEWAY_SIG_HEADER, ''):
             # 中継経由だがユーザログインではないキーセッション。送信元は
             # localhost に見えるため、直接アクセスと区別して記録する。
@@ -228,11 +228,11 @@ async def protect(request: Request, call_next):
             request.state.principal = {'kind': 'gateway_key',
                                        'username': None, 'user_id': None,
                                        'role': 'admin'}
-            return finish(await call_next(request))
+            return await run()
         # 従来互換: APIキー保有者は全権限（admin相当）。
         request.state.principal = {'kind': 'api_key', 'username': None,
                                    'user_id': None, 'role': 'admin'}
-        return finish(await call_next(request))
+        return await run()
     # ユーザセッションCookie。ロールで機能カテゴリを判定し、書き込み系は
     # Origin照合（CSRF対策、SameSite=Strict と二重）も行う。
     session_cookie = request.cookies.get(user_auth.SESSION_COOKIE, '')
@@ -262,7 +262,7 @@ async def protect(request: Request, call_next):
             'Forbidden', 'ORIGIN_MISMATCH',
             '送信元（Origin）が一致しないため受け付けられません。'
             '画面を再読み込みして再度お試しください', 'reload_page'), 403))
-    return finish(await call_next(request))
+    return await run()
 
 
 # 本文サイズ上限は認証(protect)より外側に置く。dict入力の巨大本文を

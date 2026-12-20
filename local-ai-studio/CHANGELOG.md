@@ -11,6 +11,11 @@
 - 各候補でCHANGELOGとGitコミットを更新する。版数は形式とCHANGELOG節の一致で検証し、現在版の固定値をテストに置かない（§52）。
 - 節は版数の降順に並べる（設計ID Z、2026-12-18整理）。0.31.0節から0.9.0節は `docs/archive/CHANGELOG-0.9.0-0.31.0.md` に保持し、旧候補節0.8.0・0.7.4は末尾アーカイブ節の直前に置く。履歴は削除しない。
 
+## 0.34.63（2026-12-20）
+
+- 主体別grantの既存等価部分（CAPABILITY_AUTH_DESIGN §8・§67、D-01）: 主体×操作の明示拒否を共通判定へ足した。ローカル上書きの`development.capability_principal_operations`に`{principal_id: {operation_id: 真偽または{"until": ISO8601期限}}}`を置け、明示`false`と期限内の期限付き拒否だけがその主体×操作を理由付きで止める。principal_idはサーバ導出のみ（`service:mcp_key`・`service:api_key`・`service:gateway_key`・`user:<不変user_id>`、中継経由と直接ログインは同一主体）で、認証ミドルウェアのPrincipalResolver状態経由でMCP・REST・Web UI・IDE・データ操作の既存共通判定入口へANDし、チャット入口はscopeから明示する。未設定・定義なしは既存実効の維持で、`true`は無操作で新規付与しない。未知キー・不正粒度はhealthのprincipalsへ出し、状態読取・認証・内部配送は対象外。confirm付与・単発/範囲承認は後続。
+- 認証後本番画面の通し確認は未実施。
+
 ## 0.34.62（2026-12-20）
 
 - agent資源（DESIGN_RECORD §65、D-01）: 資源×操作の明示拒否をDB登録agentへ配線した。登録agent全件（失効済み含む）を`agent:<agent_id>`として既知資源化し、agent投入・一覧・取消（job_idから解決、未知ジョブは従来経路）と候補ジョブのremote method=agent、REST同等入口で判定する。agent_id未指定一覧は全登録agentを判定対象とし未指定で迂回させない。DB読取失敗時は診断を落とさず、agent資源への拒否設定がある場合だけagent操作を理由付きで止める。内部配送（poll・heartbeat・結果回収）と登録・失効・改名の管理面は対象外。未設定時は既存実効を変えず、新規付与はしない。主体別grant・confirmは後続。
