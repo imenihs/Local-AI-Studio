@@ -22,19 +22,37 @@ async def measure(url, gpu_index=0):
                 payload=r.json();listed=payload.get('models',[]) if isinstance(payload,dict) else None
                 if not isinstance(listed,list):raise ValueError('invalid /api/ps payload')
                 return [{k:m.get(k) for k in ('name','digest','size','size_vram','context_length')} for m in listed if isinstance(m,dict)]
+            # モデルファイルの大きさ（全サーバで同じモデル置き場を共有）。/api/ps の
+            # 報告が欠けていないかの照合だけに使う。取得失敗は照合を省くだけで、
+            # 計測全体は失敗させない（補助情報のため）。
+            async def _tags(u):
+                r=await h.get(u+'/api/tags');r.raise_for_status()
+                payload=r.json();listed=payload.get('models',[]) if isinstance(payload,dict) else []
+                return {m.get('name'):m.get('size') for m in listed if isinstance(m,dict)} if isinstance(listed,list) else {}
             # 1台の失敗で成功した他サーバのロード状況まで捨てない。
             # 全台失敗のときだけ loaded_models=None（不明）とし、部分成功は
             # 成功分＋errorsで返す（空リスト＝ロードなしと区別する）。
             models=[];errors=[];ok=0
             urls=_urls(url)
-            for i,part in enumerate(await asyncio.gather(*(_ps(u) for u in urls),return_exceptions=True)):
+            *parts,file_sizes=await asyncio.gather(*(_ps(u) for u in urls),_tags(urls[0]) if urls else asyncio.sleep(0,{}),return_exceptions=True)
+            if isinstance(file_sizes,asyncio.CancelledError):raise file_sizes
+            if not isinstance(file_sizes,dict):file_sizes={}
+            for i,part in enumerate(parts):
                 if isinstance(part,asyncio.CancelledError):raise part
                 # 単一サーバ時は従来のerrors文字列を維持し、複数台のときだけ台を特定する。
                 if isinstance(part,BaseException):errors.append(f'Ollama /api/ps server{i}: '+type(part).__name__ if len(urls)>1 else 'Ollama /api/ps: '+type(part).__name__)
                 else:ok+=1;models+=part
             if not ok and not errors:errors.append('Ollama /api/ps: no server configured')
             for m in models:
-                if type(m['size']) is int and type(m['size_vram']) is int:m['non_gpu_bytes_estimate']=max(0,m['size']-m['size_vram'])
+                if type(m['size']) is not int or type(m['size_vram']) is not int:continue
+                # 設計ID I: gemma4 では /api/ps が補助部分だけの大きさ（ファイルの
+                # 1割程度）を返し、GPU外が0と誤表示されていた。読み込み時の大きさは
+                # ファイルより小さくならないため、半分未満なら報告不完全として
+                # 推定を出さない（0と表示しない）。実使用量は gpu.used_mib を見る。
+                file_size=file_sizes.get(m.get('name'))
+                if type(file_size) is int and file_size>0 and m['size']<file_size*0.5:
+                    m['file_size_bytes']=file_size;m['ps_report_incomplete']=True;m['non_gpu_bytes_estimate']=None
+                else:m['non_gpu_bytes_estimate']=max(0,m['size']-m['size_vram'])
             return models,errors,ok
     async def _gpu():
         exe=shutil.which('nvidia-smi')

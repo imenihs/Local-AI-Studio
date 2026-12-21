@@ -453,6 +453,11 @@ class SessionStore(JsonRecordStore):
             self._save(sessions)
         return record
 
+    def snapshot(self):
+        """全記録の写し（集計用。設計ID T の速度実測の読み出しに使う）。"""
+        with self._lock:
+            return list(self._load())
+
     def get(self, session_id):
         with self._lock:
             for s in self._load():

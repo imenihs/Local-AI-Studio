@@ -305,7 +305,7 @@ function vramSummaryText(x){
         lines.push('VRAM使用: '+gpu.used_mib+' / '+gpu.total_mib+' MiB'+(pct===null?'':'（'+pct+'%）')+'、空き '+gpu.free_mib+' MiB');
     }else lines.push('GPU: 取得できませんでした');
     if(Array.isArray(x&&x.loaded_models)){
-        if(x.loaded_models.length)for(const m of x.loaded_models)lines.push('読込中: '+m.name+(m.size_vram!=null?'（VRAM '+Math.round(m.size_vram/1048576)+' MiB）':'')+(m.context_length?'、コンテキスト '+m.context_length:''));
+        if(x.loaded_models.length)for(const m of x.loaded_models)lines.push('読込中: '+m.name+(m.ps_report_incomplete?'（VRAM 不明: Ollama の報告が不完全。実使用量は上の VRAM使用を参照）':m.size_vram!=null?'（VRAM '+Math.round(m.size_vram/1048576)+' MiB）':'')+(m.context_length?'、コンテキスト '+m.context_length:''));
         else lines.push('読込中モデル: なし');
     }else lines.push('読込中モデル: 不明（取得失敗）');
     if(x&&x.errors&&x.errors.length)lines.push('エラー: '+x.errors.join(' / '));

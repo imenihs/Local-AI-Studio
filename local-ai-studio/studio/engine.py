@@ -495,7 +495,10 @@ def install(S):
     # 次の専門モデルはオーケストレータ（run_engine / 開発ジョブ側）が開始する。
 
     # 専門モデル呼び出し。役割ごとに thinking／回答予算を固定し、GPU ロック内で実行する。
-    async def ask_specialist(role,prompt,model=None,thinking=None,partial_sink=None,phase_sink=None):
+    # generation_tokens: 委任層が時間予算と実測速度から決めた出力上限（設計ID T 対策1）。
+    # 指定時は上限到達での作り直し（倍々の再試行）をしない。上限は時間内に作れる量なので、
+    # 到達した時点で作り直す時間は残っていない。コンテキスト上限に収まるよう切り詰める。
+    async def ask_specialist(role,prompt,model=None,thinking=None,partial_sink=None,phase_sink=None,generation_tokens=None):
         # 上書き指定時のみ役割固定モデル・thinking設定を変える。既定は現行維持。
         validate_override(S.CONFIG,model,thinking,role=role)
         alias=model or specialist_model(role,S.CONFIG)
@@ -509,6 +512,12 @@ def install(S):
         with closing(S.db()) as c:
             row=c.execute("SELECT value FROM settings WHERE key='global_rules'").fetchone();rules=row[0] if row else ''
         messages=[{'role':'system','content':SYSTEM+'\n役割: '+role+'\n共通ルール:\n'+rules},{'role':'user','content':prompt}]
+        if generation_tokens is not None and not trace:
+            # 入力と余白を除いた残りを、計画層と同じ見積もりで求める。
+            probe=S.policy_for(alias,messages,'specialist',Policy(thinking=think,thinking_budget=0,answer_budget=1,auto_retry=False))
+            total=max(1,min(int(generation_tokens),probe['ceiling']-probe['input_estimate']-probe['margin']))
+            answer=min(a,total) if think else total
+            pol=Policy(thinking=think,thinking_budget=total-answer if think else 0,answer_budget=answer,auto_retry=False)
         if trace:
             trace.model_start(alias,S.MODELS[alias],messages,alias in S.CONFIG.get('thinking_models',['qwen','gemma']));trace.emit('waiting_gpu')
         # 資源待ち（GPUロック）を生成時間と分離して記録する（T-04/T-08）。

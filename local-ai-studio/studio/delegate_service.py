@@ -17,6 +17,7 @@ from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure,
                          partial_answer_of, progress_summary,
                          record_phase, take_inference_attempts,
                          validate_override)
+from .generation_budget import time_based_generation
 from .delegation_session import (EXTENSION_RATIO, ResourceWaitTimeout,
                                  SessionStore, evidence_ref_checks,
                                  evidence_refs,
@@ -362,7 +363,10 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             inference = take_inference_attempts(phase, terminal)
             if inference:
                 entry['inference'] = inference
+            # 出力上限の決め方（時間予算からか、固定値か）を残す。
+            entry['generation_basis'] = generation_basis
             return entry
+        generation_basis = None
 
         def _save_progress(sink, phase):
             partial, _tr = partial_answer_of(sink)
@@ -399,10 +403,16 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 final_status = 'partial' if answer else 'budget_exceeded'
                 failure_code = 'deadline_exceeded'
                 break
+            # 出力上限を残り時間と実測速度から決める（設計ID T 対策1）。
+            # 延長がまだなら延長分も含める（生成中は上限を変えられないため）。
+            generation_tokens, generation_basis = time_based_generation(
+                self._sessions.snapshot(), resolved_model, remaining,
+                0.0 if extended else EXTENSION_RATIO)
             try:
                 answer, counted, ext = await self._run_budgeted(
                     role, current_prompt, model, thinking, remaining, sink, phase,
-                    on_progress=_save_progress)
+                    on_progress=_save_progress,
+                    generation_tokens=generation_tokens)
                 counted_total += counted
                 extended = extended or ext
             except ResourceWaitTimeout as e:

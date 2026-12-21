@@ -48,19 +48,25 @@ class DelegateRuntimeMixin:
         try:delegation_model(role,config);return True
         except ValueError:return False
 
-    def _ask_kwargs(self, sink, phase):
+    def _ask_kwargs(self, sink, phase, generation_tokens=None):
         kwargs = self._ask_partial_kwargs(sink)
         try:
             params = inspect.signature(self.ask).parameters
         except (TypeError, ValueError):
             params = {}
-        if 'phase_sink' in params or any(
-                p.kind == inspect.Parameter.VAR_KEYWORD for p in params.values()):
+        var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD
+                     for p in params.values())
+        if 'phase_sink' in params or var_kw:
             kwargs['phase_sink'] = phase
+        # 時間予算から決めた出力上限（設計ID T 対策1）。受け付けない
+        # 差し替え実装には渡さず、従来の固定値で動かす。
+        if generation_tokens is not None and (
+                'generation_tokens' in params or var_kw):
+            kwargs['generation_tokens'] = generation_tokens
         return kwargs
 
     async def _run_budgeted(self, role, prompt, model, thinking, budget, sink, phase,
-                            on_progress=None):
+                            on_progress=None, generation_tokens=None):
         """予算内でaskを実行する。資源待ちは予算に数えず、進展時は1回延長。"""
         # phase遷移は所有層だけが行う（§35）。waiting_resource は
         # GPUロック待ちを所有するエンジン層、loading はロック取得後に
@@ -70,7 +76,7 @@ class DelegateRuntimeMixin:
         phase['budget_counted_seconds'] = 0.0
         phase['budget_extended'] = False
         phase['budget_extension_reason'] = None
-        kwargs = self._ask_kwargs(sink, phase)
+        kwargs = self._ask_kwargs(sink, phase, generation_tokens)
         coro = (self.ask(role, prompt, **kwargs) if model is None and thinking is None
                 else self.ask(role, prompt, model=model, thinking=thinking, **kwargs))
         task = asyncio.ensure_future(coro)
