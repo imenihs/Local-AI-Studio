@@ -65,7 +65,8 @@ async function readRun(v,response){
                 const toolMarks={start:'▶ ',ok:'✓ ',error:'✕ ',confirmation_required:'⚠ '};
                 const toolItem=stageItem(v.stages,(toolMarks[x.phase]||'')+'ツール：'+x.text,x.detail);
                 toolItem.classList.add('toolStage','tool-'+(x.phase||'ok'));
-                setProgress(x.phase==='start'?x.text+'…':x.phase==='error'?'ツールが失敗しました。回答を生成中…':x.phase==='confirmation_required'?'実行前確認が必要です。提示内容を確認し、よければ次のメッセージで承認してください…':'回答を生成中…');
+                setProgress(x.phase==='start'?x.text+'…':x.phase==='error'?'ツールが失敗しました。回答を生成中…':x.phase==='confirmation_required'?'承認が必要です。入力欄の上の承認カードで決めてください…':'回答を生成中…');
+                if(x.approval_request_id)Approvals.refresh();
                 // 投入したジョブ／開始したテストは完了通知の監視対象にする。
                 if(x.job_id)watchChatJob(x.job_id,x.job_status);
                 if(x.test_run_id)watchChatTest(x.test_run_id,x.test_status);

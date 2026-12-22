@@ -69,6 +69,38 @@ class ContextMixin:
                 'get_development_job で確認すること。\n'
                 + '\n'.join(lines))
 
+    def approval_summary(self, scope, messages):
+        """履歴の承認要求の現在状態を次ターン用に組み立てる（§72）。
+
+        承認後の実行は会話の外で進むため、結果をモデルへ渡さないと
+        「まだ承認待ち」と誤って答える。本人の要求だけを引く。
+        """
+        if self.approvals is None or access_level(scope) is None:
+            return ''
+        found = []
+        for message in reversed(messages or []):
+            content = message.get('content') if isinstance(message, dict) \
+                else None
+            if isinstance(content, str):
+                for request_id in reversed(re.findall(
+                        r'承認要求ID: ([0-9a-f]{32})', content)):
+                    if request_id not in found:
+                        found.append(request_id)
+        lines = []
+        for request_id in found[:3]:
+            try:
+                record = self.approvals.get(request_id, scope)
+            except ValueError:
+                continue
+            lines.append('- 承認要求ID: %s、操作: %s、状態: %s%s' % (
+                request_id, record['tool'], record['status_label'],
+                '、理由: ' + record['reason'] if record['reason'] else ''))
+        if not lines:
+            return ''
+        return ('\n【承認要求の現在状態】実行結果の詳細は '
+                'get_approval_request で確認すること。\n'
+                + '\n'.join(lines))
+
     def job_statuses(self, scope, job_ids, test_run_ids=(),
                      execution_ids=()):
         """完了通知ポーリング用。権限外・未知は黙って除外する。"""

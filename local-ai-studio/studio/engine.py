@@ -286,8 +286,9 @@ def install(S):
                                 # 履歴のジョブIDから引き直して渡す（文脈引き継ぎ）。
                                 if connection is not None:
                                     guidance=SYSTEM_GUIDANCE+'\n開発接続は '+connection['method']+' / '+connection['target']+' に限定されます。別対象へ変更できません。'
+                                    if hasattr(agent,'approval_summary'):guidance+=agent.approval_summary(scope,messages)
                                 else:
-                                    try:guidance=SYSTEM_GUIDANCE+agent.context_summary(scope,messages)
+                                    try:guidance=SYSTEM_GUIDANCE+agent.context_summary(scope,messages)+agent.approval_summary(scope,messages)
                                     except Exception:guidance=SYSTEM_GUIDANCE
                                 for m in messages:
                                     if m.get('role')=='system':
@@ -388,13 +389,10 @@ def install(S):
                                           try:
                                             # ジョブ投入・再試行は asyncio タスク生成を伴うため
                                             # イベントループ上で実行する（検証＋登録のみ）。
-                                            # 承認・却下・テスト開始も保留記録と状態を
-                                            # 同期的に確定させるためループ上で実行する。
-                                            # 読み取り系はスレッドで実行しタイムアウトを掛ける。
-                                            # 段階3の実行系は confirm=true の開始だけ同期確定する
-                                            # （実処理は背景スレッド。確認提示と読み取り系SSHは
-                                            # スレッド＋タイムアウトのまま）。
-                                            if name in ('submit_development_job','submit_candidate_patch','retry_development_job','approve_candidate_job','reject_candidate_job','run_candidate_tests') or (name in ('ssh_operation','git_commit','git_fetch','git_pull','git_push') and isinstance(args,dict) and args.get('confirm') is True):
+                                            # それ以外はスレッドで実行しタイムアウトを掛ける。
+                                            # 承認が要る操作はここでは要求の登録だけで、実行は
+                                            # 承認窓口（approvals.py）が本人の決定後に行う（§72）。
+                                            if name in ('submit_development_job','submit_candidate_patch','retry_development_job'):
                                                 result=agent.execute(scope,name,args,turn=turn) if agent_accepts_turn else agent.execute(scope,name,args)
                                             else:
                                                 result=await asyncio.wait_for(asyncio.to_thread(agent.execute,scope,name,args,turn) if agent_accepts_turn else asyncio.to_thread(agent.execute,scope,name,args),agent_cfg['tool_timeout_seconds'])
@@ -406,6 +404,8 @@ def install(S):
                                     elif name in ('ssh_operation','get_execution_result') and isinstance(result,dict) and result.get('status') in ('failed','refused','not_executed','timeout','cancelled','error'):status='error'
                                     else:status='ok'
                                     record={'name':name,'status':status}
+                                    if isinstance(result,dict) and result.get('approval_request_id'):
+                                        record['approval_request_id']=result['approval_request_id']
                                     if isinstance(result,dict) and result.get('id'):
                                         record['job_id']=result['id'];record['job_status']=result.get('status')
                                     if isinstance(result,dict) and result.get('test_run_id'):
@@ -427,8 +427,8 @@ def install(S):
                                         if result.get('status') in ('promoted','already_promoted','rejected'):
                                             record['decision']=result['status']
                                     tool_records.append(record)
-                                    label={'ok':'完了','error':'失敗','confirmation_required':'実行前確認が必要'}[status]
-                                    yield S.event('tool',phase=status,name=name,text=f'{name} {label}',detail=json.dumps(result,ensure_ascii=False,default=str)[:2000],job_id=record.get('job_id'),job_status=record.get('job_status'),test_run_id=record.get('test_run_id'),test_status=record.get('test_status'),execution_id=record.get('execution_id'),execution_status=record.get('execution_status'))
+                                    label={'ok':'完了','error':'失敗','confirmation_required':'本人の承認が必要'}[status]
+                                    yield S.event('tool',phase=status,name=name,text=f'{name} {label}',approval_request_id=record.get('approval_request_id'),detail=json.dumps(result,ensure_ascii=False,default=str)[:2000],job_id=record.get('job_id'),job_status=record.get('job_status'),test_run_id=record.get('test_run_id'),test_status=record.get('test_status'),execution_id=record.get('execution_id'),execution_status=record.get('execution_status'))
                                     result_text=_tool_result_text(result)
                                     tool_result_chars+=len(result_text)
                                     if signature is not None and not (isinstance(result,dict) and result.get('status')=='no_progress'):
@@ -452,6 +452,7 @@ def install(S):
                                 for record in tool_records:
                                     line=f"- {record['name']}: {record['status']}"
                                     details=[]
+                                    if record.get('approval_request_id'):details.append('承認要求ID: '+record['approval_request_id'])
                                     if record.get('job_id'):details.append(f"ジョブID: {record['job_id']}、状態: {record.get('job_status')}")
                                     if record.get('test_run_id'):details.append(f"テスト実行ID: {record['test_run_id']}、状態: {record.get('test_status')}")
                                     if record.get('execution_id'):details.append(f"実行ID: {record['execution_id']}、状態: {record.get('execution_status')}、対象: {record.get('execution_label')}")

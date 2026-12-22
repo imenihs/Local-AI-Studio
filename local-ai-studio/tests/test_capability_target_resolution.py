@@ -14,6 +14,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi.testclient import TestClient
 
+from approval_helpers import attach, run_approved
 from studio.chat_agent import ChatAgentTools
 from studio.git_tools import GitTools
 from studio.ownership import Scope
@@ -163,17 +164,22 @@ class ChatTargetResolutionTest(unittest.TestCase):
         tools.jobs.retry.assert_not_called()
 
     def test_confirmation_is_bound_to_resolved_target(self):
-        # 省略で提示した確認は、同じ対象の明示指定でだけ成立する。
-        tools = self.tools(None)
+        # 省略で出した承認要求は、同じ対象の明示指定と同じ要求になる。
+        tools = attach(self.tools(None))
         tools.config['development']['capability_principal_operations'] = {
             'user:admin-id': {'git.status': 'confirm'}}
         shown = tools.execute(ADMIN, 'git_status', {},
                               self.turn(LOCAL_PROJECT))
         self.assertEqual(shown['status'], 'confirmation_required')
         self.assertEqual(shown['summary']['args']['workspace'], 'project')
-        result = tools.execute(
+        again = tools.execute(
             ADMIN, 'git_status', {'workspace': 'project'},
             self.turn(LOCAL_PROJECT, 't2', 'はい、実行して'))
+        self.assertEqual(again['approval_request_id'],
+                         shown['approval_request_id'])
+        tools.git_for.assert_not_called()
+        result = run_approved(tools, ADMIN, 'git_status', {},
+                              self.turn(LOCAL_PROJECT, 't3'))
         self.assertEqual(result, {'status': ''})
         tools.git_for.assert_called_once_with('project')
 

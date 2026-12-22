@@ -1,8 +1,8 @@
 # -*- coding: utf-8 -*-
 """チャットエージェントの候補承認・却下。
 
-差分・検証要約の提示、確認後の正式反映（既存 promotion へ委譲）と
-却下記録を持つ mixin。auto_promote 経路は通らず、検証失敗候補や
+差分・検証要約の提示、本人の承認後の正式反映（既存 promotion へ委譲）と
+却下記録を持つ mixin。承認・却下は画面の承認ボタンだけで成立する（§72）。auto_promote 経路は通らず、検証失敗候補や
 却下記録のある候補は反映しない（分割前と同一）。
 """
 
@@ -54,6 +54,16 @@ class CandidateDecisionMixin:
         return {'file_count': file_count, 'added_lines': added,
                 'deleted_lines': deleted, 'partial': partial,
                 'text': text}
+
+    def _full_diff(self, job_id):
+        # 承認者には差分の全文を見せる。要約は先頭4000字までなので、
+        # それだけでは見えない変更を承認させてしまう。
+        parts, offset = [], 0
+        while offset is not None:
+            page = self.jobs.diff(job_id, offset, 24000)
+            parts.append(page.get('text') or '')
+            offset = page.get('next_offset')
+        return '\n'.join(['変更差分:', ''.join(parts)])
 
     def _decision_summary(self, row, result):
         verification = self._verification_summary(
@@ -120,6 +130,9 @@ class CandidateDecisionMixin:
                 and args['diff_hash'] != result['diff_hash']:
             raise ValueError(
                 '差分が確認時点から変わっています。差分を再確認してください')
+        # 照合に使うだけの値で、承認の内容は変えない（差分は対象の状態
+        # として束縛する）。付けたり外したりで承認カードを増やさない。
+        args = {k: v for k, v in args.items() if k != 'diff_hash'}
         if (row.get('promotion') or {}).get('status') == 'promoted':
             return {'id': args['id'], 'status': 'already_promoted',
                     'summary': summary,
@@ -132,32 +145,17 @@ class CandidateDecisionMixin:
             raise ValueError(
                 '検証に失敗した候補は正式反映できません。検証結果を'
                 '確認し、修正指示で再候補を作ってください')
-        if args.get('confirm') is not True:
-            return self._confirmation_required(
-                scope, turn,
-                self._confirmation_key(
-                    'approve_candidate_job',
-                    {'id': args['id'],
-                     'diff_hash': result['diff_hash']}), summary,
-                '差分要約（summary.diff_summary_text をそのまま含める）・'
-                '検証要約（未実行の検証があればその旨も）を'
-                'ユーザーへ提示し、明示的な承認を得た後の応答でのみ '
-                'confirm=true と diff_hash で再実行すること。')
-        if not isinstance(turn, dict) or not turn.get('turn_id'):
-            raise ValueError(
-                '正式反映にはチャット内での確認提示とユーザーの'
-                '明示承認が必要です')
-        self._require_confirmation(
-            scope, turn,
-            self._confirmation_key(
-                'approve_candidate_job',
-                {'id': args['id'], 'diff_hash': result['diff_hash']}),
-            ('承認', '正式反映', '反映して', '適用して', 'approve'))
+        pending = self._approval(
+            scope, turn, 'approve_candidate_job', args, summary,
+            body=lambda: self._full_diff(args['id']))
+        if pending is not None:
+            return pending
         if self.promote is None:
             raise ValueError('正式反映の実行経路が接続されていません')
         # 既存 promotion（diff_hash 一致・release_guard）へ委譲する。
         # auto_promote 経路は通らないため無承認反映にはならない。
-        promoted = self.promote(args['id'], result['diff_hash'])
+        # 渡すのは承認要求に束縛した差分で、今読んだ値ではない。
+        promoted = self.promote(args['id'], turn.state['diff_hash'])
         return {'id': args['id'], 'status': 'promoted',
                 'summary': summary, **(promoted or {}),
                 'note': '正式反映した。稼働中プロセスは旧コードのまま'
@@ -169,29 +167,11 @@ class CandidateDecisionMixin:
         row, result = self._candidate_for_decision(args['id'])
         summary = {**self._decision_summary(row, result),
                    'reason': args.get('reason')}
-        if args.get('confirm') is not True:
-            return self._confirmation_required(
-                scope, turn,
-                self._confirmation_key(
-                    'reject_candidate_job',
-                    {'id': args['id'],
-                     'diff_hash': result['diff_hash'],
-                     'reason': args.get('reason')}), summary,
-                '差分要約（summary.diff_summary_text をそのまま含める）・'
-                '検証要約をユーザーへ提示し、明示的な却下・'
-                '差し戻し指示を得た後の応答でのみ confirm=true で'
-                '再実行すること。')
-        if not isinstance(turn, dict) or not turn.get('turn_id'):
-            raise ValueError(
-                '却下にはチャット内での確認提示とユーザーの明示指示が'
-                '必要です')
-        self._require_confirmation(
-            scope, turn,
-            self._confirmation_key(
-                'reject_candidate_job',
-                {'id': args['id'], 'diff_hash': result['diff_hash'],
-                 'reason': args.get('reason')}),
-            ('却下', '差し戻し', '差し戻して', 'reject'))
+        pending = self._approval(
+            scope, turn, 'reject_candidate_job', args, summary,
+            body=lambda: self._full_diff(args['id']))
+        if pending is not None:
+            return pending
         self._rejected[args['id']] = result['diff_hash']
         self._record_event(args['id'], 'candidate_rejected',
                            diff_hash=result['diff_hash'],

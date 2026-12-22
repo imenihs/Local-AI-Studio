@@ -15,10 +15,10 @@ test_runner へ委譲する。新しい実行経路・権限体系は作らな�
 - テスト実行は候補スナップショットに対する固定テストプロファイル
   （名前指定のみ）か関係回帰のみ。任意コマンドは受け付けない。
   ホスト実行の二重オプトイン・資源上限は test_runner 側の既存判定。
-- 承認・却下は confirmation_required → ユーザーの明示同意がある
-  次ターンでの confirm=true の2段階。同一ターン内の自己確認は
-  サーバー側の保留記録（turn_id 照合）で拒否する。保留は300秒で
-  失効し、確認キーは引数全体・候補差分のdigestに束縛される（§69）。正式反映は既存
+- 承認・却下は confirmation_required → 画面の承認ボタンの2段階（§72）。
+  会話の文面やモデルの confirm=true では成立しない。要求は300秒で
+  失効し、引数全体・候補差分に束縛され、承認後にサーバが保持した内容を
+  1回だけ実行する（studio/approvals.py）。正式反映は既存
   promotion（diff_hash 一致必須）を通し、検証失敗候補は反映しない。
   auto_promote は無承認自動反映のゲートであり、手動承認経路では
   使わない（迂回もしない）。
@@ -28,8 +28,7 @@ test_runner へ委譲する。新しい実行経路・権限体系は作らな�
   remote・ref 指定の引数自体が無い）を admin・共有資格だけに開く。
   operator は既存の家族限定方針どおり git/remote 閉鎖のまま。
   読み取り系 SSH 操作は即時実行し、実行系・破壊的操作は承認・却下と
-  同じ保留記録方式（confirmation_required → ユーザーの明示同意がある
-  次ターンでの confirm=true、turn 文脈必須）を通す。実行は背景
+  同じ承認要求（画面の承認ボタン）を通す。実行は背景
   スレッドで進み、結果・失敗理由は get_execution_result と完了通知
   ポーリングでチャットへ流れる。監査は SSH executor の既存監査に加え、
   チャット経由の確認提示・実行開始・終了を同じ監査ログへ残す
@@ -43,7 +42,7 @@ import json
 import threading
 from pathlib import Path
 
-from .chat_agent_confirmation import ConfirmationMixin
+from .chat_agent_confirmation import ApprovedTurn, ConfirmationMixin
 from .chat_agent_context import ContextMixin
 from .chat_agent_decision import CandidateDecisionMixin
 from .chat_agent_definitions import (ADMIN_ONLY_TOOLS, ALL_TOOLS,
@@ -58,6 +57,7 @@ from .chat_agent_execution import ExecutionMixin
 from .chat_agent_jobs import JobSubmitMixin
 from .chat_agent_tests import CandidateTestsMixin
 from .capability_registry import (authorize_alias, authorize_operation,
+                                  lookup_alias,
                                   resource_ids_for_alias,
                                   resource_ids_for_job_request)
 
@@ -93,7 +93,8 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
     """既存サブシステムへの委譲実行器。integration が組み立てて jobs へ束縛する。"""
 
     def __init__(self, jobs, git_for, grants, remote, config, health=None,
-                 promote=None, test_executor=None, audit=None):
+                 promote=None, test_executor=None, audit=None,
+                 approvals=None):
         self.jobs = jobs
         self.git_for = git_for
         self.grants = grants
@@ -114,10 +115,9 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         # 同じくプロセス内のみで、再起動後は未知IDとして明示エラー。
         self._executions = {}
         self._execution_lock = threading.Lock()
-        # 実行前確認の保留記録。confirmation_required を返したターンと
-        # confirm=true のターンが同じなら自己確認として拒否する。
-        self._pending = {}
-        self._pending_lock = threading.Lock()
+        # 承認窓口（§72）。integration が渡す。未束縛なら、確認が要る
+        # 操作は実行せず明示エラーにする。
+        self.approvals = approvals
         # 却下の記録（候補削除はしない）。イベント記録と併用し、
         # 却下済み候補の正式反映を止める。
         self._rejected = {}
@@ -125,6 +125,15 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         # 再起動で消える場合は get で明示エラーにし、成功扱いしない）。
         self._test_runs = {}
         self._test_lock = threading.Lock()
+
+    @staticmethod
+    def _operation_id(name):
+        """ツール名から正規操作IDを引く（承認要求の記録用）。"""
+        if name in _CAPABILITY_OPERATIONS:
+            return _CAPABILITY_OPERATIONS[name]
+        found = lookup_alias(_CAPABILITY_ALIASES.get(name, name))
+        return found['descriptor']['operation_id'] \
+            if found['registered'] else None
 
     def definitions(self, scope):
         return tool_definitions(allowed_tool_names(scope, self.config))
@@ -168,7 +177,8 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         method = connection['method']
         if method == 'none':
             return []
-        ssh = {'ssh_operation', 'ssh_plan', 'get_execution_result'}
+        ssh = {'ssh_operation', 'ssh_plan', 'get_execution_result',
+               'get_approval_request'}
         excluded = {'ssh_operation', 'ssh_plan', 'remote_status',
                     'get_development_health', 'list_development_jobs'}
         names = [n for n in allowed_tool_names(scope, self.config)
@@ -388,7 +398,8 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         """ツールを1件実行し、結果 dict を返す。失敗も {'error': ...} で返す。
 
         turn は engine が渡す {'chat_id', 'user_text', 'turn_id'}。
-        実行前確認の自己確認防止にだけ使い、権限判定には使わない。
+        承認要求をチャットと応答へ結び付けるために使い、発言の内容は
+        実行の根拠にしない（§72）。
         """
         try:
             if name not in TOOL_DEFINITIONS:
@@ -408,6 +419,9 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             # （unrestricted）はResolver状態のservice主体を使う。
             # §71: 判定の前に接続先・既定値・記録から対象を確定する。
             level = access_level(scope)
+            # モデルが付けた confirm は判定に使わない（§72）。過去の会話を
+            # まねて付けてくることがあるため、エラーにはせず取り除く。
+            args = {k: v for k, v in args.items() if k != 'confirm'}
             connection = turn.get('development_connection') \
                 if isinstance(turn, dict) else None
             args, resources = self._resolve_target(
@@ -436,17 +450,21 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                         or decision['principal_blocked']:
                     raise ValueError('共通判定で停止: '
                                      + '; '.join(decision['reasons']))
-            # §70: 主体×操作の確認付き許可は既存チャット確認で満たす。
-            # 設定した主体×操作だけが対象で、許可済み操作へ新しい
-            # 確認は増やさない。同意成立時はargsへconfirmを引き継ぐ。
-            if decision.get('confirmation_required'):
-                has_confirm = 'confirm' in TOOL_DEFINITIONS[name][1][
-                    'properties']
-                pending = self._capability_confirmation(
-                    scope, turn, name, args, has_confirm)
-                if pending is not None:
-                    return pending
             self._check_args(name, args)
+            # §70: 主体×操作の確認付き許可は承認要求で満たす。設定した
+            # 主体×操作だけが対象で、許可済み操作へ確認は増やさない。
+            # 自前の確認を持つ操作は、そちらの要約で1回だけ確認する。
+            if not isinstance(turn, ApprovedTurn):
+                turn = {**(turn if isinstance(turn, dict) else {}),
+                        '_resources': resources}
+                if decision.get('confirmation_required'):
+                    turn['_confirm_by_policy'] = True
+                    own = name in self._OWN_CONFIRMATION or (
+                        name == 'ssh_operation' and args.get('operation')
+                        not in SSH_READ_OPERATIONS)
+                    if not own:
+                        return self._policy_confirmation(
+                            scope, turn, name, args)
             return self._dispatch(scope, level, name, args, turn)
         except Exception as e:  # モデルへ戻して説明・再試行させるため握る
             return {'error': (str(e) or type(e).__name__)[:1000]}
@@ -523,6 +541,8 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             return self._reject(scope, level, args, turn)
         if name == 'approve_candidate_job':
             return self._approve(scope, level, args, turn)
+        if name == 'get_approval_request':
+            return self._get_approval(scope, args)
         if name == 'ssh_operation':
             return self._ssh_operation(scope, level, args, turn)
         if name == 'ssh_plan':

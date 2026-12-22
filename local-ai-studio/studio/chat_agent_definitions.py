@@ -15,6 +15,7 @@ OPERATOR_TOOLS = (
     'read_candidate_source', 'submit_candidate_patch',
     'run_candidate_tests', 'get_candidate_test_result',
     'retry_development_job', 'reject_candidate_job',
+    'get_approval_request',
 )
 # admin・共有資格だけに追加で開くもの（git / remote は家族限定解禁で
 # 閉じたままにするため operator には出さず、正式反映も admin のみ）。
@@ -51,10 +52,13 @@ SYSTEM_GUIDANCE = (
     '投入前に必要なファイルは読み取りツールで確認すること。'
     'ファイル一覧は list_workspace_files の cursor/limit で続きを取得し、'
     '全文検索は search_workspace_text（terms、続きは next_cursor）を使うこと。'
-    '結果が confirmation_required の場合は内容要約をユーザーへ提示し、'
-    'ユーザーが明示的に同意した後の応答でのみ confirm=true で再投入すること。'
-    '同意なしに confirm=true を付けてはならない。同一応答内で確認と実行を'
-    '両方行うことはサーバー側でも拒否される。'
+    '結果が confirmation_required の場合、その操作はまだ実行されていない。'
+    '画面に承認カードが出るので、内容要約をユーザーへ伝え、カードの'
+    '「承認して実行」か「拒否」で決めてもらうこと。会話での同意や同じ操作の'
+    '呼び直しでは実行されない。承認されるとサーバーが同じ内容を1回だけ'
+    '実行する。結果は承認要求の要約か get_approval_request で確認し、'
+    '確認できるまで実行済みと言わないこと。承認を待つ間も、独立した調査や'
+    '許可済みの作業は続けてよい。'
     '候補の修正は submit_candidate_patch（決定的パッチ、parent_job_id で'
     '前候補を継承）か、修正指示を goal に書いた submit_development_job'
     '（parent_job_id 付き）で行う。実ソースを直接書き換える手段は無い。'
@@ -62,10 +66,9 @@ SYSTEM_GUIDANCE = (
     '開始し、get_candidate_test_result で結果を確認する。任意コマンドは無い。'
     '候補の承認は、まず get_development_diff で差分を確認してユーザーへ'
     '要約（変更ファイル・検証結果・未実行の検証）を提示し、ユーザーが'
-    '明示的に承認した後の応答でのみ approve_candidate_job を confirm=true'
-    'で呼ぶこと。却下・差し戻しも同様にユーザーの明示指示後に'
-    'reject_candidate_job を confirm=true で呼ぶ。承認・却下の判断を'
-    'モデルが代行してはならない。'
+    '反映を望んだら approve_candidate_job、却下・差し戻しを望んだら'
+    'reject_candidate_job を呼ぶ。どちらも承認カードで本人が決めるまで'
+    '実行されない。承認・却下の判断をモデルが代行してはならない。'
     '前ジョブの差分・結果・決定事項は履歴のツール実行記録と前ジョブ要約、'
     'get_development_job / get_development_diff で参照できる。'
     'SSH は ssh_operation（既存の固定操作のみ。任意コマンドは無い）で、'
@@ -80,15 +83,14 @@ SYSTEM_GUIDANCE = (
     '大容量ファイルは read_file_page（offset_bytes/limit_bytes、続きは next_offset）、'
     '全文検索は search_text（terms、続きは next_cursor）を使う。'
     'apply_files/run_checks/remove_worktree/cancel_checks/'
-    'cleanup_expired_worktrees）は確認提示→ユーザーの明示同意後の'
-    'confirm=true が必須である。実行計画だけ見たい場合は ssh_plan'
+    'cleanup_expired_worktrees）は承認カードでの本人の承認が'
+    '必須である。実行計画だけ見たい場合は ssh_plan'
     '（dry-run、何も実行しない）を使う。git 書き込みは git_commit / '
     'git_fetch / git_pull / git_push（force・送り先指定は無い）で、'
-    'いずれも確認提示→明示同意後の confirm=true が必須である。'
+    'いずれも承認カードでの本人の承認が必須である。'
     '実行系は背景で進み execution_id が返るので、結果は '
     'get_execution_result で確認し、失敗・拒否・未実行を成功と'
-    '言い換えないこと。確認要約（対象・操作・影響）を提示せずに'
-    'confirm=true を付けてはならない。'
+    '言い換えないこと。承認を求めるときは対象・操作・影響を伝えること。'
 )
 
 
@@ -126,12 +128,12 @@ TOOL_DEFINITIONS = {
         'goal は目的と受け入れ条件、files は編集対象の既存ファイル、'
         'new_files は新規作成ファイル。parent_job_id を付けると前候補を'
         '継承した修正指示ジョブになる。test_profile は登録済み固定'
-        'プロファイル名のみ。confirmation_required が返ったら'
-        '要約を提示し、ユーザーの明示同意後に confirm=true で再投入する。',
+        'プロファイル名のみ。confirmation_required が返ったら未実行で、'
+        '承認カードでの本人の決定を待つ。',
         _schema({'goal': _S, 'files': {'type': 'array', 'items': _S},
                  'new_files': {'type': 'array', 'items': _S},
                  'workspace': _S, 'parent_job_id': _S,
-                 'test_profile': _S, 'confirm': _B}, ('goal', 'files'))),
+                 'test_profile': _S}, ('goal', 'files'))),
     'read_candidate_source': (
         '候補ジョブの候補内ファイルの指定行範囲を読む（最大400行、読み取り専用）。',
         _schema({'id': _S, 'file': _S, 'start': _I, 'end': _I},
@@ -141,10 +143,10 @@ TOOL_DEFINITIONS = {
         'patches はファイルごとに edits（old は完全一致する既存文字列、'
         'new は置換後）の配列、新規ファイルは content。parent_job_id で'
         '前候補を継承できる。検証は関係回帰のみ。confirmation_required が'
-        '返ったら要約を提示し、ユーザーの明示同意後に confirm=true で再投入する。',
+        '返ったら未実行で、承認カードでの本人の決定を待つ。',
         _schema({'goal': _S, 'files': {'type': 'array', 'items': _S},
                  'new_files': {'type': 'array', 'items': _S},
-                 'workspace': _S, 'parent_job_id': _S, 'confirm': _B,
+                 'workspace': _S, 'parent_job_id': _S,
                  'patches': {'type': 'object', 'additionalProperties': {
                      'type': 'object',
                      'properties': {
@@ -161,27 +163,27 @@ TOOL_DEFINITIONS = {
         '登録済み固定プロファイル名のみ（省略時は関係回帰）。任意コマンドは'
         '受け付けない。開始したら test_run_id を回答に含め、結果は'
         'get_candidate_test_result で確認する。confirmation_required が'
-        '返ったら要約を提示し、ユーザーの明示同意後に confirm=true で再実行する。',
-        _schema({'id': _S, 'test_profile': _S, 'confirm': _B}, ('id',))),
+        '返ったら未実行で、承認カードでの本人の決定を待つ。',
+        _schema({'id': _S, 'test_profile': _S}, ('id',))),
     'get_candidate_test_result': (
         'run_candidate_tests で開始したテスト実行の状態・結果要約を返す。',
         _schema({'test_run_id': _S}, ('test_run_id',))),
     'retry_development_job': (
         '失敗・中止・中断したジョブを再試行する。goal を付けると修正指示'
-        'として上書きする。confirmation_required が返ったら要約を提示し、'
-        'ユーザーの明示同意後に confirm=true で再実行する。',
-        _schema({'id': _S, 'goal': _S, 'confirm': _B}, ('id',))),
+        'として上書きする。confirmation_required が返ったら未実行で、'
+        '承認カードでの本人の決定を待つ。',
+        _schema({'id': _S, 'goal': _S}, ('id',))),
     'reject_candidate_job': (
         '承認待ち候補を却下・差し戻しとして記録する（候補は削除しない）。'
-        'まず confirm なしで呼び、差分・検証の要約をユーザーへ提示し、'
-        'ユーザーが明示的に却下を指示した後の応答でのみ confirm=true で呼ぶ。',
-        _schema({'id': _S, 'reason': _S, 'confirm': _B}, ('id',))),
+        'ユーザーが却下・差し戻しを望んだときに呼び、承認カードでの本人の'
+        '決定を待つ。',
+        _schema({'id': _S, 'reason': _S}, ('id',))),
     'approve_candidate_job': (
-        '承認待ち候補を正式反映する（admin のみ）。まず confirm なしで呼び、'
-        '返る差分・検証要約をユーザーへ提示し、ユーザーが明示的に承認した'
-        '後の応答でのみ confirm=true で呼ぶ。diff_hash は提示時点の値と'
-        '一致しなければならない。反映後は再起動が必要な旨を伝える。',
-        _schema({'id': _S, 'diff_hash': _S, 'confirm': _B}, ('id',))),
+        '承認待ち候補を正式反映する（admin のみ）。ユーザーが反映を望んだ'
+        'ときに呼び、返る差分・検証要約を伝えて、承認カードでの本人の決定を'
+        '待つ。diff_hash を付ける場合は現在の候補と一致しなければならない。'
+        '反映後は再起動が必要な旨を伝える。',
+        _schema({'id': _S, 'diff_hash': _S}, ('id',))),
     'git_status': ('ワークスペースのリポジトリ状態（ブランチ・変更ファイル）を返す。',
                    _schema({'workspace': _S})),
     'git_log': ('ワークスペースに触れた最近のコミットを返す。',
@@ -198,9 +200,8 @@ TOOL_DEFINITIONS = {
         '任意コマンドは受け付けない）。読み取り系（probe/repo_state/'
         'read_instructions/list_files/read_files/collect_diff/read_file_page/search_text）は即時実行。'
         '実行系（create_worktree/apply_files/run_checks/remove_worktree/'
-        'cancel_checks/cleanup_expired_worktrees）はまず confirm なしで'
-        '呼び、要約をユーザーへ提示して明示同意を得た後の応答でのみ '
-        'confirm=true で呼ぶ。list_files は directory と contains（文字列配列）、read_files は paths、'
+        'cancel_checks/cleanup_expired_worktrees）は承認カードでの本人の'
+        '承認後に実行される。list_files は directory と contains（文字列配列）、read_files は paths、'
         'read_file_page は path/offset_bytes/limit_bytes、search_text は terms/directory/max_hits/cursor、run_checks は profile、'
         'files は apply_files のときだけ（path/content と '
         'expected_sha256 か expect_absent が必須）。実行系は背景で進み '
@@ -220,8 +221,8 @@ TOOL_DEFINITIONS = {
                                     'expected_sha256': _S,
                                     'expect_absent': _B},
                      'required': ['path'],
-                     'additionalProperties': False}},
-                 'confirm': _B}, ('target', 'operation'))),
+                     'additionalProperties': False}}},
+                ('target', 'operation'))),
     'ssh_plan': (
         'SSH標準フロー（probe〜collect_diff）の dry-run 計画を返す'
         '（admin のみ、何も実行・送信しない）。files は対象パス一覧。',
@@ -233,31 +234,30 @@ TOOL_DEFINITIONS = {
         'ssh_operation 実行系・git 実行系の背景実行の状態・結果・'
         '失敗理由を返す（admin のみ）。',
         _schema({'execution_id': _S}, ('execution_id',))),
+    'get_approval_request': (
+        '承認要求の状態（承認待ち・拒否・期限切れ・実行済みなど）と実行結果を'
+        '返す（読み取り専用。承認はできない）。',
+        _schema({'approval_request_id': _S}, ('approval_request_id',))),
     'git_commit': (
-        '列挙した変更ファイルだけをコミットする（admin のみ）。まず '
-        'confirm なしで呼び、対象ファイルとメッセージをユーザーへ提示'
-        'して明示同意を得た後の応答でのみ confirm=true で呼ぶ。'
-        '背景実行で execution_id が返る。',
+        '列挙した変更ファイルだけをコミットする（admin のみ）。'
+        '承認カードでの本人の承認後に実行される。',
         _schema({'workspace': _S,
                  'paths': {'type': 'array', 'items': _S},
-                 'message': _S, 'confirm': _B}, ('paths', 'message'))),
+                 'message': _S}, ('paths', 'message'))),
     'git_fetch': (
         '設定済みリモートから fetch する（admin のみ、送り先指定は無い）。'
-        'まず confirm なしで呼び、明示同意後の応答でのみ confirm=true。'
-        '背景実行で execution_id が返る。',
-        _schema({'workspace': _S, 'confirm': _B})),
+        '承認カードでの本人の承認後に実行される。',
+        _schema({'workspace': _S})),
     'git_pull': (
         '現在ブランチの upstream から fast-forward のみで pull する'
-        '（admin のみ、作業ツリーがクリーンなときだけ）。まず confirm '
-        'なしで呼び、明示同意後の応答でのみ confirm=true。背景実行で '
-        'execution_id が返る。',
-        _schema({'workspace': _S, 'confirm': _B})),
+        '（admin のみ、作業ツリーがクリーンなときだけ）。'
+        '承認カードでの本人の承認後に実行される。',
+        _schema({'workspace': _S})),
     'git_push': (
         '現在ブランチを設定済み upstream へ push する（admin のみ、'
-        'force・送り先・ref 指定は無い）。まず confirm なしで呼び、'
-        'ブランチと送り先の要約を提示して明示同意を得た後の応答でのみ '
-        'confirm=true。背景実行で execution_id が返る。',
-        _schema({'workspace': _S, 'confirm': _B})),
+        'force・送り先・ref 指定は無い）。'
+        '承認カードでの本人の承認後に実行される。',
+        _schema({'workspace': _S})),
 }
 
 

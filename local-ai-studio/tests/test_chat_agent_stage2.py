@@ -8,6 +8,7 @@ tool_calls を流す。段階1分は tests/test_chat_agent.py。
 import json
 import unittest
 
+from approval_helpers import approve, attach, run_approved
 from studio.chat_agent import (ChatAgentTools, access_level,
                                allowed_tool_names, parse_tool_call)
 from studio.ownership import Scope
@@ -139,6 +140,7 @@ def make_tools(config=None):
             'status': 'pass', 'test_count': 3, 'test_scope': 'related',
             'profile': profile})
     tools.promoted = promoted
+    attach(tools)
     return tools, jobs
 
 
@@ -175,19 +177,19 @@ class Stage2Test(unittest.TestCase):
         args = {'goal': '直す', 'files': ['a.py'], 'workspace': 'self',
                 'parent_job_id': 'own-job',
                 'patches': {'a.py': {'edits': [{'old': 'x', 'new': 'y'}]}}}
-        # operator は確認提示→次ターン同意でのみ投入できる。
+        # operator は本人が承認ボタンを押したときだけ投入できる。
         result = tools.execute(OPERATOR, 'submit_candidate_patch', args,
                                turn=turn('t1', '直して'))
         self.assertEqual(result['status'], 'confirmation_required')
         self.assertEqual(jobs.submitted, [])
-        # 同一ターン自己確認は拒否される。
-        bad = tools.execute(OPERATOR, 'submit_candidate_patch',
-                            {**args, 'confirm': True}, turn=turn('t1', 'はい'))
-        self.assertIn('error', bad)
+        # confirm=true と同意の言葉では投入されない。
+        for turn_id in ('t1', 't2'):
+            tools.execute(OPERATOR, 'submit_candidate_patch',
+                          {**args, 'confirm': True},
+                          turn=turn(turn_id, 'はい、投入して'))
         self.assertEqual(jobs.submitted, [])
-        result = tools.execute(OPERATOR, 'submit_candidate_patch',
-                               {**args, 'confirm': True},
-                               turn=turn('t2', 'はい、投入して'))
+        result = run_approved(tools, OPERATOR, 'submit_candidate_patch',
+                              args, turn('t2'))
         self.assertEqual(result['id'], 'new-job')
         payload, owner_id = jobs.submitted[0]
         self.assertEqual(owner_id, 'op-id')
@@ -248,12 +250,11 @@ class Stage2Test(unittest.TestCase):
         result = tools.execute(OPERATOR, 'run_candidate_tests',
                                {'id': 'own-job'}, turn=turn('t1', 'テスト'))
         self.assertEqual(result['status'], 'confirmation_required')
-        result = tools.execute(OPERATOR, 'run_candidate_tests',
-                               {'id': 'own-job', 'confirm': True},
-                               turn=turn('t2', 'はい、実行して'))
+        result = run_approved(tools, OPERATOR, 'run_candidate_tests',
+                              {'id': 'own-job'}, turn('t2'))
         self.assertEqual(result['status'], 'running')
 
-    def test_approve_flow_requires_next_turn_explicit_approval(self):
+    def test_approve_flow_requires_approval_button(self):
         tools, _ = make_tools()
         # 確認提示: 差分・検証要約が返り、まだ反映されない。
         result = tools.execute(ADMIN, 'approve_candidate_job',
@@ -262,24 +263,20 @@ class Stage2Test(unittest.TestCase):
         self.assertEqual(result['summary']['changed_files'], ['a.py'])
         self.assertEqual(result['summary']['regressions_status'], 'pass')
         self.assertEqual(tools.promoted, [])
-        # 同一ターン自己承認は拒否。
-        bad = tools.execute(ADMIN, 'approve_candidate_job',
-                            {'id': 'own-job', 'confirm': True,
-                             'diff_hash': 'abc123hash'},
-                            turn=turn('t1', '承認して'))
-        self.assertIn('error', bad)
-        # 同意の言葉が無い次ターンも拒否。
-        bad = tools.execute(ADMIN, 'approve_candidate_job',
-                            {'id': 'own-job', 'confirm': True,
-                             'diff_hash': 'abc123hash'},
-                            turn=turn('t2', 'どうなってる？'))
-        self.assertIn('error', bad)
+        # 同一ターンの自己承認も、次ターンの承認の言葉も反映にならない。
+        for turn_id, text in (('t1', '承認して'), ('t2', 'どうなってる？'),
+                              ('t3', '承認する。正式反映して')):
+            again = tools.execute(ADMIN, 'approve_candidate_job',
+                                  {'id': 'own-job', 'confirm': True},
+                                  turn=turn(turn_id, text))
+            self.assertEqual(again['status'], 'confirmation_required')
         self.assertEqual(tools.promoted, [])
-        # 明示承認の次ターンで既存 promotion へ委譲される。
-        result = tools.execute(ADMIN, 'approve_candidate_job',
-                               {'id': 'own-job', 'confirm': True,
-                                'diff_hash': 'abc123hash'},
-                               turn=turn('t3', '承認する。正式反映して'))
+        # 承認者には差分の全文を見せる。
+        self.assertIn('変更差分:', tools.approvals.get(
+            result['approval_request_id'], ADMIN, content=True)['content'])
+        # 承認ボタンで既存 promotion へ委譲される。
+        result = run_approved(tools, ADMIN, 'approve_candidate_job',
+                              {'id': 'own-job'}, turn('t4'))
         self.assertEqual(result['status'], 'promoted')
         self.assertEqual(tools.promoted, [('own-job', 'abc123hash')])
         self.assertTrue(result['restart_required'])
@@ -325,12 +322,10 @@ class Stage2Test(unittest.TestCase):
                             {'id': 'own-job', 'diff_hash': 'stale'},
                             turn=turn('t1', '見せて'))
         self.assertIn('error', bad)
-        # turn 文脈なしの confirm は fail closed。
-        tools.execute(ADMIN, 'approve_candidate_job', {'id': 'own-job'},
-                      turn=turn('t1', '見せて'))
-        bad = tools.execute(ADMIN, 'approve_candidate_job',
-                            {'id': 'own-job', 'confirm': True})
-        self.assertIn('error', bad)
+        # turn 文脈なしの confirm でも反映しない。
+        tools.execute(ADMIN, 'approve_candidate_job',
+                      {'id': 'own-job', 'confirm': True})
+        self.assertEqual(tools.promoted, [])
         # 検証失敗候補は確認提示の段階で止まる。
         jobs.verification = {'status': 'fail', 'checks': [],
                              'regressions': {'status': 'fail'}}
@@ -345,10 +340,9 @@ class Stage2Test(unittest.TestCase):
                                {'id': 'own-job', 'reason': '方向が違う'},
                                turn=turn('t1', '見せて'))
         self.assertEqual(result['status'], 'confirmation_required')
-        result = tools.execute(OPERATOR, 'reject_candidate_job',
-                               {'id': 'own-job', 'reason': '方向が違う',
-                                'confirm': True},
-                               turn=turn('t2', '却下して差し戻して'))
+        result = run_approved(tools, OPERATOR, 'reject_candidate_job',
+                              {'id': 'own-job', 'reason': '方向が違う'},
+                              turn('t2'))
         self.assertEqual(result['status'], 'rejected')
         self.assertIn(('own-job', 'candidate_rejected'),
                       [(j, k) for j, k, _ in jobs.events_store.added])
@@ -460,9 +454,14 @@ class ChatLoopStage2Test(AppCopyCase):
         self.addCleanup(setattr, self.m.dev_jobs, 'get', original_get)
         self.addCleanup(setattr, agent, 'promote', original_promote)
 
+        seen = []
+        original_diff = self.m.dev_jobs.diff
+        self.m.dev_jobs.diff = lambda *a: {'text': '+x', 'next_offset': None}
+        self.addCleanup(setattr, self.m.dev_jobs, 'diff', original_diff)
+
         def script(n, messages):
-            # 1ターン目: 確認提示だけ。2ターン目: 承認後に confirm。
-            # その際、前ジョブ要約が system に入っていることを確認する。
+            # 1ターン目: 承認要求だけ。2ターン目: 言葉で承認しても
+            # 反映されない。前ジョブ要約が system に入ることも確認する。
             if n == 1:
                 return [self.tool_frame('approve_candidate_job',
                                         {'id': job_id}),
@@ -480,19 +479,42 @@ class ChatLoopStage2Test(AppCopyCase):
                                         {'id': job_id, 'confirm': True,
                                          'diff_hash': 'hash-1'}),
                         {'done': True, 'done_reason': 'stop'}]
-            return self.text_frames('正式反映しました。再起動が必要です。')
+            system = '\n'.join(m.get('content', '') for m in messages
+                               if m.get('role') == 'system')
+            seen.append('承認要求の現在状態' in system
+                        and '承認済み・実行した' in system)
+            return self.text_frames('確認しました。')
         self.install_infer(script)
         cid = self.c.post('/api/chats', json={}).json()['id']
         events = self.chat_in(cid, '候補を見せて')
         tool_events = [e for e in events if e['type'] == 'tool']
         self.assertEqual(tool_events[-1]['phase'], 'confirmation_required')
         self.assertEqual(promoted, [])
+        rid = tool_events[-1]['approval_request_id']
         events = self.chat_in(cid, '承認する。正式反映して')
         tool_events = [e for e in events if e['type'] == 'tool']
-        self.assertEqual(tool_events[-1]['phase'], 'ok')
+        self.assertEqual(tool_events[-1]['phase'], 'confirmation_required')
+        self.assertEqual(tool_events[-1]['approval_request_id'], rid)
+        self.assertEqual(promoted, [])
+        # 共有キーでは内容は読めるが、決定はできない。
+        url = '/api/v1/dev/approval-requests'
+        listed = self.c.get(url, params={'chat_id': cid}).json()['requests']
+        self.assertEqual([r['id'] for r in listed], [rid])
+        self.assertFalse(listed[0]['can_decide'])
+        refused = self.c.post(url + '/' + rid + '/decision', json={
+            'decision': 'approve', 'digest': listed[0]['digest']})
+        self.assertEqual(refused.status_code, 403)
+        self.assertEqual(promoted, [])
+        # ログインした管理者の承認で反映される。
+        approve(agent.approvals, rid, {
+            'kind': 'user', 'user_id': 'admin-id', 'role': 'admin'})
         self.assertEqual(promoted, [(job_id, 'hash-1')])
+        # 結果は次の応答の文脈へ入り、記録にも要求IDが残る。
+        self.chat_in(cid, 'どうなった？')
+        self.assertTrue(seen[-1])
         msgs = self.c.get(f'/api/chats/{cid}/messages').json()['messages']
-        self.assertIn('決定: promoted', msgs[-1]['content'])
+        self.assertTrue(any('承認要求ID: ' + rid in m['content']
+                            for m in msgs))
         # 完了通知ポーリング用エンドポイントが状態を返す。
         r = self.c.get('/api/v1/dev/chat-agent/jobs',
                        params={'ids': job_id})

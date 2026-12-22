@@ -4,7 +4,8 @@
 // Local AI Studio チャット画面。サーバ API（app.py）との通信と表示だけを担い、生成・保存はサーバ側で行う。
 // remoteWeb（中継経由）ではキーをブラウザに保持せずセッションに任せ、自宅直接接続時のみ Bearer キーを送る。
 // ユーザー／モデル由来の文字列は原則 textContent で入れ、innerHTML はサーバ側で無害化済みの描画結果だけに使う。
-const appBase=new URL('.',location.href).pathname;const appPath=path=>appBase+path.replace(/^\//,'');const remoteWeb=appBase!=='/';const keySlot='localai_key';if(remoteWeb)sessionStorage.removeItem('localai_key:'+appBase);const $=id=>document.getElementById(id);let attached=[],uploading=false,importingChat=false,deletingProject=false;let current=null,busy=false,controller=null,projectId='',projects=[],allChats=[];const drafts=new Map(); // 未送信下書きはメモリ内のみ保持する（共有PCへ残さない）。キーはチャットID、新規チャット分は 'new:'+projectId。let key=remoteWeb?'':localStorage.getItem(keySlot)||sessionStorage.getItem(keySlot)||'';let signedIn=false;
+const appBase=new URL('.',location.href).pathname;const appPath=path=>appBase+path.replace(/^\//,'');const remoteWeb=appBase!=='/';const keySlot='localai_key';if(remoteWeb)sessionStorage.removeItem('localai_key:'+appBase);const $=id=>document.getElementById(id);let attached=[],uploading=false,importingChat=false,deletingProject=false;let current=null,busy=false,controller=null,projectId='',projects=[],allChats=[];const drafts=new Map(); // 未送信下書きはメモリ内のみ保持する（共有PCへ残さない）。キーはチャットID、新規チャット分は 'new:'+projectId。
+let key=remoteWeb?'':localStorage.getItem(keySlot)||sessionStorage.getItem(keySlot)||'';let signedIn=false;
 // 認証ヘッダ生成。中継経由では送らない（セッション認証済みのため、キーを露出させない）。
 function bearer(){return remoteWeb||!key?{}:{Authorization:'Bearer '+key}}
 function auth(){return {...bearer(),'Content-Type':'application/json'}}

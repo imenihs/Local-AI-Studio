@@ -1,0 +1,17 @@
+/* 承認待ちカード（§72）。チャット画面と開発画面で共用する。 */
+.approvals{display:grid;gap:8px;margin:0 0 8px;max-height:55vh;overflow:auto}
+.approvals[hidden]{display:none}
+.approvalCard{border:2px solid var(--accent);border-radius:10px;padding:10px 12px;font-size:14px;min-width:0}
+.approvalCard.approvalFailed{border-color:#e5484d}
+.approvalHead{display:flex;flex-wrap:wrap;gap:4px 12px;justify-content:space-between;align-items:baseline}
+.approvalState{color:var(--muted);font-variant-numeric:tabular-nums}
+.approvalCard dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 12px;margin:8px 0}
+.approvalCard dt{color:var(--muted)}
+.approvalCard dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.approvalCard pre{max-height:35vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:6px 0}
+.approvalNote{margin:8px 0;color:var(--muted)}
+.approvalNote:empty{display:none}
+.approvalActions{display:flex;flex-wrap:wrap;gap:8px}
+.approvalActions button{min-height:44px;width:auto}
+.approvalActions [hidden]{display:none}
+.approvalApprove{border:2px solid var(--accent);font-weight:650}

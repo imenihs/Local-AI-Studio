@@ -30,7 +30,9 @@ from .capability_registry import JOB_ID_ALIASES, authorize_alias, authorize_oper
 from .promotion import promote_candidate
 from .studio_control import StudioControl
 from .chat_agent import ChatAgentTools
-from .ownership import request_scope
+from .ownership import SHARED, request_scope
+from .approvals import ApprovalService, readable, target_state
+from .approvals_api import install_approvals
 from .user_auth import is_admin_session
 from .resource_grants_api import install_resource_grants
 from .context import ceiling
@@ -88,12 +90,19 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 既存の所有者・割当・確認判定へのANDであり置き換えない。
     # 未設定時は実効不変。管理設定・正式反映承認面・エージェント
     # 内部配送は対象外（診断・復旧と実行中配送を締め出さない）。
+    # §70/§72: 確認付き許可の操作はRESTからは実行しない。承認要求は
+    # チャットとMCPから作れるので、その経路を理由と一緒に返す。
+    def _stop_unapproved(decision):
+        if decision.get('confirmation_required'):
+            raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons'])+'。この入口からは承認要求を作れません。チャットかMCPから依頼し、表示される承認待ちで承認してください')
     def _require_capability(alias):
         decision=authorize_alias(config,alias)
+        _stop_unapproved(decision)
         if decision['switch_blocked'] or decision['principal_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     def _require_operation(operation_id):
         decision=authorize_operation(config,operation_id)
+        _stop_unapproved(decision)
         if not decision['allowed']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     # §62資源判定: 引数から資源を導出できるREST入口で、資源×操作の
@@ -441,6 +450,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     for _name,_media in (
             ('dev.css','text/css'),('dev-components.css','text/css'),
             ('dev-accessibility.css','text/css'),
+            ('approvals.js','application/javascript'),('approvals.css','text/css'),
             ('dev-core.js','application/javascript'),
             ('dev-jobs.js','application/javascript'),
             ('dev-workflows.js','application/javascript'),
@@ -668,6 +678,104 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return {'job':remote.agent_server().report_result(agent_id,job_id,p.get('result'),p.get('lease_id'))}
     @app.get('/mcp')
     async def mcp_get():return Response(status_code=405)
+    # MCPの対象確定と共通判定。承認後の実行でも同じ判定をやり直す（§72）。
+    def _mcp_authorize(name,args):
+        known,known_error=remote.agent_resource_ids()
+        args=_resolve_args(name,args)
+        resources=_agent_resources(name,args,known,known_error)
+        if name in JOB_ID_ALIASES:
+            resources+=_job_resource_ids(args.get('id'),args.get('overrides') if name=='retry_development_job' else None)
+        return args,resources,authorize_alias(config,name,resources,extra_known_resources=known,known_error=known_error)
+    # 承認では解除できない停止理由があるか。拒否・スイッチ無効・許可設定の
+    # 無効は、確認付き許可と重なっていても承認要求にせず止める。
+    def _hard_block(decision):
+        return bool(decision['switch_blocked'] or decision['resource_blocked'] or decision['principal_blocked']
+                    or (decision['gate_mode']=='all' and decision['blocked_gates']) or not decision['confirmation_required'])
+    # 確認付き許可の操作をMCPから呼んだときは、実行せず承認要求を返す。
+    # 決定は管理者のログインセッションだけが行える（approvals_api.py）。
+    # 対象の状態を調べるのにgitを動かすため、ワーカースレッドで呼ぶ。
+    def _mcp_approval(name,args,resources,decision):
+        # confirm は「うっかり実行」を防ぐ引数で、依頼側が付けても承認には
+        # ならない。人が承認した後は満たされたものとして扱う。
+        own_confirm=any(t['name']==name and 'confirm' in t['inputSchema'].get('properties',{}) for t in tools)
+        args={k:v for k,v in args.items() if k!='confirm'}
+        async def run(_state):
+            again,_,latest=_mcp_authorize(name,args)
+            if _hard_block(latest) and not latest['allowed']:raise ValueError('共通判定で停止: '+'; '.join(latest['reasons']))
+            return await _mcp_call(name,{**again,'confirm':True} if own_confirm else again)
+        preview=target_state(name,args,jobs,git_for)[1]
+        record=approvals.request(entry='mcp',scope=SHARED,tool=name,args=args,
+            summary={'tool':name,'args':{k:v for k,v in args.items() if isinstance(v,(str,int,float,bool))},'arg_keys':sorted(args)},
+            run=run,operation_id=decision['operation_id'],resources=resources,
+            state=lambda:target_state(name,args,jobs,git_for)[0],
+            content=readable(args)+('\n\n'+preview if preview else ''))
+        return {'status':'confirmation_required' if record['status'] in ('pending','approved','running') else record['status'],
+                'approval_request_id':record['id'],'approval_status':record['status'],'summary':record['summary'],
+                'expires_in_seconds':record.get('expires_in_seconds'),
+                'instruction':'Not executed. This operation needs approval by a signed-in administrator in the Studio development page (/dev, section 承認待ち). '
+                              'Once approved, the server runs exactly this call once; do not resend it. Poll get_approval_request with approval_request_id for the state and result. confirm=true does not approve it.'}
+    # MCPツールの実処理。判定を済ませてから呼ぶこと。
+    async def _mcp_call(name,args):
+        if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False))
+        elif name=='list_delegation_sessions':result=list_delegation_sessions(args.get('limit',20),args.get('status'))
+        elif name=='get_delegation_session':result=get_delegation_session(args.get('session_id'))
+        elif name=='list_work_sessions':result=list_work_sessions(args.get('limit',20),args.get('status'))
+        elif name=='get_work_session':result=get_work_session(args.get('work_session_id'))
+        elif name=='continue_work_session':result=await continue_work_session(args.get('work_session_id'),args.get('prompt'),role=args.get('role'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),output_format=args.get('output_format','prose'),previous_outcome=args.get('previous_outcome'),previous_outcome_reason=args.get('previous_outcome_reason'))
+        elif name=='reject_delegation_session':result=reject_delegation_session(args.get('session_id'),args.get('category'),args.get('text'))
+        elif name=='record_delegation_outcome':result=record_delegation_outcome(args.get('session_id'),args.get('outcome'),args.get('reason'))
+        elif name=='cancel_delegation_session':result=await cancel_delegation_session(args.get('session_id'))
+        elif name=='get_vram_status':result=await gpu()
+        elif name=='verify_code':result=await verify(args)
+        elif name=='submit_development_job':result=jobs.submit(args)
+        elif name=='submit_supervisor_patch':result=jobs.submit({**args,'mode':'deterministic_patch'})
+        elif name=='get_development_job':result=jobs.get(args['id'])
+        elif name=='get_development_diff':result=jobs.diff(args['id'],args.get('offset',0),args.get('limit',12000))
+        elif name=='list_workspace_files':result=jobs.workspace_files(args.get('workspace','self'),args.get('cursor'),args.get('limit',500))
+        elif name=='search_workspace_text':result=jobs.search_workspace(args.get('workspace','self'),args.get('terms'),args.get('directory'),args.get('max_hits',50),args.get('cursor'))
+        elif name=='read_workspace_source':result=jobs.read_source(args.get('workspace','self'),args.get('file'),args.get('start',1),args.get('end',120))
+        elif name=='cancel_development_job':result=jobs.cancel(args['id'])
+        elif name=='list_development_jobs':result=jobs.list(args.get('limit',30),args.get('offset',0),args.get('status'),args.get('q'))
+        elif name=='get_development_events':result=jobs.events(args['id'],args.get('after',0),args.get('limit',100))
+        elif name=='read_candidate_source':result=jobs.candidate_source(args['id'],args['file'],args.get('start',1),args.get('end',120))
+        elif name=='retry_development_job':result=jobs.retry(args['id'],args.get('overrides'))
+        elif name=='get_development_health':result=health()
+        elif name=='studio_status':result=control.status()
+        elif name=='get_approval_request':result=approvals.get(args.get('approval_request_id'),SHARED)
+        elif name=='studio_restart':result=control.request_restart(args.get('force',False),args.get('reason'),args.get('scope','app'))
+        elif name=='git_status':result=await asyncio.to_thread(git_for(args.get('workspace')).status)
+        elif name=='git_log':result=await asyncio.to_thread(git_for(args.get('workspace')).log,args.get('limit',20),args.get('path'))
+        elif name=='git_diff':result=await asyncio.to_thread(git_for(args.get('workspace')).diff,args.get('paths'),bool(args.get('staged',False)),args.get('commit'),args.get('offset',0),args.get('limit',12000))
+        elif name=='git_commit':result=await asyncio.to_thread(git_for(args.get('workspace')).commit,args.get('paths'),args.get('message'))
+        elif name=='git_fetch':result=await asyncio.to_thread(git_for(args.get('workspace')).fetch)
+        elif name=='git_pull':result=await asyncio.to_thread(git_for(args.get('workspace')).pull)
+        elif name=='git_push':result=await asyncio.to_thread(git_for(args.get('workspace')).push,args.get('confirm',False))
+        elif name=='read_web_page':result=await web_page(args,False)
+        elif name=='summarize_web_page':result=await web_page(args,True)
+        elif name=='fetch_url_raw':result=await web_raw(args)
+        elif name=='submit_development_workflow':result=workflows.submit(args)
+        elif name=='list_development_workflows':result=workflows.list(args.get('limit',30),args.get('offset',0))
+        elif name=='get_development_workflow':result=workflows.get(args['id'])
+        elif name=='resume_development_workflow':result=workflows.resume(args['id'])
+        elif name=='cancel_development_workflow':result=workflows.cancel(args['id'])
+        elif name=='get_ide_diagnostics':result=ide_diagnostics()
+        elif name=='get_vram_history':result=vram_history()
+        elif name=='get_vram_policy':result=await refresh_policy()
+        elif name=='benchmark_vram':result=await benchmark(args)
+        elif name=='remote_status':result=remote.status()
+        elif name=='ssh_operation':result=await asyncio.to_thread(remote.ssh_operation,args['target'],args['operation'],args.get('params'),args.get('job_id'),args.get('base_sha'),args.get('files'))
+        elif name=='ssh_plan':result=remote.ssh_plan(args['target'],args['job_id'],args.get('files') or [],args.get('profile'),args.get('base_sha'))
+        elif name=='agent_submit_operation':result=remote.agent_submit(args['agent_id'],args['operation'],args.get('args'),args.get('operation_id'))
+        elif name=='agent_list_jobs':result=remote.agent_jobs(args.get('agent_id'),args.get('status'),args.get('limit',50))
+        elif name=='agent_cancel_job':result=remote.agent_cancel(args['job_id'])
+        elif name=='github_verify_sha':result=await asyncio.to_thread(remote.github_verify,args['source'],args['sha'],args['job_id'],args.get('profile','default'))
+        elif name=='github_exit_status':result=await asyncio.to_thread(remote.github_exit_status,args['source'],args.get('job_id'),args.get('profile','default'))
+        elif name=='github_create_work_branch':result=await asyncio.to_thread(remote.github_create_branch,args['source'],args['base_sha'],args['job_id'],args.get('confirm',False),args.get('dry_run',False))
+        elif name=='github_create_pull_request':result=await asyncio.to_thread(remote.github_create_pr,args['source'],args['sha'],args['job_id'],args['title'],args.get('body',''),args.get('profile','default'),args.get('confirm',False),args.get('dry_run',False))
+        elif name=='github_merge_pull_request':result=await asyncio.to_thread(remote.github_merge_pr,args['source'],args['pr_number'],args['sha'],args['job_id'],args.get('profile','default'),args.get('method','merge'),args.get('confirm',False),args.get('dry_run',False))
+        elif name=='github_delete_work_branch':result=await asyncio.to_thread(remote.github_delete_branch,args['source'],args.get('sha'),args.get('job_id'),args.get('confirm',False),args.get('dry_run',False))
+        else:raise ValueError('Unknown tool')
+        return result
     @app.post('/mcp')
     # MCP入口。認証は既存のBearerミドルウェアが担い、ここではOrigin確認、
     # 本体サイズ上限、JSON-RPC形式の検証を行う。通知（id無し）は202で受ける。
@@ -710,71 +818,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 # 資源は引数から導出し、導出できない入口は従来判定。
                 # §63: ジョブID入口はジョブ記録から資源を解決する。
                 # 未知・壊れた記録では導出せず従来エラー経路のまま。
-                _known,_known_error=remote.agent_resource_ids()
-                args=_resolve_args(name,args)
-                _resources=_agent_resources(name,args,_known,_known_error)
-                if name in JOB_ID_ALIASES:
-                    _resources+=_job_resource_ids(args.get('id'),args.get('overrides') if name=='retry_development_job' else None)
-                _decision=authorize_alias(config,name,_resources,extra_known_resources=_known,known_error=_known_error)
-                if _decision['enforcement']=='common' and not _decision['allowed']:raise ValueError('共通判定で停止: '+'; '.join(_decision['reasons']))
-                if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False))
-                elif name=='list_delegation_sessions':result=list_delegation_sessions(args.get('limit',20),args.get('status'))
-                elif name=='get_delegation_session':result=get_delegation_session(args.get('session_id'))
-                elif name=='list_work_sessions':result=list_work_sessions(args.get('limit',20),args.get('status'))
-                elif name=='get_work_session':result=get_work_session(args.get('work_session_id'))
-                elif name=='continue_work_session':result=await continue_work_session(args.get('work_session_id'),args.get('prompt'),role=args.get('role'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),output_format=args.get('output_format','prose'),previous_outcome=args.get('previous_outcome'),previous_outcome_reason=args.get('previous_outcome_reason'))
-                elif name=='reject_delegation_session':result=reject_delegation_session(args.get('session_id'),args.get('category'),args.get('text'))
-                elif name=='record_delegation_outcome':result=record_delegation_outcome(args.get('session_id'),args.get('outcome'),args.get('reason'))
-                elif name=='cancel_delegation_session':result=await cancel_delegation_session(args.get('session_id'))
-                elif name=='get_vram_status':result=await gpu()
-                elif name=='verify_code':result=await verify(args)
-                elif name=='submit_development_job':result=jobs.submit(args)
-                elif name=='submit_supervisor_patch':result=jobs.submit({**args,'mode':'deterministic_patch'})
-                elif name=='get_development_job':result=jobs.get(args['id'])
-                elif name=='get_development_diff':result=jobs.diff(args['id'],args.get('offset',0),args.get('limit',12000))
-                elif name=='list_workspace_files':result=jobs.workspace_files(args.get('workspace','self'),args.get('cursor'),args.get('limit',500))
-                elif name=='search_workspace_text':result=jobs.search_workspace(args.get('workspace','self'),args.get('terms'),args.get('directory'),args.get('max_hits',50),args.get('cursor'))
-                elif name=='read_workspace_source':result=jobs.read_source(args.get('workspace','self'),args.get('file'),args.get('start',1),args.get('end',120))
-                elif name=='cancel_development_job':result=jobs.cancel(args['id'])
-                elif name=='list_development_jobs':result=jobs.list(args.get('limit',30),args.get('offset',0),args.get('status'),args.get('q'))
-                elif name=='get_development_events':result=jobs.events(args['id'],args.get('after',0),args.get('limit',100))
-                elif name=='read_candidate_source':result=jobs.candidate_source(args['id'],args['file'],args.get('start',1),args.get('end',120))
-                elif name=='retry_development_job':result=jobs.retry(args['id'],args.get('overrides'))
-                elif name=='get_development_health':result=health()
-                elif name=='studio_status':result=control.status()
-                elif name=='studio_restart':result=control.request_restart(args.get('force',False),args.get('reason'),args.get('scope','app'))
-                elif name=='git_status':result=await asyncio.to_thread(git_for(args.get('workspace')).status)
-                elif name=='git_log':result=await asyncio.to_thread(git_for(args.get('workspace')).log,args.get('limit',20),args.get('path'))
-                elif name=='git_diff':result=await asyncio.to_thread(git_for(args.get('workspace')).diff,args.get('paths'),bool(args.get('staged',False)),args.get('commit'),args.get('offset',0),args.get('limit',12000))
-                elif name=='git_commit':result=await asyncio.to_thread(git_for(args.get('workspace')).commit,args.get('paths'),args.get('message'))
-                elif name=='git_fetch':result=await asyncio.to_thread(git_for(args.get('workspace')).fetch)
-                elif name=='git_pull':result=await asyncio.to_thread(git_for(args.get('workspace')).pull)
-                elif name=='git_push':result=await asyncio.to_thread(git_for(args.get('workspace')).push,args.get('confirm',False))
-                elif name=='read_web_page':result=await web_page(args,False)
-                elif name=='summarize_web_page':result=await web_page(args,True)
-                elif name=='fetch_url_raw':result=await web_raw(args)
-                elif name=='submit_development_workflow':result=workflows.submit(args)
-                elif name=='list_development_workflows':result=workflows.list(args.get('limit',30),args.get('offset',0))
-                elif name=='get_development_workflow':result=workflows.get(args['id'])
-                elif name=='resume_development_workflow':result=workflows.resume(args['id'])
-                elif name=='cancel_development_workflow':result=workflows.cancel(args['id'])
-                elif name=='get_ide_diagnostics':result=ide_diagnostics()
-                elif name=='get_vram_history':result=vram_history()
-                elif name=='get_vram_policy':result=await refresh_policy()
-                elif name=='benchmark_vram':result=await benchmark(args)
-                elif name=='remote_status':result=remote.status()
-                elif name=='ssh_operation':result=await asyncio.to_thread(remote.ssh_operation,args['target'],args['operation'],args.get('params'),args.get('job_id'),args.get('base_sha'),args.get('files'))
-                elif name=='ssh_plan':result=remote.ssh_plan(args['target'],args['job_id'],args.get('files') or [],args.get('profile'),args.get('base_sha'))
-                elif name=='agent_submit_operation':result=remote.agent_submit(args['agent_id'],args['operation'],args.get('args'),args.get('operation_id'))
-                elif name=='agent_list_jobs':result=remote.agent_jobs(args.get('agent_id'),args.get('status'),args.get('limit',50))
-                elif name=='agent_cancel_job':result=remote.agent_cancel(args['job_id'])
-                elif name=='github_verify_sha':result=await asyncio.to_thread(remote.github_verify,args['source'],args['sha'],args['job_id'],args.get('profile','default'))
-                elif name=='github_exit_status':result=await asyncio.to_thread(remote.github_exit_status,args['source'],args.get('job_id'),args.get('profile','default'))
-                elif name=='github_create_work_branch':result=await asyncio.to_thread(remote.github_create_branch,args['source'],args['base_sha'],args['job_id'],args.get('confirm',False),args.get('dry_run',False))
-                elif name=='github_create_pull_request':result=await asyncio.to_thread(remote.github_create_pr,args['source'],args['sha'],args['job_id'],args['title'],args.get('body',''),args.get('profile','default'),args.get('confirm',False),args.get('dry_run',False))
-                elif name=='github_merge_pull_request':result=await asyncio.to_thread(remote.github_merge_pr,args['source'],args['pr_number'],args['sha'],args['job_id'],args.get('profile','default'),args.get('method','merge'),args.get('confirm',False),args.get('dry_run',False))
-                elif name=='github_delete_work_branch':result=await asyncio.to_thread(remote.github_delete_branch,args['source'],args.get('sha'),args.get('job_id'),args.get('confirm',False),args.get('dry_run',False))
-                else:raise ValueError('Unknown tool')
+                args,_resources,_decision=_mcp_authorize(name,args)
+                if _decision['enforcement']=='common' and not _decision['allowed'] and _hard_block(_decision):raise ValueError('共通判定で停止: '+'; '.join(_decision['reasons']))
+                if _decision['confirmation_required'] and not _hard_block(_decision):result=await asyncio.to_thread(_mcp_approval,name,args,_resources,_decision)
+                else:result=await _mcp_call(name,args)
             # 例外は秘匿処理（clean）を通してから返す。エラーメッセージ経由で
             # 鍵や本文が外部へ漏れる経路を塞ぎ、長さにも上限を置く。
             except DelegateFailure as e:result=_delegate_failure_result(e);error=True
@@ -800,7 +847,11 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     from .retention import DEFAULT_AUDIT_RETENTION_DAYS
     _remote_cfg=((config.get('development') or {}).get('remote') or {})
     chat_audit=AuditLog(audit_log_path(base),retention_days=_remote_cfg.get('audit_retention_days',DEFAULT_AUDIT_RETENTION_DAYS))
-    jobs.chat_agent=ChatAgentTools(jobs,git_for,grants,remote,config,health=health,promote=chat_promote,audit=chat_audit)
+    # 承認窓口（§72）。チャットとMCPが同じ保管庫を使い、決定は1か所で行う。
+    approvals=ApprovalService(db,config,clean=jobs.events_store.clean,audit=chat_audit,grants=grants.list_for)
+    jobs.approvals=approvals
+    install_approvals(app,approvals)
+    jobs.chat_agent=ChatAgentTools(jobs,git_for,grants,remote,config,health=health,promote=chat_promote,audit=chat_audit,approvals=approvals)
     # ジョブ完了のチャット内通知用ポーリング。画面を開いている間だけ
     # チャットUIが叩く読み取り専用で、権限判定は chat_agent と同じ
     # （admin 全件、operator 本人のみ、chat ロールは空）。

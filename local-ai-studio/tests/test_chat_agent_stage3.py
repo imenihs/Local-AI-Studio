@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """チャットエージェント段階3（docs/CHAT_AGENT_DESIGN.md）の回帰テスト。
 
-SSH固定操作・git実行系の権限、承認フロー（保留記録・次ターン明示同意）、
+SSH固定操作・git実行系の権限、承認フロー（承認ボタン）、
 任意コマンド拒否、背景実行の結果・失敗理由、監査連携を固定する。
 実SSH先・実リポジトリへは触れず、すべてモックで確認する。
 """
@@ -9,6 +9,7 @@ import threading
 import time
 import unittest
 
+from approval_helpers import attach, run_approved
 from studio.chat_agent import ChatAgentTools, allowed_tool_names
 from studio.ownership import Scope
 
@@ -38,6 +39,10 @@ class FakeGit:
         self.calls = []
         self.fail = None
         self.block = None
+        self.head = 'a' * 40
+
+    def approval_state(self, operation, paths=None):
+        return {'head': self.head}, ''
 
     def _run(self, name, *args, **kwargs):
         self.calls.append((name, args, kwargs))
@@ -112,6 +117,7 @@ def make_tools():
     tools = ChatAgentTools(
         FakeJobs(), lambda workspace=None: git, FakeGrants(), remote,
         CONFIG, health=lambda: {'version': 'test'}, audit=audit)
+    attach(tools)
     return tools, git, remote, audit
 
 
@@ -165,58 +171,42 @@ class Stage3SshTest(unittest.TestCase):
         self.assertEqual(result['impact'], 'read')
         self.assertEqual(remote.calls[0][1], 'read_files')
 
-    def test_write_operation_requires_next_turn_explicit_approval(self):
+    def test_write_operation_requires_approval_button(self):
         tools, _, remote, audit = make_tools()
         args = {'target': 'target', 'operation': 'run_checks',
                 'job_id': 'job-1', 'params': {'profile': 'default'}}
         first = tools.execute(ADMIN, 'ssh_operation', args, turn=turn('t1'))
         self.assertEqual(first['status'], 'confirmation_required')
         self.assertEqual(first['summary']['operation'], 'run_checks')
+        # 同一ターンの自己確認も、次ターンの同意の言葉も実行にならない。
+        for turn_id, text in (('t1', '実行して'), ('t2', 'どうなった？'),
+                              ('t3', '実行して')):
+            result = tools.execute(ADMIN, 'ssh_operation',
+                                   {**args, 'confirm': True},
+                                   turn=turn(turn_id, text=text))
+            self.assertEqual(result['status'], 'confirmation_required')
         self.assertEqual(remote.calls, [])
-        # 同一ターン内の自己確認は拒否。
-        same = tools.execute(ADMIN, 'ssh_operation',
-                             {**args, 'confirm': True}, turn=turn('t1'))
-        self.assertIn('error', same)
-        self.assertEqual(remote.calls, [])
-        # 同意の言葉が無い次ターンも拒否。
-        vague = tools.execute(ADMIN, 'ssh_operation',
-                              {**args, 'confirm': True},
-                              turn=turn('t2', text='どうなった？'))
-        self.assertIn('error', vague)
-        self.assertEqual(remote.calls, [])
-        # 明示同意のある次ターンで背景実行が始まり、結果が引ける。
-        started = tools.execute(ADMIN, 'ssh_operation',
-                                {**args, 'confirm': True},
-                                turn=turn('t3', text='実行して'))
+        # 承認ボタンで背景実行が始まり、結果が引ける。
+        started = run_approved(tools, ADMIN, 'ssh_operation', args,
+                               turn('t4'))
         self.assertEqual(started['status'], 'running')
         finished = wait_execution(tools, started['execution_id'])
         self.assertEqual(finished['status'], 'succeeded')
         self.assertEqual(finished['result']['operation'], 'run_checks')
         self.assertEqual(len(remote.calls), 1)
         events = [e['event'] for e in audit.entries]
-        self.assertIn('chat_confirmation_required', events)
+        self.assertIn('approval_requested', events)
+        self.assertIn('approval_decided', events)
         self.assertIn('chat_execution_started', events)
         self.assertIn('chat_execution_finished', events)
 
-    def test_changed_args_after_confirmation_are_rejected(self):
-        tools, _, remote, _ = make_tools()
-        args = {'target': 'target', 'operation': 'remove_worktree',
-                'job_id': 'job-1'}
-        tools.execute(ADMIN, 'ssh_operation', args, turn=turn('t1'))
-        changed = tools.execute(
-            ADMIN, 'ssh_operation',
-            {**args, 'job_id': 'job-2', 'confirm': True},
-            turn=turn('t2', text='実行して'))
-        self.assertIn('error', changed)
-        self.assertEqual(remote.calls, [])
-
-    def test_confirm_without_turn_is_rejected(self):
+    def test_confirm_without_turn_does_not_run(self):
         tools, _, remote, _ = make_tools()
         result = tools.execute(
             ADMIN, 'ssh_operation',
             {'target': 'target', 'operation': 'create_worktree',
              'job_id': 'job-1', 'base_sha': 'a' * 40, 'confirm': True})
-        self.assertIn('error', result)
+        self.assertEqual(result['status'], 'confirmation_required')
         self.assertEqual(remote.calls, [])
 
     def test_arbitrary_command_is_rejected(self):
@@ -247,9 +237,13 @@ class Stage3SshTest(unittest.TestCase):
         self.assertEqual(first['status'], 'confirmation_required')
         self.assertEqual(first['summary']['file_paths'], ['a.py'])
         self.assertNotIn('secret-body', str(first))
-        started = tools.execute(ADMIN, 'ssh_operation',
-                                {**args, 'confirm': True},
-                                turn=turn('t2', text='承認、実行して'))
+        # 承認者には、書き込む中身も見せる（DBへは残さない）。
+        rid = first['approval_request_id']
+        self.assertIn('secret-body', tools.approvals.get(
+            rid, ADMIN, content=True)['content'])
+        self.assertNotIn('secret-body', str(tools.approvals._row(rid)))
+        started = run_approved(tools, ADMIN, 'ssh_operation', args,
+                               turn('t2'))
         finished = wait_execution(tools, started['execution_id'])
         self.assertEqual(finished['status'], 'succeeded')
         self.assertEqual(remote.calls[0][5][0]['path'], 'a.py')
@@ -258,10 +252,8 @@ class Stage3SshTest(unittest.TestCase):
         tools, _, remote, _ = make_tools()
         remote.result_status = 'refused'
         args = {'target': 'target', 'operation': 'cleanup_expired_worktrees'}
-        tools.execute(ADMIN, 'ssh_operation', args, turn=turn('t1'))
-        started = tools.execute(ADMIN, 'ssh_operation',
-                                {**args, 'confirm': True},
-                                turn=turn('t2', text='実行して'))
+        started = run_approved(tools, ADMIN, 'ssh_operation', args,
+                               turn('t1'))
         finished = wait_execution(tools, started['execution_id'])
         self.assertEqual(finished['status'], 'refused')
         self.assertEqual(finished['error'], '対象が拒否しました')
@@ -286,9 +278,8 @@ class Stage3GitTest(unittest.TestCase):
         self.assertEqual(first['status'], 'confirmation_required')
         self.assertEqual(first['summary']['paths'], ['a.py'])
         self.assertEqual(git.calls, [])
-        started = tools.execute(ADMIN, 'git_commit',
-                                {**args, 'confirm': True},
-                                turn=turn('t2', text='コミットして'))
+        started = run_approved(tools, ADMIN, 'git_commit', args,
+                               turn('t2'))
         finished = wait_execution(tools, started['execution_id'])
         self.assertEqual(finished['status'], 'succeeded')
         self.assertEqual(git.calls[0][0], 'commit')
@@ -305,20 +296,18 @@ class Stage3GitTest(unittest.TestCase):
             self.assertIn('error', result, extra)
         first = tools.execute(ADMIN, 'git_push', {}, turn=turn('t1'))
         self.assertEqual(first['status'], 'confirmation_required')
-        started = tools.execute(ADMIN, 'git_push', {'confirm': True},
-                                turn=turn('t2', text='pushして'))
+        started = run_approved(tools, ADMIN, 'git_push', {}, turn('t2'))
         finished = wait_execution(tools, started['execution_id'])
         self.assertEqual(finished['status'], 'succeeded')
         self.assertEqual(git.calls, [('push', (), {'confirm': True})])
 
     def test_git_fetch_and_pull_require_approval(self):
         tools, git, _, _ = make_tools()
-        for name, text in (('git_fetch', 'fetchして'),
-                           ('git_pull', 'pullして')):
+        for name in ('git_fetch', 'git_pull'):
             first = tools.execute(ADMIN, name, {}, turn=turn(name + '1'))
             self.assertEqual(first['status'], 'confirmation_required')
-            started = tools.execute(ADMIN, name, {'confirm': True},
-                                    turn=turn(name + '2', text=text))
+            started = run_approved(tools, ADMIN, name, {},
+                                   turn(name + '2'))
             finished = wait_execution(tools, started['execution_id'])
             self.assertEqual(finished['status'], 'succeeded')
         self.assertEqual([c[0] for c in git.calls], ['fetch', 'pull'])
@@ -326,9 +315,7 @@ class Stage3GitTest(unittest.TestCase):
     def test_git_failure_is_reported_as_error(self):
         tools, git, _, _ = make_tools()
         git.fail = 'Working tree is not clean; refusing to pull'
-        tools.execute(ADMIN, 'git_pull', {}, turn=turn('t1'))
-        started = tools.execute(ADMIN, 'git_pull', {'confirm': True},
-                                turn=turn('t2', text='pullして'))
+        started = run_approved(tools, ADMIN, 'git_pull', {}, turn('t1'))
         finished = wait_execution(tools, started['execution_id'])
         self.assertEqual(finished['status'], 'error')
         self.assertIn('not clean', finished['error'])
@@ -346,9 +333,7 @@ class Stage3ExecutionRecordTest(unittest.TestCase):
     def test_audit_failure_blocks_execution(self):
         tools, git, _, audit = make_tools()
         audit.fail_on = 'chat_execution_started'
-        tools.execute(ADMIN, 'git_fetch', {}, turn=turn('t1'))
-        result = tools.execute(ADMIN, 'git_fetch', {'confirm': True},
-                               turn=turn('t2', text='fetchして'))
+        result = run_approved(tools, ADMIN, 'git_fetch', {}, turn('t1'))
         self.assertIn('error', result)
         self.assertIn('監査ログ', result['error'])
         self.assertEqual(git.calls, [])
@@ -358,16 +343,11 @@ class Stage3ExecutionRecordTest(unittest.TestCase):
         git.block = threading.Event()
         started = []
         for index in range(2):
-            tools.execute(ADMIN, 'git_fetch', {},
-                          turn=turn('a%d' % index))
-            result = tools.execute(
-                ADMIN, 'git_fetch', {'confirm': True},
-                turn=turn('b%d' % index, text='fetchして'))
+            result = run_approved(tools, ADMIN, 'git_fetch', {},
+                                  turn('a%d' % index))
             self.assertEqual(result['status'], 'running')
             started.append(result['execution_id'])
-        tools.execute(ADMIN, 'git_pull', {}, turn=turn('a9'))
-        third = tools.execute(ADMIN, 'git_pull', {'confirm': True},
-                              turn=turn('b9', text='pullして'))
+        third = run_approved(tools, ADMIN, 'git_pull', {}, turn('a9'))
         self.assertIn('error', third)
         git.block.set()
         for execution_id in started:
@@ -377,9 +357,7 @@ class Stage3ExecutionRecordTest(unittest.TestCase):
 
     def test_job_statuses_executions_admin_only(self):
         tools, _, _, _ = make_tools()
-        tools.execute(ADMIN, 'git_fetch', {}, turn=turn('t1'))
-        started = tools.execute(ADMIN, 'git_fetch', {'confirm': True},
-                                turn=turn('t2', text='fetchして'))
+        started = run_approved(tools, ADMIN, 'git_fetch', {}, turn('t1'))
         wait_execution(tools, started['execution_id'])
         admin = tools.job_statuses(
             ADMIN, [], execution_ids=[started['execution_id']])

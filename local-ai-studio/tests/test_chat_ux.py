@@ -60,7 +60,7 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("function saveDraft()", ui)
         self.assertIn("function restoreDraft()", ui)
         # 切替時に保存して入力欄を空にし、別チャットへ持ち越さない。
-        self.assertIn("function resetChat(){saveDraft();", ui)
+        self.assertIn("function resetChat(){Approvals.reset();saveDraft();", ui)
         self.assertIn("$('input').value='';historyControls()}", ui)
         history = self.js["index-history.js"]
         self.assertIn("restoreDraft();", history)
@@ -119,7 +119,7 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(mark, run)
         self.assertIn("'tool-'+(x.phase||'ok')", run)
         self.assertIn("ツールが失敗しました。回答を生成中…", run)
-        self.assertIn("実行前確認が必要です。提示内容を確認し、よければ次のメッセージで承認してください…", run)
+        self.assertIn("承認が必要です。入力欄の上の承認カードで決めてください…", run)
         self.assertIn(".stage.tool-error{color:#ff9b9b}", self.css)
         self.assertIn(".stage.tool-error{color:#b91c1c}", self.css)
         # 検索はタイトル＋本文が対象。placeholder等を実範囲へそろえる。
@@ -174,7 +174,7 @@ class ChatUxTest(unittest.TestCase):
                        "notifyChat('【テスト通知】",
                        "notifyChat('【実行通知】",
                        "chatRunLabel(run.status)",
-                       "次のメッセージで承認してください"):
+                       "入力欄の上の承認カードで決めてください"):
             self.assertIn(marker, run)
         self.assertNotIn("msg('assistant','【ジョブ通知】", run)
         self.assertNotIn("msg('assistant','【テスト通知】", run)

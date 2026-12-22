@@ -22,9 +22,7 @@ class JobSubmitMixin:
                    'new_files': new_files, 'parent_job_id': parent_id,
                    'test_profile': args.get('test_profile')}
         pending = self._operator_confirmation(
-            scope, level, args, turn,
-            self._confirmation_key('submit_development_job', args),
-            summary)
+            scope, level, args, turn, 'submit_development_job', summary)
         if pending is not None:
             return pending
         # mode=auto 固定・auto_promote/remote なし。候補は needs_review
@@ -61,9 +59,7 @@ class JobSubmitMixin:
                    'new_files': new_files, 'parent_job_id': parent_id,
                    'patch_files': sorted(patches)}
         pending = self._operator_confirmation(
-            scope, level, args, turn,
-            self._confirmation_key('submit_candidate_patch', args),
-            summary)
+            scope, level, args, turn, 'submit_candidate_patch', summary)
         if pending is not None:
             return pending
         payload = {'goal': goal, 'files': files, 'new_files': new_files,
@@ -84,9 +80,7 @@ class JobSubmitMixin:
         self._require_job_resource('task.retry', args['id'])
         summary = {'id': args['id'], 'goal': args.get('goal')}
         pending = self._operator_confirmation(
-            scope, level, args, turn,
-            self._confirmation_key('retry_development_job', args),
-            summary)
+            scope, level, args, turn, 'retry_development_job', summary)
         if pending is not None:
             return pending
         # overrides は goal（修正指示）だけに絞る。mode/auto_promote/

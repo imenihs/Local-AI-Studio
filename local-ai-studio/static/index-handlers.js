@@ -422,4 +422,11 @@ $('list').addEventListener('keydown',e=>{
 // 再読み込みする経路は drafts・入力欄とも空のため確認が出ない。
 addEventListener('beforeunload',e=>{if(drafts.size||$('input').value){e.preventDefault();e.returnValue=''}});
 
+// 承認カード（§72）。承認後に始まったジョブ・テスト・背景実行は、既存の完了通知で追う。
+Approvals.mount($('approvals'),{chatId:()=>current,keyHeaders:bearer,onExecuted:record=>{
+    const r=record.result||{};
+    if(r.execution_id)watchChatExecution(r.execution_id,r.status);
+    if(r.test_run_id)watchChatTest(r.test_run_id,r.status);
+    else if(typeof r.id==='string'&&['queued','running'].includes(r.status))watchChatJob(r.id,r.status);
+}});
 init();setInterval(()=>{if(signedIn)check()},15000);

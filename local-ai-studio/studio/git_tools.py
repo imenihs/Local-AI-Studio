@@ -24,6 +24,7 @@ directly (that mismatch was the git_commit path-resolution bug).
 # push（force禁止・confirm必須）を提供する。
 # reset・checkout・branch操作・amend は意図的に持たない。
 # 各操作はローカル設定の個別許可（権限ゲート）を通過した場合だけ動く。
+import hashlib
 import os
 import re
 import shutil
@@ -331,6 +332,53 @@ class GitTools(GitToolsSafetyMixin):
                 'before': before, 'after': after, 'head': head,
                 'push': self.redact(out)[:4000],
                 'status': self.redact(status)[:20000]}
+
+    # 承認要求に束縛する状態（§72）。承認後に別の内容をコミット・送信
+    # しないよう、HEAD・送り先・コミット対象の中身を固定する。送り先URL
+    # の資格情報は伏せる。戻り値は (状態, 承認者に見せる本文)。
+    def approval_state(self, operation, paths=None):
+        self.require()
+        with self.lock:
+            branch = self.run('branch', '--show-current', check=False).strip()
+            upstream = self.run('rev-parse', '--abbrev-ref', '--symbolic-full-name',
+                                '@{upstream}', check=False).strip()
+            if upstream.startswith('@{'):
+                upstream = ''
+            state = {'repository': str(self.root), 'branch': branch,
+                     'head': self.run('rev-parse', 'HEAD', check=False).strip()}
+            preview = ''
+            if operation != 'git_commit':
+                remote = self.run('config', f'branch.{branch}.remote',
+                                  check=False).strip() if branch else ''
+                url = self.run('remote', 'get-url', remote,
+                               check=False).strip() if remote else ''
+                state['upstream'] = upstream
+                state['remote_url'] = self.redact(
+                    re.sub(r'://[^/@\s]+@', '://<redacted>@', url))
+            if operation == 'git_push' and upstream:
+                preview = '送信するコミット（手元の情報での比較）:\n' + self.run(
+                    'log', '--format=%h %s', '@{upstream}..HEAD', check=False)
+            if operation == 'git_commit':
+                if not isinstance(paths, list) or not paths:
+                    raise ValueError('paths must list changed files')
+                wanted = sorted(set(self.check_paths(paths)))
+                state['files'] = {}
+                for rel in wanted:
+                    file = self.workspace_root / rel
+                    state['files'][rel] = hashlib.sha256(
+                        file.read_bytes()).hexdigest() \
+                        if file.is_file() else 'absent'
+                repo_paths = [self._to_repo(p) for p in wanted]
+                tracked = {p for p in self.run(
+                    'ls-files', '-z', '--', *repo_paths).split('\0') if p}
+                preview = self.run('diff', '--no-color', 'HEAD', '--',
+                                   *repo_paths, check=False)
+                for rel, repo in zip(wanted, repo_paths):
+                    file = self.workspace_root / rel
+                    if repo not in tracked and file.is_file():
+                        preview += ('\n新規ファイル: ' + rel + '\n'
+                                    + file.read_bytes().decode('utf-8', 'replace'))
+        return state, self.redact(preview)
 
     # commitは明示列挙され、実際に変更のあるファイルだけが対象。
     # paths はワークスペース相対。変更有無の検証も秘密スキャンも

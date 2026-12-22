@@ -5,6 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
+from approval_helpers import attach
 from studio.chat_agent import ChatAgentTools
 from studio.ownership import Scope
 from studio.schemas import Chat
@@ -87,4 +88,9 @@ class ChatConnectionTest(unittest.TestCase):
     def test_confirmation_target(self):
         a = {'chat_id':'c','development_connection':self.local}
         b = {'chat_id':'c','development_connection':{'method':'local','target':'beta'}}
-        self.assertNotEqual(self.agent._turn_key(self.admin,a), self.agent._turn_key(self.admin,b))
+        attach(self.agent)
+        # 接続先が違えば別の承認要求になり、片方の承認で他方は動かない。
+        ids = [self.agent._approval(self.admin, turn, 'git_status', {}, {})['approval_request_id']
+               for turn in (a, b, a)]
+        self.assertEqual(ids[0], ids[2])
+        self.assertNotEqual(ids[0], ids[1])

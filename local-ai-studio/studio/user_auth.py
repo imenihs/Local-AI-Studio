@@ -297,6 +297,12 @@ def _family_execution_path(method, path):
     if method == 'GET' and re.fullmatch(
             r'/api/v1/dev/workspaces/[^/]+/files', path):
         return True
+    # 承認窓口（§72）。見える範囲と決定権は approvals.py が本人で判定する。
+    if (method == 'GET' and re.fullmatch(
+            r'/api/v1/dev/approval-requests(?:/[^/]+)?', path)) or (
+            method == 'POST' and re.fullmatch(
+                r'/api/v1/dev/approval-requests/[^/]+/decision', path)):
+        return True
     if _FAMILY_JOB.fullmatch(path):
         # promote は正式反映であり実行解禁に含めない。
         return method in ('GET', 'POST', 'DELETE')

@@ -2,12 +2,10 @@
 """チャットエージェント段階3の実行系（SSH固定操作・git実行系）。
 
 admin・共有資格のみ。読み取り系 SSH 操作は即時、実行系・破壊的操作は
-実行前確認を通し、背景スレッドで進めて結果を照会できるようにする。
+本人の承認（§72）を通し、背景スレッドで進めて結果を照会できるようにする。
 監査は既存監査ログへ残し、記録できない場合は実行しない fail-closed。
 任意コマンド・force・送り先指定の引数は存在しない（分割前と同一）。
 """
-import hashlib
-import json
 import threading
 import time
 import uuid
@@ -33,42 +31,12 @@ class ExecutionMixin:
                                  status=status, target=target,
                                  detail=detail)
 
-    # 確認キーは §69 で確認判定側（_confirmation_key）へ共通化した。
-    # 引数全体（confirm除く）のdigestであり、本文は残らない。
-
     def _execution_confirmation(self, scope, level, tool, args, turn,
-                                summary, keywords=()):
-        """実行系の実行前確認。確認が要る場合は結果 dict、不要なら None。
-
-        承認・却下と同じく turn 文脈必須（fail closed）で、同一ターン
-        内の自己確認と同意の言葉が無い発言での confirm を拒否する。
-        """
+                                summary):
+        """実行系の実行前確認。確認が要る場合は結果 dict、不要なら None。"""
         if level != 'admin':
             raise ValueError('実行系ツールは admin のみ実行できます')
-        key = self._confirmation_key(tool, args)
-        if args.get('confirm') is not True:
-            try:
-                self._audit_record(
-                    'chat_confirmation_required', tool,
-                    target=summary.get('target') or summary.get('workspace'),
-                    status='confirmation_required',
-                    detail=str(summary.get('operation') or tool)[:200],
-                    job_id=summary.get('job_id'))
-            except Exception:
-                pass  # 提示自体は無害。実行開始時の監査で fail-closed
-            return self._confirmation_required(
-                scope, turn, key, summary,
-                '対象・操作・影響の要約をユーザーへ提示し、明示的な同意を'
-                '得た後の応答でのみ、同じ引数に confirm=true を付けて'
-                '再実行すること。引数を変えた場合は確認からやり直すこと。')
-        if not isinstance(turn, dict) or not turn.get('turn_id'):
-            raise ValueError(
-                '実行系にはチャット内での確認提示とユーザーの明示同意が'
-                '必要です')
-        self._require_confirmation(
-            scope, turn, key,
-            tuple(keywords) + self._AGREE_WORDS + ('承認', '実行して'))
-        return None
+        return self._approval(scope, turn, tool, args, summary)
 
     def _start_execution(self, kind, label, summary, fn, audit_target=None,
                          job_id=None):
@@ -267,8 +235,7 @@ class ExecutionMixin:
                          job_id=job_id, base_sha=base_sha, files=None)
             return {**result, 'target': target, 'impact': 'read'}
         pending = self._execution_confirmation(
-            scope, level, 'ssh_operation', args, turn, summary,
-            keywords=(operation,))
+            scope, level, 'ssh_operation', args, turn, summary)
         if pending is not None:
             return pending
         return self._start_execution(
@@ -305,10 +272,6 @@ class ExecutionMixin:
             raise ValueError('git実行系は admin のみ実行できます')
         workspace = self._workspace(args)
         summary = {'workspace': workspace, 'operation': name}
-        keywords = {'git_commit': ('コミット', 'commit'),
-                    'git_fetch': ('fetch', 'フェッチ'),
-                    'git_pull': ('pull', 'プル'),
-                    'git_push': ('push', 'プッシュ')}[name]
         if name == 'git_commit':
             paths = args.get('paths')
             message = args.get('message')
@@ -328,7 +291,7 @@ class ExecutionMixin:
         else:
             summary['impact'] = '設定済みリモートから取得するだけ'
         pending = self._execution_confirmation(
-            scope, level, name, args, turn, summary, keywords=keywords)
+            scope, level, name, args, turn, summary)
         if pending is not None:
             return pending
         git = self.git_for(workspace)

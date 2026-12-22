@@ -7,6 +7,7 @@
 # §70でconfirm付与（"confirm"・期限付きconfirm）を足す。
 # allow付与・範囲承認は後続スライスで置き換える。
 """Principal-scoped explicit deny for the common authorization check."""
+from contextlib import contextmanager
 from contextvars import ContextVar
 
 from .capability_resources import _until_state
@@ -18,8 +19,8 @@ SERVICE_PRINCIPALS = ('service:mcp_key', 'service:api_key',
                       'service:gateway_key')
 
 # PrincipalResolver状態。認証ミドルウェアがリクエスト単位で設定・
-# 復元し、共通判定は明示引数が無い場合にこれを読む。バックグラウンド
-# 実行へ主体を持ち越さない（実行時再判定はD-02）。
+# 復元し、共通判定は明示引数が無い場合にこれを読む。承認後の実行だけは
+# 要求した主体を use_principal_ids で戻してから再判定する（§72）。
 _current_principal_ids = ContextVar(
     'capability_principal_ids', default=())
 
@@ -54,6 +55,20 @@ def reset_current_principal(token):
 def current_principal_ids():
     """現在のリクエスト主体ID一覧を返す。"""
     return list(_current_principal_ids.get())
+
+
+@contextmanager
+def use_principal_ids(principal_ids):
+    """承認後の実行で、要求した主体を判定に使う（§72）。
+
+    承認の操作は承認者のリクエストで届く。そのまま実行すると承認者の
+    権限で判定してしまうため、要求時の主体へ置き換え、終わったら戻す。
+    """
+    token = _current_principal_ids.set(tuple(principal_ids or ()))
+    try:
+        yield
+    finally:
+        _current_principal_ids.reset(token)
 
 
 def _dev(config):
@@ -237,8 +252,8 @@ def principal_confirm_reasons(config, operation_id, principal_ids,
 
     明示拒否・不正の判定は principal_block_reasons が正であり、
     呼び出し側は拒否を最優先してから本理由を使う。共通判定は
-    呼出し引数のconfirmフラグを読まない。確認の成立はチャット
-    確認の明示同意だけであり、自己申告では通らない。
+    呼出し引数のconfirmフラグを読まない。確認の成立は承認窓口での
+    本人の決定だけであり（§72）、自己申告では通らない。
     """
     if not principal_ids:
         return []
@@ -256,6 +271,6 @@ def principal_confirm_reasons(config, operation_id, principal_ids,
                 'APPROVAL_REQUIRED: 主体 ' + principal_id + ' の操作 '
                 + operation_id + ' は確認付き許可（confirm）です'
                 + ('（期限 ' + until + '）' if until else '')
-                + '。チャット確認で内容を提示し、明示同意を得て'
-                'ください')
+                + '。承認待ちに登録し、ログインした本人が'
+                '承認すると実行します')
     return reasons

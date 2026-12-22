@@ -47,18 +47,16 @@
   バックグラウンドスレッドで進み、結果要約がチャットへ流れる。
   記録はプロセス内のみで、再起動後は未知IDとして明示エラーになる。
 - 承認・却下はチャット内完結。`approve_candidate_job`（admin のみ、
-  operator は正式反映不可）は、まず差分・検証要約を
-  confirmation_required で提示し、ユーザーが明示承認した次ターンでの
-  confirm=true でのみ既存 promotion（diff_hash 一致・release_guard）
-  を通して正式反映する。同一ターン内のモデル自己確認と、同意の言葉が
-  無い発言での confirm はサーバー側保留記録（turn_id 照合）で拒否する。
+  operator は正式反映不可）は、差分・検証要約を承認カードに出し、
+  本人が承認ボタンを押したときだけ、既存 promotion（diff_hash 一致・
+  release_guard）を通して正式反映する。会話の文面では反映しない。
+  実行前確認の契約は [CAPABILITY_AUTH_DESIGN.md](../../docs/CAPABILITY_AUTH_DESIGN.md) §12 を正とする。
   検証失敗候補・却下記録のある候補・差分ハッシュ不一致は反映しない。
   auto_promote は無承認自動反映のゲートであり、手動承認経路では
   使わない（迂回もしない）。反映後は再起動が必要な旨を伝える。
   `reject_candidate_job` は却下をイベント記録するだけで候補削除は
   しない（削除は範囲外）。却下済み候補の承認は止め、修正指示での
-  再候補を促す。承認・却下とも turn 文脈が無い呼び出しでは
-  confirm を受け付けない（fail closed）。
+  再候補を促す。
 - ジョブ完了通知はポーリング方式。チャットUIが画面を開いている間
   5秒間隔で `GET /api/v1/dev/chat-agent/jobs`（読み取り専用、権限は
   ツールと同じく admin 全件・operator 本人のみ・chat ロールは空）を
@@ -84,12 +82,10 @@
   status（succeeded/failed/refused/not_executed/timeout/cancelled）
   を正本としてチャットへ返す。実行系・破壊的操作
   （create_worktree/apply_files/run_checks/remove_worktree/
-  cancel_checks/cleanup_expired_worktrees）は段階2の保留記録方式
-  （confirmation_required で対象・操作・影響・対象パスを提示し、
-  ユーザーの明示同意がある次ターンでの confirm=true のみ実行。
-  turn 文脈必須、同一ターン自己確認・同意なし・確認時と引数が
-  変わった confirm は拒否。引数照合は confirm を除く引数全体の
-  ハッシュで行い、ファイル本文は要約・保留記録・監査へ残さない）。
+  cancel_checks/cleanup_expired_worktrees）は承認カードで
+  対象・操作・影響・書き込む内容を示し、本人が承認したときだけ
+  実行する（契約は [CAPABILITY_AUTH_DESIGN.md](../../docs/CAPABILITY_AUTH_DESIGN.md) §12。
+  ファイル本文は承認者の画面にだけ出し、DB・監査へ残さない）。
   `ssh_plan`（dry-run、何も実行しない）も開いた。
 - git 実行系は `git_commit` / `git_fetch` / `git_pull` / `git_push`
   （admin・共有資格のみ、既存 git_tools 経由のみ）。force・remote・
@@ -128,12 +124,8 @@
 - operator のジョブ投入・候補編集・テスト実行・再試行は既存の家族限定実行解禁と同じ条件:
   割当済み資源のみ、auto_promote / remote 不可、本人所有ジョブとして
   予約・束縛を同一トランザクションで確定（jobs.submit の既存経路）。
-  実行前確認（confirm=true）は会話で担保する: 初回呼び出しでは投入せず
-  内容要約を返し、モデルがユーザーへ提示して明示同意を得た後の
-  再呼び出し（confirm=true）でのみ投入する。段階2でサーバー側保留記録
-  （turn_id 照合）を追加し、同一ターン内の自己確認と同意の言葉が無い
-  発言での confirm を機械的に拒否する。同意の有無はチャット履歴でも
-  監査できる。
+  実行前確認は承認カードで行う（[CAPABILITY_AUTH_DESIGN.md](../../docs/CAPABILITY_AUTH_DESIGN.md) §12）。
+  ツールに confirm 引数は無く、モデルが付けても無視する。
 - admin のジョブ投入も候補方式のみ（needs_review で止まる）。
   auto_promote・remote はツールの引数に存在しないため、モデルが
   指定しても未知引数として拒否される。決定的パッチは段階2の
@@ -155,34 +147,35 @@
 - `get_development_health()` 読み取り
 - `git_status / git_log / git_diff` 読み取り（admin・共有資格のみ）
 - `remote_status()` 読み取り（admin・共有資格のみ。SSH実行はしない）
-- `submit_development_job(goal, files, new_files, workspace, confirm)`
+- `submit_development_job(goal, files, new_files, workspace)`
   候補ジョブ投入（mode=auto 固定、正式反映なし）
 
 段階2（実装済み）:
 
 - `read_candidate_source(id, file, start, end)` 読み取り
 - `submit_candidate_patch(goal, files, new_files, workspace, patches,
-  parent_job_id, confirm)` 決定的パッチ候補編集（関係回帰固定）
+  parent_job_id)` 決定的パッチ候補編集（関係回帰固定）
 - `submit_development_job` へ parent_job_id / test_profile を追加
   （修正指示の再投入・固定プロファイル名のみ）
-- `run_candidate_tests(id, test_profile, confirm)` /
+- `run_candidate_tests(id, test_profile)` /
   `get_candidate_test_result(test_run_id)` 固定プロファイル／関係回帰のみ
-- `retry_development_job(id, goal, confirm)` 再試行（上書きは goal のみ）
-- `reject_candidate_job(id, reason, confirm)` 却下記録（削除しない）
-- `approve_candidate_job(id, diff_hash, confirm)` 正式反映（admin のみ）
+- `retry_development_job(id, goal)` 再試行（上書きは goal のみ）
+- `reject_candidate_job(id, reason)` 却下記録（削除しない）
+- `approve_candidate_job(id, diff_hash)` 正式反映（admin のみ）
 - `GET /api/v1/dev/chat-agent/jobs` 完了通知ポーリング（読み取り専用）
 
 段階3（実装済み）:
 
-- `ssh_operation(target, operation, params, job_id, base_sha, files,
-  confirm)` SSH固定操作（admin のみ。読み取り系は即時、実行系は
+- `ssh_operation(target, operation, params, job_id, base_sha, files)` SSH固定操作（admin のみ。読み取り系は即時、実行系は
   実行前確認必須。params は paths/directory/profile のみ）
 - `ssh_plan(target, job_id, files, profile, base_sha)` dry-run 計画
   （admin のみ、何も実行しない）
-- `git_commit(workspace, paths, message, confirm)` /
-  `git_fetch(workspace, confirm)` / `git_pull(workspace, confirm)` /
-  `git_push(workspace, confirm)` git実行系（admin のみ、実行前確認
+- `git_commit(workspace, paths, message)` /
+  `git_fetch(workspace)` / `git_pull(workspace)` /
+  `git_push(workspace)` git実行系（admin のみ、実行前確認
   必須、force・送り先指定なし）
+- `get_approval_request(approval_request_id)` 承認要求の状態と結果
+  （読み取り。operator は本人の要求のみ）
 - `get_execution_result(execution_id)` 背景実行の状態・結果・
   失敗理由（admin のみ）
 - 完了通知ポーリングへ `exec_ids` を追加（実行系の完了通知）
@@ -251,7 +244,8 @@
 
 - `studio/chat_agent.py`: ツール定義・権限判定・実行（既存 jobs / git /
   grants / remote / promotion / test_runner への薄い委譲。新しい実行
-  経路を作らない）。実行前確認の保留記録・テスト実行状態・前ジョブ
+  経路を作らない）。実行前確認（承認要求の作成は
+  `studio/chat_agent_confirmation.py`、保管と実行は `studio/approvals.py`）・テスト実行状態・前ジョブ
   要約・通知照会もここに置く。
 - `studio/engine.py`: 最終回答生成のツール呼び出しループと進捗イベント、
   ターン文脈（turn_id・ユーザー発言）の受け渡し、前ジョブ要約の注入。

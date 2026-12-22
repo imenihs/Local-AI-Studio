@@ -112,6 +112,9 @@ _DESCRIPTORS = (
     ('retry_development_job', 'task.retry', 'task', 'execute', ()),
     ('get_development_health', 'service.status', 'service', 'read', ()),
     ('studio_status', 'service.status', 'service', 'read', ()),
+    # 承認要求の状態照会。ここまで確認付きにすると、承認待ちかどうかを
+    # 確かめる手段が無くなるため、状態読取として扱う（§72）。
+    ('get_approval_request', 'service.status', 'service', 'read', ()),
     ('studio_restart', 'service.restart', 'service', 'execute',
      (_D + 'allow_mcp_restart',)),
     ('git_status', 'git.status', 'git', 'read', (_D + 'git_tools',)),
@@ -248,7 +251,8 @@ _EXTRA_OPERATIONS = {
 # 状態読取は誤設定の診断入口であり、スイッチで締め出さない（§57）。
 # falseを設定しても効かず、その旨をhealthのswitchesに出す。
 _SWITCH_EXEMPT = frozenset(
-    {'get_development_health', 'studio_status', 'remote_status'})
+    {'get_development_health', 'studio_status', 'remote_status',
+     'get_approval_request'})
 
 
 def _switch_map(dev, key):

@@ -231,7 +231,7 @@ async function load(id,keepDraft=false){
     // 履歴が表示済みなのに「開けませんでした」と出すと、選び直しや
     // 再送信を招くため段階を分けて案内する（タスクBJ）。
     let stage='履歴';
-    try{await showHistory();stage='一覧';await refresh();stage='再接続';await resumeRun(id)}
+    try{await showHistory();Approvals.refresh();stage='一覧';await refresh();stage='再接続';await resumeRun(id)}
     catch(err){if(current!==id)return;
         alert(stage==='履歴'
             ?'チャットを開けませんでした: '+err.message+'。履歴は表示できていません。接続とログイン状態を確認して、一覧から選び直してください。'

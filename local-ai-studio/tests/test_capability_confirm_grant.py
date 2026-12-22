@@ -1,18 +1,14 @@
 # confirm付与の既存等価部分（CAPABILITY_AUTH_DESIGN §10・§70、D-02）
 # の回帰テスト。主体×操作の確認付き許可だけが対象になり、明示拒否が
 # 最優先、チャット確認の明示同意でのみ一回実行できる。
-import threading
-import time
 import unittest
 
+from approval_helpers import attach, run_approved
 from studio.capability_registry import (authorize_alias,
                                         authorize_operation,
                                         registry_summary)
-from studio.chat_agent_confirmation import ConfirmationMixin
-from studio.ownership import Scope
+from test_chat_agent_stage3 import ADMIN, make_tools
 
-OPERATOR = Scope('user', owner_id='u1', username='family',
-                 role='operator')
 
 
 def _config(principal_operations=None, **dev):
@@ -28,12 +24,6 @@ def _config(principal_operations=None, **dev):
 
 def turn(turn_id, text):
     return {'turn_id': turn_id, 'chat_id': 'chat-1', 'user_text': text}
-
-
-class Harness(ConfirmationMixin):
-    def __init__(self):
-        self._pending = {}
-        self._pending_lock = threading.Lock()
 
 
 class CapabilityConfirmGrantTest(unittest.TestCase):
@@ -110,69 +100,38 @@ class CapabilityConfirmGrantTest(unittest.TestCase):
             config, 'service.status',
             principal_ids=['user:u1'])['allowed'])
 
-    def test_chat_confirmation_flow_without_confirm_arg(self):
-        tools = Harness()
-        args = {'workspace': 'self'}
-        result = tools._capability_confirmation(
-            OPERATOR, turn('t1', '状態を見て'), 'git_status', args, False)
-        self.assertEqual(result['status'], 'confirmation_required')
-        # 同一ターンでは実行できない。
-        result = tools._capability_confirmation(
-            OPERATOR, turn('t1', 'はい'), 'git_status', dict(args), False)
-        self.assertEqual(result['status'], 'confirmation_required')
-        # 同意語なしでは実行できず、提示も更新されない。
-        result = tools._capability_confirmation(
-            OPERATOR, turn('t2', 'どうなってる？'), 'git_status',
-            dict(args), False)
-        self.assertEqual(result['status'], 'confirmation_required')
-        # 引数が変われば同意があっても実行できない。
-        result = tools._capability_confirmation(
-            OPERATOR, turn('t2', 'はい、実行して'), 'git_status',
-            {'workspace': 'project'}, False)
-        self.assertEqual(result['status'], 'confirmation_required')
-        # 次ターン明示同意＋同一引数で一回だけ実行できる。
-        self.assertIsNone(tools._capability_confirmation(
-            OPERATOR, turn('t2', 'はい、実行して'), 'git_status',
-            dict(args), False))
-        result = tools._capability_confirmation(
-            OPERATOR, turn('t3', 'はい、実行して'), 'git_status',
-            dict(args), False)
-        self.assertEqual(result['status'], 'confirmation_required')
+    def grant_tools(self, operation):
+        tools, git, remote, audit = make_tools()
+        # 共有のCONFIGを書き換えず、このテストだけの設定にする。
+        tools.config = _config({'user:admin-id': {operation: 'confirm'}},
+                               enabled=True)
+        attach(tools)
+        return tools, git
 
-    def test_chat_confirmation_expiry(self):
-        tools = Harness()
-        args = {'workspace': 'self'}
-        tools._capability_confirmation(
-            OPERATOR, turn('t1', '見て'), 'git_status', args, False)
-        for record in tools._pending.values():
-            record['created'] = time.time() - 301
-        result = tools._capability_confirmation(
-            OPERATOR, turn('t2', 'はい、実行して'), 'git_status',
-            dict(args), False)
-        self.assertEqual(result['status'], 'confirmation_required')
+    def test_grant_applies_to_tool_without_own_confirmation(self):
+        tools, _ = self.grant_tools('git.status')
+        shown = tools.execute(ADMIN, 'git_status', {}, turn=turn('t1', '見て'))
+        self.assertEqual(shown['status'], 'confirmation_required')
+        again = tools.execute(ADMIN, 'git_status', {'confirm': True},
+                              turn=turn('t2', 'はい、実行して'))
+        self.assertEqual(again['status'], 'confirmation_required')
+        result = run_approved(tools, ADMIN, 'git_status', {},
+                              turn('t3', ''))
+        self.assertIn('main', result['status'])
 
-    def test_existing_confirm_tool_handover_no_double_consume(self):
-        tools = Harness()
-        args = {'workspace': 'self'}
-        result = tools._capability_confirmation(
-            OPERATOR, turn('t1', 'pushして'), 'git_push', args, True)
-        self.assertEqual(result['status'], 'confirmation_required')
-        # 同意後はconfirmが引き継がれ、既存確認は同意語判定だけで
-        # 通り、保留の二重消費にならない。
-        agreed = turn('t2', 'はい、実行して')
-        self.assertIsNone(tools._capability_confirmation(
-            OPERATOR, agreed, 'git_push', args, True))
-        self.assertTrue(args['confirm'])
-        tools._require_confirmation(
-            OPERATOR, agreed,
-            tools._confirmation_key('git_push', args),
-            tools._AGREE_WORDS)
-        # 引き継ぎ印は一回で消費される。
-        with self.assertRaisesRegex(ValueError, '提示記録がありません'):
-            tools._require_confirmation(
-                OPERATOR, agreed,
-                tools._confirmation_key('git_push', args),
-                tools._AGREE_WORDS)
+    def test_grant_and_own_confirmation_ask_only_once(self):
+        tools, git = self.grant_tools('git.push')
+        result = run_approved(tools, ADMIN, 'git_push', {}, turn('t1', ''))
+        self.assertEqual(result['kind'], 'git_push')
+        self.assertEqual(len(tools.approvals.list(ADMIN)), 1)
+
+    def test_approval_status_stays_readable_when_status_needs_confirm(self):
+        # 承認要求の照会まで承認待ちにすると、状態を確かめられなくなる。
+        tools, _ = self.grant_tools('service.status')
+        result = tools.execute(
+            ADMIN, 'get_approval_request', {'approval_request_id': 'x'},
+            turn=turn('t1', ''))
+        self.assertIn('見つかりません', result['error'])
 
 
 if __name__ == '__main__':

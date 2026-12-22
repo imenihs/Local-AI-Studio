@@ -8,6 +8,7 @@ import json
 import unittest
 from unittest.mock import Mock
 
+from approval_helpers import attach, run_approved
 from studio.chat_agent import (ChatAgentTools, access_level,
                                allowed_tool_names, chat_agent_config,
                                parse_tool_call)
@@ -160,12 +161,17 @@ class ExecuteTest(unittest.TestCase):
 
     def test_operator_submit_requires_confirmation(self):
         tools, jobs = make_tools()
+        attach(tools)
         args = {'goal': '直す', 'files': ['a.py'], 'workspace': 'self'}
         result = tools.execute(OPERATOR, 'submit_development_job', args)
         self.assertEqual(result['status'], 'confirmation_required')
         self.assertEqual(jobs.submitted, [])
         result = tools.execute(OPERATOR, 'submit_development_job',
                                {**args, 'confirm': True})
+        self.assertEqual(result['status'], 'confirmation_required')
+        self.assertEqual(jobs.submitted, [])
+        result = run_approved(tools, OPERATOR, 'submit_development_job',
+                              args, None)
         self.assertEqual(result['id'], 'new-job')
         payload, owner_id = jobs.submitted[0]
         self.assertEqual(owner_id, 'op-id')
