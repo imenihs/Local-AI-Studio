@@ -38,6 +38,7 @@ from fastapi.responses import JSONResponse
 import local_config
 from studio import (attachments_api, chats_api, engine, ide_api, memory,
                       openai_api, user_auth)
+from studio.chat_tool_loop import InferenceLock
 from studio.integration import install as install_v071
 from studio.runtime import (CONTINUE_TOKEN_RATIO, MODES, SYSTEM, URL,
                               Incomplete, StudioContext)
@@ -73,7 +74,7 @@ if not API_KEY:
     raise RuntimeError('API key is empty')
 
 # GPU 推論は同時実行すると VRAM 競合・速度低下を招くため、全体で 1 本に直列化する。
-lock = asyncio.Lock()
+lock = InferenceLock()
 
 
 def db():

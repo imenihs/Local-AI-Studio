@@ -21,6 +21,7 @@ import httpx
 from fastapi import HTTPException
 
 from .chat_agent import SYSTEM_GUIDANCE, chat_agent_config, parse_tool_call
+from .chat_tool_loop import InferenceTurn, ReadLog, make_room, read_signature, should_wait, wait_for_change
 from .context import ceiling as _context_ceiling, plan as _context_plan
 from .delegation import model_for as specialist_model, record_partial_answer, record_phase, reset_partial_answer, validate_override
 from .ide_protocol import context_cost
@@ -147,7 +148,7 @@ def install(S):
                 for s in web:
                     if 'text' in s:yield S.event('stage',model='web',text='ページ取得: '+s['url']+f"（{len(s['text'])}文字）")
                     else:yield S.event('warning',text='ページ取得失敗: '+s['url']+'（'+s['error']+'）')
-            async with S.lock:
+            async with InferenceTurn(S.lock) as inference_turn:
                 answer='';mode=p.mode;finish='stop'
                 if instruction_file and mode in ('auto','detail','review','code'):
                     # 読取前に別モデルの分類や推測を挟まない。
@@ -298,13 +299,13 @@ def install(S):
                             if instruction_file:
                                 # 読取だけの依頼では、取得済みの本文を説明する。
                                 tools=[]
-                            # 固定回数ではなく実時間・結果量・無進展で有界化する。
-                            # max_rounds/max_tool_calls は明示設定時だけ保険として効く。
-                            executed_reads={}
+                            # 固定回数や同じ読取の反復ではなく、実時間と結果量で
+                            # 有界化する（§74）。max_rounds/max_tool_calls は
+                            # 明示設定時だけ保険として効く。
+                            read_log=ReadLog()
                             tool_calls_done=0
                             tool_result_chars=0
-                            no_progress=0
-                            budget_note_added=False
+                            budget_note_added=False;room_note_added=False
                             loop_started=time.monotonic()
                             round_no=-1
                             while True:
@@ -314,8 +315,6 @@ def install(S):
                                     exhausted='ツール利用の時間予算に達しました'
                                 elif tools and tool_result_chars>=agent_cfg['tool_result_chars']:
                                     exhausted='ツール結果の量が予算に達しました'
-                                elif tools and no_progress>=agent_cfg['no_progress_limit']:
-                                    exhausted='同一の読み取りが繰り返され進展がありません'
                                 elif tools and agent_cfg['max_rounds'] is not None and round_no>=agent_cfg['max_rounds']:
                                     exhausted='明示設定された往復上限に達しました'
                                 elif tools and agent_cfg['max_tool_calls'] is not None and tool_calls_done>=agent_cfg['max_tool_calls']:
@@ -351,6 +350,14 @@ def install(S):
                                             ns=d.get('eval_duration',0);yield S.event('metrics',tps=round(d.get('eval_count',0)*1e9/ns,1) if ns else None,mode=mode,model=final_model,strategy=strategy)
                                 except (ValueError,RuntimeError,httpx.HTTPError,TimeoutError) as e:
                                     budget_error=isinstance(e,ValueError) and 'context budget insufficient' in str(e)
+                                    if budget_error and not round_content and make_room(messages):
+                                        # 続きの調査で文脈があふれたら、古い結果から省いて
+                                        # 同じ往復をやり直す。必要なら再取得できる。
+                                        if not room_note_added:
+                                            room_note_added=True
+                                            yield S.event('warning',text='文脈の容量に合わせて、古いツール結果を省略しながら続けます。')
+                                        round_no-=1
+                                        continue
                                     if use_tools and not round_content and budget_error and (not tool_records or (staged_web and not tool_calls_done)):
                                         yield S.event('warning',text='ツール付きでは文脈容量が不足するため、ツールなしで回答します')
                                         tools=[]
@@ -367,38 +374,32 @@ def install(S):
                                 messages=messages+[{'role':'assistant','content':round_content,'tool_calls':calls}]
                                 for call in calls:
                                     tool_calls_done+=1
-                                    signature=None
+                                    signature=None;waited=0
                                     try:
                                         name,args=parse_tool_call(call)
                                     except Exception as e:
                                         name,args='(不正なツール呼び出し)',{};result={'error':str(e) or type(e).__name__}
                                     else:
                                         yield S.event('tool',phase='start',name=name,text=name+' を実行中',detail=json.dumps(args,ensure_ascii=False,default=str)[:500])
-                                        read_only=(name in ('list_workspace_files','read_workspace_source','search_workspace_text','list_development_jobs','get_development_job','get_development_diff','get_development_health','git_status','git_log','git_diff','remote_status','read_candidate_source','get_candidate_test_result','get_execution_result')
-                                                   or (name=='ssh_operation' and isinstance(args,dict) and args.get('operation') in ('list_files','read_files','read_instructions','repo_state','probe','collect_diff','read_file_page','search_text')))
-                                        signature=(json.dumps([name,args],sort_keys=True,ensure_ascii=False,default=str)
-                                                   if read_only else None)
-                                        if signature is not None and signature in executed_reads:
-                                            # 同一読取の再実行は進展にならない。前回結果を
-                                            # 再利用し、別方法か回答へ進むよう促す。
-                                            no_progress+=1
-                                            result={'status':'no_progress',
-                                                    'note':'同一の読み取りは実行済みです。前回結果を再利用し、範囲・方法を変えるか、取得済み結果で回答してください。',
-                                                    'previous_result':executed_reads[signature]}
-                                        else:
-                                          try:
+                                        signature=read_signature(name,args)
+                                        async def read(name=name,args=args):
                                             # どのツールもループの外の実行枠で動かし、時間を
                                             # 区切る（§73）。ジョブ投入もタスク生成だけが
                                             # ループへ戻る。
                                             # 承認が要る操作はここでは要求の登録だけで、実行は
                                             # 承認窓口（approvals.py）が本人の決定後に行う（§72）。
-                                            result=await LANES.run('work',name,agent.execute,scope,name,args,*((turn,) if agent_accepts_turn else ()),limit=agent_cfg['tool_timeout_seconds'])
-                                          except NoResponse:
-                                            result={'error':f"ツール実行が{agent_cfg['tool_timeout_seconds']}秒でタイムアウトしました（処理自体は継続している可能性があり、結果は破棄しました）。変更を伴う操作は、対象の状態を確認してからやり直してください"}
-                                          except LaneBusy as e:
-                                            result={'error':str(e)}
-                                    if isinstance(result,dict) and result.get('status')=='no_progress':status='error'
-                                    elif isinstance(result,dict) and result.get('error'):status='error'
+                                            try:return await LANES.run('work',name,agent.execute,scope,name,args,*((turn,) if agent_accepts_turn else ()),limit=agent_cfg['tool_timeout_seconds'])
+                                            except NoResponse:
+                                                return {'error':f"ツール実行が{agent_cfg['tool_timeout_seconds']}秒でタイムアウトしました（処理自体は継続している可能性があり、結果は破棄しました）。変更を伴う操作は、対象の状態を確認してからやり直してください"}
+                                            except LaneBusy as e:return {'error':str(e)}
+                                        result=await read()
+                                        # 同じ読取も毎回実行する。進行中のまま変わらなければ、
+                                        # 推論の順番を譲って変化を待つ（§74）。
+                                        budget_left=agent_cfg['tool_budget_seconds']-(time.monotonic()-loop_started)
+                                        if budget_left>0 and should_wait(read_log,signature,name,result):
+                                            yield S.event('stage',model=final_model,text=name+' の変化を待っています')
+                                            result,waited=await wait_for_change(inference_turn,read_log,signature,result,read,min(agent_cfg['tool_timeout_seconds'],budget_left))
+                                    if isinstance(result,dict) and result.get('error'):status='error'
                                     elif isinstance(result,dict) and result.get('status')=='confirmation_required':status='confirmation_required'
                                     elif name in ('ssh_operation','get_execution_result') and isinstance(result,dict) and result.get('status') in ('failed','refused','not_executed','timeout','cancelled','error'):status='error'
                                     else:status='ok'
@@ -428,12 +429,10 @@ def install(S):
                                     tool_records.append(record)
                                     label={'ok':'完了','error':'失敗','confirmation_required':'本人の承認が必要'}[status]
                                     yield S.event('tool',phase=status,name=name,text=f'{name} {label}',approval_request_id=record.get('approval_request_id'),detail=json.dumps(result,ensure_ascii=False,default=str)[:2000],job_id=record.get('job_id'),job_status=record.get('job_status'),test_run_id=record.get('test_run_id'),test_status=record.get('test_status'),execution_id=record.get('execution_id'),execution_status=record.get('execution_status'))
-                                    result_text=_tool_result_text(result)
+                                    result_text=read_log.text(signature,result,_tool_result_text(result),waited)
                                     tool_result_chars+=len(result_text)
-                                    if signature is not None and not (isinstance(result,dict) and result.get('status')=='no_progress'):
-                                        executed_reads[signature]=result_text[:2000]
-                                        no_progress=0
                                     messages.append({'role':'tool','tool_name':name,'content':result_text})
+                                    read_log.remember(signature,messages[-1])
                             if staged_web and (partial or not answer.removeprefix(review_note).strip()):
                                 # Never repeat a tool action, expose hidden thinking, or mark drafts as reviewed.
                                 draft='\n\n【最終回答未完了・途中結果】'

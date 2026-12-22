@@ -1,0 +1,232 @@
+# -*- coding: utf-8 -*-
+"""同じ読取を繰り返しても作業を続けられること（§74、C-02・T-16）。"""
+import asyncio
+import unittest
+from unittest.mock import patch
+
+from studio import chat_tool_loop, engine
+from studio.chat_tool_loop import (OMITTED, InferenceLock, InferenceTurn,
+                                   ReadLog, make_room)
+from studio.tool_lanes import spawn
+from test_chat_agent import ChatLoopTest as _ChatLoopTest
+
+DONE = {'done': True, 'done_reason': 'stop'}
+
+
+class InferenceTurnTest(unittest.IsolatedAsyncioTestCase):
+    async def test_yielded_turn_lets_others_in_and_still_counts_as_busy(self):
+        lock, order = InferenceLock(), []
+
+        async def job():
+            async with InferenceTurn(lock):
+                order.append('job')
+        async with InferenceTurn(lock) as turn:
+            waiting = asyncio.create_task(job())
+            await asyncio.sleep(0)
+            self.assertEqual(order, [])
+            async with turn.yielded():
+                await waiting
+                # 待っている回答があるので、再起動や更新は始めさせない。
+                self.assertTrue(lock.locked())
+            order.append('chat')
+            self.assertTrue(turn.held)
+        self.assertEqual(order, ['job', 'chat'])
+        self.assertFalse(lock.locked())
+
+    async def test_cancel_while_yielded_does_not_release_others_turn(self):
+        lock, waiting = InferenceLock(), asyncio.Event()
+
+        async def chat():
+            async with InferenceTurn(lock) as turn:
+                async with turn.yielded():
+                    waiting.set()
+                    await asyncio.sleep(60)
+        task = asyncio.create_task(chat())
+        await waiting.wait()
+        async with InferenceTurn(lock):
+            task.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await task
+            self.assertTrue(lock.locked())
+        self.assertFalse(lock.locked())
+
+
+class ReadLogTest(unittest.TestCase):
+    def read(self, log, result, text):
+        message = {'content': log.text('s', result, text)}
+        log.remember('s', message)
+        return message
+
+    def test_unchanged_is_short_and_change_is_full(self):
+        log, long = ReadLog(), 'x' * 1000
+        first = self.read(log, {'v': 1}, long)
+        self.assertEqual(first['content'], long)
+        self.assertIn('same_as_call',
+                      self.read(log, {'v': 1}, long)['content'])
+        self.assertEqual(self.read(log, {'v': 2}, long)['content'], long)
+        # 前の本文を省いた後は、同じ内容でも全文を返す。
+        again = self.read(log, {'v': 1}, long)
+        again['content'] = OMITTED
+        self.assertEqual(self.read(log, {'v': 1}, long)['content'], long)
+        self.assertIn('same_as_call',
+                      self.read(log, {'v': 1}, long)['content'])
+
+    def test_repeated_error_keeps_its_reason(self):
+        log = ReadLog()
+        text = '{"error": "%s"}' % ('接続できません' * 100)
+        for _ in range(2):
+            self.assertEqual(self.read(log, {'error': 'e'}, text)['content'],
+                             text)
+
+    def test_room_is_made_from_the_oldest_and_the_last_one_is_kept(self):
+        messages = [{'role': 'user', 'content': 'q' * 500}]
+        for c in 'abc':
+            messages += [{'role': 'assistant', 'content': '',
+                          'tool_calls': [c]},
+                         {'role': 'tool', 'content': c * 500}]
+        old = messages[2]
+        self.assertTrue(make_room(messages))
+        self.assertEqual(old['content'], OMITTED)
+        self.assertEqual(messages[4]['content'], 'b' * 500)
+        while make_room(messages):
+            pass
+        self.assertEqual([m['role'] for m in messages],
+                         ['user', 'assistant', 'tool'])
+        self.assertEqual(messages[0]['content'], 'q' * 500)
+        self.assertEqual(messages[2]['content'], 'c' * 500)
+
+
+class RepeatedReadChatTest(_ChatLoopTest):
+    """実アプリのチャット経路。モデルの応答だけを模擬する。"""
+
+    def setUp(self):
+        super().setUp()
+        p = patch.object(chat_tool_loop, 'POLL_SECONDS', 0.02)
+        p.start()
+        self.addCleanup(p.stop)
+
+    def stub(self, func):
+        agent = self.m.dev_jobs.chat_agent
+        original = agent.execute
+        agent.execute = lambda scope, name, args: (
+            func(name, args) or original(scope, name, args))
+        self.addCleanup(setattr, agent, 'execute', original)
+
+    def config(self, **values):
+        original = engine.chat_agent_config
+        p = patch.object(engine, 'chat_agent_config',
+                         lambda c: {**original(c), **values})
+        p.start()
+        self.addCleanup(p.stop)
+
+    def plan(self, *calls, answer='終わりました。'):
+        def script(n, _messages):
+            if n <= len(calls):
+                self.assertIn('tools', self.calls[-1][1], n)
+                return [self.tool_frame(*calls[n - 1]), DONE]
+            return self.text_frames(answer)
+        self.install_infer(script)
+        _, events = self.chat()
+        self.assertEqual(events[-1]['type'], 'done', events[-1])
+        return events
+
+    def results(self):
+        return [m['content'] for m in self.calls[-1][0]
+                if m.get('role') == 'tool']
+
+    def test_job_that_needs_the_model_finishes_while_the_chat_waits(self):
+        state = {'id': 'j1', 'status': 'queued'}
+
+        async def job():
+            async with InferenceTurn(self.m.lock):
+                state['status'] = 'needs_review'
+
+        def execute(name, _args):
+            if name == 'submit_development_job':
+                spawn(job)
+                return dict(state)
+            if name == 'get_development_job':
+                return dict(state)
+        self.stub(execute)
+        self.plan(('submit_development_job', {'goal': 'x', 'files': ['a']}),
+                  ('get_development_job', {'id': 'j1'}),
+                  ('get_development_job', {'id': 'j1'}),
+                  ('get_development_diff', {'id': 'j1'}))
+        self.assertIn('queued', self.results()[1])
+        self.assertIn('needs_review', self.results()[2])
+        # 確認の後も、別の操作（差分の取得）へ進めている。
+        self.assertEqual(len(self.results()), 4)
+
+    def test_temporary_error_can_be_retried(self):
+        answers = [{'error': '一時的に接続できません'}, {'log': '復旧後'}]
+        self.stub(lambda name, args: answers.pop(0)
+                  if name == 'git_log' else None)
+        self.plan(('git_log', {}), ('git_log', {}))
+        self.assertIn('一時的', self.results()[0])
+        self.assertIn('復旧後', self.results()[1])
+
+    def test_unchanged_read_does_not_close_other_tools(self):
+        body = {'log': '同じ履歴' * 200}
+        self.stub(lambda name, args: body if name == 'git_log' else None)
+        events = self.plan(('git_log', {}), ('git_log', {}), ('git_log', {}),
+                           ('list_workspace_files', {'workspace': 'self'}))
+        self.assertIn('"unchanged": true', self.results()[1])
+        self.assertIn('"times_read": 3', self.results()[2])
+        self.assertIn('app.py', self.results()[3])
+        self.assertFalse([e for e in events
+                          if 'ツールなしで' in e.get('text', '')])
+
+    def test_endless_waiting_ends_by_time_with_an_answer(self):
+        self.config(tool_budget_seconds=1, tool_timeout_seconds=30)
+        self.stub(lambda name, args: {'id': 'j1', 'status': 'running'}
+                  if name == 'get_development_job' else None)
+
+        def script(n, _messages):
+            if 'tools' in self.calls[-1][1]:
+                return [self.tool_frame('get_development_job', {'id': 'j1'}),
+                        DONE]
+            return self.text_frames('ジョブ j1 は実行中です。')
+        self.install_infer(script)
+        _, events = self.chat()
+        self.assertEqual(events[-1]['type'], 'done')
+        self.assertTrue(any('時間予算' in e.get('text', '') for e in events))
+        # 待っている間に推論を空回りさせない。
+        self.assertLessEqual(len(self.calls), 4)
+        self.assertFalse(self.m.lock.locked())
+
+    def test_endless_reading_ends_with_an_answer_not_an_error(self):
+        self.config(tool_budget_seconds=3)
+        count = []
+        self.stub(lambda name, args: {'log': count.append(1) or len(count)}
+                  if name == 'git_log' else None)
+
+        def script(n, _messages):
+            if 'tools' in self.calls[-1][1]:
+                return [self.tool_frame('git_log', {'path': '長' * 3000}),
+                        DONE]
+            return self.text_frames('ここまでの結果です。')
+        self.install_infer(script)
+        _, events = self.chat()
+        self.assertEqual(events[-1]['type'], 'done', events[-1])
+        self.assertGreater(len(count), 12)
+
+    def test_context_overflow_drops_old_results_and_continues(self):
+        self.stub(lambda name, args: {'log': str(args['limit']) + '漢' * 7000}
+                  if name == 'git_log' else None)
+        events = self.plan(*[('git_log', {'limit': n}) for n in range(1, 9)])
+        shown = self.results()
+        self.assertEqual(shown[0], OMITTED)
+        self.assertIn('8漢漢', shown[-1])
+        self.assertTrue(any('省略しながら' in e.get('text', '')
+                            for e in events))
+
+
+# 親クラスの試験は test_chat_agent で実行済み。二重に走らせない。
+for _name in dir(_ChatLoopTest):
+    if _name.startswith('test_') and _name not in vars(RepeatedReadChatTest):
+        setattr(RepeatedReadChatTest, _name, None)
+del _ChatLoopTest
+
+
+if __name__ == '__main__':
+    unittest.main()

@@ -250,28 +250,30 @@ class ChatLoopTest(AppCopyCase):
         events = [json.loads(x) for x in r.text.splitlines() if x.strip()]
         return cid, events
 
-    def test_ssh_duplicate_read_stops_before_second_dispatch(self):
+    def test_ssh_repeated_read_is_dispatched_again(self):
         with self.assertRaisesRegex(ValueError,'directory'):
             self.m.dev_jobs.chat_agent._ssh_operation(ADMIN,'admin',{'target':'fixture-ssh','operation':'list_files','params':{'paths':['docs']}})
         remote = self.m.dev_jobs.chat_agent.remote
         remote.remote.update(allow_ssh=True, ssh_targets={'fixture-ssh': {'allowed': True}})
         remote.ssh_operation = Mock(side_effect=[
             {'status':'succeeded','data':{'files':[{'path':'CLAUDE.md','content':'RULE'}]}},
-            {'status':'succeeded','data':{'files':['a.php']}}])
+            {'status':'succeeded','data':{'files':['a.php']}},
+            {'status':'succeeded','data':{'files':['a.php','b.php']}}])
         def script(n, messages):
-            if 'tools' in self.calls[-1][1]:
+            self.assertIn('tools', self.calls[-1][1])
+            if n <= 2:
                 return [self.tool_frame('ssh_operation',{'operation':'list_files','target':'fixture-ssh'}),
                         {'done':True,'done_reason':'stop'}]
-            return self.text_frames('追加調査は未実施')
+            return self.text_frames('b.php が増えました')
         self.install_infer(script)
         cid = self.c.post('/api/chats',json={}).json()['id']
         req = {'chat_id':cid,'mode':'qwen','text':'ソースの一覧を調べて',
                'development_connection':{'method':'ssh','target':'fixture-ssh'}}
         response = self.c.post('/api/chat',json=req).raise_for_status()
         self.assertEqual(json.loads(response.text.splitlines()[-1])['type'],'done',response.text[-500:])
-        self.assertEqual(remote.ssh_operation.call_count,2)
+        self.assertEqual(remote.ssh_operation.call_count,3)
         self.assertEqual(len(self.calls),3)
-        self.assertNotIn('tools', self.calls[-1][1])
+        self.assertIn('b.php', self.calls[-1][0][-1]['content'])
 
     def test_ssh_research_question_uses_model_tool_loop(self):
         # T-12: 調査質問を正規表現で分類せず、モデルがツールで取得する。
@@ -509,9 +511,11 @@ class ChatLoopTest(AppCopyCase):
                        if e['type'] == 'tool' and e['phase'] == 'ok']
         self.assertEqual(len(tool_events), 10)
 
-    def test_repeated_read_is_no_progress(self):
+    def test_repeated_read_runs_again_and_keeps_tools(self):
+        # §74: 同じ読取でも毎回実行し、ツールを外さない。
         def script(n, messages):
-            if 'tools' in self.calls[-1][1]:
+            self.assertIn('tools', self.calls[-1][1])
+            if n <= 3:
                 return [self.tool_frame('get_development_health', {}),
                         {'done': True, 'done_reason': 'stop'}]
             return self.text_frames('取得済みの結果で回答します。')
@@ -519,9 +523,7 @@ class ChatLoopTest(AppCopyCase):
         cid, events = self.chat()
         self.assertEqual(events[-1]['type'], 'done')
         phases = [e['phase'] for e in events if e['type'] == 'tool']
-        # 実実行1回＋同一読取の無進展1回でツールを外す。
-        self.assertEqual(phases.count('ok'), 1)
-        self.assertEqual(phases.count('error'), 1)
+        self.assertEqual(phases, ['start', 'ok'] * 3)
 
     def test_tool_loop_is_bounded(self):
         self.m.CONFIG['development']['chat_agent'] = {

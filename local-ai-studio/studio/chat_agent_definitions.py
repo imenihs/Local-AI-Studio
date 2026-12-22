@@ -69,6 +69,9 @@ SYSTEM_GUIDANCE = (
     '反映を望んだら approve_candidate_job、却下・差し戻しを望んだら'
     'reject_candidate_job を呼ぶ。どちらも承認カードで本人が決めるまで'
     '実行されない。承認・却下の判断をモデルが代行してはならない。'
+    '進行中のジョブ・テスト・承認要求は、同じツールで状態を確認し直せる。'
+    '変わっていなければ、変化を少し待ってから返る。長くかかりそうなら、'
+    'IDと現在の状態を伝えて回答を終えてよい（完了は画面に通知される）。'
     '前ジョブの差分・結果・決定事項は履歴のツール実行記録と前ジョブ要約、'
     'get_development_job / get_development_diff で参照できる。'
     'SSH は ssh_operation（既存の固定操作のみ。任意コマンドは無い）で、'
@@ -293,10 +296,9 @@ def chat_agent_config(config):
         'models': models,
         'max_tool_calls': optional_bounded('max_tool_calls', 1, 1000),
         'max_rounds': optional_bounded('max_rounds', 1, 1000),
-        # 既定の有界化は実時間・ツール結果量・無進展で行う。
+        # 既定の有界化は実時間・ツール結果量で行う。
         'tool_budget_seconds': bounded('tool_budget_seconds', 300, 10, 1800),
         'tool_result_chars': bounded('tool_result_chars', 120000, 8000, 1000000),
-        'no_progress_limit': bounded('no_progress_limit', 1, 1, 10),
         'tool_timeout_seconds': bounded('tool_timeout_seconds', 30, 1, 300),
     }
 
