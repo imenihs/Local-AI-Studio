@@ -10,7 +10,7 @@ import time
 from pathlib import Path, PurePosixPath
 
 from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure,
-                         ROLES as DELEGATION_ROLES,
+                         ROLES as DELEGATION_ROLES, default_thinking,
                          classify_delegate_failure,
                          delegate_failure_message,
                          model_for as delegation_model, new_partial_sink,
@@ -195,6 +195,9 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                                        if role in DELEGATION_ROLES else None)
         except ValueError:
             resolved_model = model
+        # 省略時の思考の有無をここで確定し、記録・目安・実行で同じ値を使う（§75）。
+        if thinking is None:
+            thinking = default_thinking(role, resolved_model)
         instructions = None
         root = None
         if workspace is None:

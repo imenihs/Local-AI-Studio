@@ -19,7 +19,11 @@ import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import evaluation_edits  # noqa: E402
 import evaluation_tasks  # noqa: E402
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from studio.delegation import apply_edits, edit_prompt, parse_object  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 KEY = ROOT / 'runtime' / 'keys' / 'studio-local-api-key.txt'
@@ -53,8 +57,16 @@ def ask(base, key, model, thinking, task, budget):
     except urllib.error.HTTPError as e:
         text, finish = '', 'error'
         error = e.read().decode('utf-8', 'replace')[:500]
+    seconds = round(time.monotonic() - started, 1)
+    if task['group'] == 'edit':
+        # 未採点（None）は正解に数えず、理由を残して人が確かめる。
+        correct, reason = evaluation_edits.grade(
+            text, task['source'], task['checks'], parse_object, apply_edits)
+        return {'seconds': seconds, 'got': reason, 'expected': None,
+                'correct': correct, 'finish': finish, 'error': error,
+                'text': text[-4000:]}
     got = read_answer(text)
-    return {'seconds': round(time.monotonic() - started, 1), 'got': got,
+    return {'seconds': seconds, 'got': got,
             'expected': task['answer'], 'correct': got == task['answer'],
             'finish': finish, 'error': error, 'text': text[-600:]}
 
@@ -67,10 +79,11 @@ def summarize(rows):
     lines = []
     for (group, combo), cell in sorted(table.items()):
         seconds = sorted(r['seconds'] for r in cell)
-        lines.append('%-7s %-11s 正解 %2d/%-2d 途中終了 %d  中央 %5.0f秒  '
-                     '最大 %5.0f秒' % (
-                         group, combo, sum(r['correct'] for r in cell),
-                         len(cell), sum(r['finish'] != 'stop' for r in cell),
+        lines.append('%-7s %-11s 正解 %2d/%-2d 未採点 %d 途中終了 %d  '
+                     '中央 %5.0f秒  最大 %5.0f秒' % (
+                         group, combo, sum(r['correct'] is True for r in cell),
+                         len(cell), sum(r['correct'] is None for r in cell),
+                         sum(r['finish'] != 'stop' for r in cell),
                          seconds[len(seconds) // 2], seconds[-1]))
     return '\n'.join(lines)
 
@@ -79,7 +92,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--combos', required=True,
                         help='モデル:on|off をカンマ区切り（例 gemma:off）')
-    parser.add_argument('--groups', default='code,review,reason')
+    parser.add_argument('--groups', default='code,review,reason,edit')
     parser.add_argument('--budget', type=int, default=8192,
                         help='思考と本文を合わせた出力上限（トークン）')
     parser.add_argument('--out', type=Path)
@@ -90,16 +103,19 @@ def main():
         time.strftime('%Y%m%d-%H%M%S') + '.json')
     out.parent.mkdir(parents=True, exist_ok=True)
     data = json.loads(out.read_text(encoding='utf-8')) if out.exists() else {
-        'tasks_version': evaluation_tasks.VERSION, 'budget': args.budget,
+        'tasks_version': evaluation_tasks.VERSION,
+        'edits_version': evaluation_edits.VERSION, 'budget': args.budget,
         'rows': []}
-    if (data['tasks_version'], data['budget']) != (
-            evaluation_tasks.VERSION, args.budget):
+    if (data['tasks_version'], data.get('edits_version', evaluation_edits.VERSION),
+            data['budget']) != (evaluation_tasks.VERSION,
+                                evaluation_edits.VERSION, args.budget):
         parser.error('--out の記録は課題の版か出力上限が違うため続けられません')
     done = {(r['combo'], r['id']) for r in data['rows']}
     groups = args.groups.split(',')
     for combo in args.combos.split(','):  # モデルの入れ替えを減らす順
         model, _, mode = combo.partition(':')
-        for task in evaluation_tasks.tasks():
+        for task in (evaluation_tasks.tasks()
+                     + evaluation_edits.tasks(edit_prompt)):
             if task['group'] not in groups or (combo, task['id']) in done:
                 continue
             row = {'combo': combo, 'id': task['id'], 'group': task['group'],
@@ -109,7 +125,7 @@ def main():
             data['rows'].append(row)
             out.write_text(json.dumps(data, ensure_ascii=False, indent=1),
                            encoding='utf-8')
-            print(combo, task['id'], '○' if row['correct'] else '×',
+            print(combo, task['id'], {True: '○', False: '×', None: '未採点'}[row['correct']],
                   row['got'], '%.0f秒' % row['seconds'], row['finish'],
                   flush=True)
     print(summarize(data['rows']))

@@ -15,7 +15,7 @@ from fastapi.testclient import TestClient
 
 from studio.capability_principals import use_principal_ids
 from studio.delegate_service import DelegateService
-from test_web_sources import AppCopyCase
+from tests.test_web_sources import AppCopyCase
 
 
 class WorkOwnershipTest(AppCopyCase):

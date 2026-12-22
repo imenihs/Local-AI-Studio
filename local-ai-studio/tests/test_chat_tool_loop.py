@@ -8,7 +8,7 @@ from studio import chat_tool_loop, engine
 from studio.chat_tool_loop import (OMITTED, InferenceLock, InferenceTurn,
                                    ReadLog, make_room)
 from studio.tool_lanes import spawn
-from test_chat_agent import ChatLoopTest as _ChatLoopTest
+from tests.test_chat_agent import ChatLoopTest as _ChatLoopTest
 
 DONE = {'done': True, 'done_reason': 'stop'}
 
@@ -211,6 +211,9 @@ class RepeatedReadChatTest(_ChatLoopTest):
         self.assertGreater(len(count), 12)
 
     def test_context_overflow_drops_old_results_and_continues(self):
+        # 結果1件（約7000トークン）が収まり、8件は収まらない上限に固定する。
+        self.m.CONFIG.update(max_context=32768,
+                             model_context_limits={'qwen': 32768})
         self.stub(lambda name, args: {'log': str(args['limit']) + '漢' * 7000}
                   if name == 'git_log' else None)
         events = self.plan(*[('git_log', {'limit': n}) for n in range(1, 9)])

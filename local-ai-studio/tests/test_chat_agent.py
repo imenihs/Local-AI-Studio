@@ -8,7 +8,7 @@ import json
 import unittest
 from unittest.mock import Mock
 
-from approval_helpers import attach, run_approved
+from tests.approval_helpers import attach, run_approved
 from studio.chat_agent import (ChatAgentTools, access_level,
                                allowed_tool_names, chat_agent_config,
                                parse_tool_call)

@@ -14,7 +14,7 @@ import unittest
 import uvicorn
 
 from tests.test_remote_browser import browser_path
-import test_approvals_api
+from tests import test_approvals_api
 
 LOGIN = """fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
  body:JSON.stringify({username:'root',password:'root-password'})}).then(()=>location.href='/')"""

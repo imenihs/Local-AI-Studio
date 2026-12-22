@@ -28,6 +28,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 import local_config
 from .capability_registry import require_operation_switch
+from .delegation import model_for
 from .ownership import request_scope
 from .ide_protocol import (compact_ide_results, ide_cost, ide_latest,
                            native_ide_messages)
@@ -77,7 +78,8 @@ def install(S):
             g=S.global_rules_text(c);longest=max((r[0] or '' for r in c.execute('SELECT rules FROM projects')),key=estimate,default='')
         system_tokens=estimate(S.ide_system_text(g,longest))+64  # the largest project's rules, so every project fits
         limits={m:S.context_ceiling(m) for m in S.MODELS}
-        limits['code']=min(limits['qwen'],limits['mellum']);limits['review']=min(limits['qwen'],limits['gemma'])
+        # 協調モードは、計画・統合の qwen と、役割に割り当てたモデルの両方に収まる長さにする。
+        for role in ('code','review'):limits[role]=min(limits['qwen'],limits[model_for(role,S.CONFIG)])
         base=S.public_url().rstrip('/')+'/ide/'+IDE_AUTO+'/v1'
         models=[]
         for name,model,roles,agent in CONTINUE_MODELS:

@@ -122,6 +122,21 @@ class AskSpecialistTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(seen['plan']['options']['num_predict'], 3000)
         self.assertFalse(seen['plan']['think'])
 
+    async def test_default_thinking_follows_role_and_model(self):
+        # 既定は役割だけでなくモデルとの組で決まる（§75 の実測）。
+        for role, model, expected in (
+                ('review', None, False), ('design', None, False),
+                ('test_design', None, False), ('design', 'qwen', True),
+                ('test_design', 'qwen', True), ('review', 'qwen', False),
+                ('design', 'mellum', False)):
+            S, seen = self.make_engine(ceiling=32768)
+            await S.ask_specialist(role, '確認して', model=model)
+            with self.subTest((role, model)):
+                self.assertEqual(bool(seen['plan']['think']), expected)
+        S, seen = self.make_engine(ceiling=32768)
+        await S.ask_specialist('review', '確認して', thinking=True)
+        self.assertTrue(seen['plan']['think'])  # 明示の指定が優先
+
 
 class _NoClose:
     """closing() で閉じられても中身を保つ sqlite 接続の包み。"""

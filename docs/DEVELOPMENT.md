@@ -13,9 +13,8 @@ Local AI Studio は自己改修専用ではない。登録した他プロジェ�
 ファイル添付、長期記憶、クラウド明示許可は維持する（[STUDIO.md](STUDIO.md)）。
 
 - 外部監督 AI（ChatGPT / Codex / Muse など）は要件・設計・監査・難問を担当する。
-- Qwen は計画、編集対象・修正範囲の選択、原因候補の整理を担当する。
+- Qwen は計画、編集対象・修正範囲の選択、原因候補の整理と、コードの生成・正確な文字列置換を担当する。コード実行は担当しない。
 - Gemma は独立した受入テスト条件の作成と差分レビューを担当する。
-- Mellum はコードの生成と正確な文字列置換を担当する。コード実行は担当しない。
 - Python 側が権限・回数・終了状態・推論予算・ロックを制御する。
   モデルが提示したコマンドは実行しない。
 
@@ -24,8 +23,8 @@ Local AI Studio は自己改修専用ではない。登録した他プロジェ�
 
 | モード | 仕様 |
 | --- | --- |
-| `auto` | Qwen 計画、Gemma テスト設計、Mellum 実装、必要に応じ Gemma レビュー。計画・テスト設計がタイムアウトした場合は明示的な代替条件で継続する。 |
-| `direct` | 監督 AI が `plan` と `acceptance` を指定し、Mellum へ直接委任。大きいファイルには `ranges` を指定する。既定でローカルレビュー省略、監督 AI による差分監査が必要。 |
+| `auto` | Qwen 計画、Gemma テスト設計、Qwen 実装、必要に応じ Gemma レビュー。計画・テスト設計がタイムアウトした場合は明示的な代替条件で継続する。 |
+| `direct` | 監督 AI が `plan` と `acceptance` を指定し、`code` 役割のモデル（既定は Qwen）へ直接委任。大きいファイルには `ranges` を指定する。既定でローカルレビュー省略、監督 AI による差分監査が必要。 |
 | `patch` | 認証済み監督 AI が完全一致の置換アンカー、または新規ファイル全文を指定し、候補版のみを更新する（v0.7.3 から）。ローカル LLM の JSON 生成が失敗する場合の救済経路。有効化は `development.allow_supervisor_patch`。 |
 | `deterministic_patch` | 監督 AI の正確な編集をローカルモデルを介さず候補へ適用し、構文検査と設定済み回帰試験まで回す（§10）。`patch` とは別経路で、有効化は `development.allow_deterministic_patch`。 |
 
@@ -121,7 +120,7 @@ API キーは既存 `api-key.txt` または `LOCALAI_API_KEY`。外部サーバ�
 ジョブのファイル数・編集範囲・サイズ境界は設計ID C/H/Vを参照する。
 対象は相対 POSIX 形式（`studio/jobs.py` など）で、新規ファイルも明示指定する。対応拡張子は PHP・TypeScript・SQL・Makefile 等
 一般的なテキストソースを含む（`studio/jobs.py` の `EXTS` / `SPECIAL_NAMES`）。
-大きなファイルでは Qwen に連続した編集範囲を選ばせ、Mellum の出力は範囲内で
+大きなファイルでは Qwen に連続した編集範囲を選ばせ、`code` 役割のモデルの出力は範囲内で
 一意に一致する置換だけを採用する。複数箇所の大改造は小さなタスクに分ける。
 ファイル削除・任意コマンド・無制限の自律操作は提供しない。既存回帰試験、設定、
 DB、API キー、隠しフォルダ、外部へのリンクなどは編集対象から除外する。
@@ -604,6 +603,9 @@ SSH（A）側も固定操作 `cleanup_expired_worktrees` とworktree作成時の
 ## 13. 試験
 
 回帰試験は `local-ai-studio/tests/` の unittest（模擬 LLM / 模擬 GPU を含む）。
+実行は開発ジョブの検証と同じく `local-ai-studio/` から `python -m unittest tests.test_x` とし、
+テスト同士の参照は `from tests.<名前> import` と書く。`tests/` を起点に実行すると、
+ジョブの検証だけで起きる失敗を見逃す。
 v0.7.3 時点の結果は [verification/](archive/verification/README.md)（旧版記録）を参照。
 作業ツリーの候補（汎用化・決定的パッチ・リモート方式・タイムアウト分類等）には
 対応するテストファイルが追加されている。実機確認の項目・手順・結果は

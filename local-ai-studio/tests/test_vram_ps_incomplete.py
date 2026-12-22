@@ -21,6 +21,11 @@ def measure_with(handler, urls=('http://a:1', 'http://b:2')):
         vram.httpx.AsyncClient = real
 
 
+def ollama_errors(out):
+    # nvidia-smi は実物を呼ぶため、使えない環境（候補の検証など）では失敗する。
+    return [e for e in out['errors'] if not e.startswith('nvidia-smi')]
+
+
 GIB = 1024 ** 3
 
 
@@ -45,7 +50,7 @@ class PsReportIncompleteTest(unittest.TestCase):
         # まともな報告は従来どおり推定を出す。
         self.assertNotIn('ps_report_incomplete', qwen)
         self.assertEqual(qwen['non_gpu_bytes_estimate'], 1 * GIB)
-        self.assertEqual(out['errors'], [])
+        self.assertEqual(ollama_errors(out), [])
 
     def test_tags_failure_keeps_measurement(self):
         def handler(request):
@@ -57,7 +62,7 @@ class PsReportIncompleteTest(unittest.TestCase):
         # 照合できないだけで、従来の推定と結果は失わない。
         self.assertEqual(out['loaded_models'][0]['non_gpu_bytes_estimate'], 3)
         self.assertNotIn('ps_report_incomplete', out['loaded_models'][0])
-        self.assertEqual(out['errors'], [])
+        self.assertEqual(ollama_errors(out), [])
 
 
 if __name__ == '__main__':

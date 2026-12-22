@@ -150,7 +150,7 @@ class DelegationRecordTest(unittest.TestCase):
         return DelegateService(config, base, ask=ask, jobs=_Jobs())
 
     def test_generate_entry_carries_inference_attempts(self):
-        async def ask(role, prompt, partial_sink=None, phase_sink=None):
+        async def ask(role, prompt, partial_sink=None, phase_sink=None, **_):
             # エンジン層の記録を模す: 上限到達で作り直し、2回目で完了。
             start_inference_attempt(phase_sink, 0,
                                     {'options': {'num_predict': 4096}})
@@ -180,7 +180,7 @@ class DelegationRecordTest(unittest.TestCase):
             self.assertEqual(saved_generate[0]['inference'], inference)
 
     def test_timed_out_attempt_is_closed_as_budget_exceeded(self):
-        async def ask(role, prompt, partial_sink=None, phase_sink=None):
+        async def ask(role, prompt, partial_sink=None, phase_sink=None, **_):
             start_inference_attempt(phase_sink, 0,
                                     {'options': {'num_predict': 4096}})
             await asyncio.sleep(60)
@@ -198,7 +198,7 @@ class DelegationRecordTest(unittest.TestCase):
                 ['budget_exceeded'])
 
     def test_fake_ask_without_records_keeps_entry_shape(self):
-        async def ask(role, prompt, partial_sink=None, phase_sink=None):
+        async def ask(role, prompt, partial_sink=None, phase_sink=None, **_):
             return '回答'
 
         with tempfile.TemporaryDirectory() as tmp:

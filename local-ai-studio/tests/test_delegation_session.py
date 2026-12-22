@@ -1170,7 +1170,7 @@ class Draft7Test(unittest.TestCase):
         import asyncio
         seen = {}
 
-        async def ask(role, prompt, partial_sink=None, phase_sink=None):
+        async def ask(role, prompt, partial_sink=None, phase_sink=None, **_):
             seen['phase'] = (phase_sink or {}).get('phase')
             return '回答'
 
@@ -1189,7 +1189,7 @@ class Draft7Test(unittest.TestCase):
         import asyncio
         holder = {}
 
-        async def ask(role, prompt, partial_sink=None, phase_sink=None):
+        async def ask(role, prompt, partial_sink=None, phase_sink=None, **_):
             service = holder['service']
             listed = service.list_delegation_sessions(limit=5)
             sid = listed['sessions'][0]['session_id']
@@ -1218,7 +1218,7 @@ class Draft7Test(unittest.TestCase):
         import asyncio
         from studio.delegation import record_phase, record_thinking
 
-        async def ask(role, prompt, partial_sink=None, phase_sink=None):
+        async def ask(role, prompt, partial_sink=None, phase_sink=None, **_):
             # 実エンジン経路を模す: ロック取得後にloading、thinking、
             # generatingへ所有層が遷移させる（§35）。
             record_phase(phase_sink, 'waiting_resource')

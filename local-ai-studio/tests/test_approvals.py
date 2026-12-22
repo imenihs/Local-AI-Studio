@@ -12,12 +12,12 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from approval_helpers import approve, make_service, session
+from tests.approval_helpers import approve, make_service, session
 from studio.approvals import ApprovalError
 from studio.git_tools import make_git_tools
 from studio.ownership import SHARED, Scope
 from studio.tool_lanes import NoResponse
-from test_chat_agent_stage3 import (ADMIN, CONFIG, FakeAudit, OPERATOR,
+from tests.test_chat_agent_stage3 import (ADMIN, CONFIG, FakeAudit, OPERATOR,
                                     make_tools, turn)
 
 OTHER_ADMIN = Scope('user', owner_id='other-id', username='other',

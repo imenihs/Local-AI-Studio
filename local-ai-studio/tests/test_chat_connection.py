@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
 
-from approval_helpers import attach
+from tests.approval_helpers import attach
 from studio.chat_agent import ChatAgentTools
 from studio.ownership import Scope
 from studio.schemas import Chat

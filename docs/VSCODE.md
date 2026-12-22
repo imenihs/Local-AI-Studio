@@ -29,7 +29,7 @@ Web UI・CLI・既存 `/v1` は従来通り。IDEゲートウェイはチャッ�
 | qwen / normal | Qwen直接、Tool Calling / SSE | Agent、仕様・実装計画、通常チャット |
 | mellum | Mellum直接 | Edit / Apply、小さな実装・修正 |
 | gemma | Gemma直接 | 独立レビューの相談 |
-| code | 既存のQwen→Mellum→Qwen協調 | Chatでの仕様からコード生成 |
+| code | Qwenが計画→`code` 役割のモデル（既定はQwen）が実装→Qwenが統合 | Chatでの仕様からコード生成 |
 | review | 既存のQwen / Gemma独立検討→Qwen統合 | Chatでの設計・コードレビュー |
 | detail / auto | 既存協調制御 | 詳細検討 / 自動選択 |
 

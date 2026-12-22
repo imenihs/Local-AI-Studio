@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 from fastapi.testclient import TestClient
 
-from approval_helpers import attach, run_approved
+from tests.approval_helpers import attach, run_approved
 from studio.chat_agent import ChatAgentTools
 from studio.git_tools import GitTools
 from studio.ownership import Scope

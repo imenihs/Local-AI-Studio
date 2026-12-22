@@ -9,7 +9,7 @@ import threading
 import time
 import unittest
 
-from approval_helpers import attach, run_approved
+from tests.approval_helpers import attach, run_approved
 from studio.chat_agent import ChatAgentTools, allowed_tool_names
 from studio.ownership import Scope
 

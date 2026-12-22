@@ -93,7 +93,7 @@
   "delegation_roles": {
     "planning": "qwen",
     "general": "qwen",
-    "code": "mellum",
+    "code": "qwen",
     "design": "gemma",
     "review": "gemma",
     "test_design": "gemma"

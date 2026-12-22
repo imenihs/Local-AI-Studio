@@ -39,11 +39,11 @@
 **設計ID: C**
 
 - 外部監督 AI（ChatGPT / Codex / Muse 等）は要件・設計・監査・難問を担当する。
-- Qwen は計画、編集対象・修正範囲の選択、原因候補の整理を担当する（role: `planning`、`general`）。
+- Qwen は計画、編集対象・修正範囲の選択、原因候補の整理と、コードの生成・正確な文字列置換を担当する（role: `planning`、`general`、`code`）。コード実行は担当しない。編集は範囲内で一意に一致する置換だけを採用する。割り当ては実測で決める（[AUTONOMOUS_WORK_DESIGN.md](AUTONOMOUS_WORK_DESIGN.md) §12.1）。
 - Gemma は独立した受入テスト条件の作成と差分レビューを担当する（role: `test_design`、`review`、`design`）。
-- Mellum はコードの生成と正確な文字列置換を担当する（role: `code`）。コード実行は担当しない。編集は範囲内で一意に一致する置換だけを採用する。
+- Mellum は役割を持たず、「Mellum直接」と Continue の Edit/Apply で選んで使う（v0.34.73 までは `code` 役割の担当だった）。
 - Python 側が権限・回数・終了状態・推論予算・ロックを制御する。モデルが提示したコマンドは実行しない。
-- 実装モードは v0.7.3 時点で 3 つ。`auto`（Qwen 計画、Gemma テスト設計、Mellum 実装、必要に応じ Gemma レビュー）、`direct`（監督 AI が plan と acceptance と編集範囲を指定し Mellum へ直接委任）、`patch`（監督 AI が完全一致の置換アンカーまたは新規ファイル全文を指定し候補版のみ更新）。その後 4 つ目 `deterministic_patch` を追加し実装済みである（§8）。
+- 実装モードは v0.7.3 時点で 3 つ。`auto`（Qwen 計画、Gemma テスト設計、Qwen 実装、必要に応じ Gemma レビュー）、`direct`（監督 AI が plan と acceptance と編集範囲を指定し、`code` 役割のモデルへ直接委任）、`patch`（監督 AI が完全一致の置換アンカーまたは新規ファイル全文を指定し候補版のみ更新）。その後 4 つ目 `deterministic_patch` を追加し実装済みである（§8）。
 - 現行ジョブは既存＋新規を合計8ファイルまで（決定的パッチは §8）。相対POSIXパス・サイズ境界はV。現行はファイル削除・任意コマンドを提供せず、既存回帰試験、設定、DB、APIキー、隠しフォルダ、外部リンクを編集対象から除外する。これらは現行契約であり、必要操作の実行能力に関する採用済み改訂は §23 を正とする。
 - 検証は非実行構文検査（Python / JSON / TOML / XML・SVG）が基本で、他言語は `unavailable` として固定テストプロファイル等に委ねる。候補版の回帰試験実行は `development.allow_host_test_execution` と `LOCALAI_ENABLE_UNSANDBOXED_TESTS=1` の両方が必要で、自己ワークスペースは `python -m unittest discover -v` 固定、外部ワークスペースは固定テストプロファイルのみ（§7）。未実施の試験は skipped / partial と表示し、合格とは見なさない。
 

@@ -3,11 +3,11 @@
 # 最優先、チャット確認の明示同意でのみ一回実行できる。
 import unittest
 
-from approval_helpers import attach, run_approved
+from tests.approval_helpers import attach, run_approved
 from studio.capability_registry import (authorize_alias,
                                         authorize_operation,
                                         registry_summary)
-from test_chat_agent_stage3 import ADMIN, make_tools
+from tests.test_chat_agent_stage3 import ADMIN, make_tools
 
 
 

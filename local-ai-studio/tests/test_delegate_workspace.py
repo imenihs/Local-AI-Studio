@@ -232,12 +232,12 @@ class DelegateWorkspaceTest(unittest.TestCase):
         self.assertEqual(result['model'], 'qwen')
         self.assertEqual(result['thinking'], False)
         self.assertEqual(self.seen[-1][2:], ('qwen', False))
-        # 既定は役割固定モデル（code=mellum）・thinking未指定。
+        # 既定は役割固定モデルと、その組の思考の既定（§75）。
         result, error = self.call('delegate_code', {'prompt': 'x'})
         self.assertFalse(error, result)
-        self.assertEqual(result['model'], 'mellum')
-        self.assertIsNone(result['thinking'])
-        self.assertEqual(self.seen[-1][2:], (None, None))
+        self.assertEqual(result['model'], 'qwen')
+        self.assertIs(result['thinking'], False)
+        self.assertEqual(self.seen[-1][2:], (None, False))
         # 未知モデル・thinking非対応へのthinking=trueはモデル未呼び出しでエラー。
         before = len(self.seen)
         for arguments in ({'prompt': 'x', 'model': 'unknown'},

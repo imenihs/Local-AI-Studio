@@ -80,7 +80,7 @@ class TestV071(unittest.TestCase):
         with patch('studio.vram.measure',new=AsyncMock(return_value=sample)):
             r=self.c.post('/api/v1/vram/benchmark',json={'model':'qwen','num_ctx':4096});r.raise_for_status();self.assertEqual(r.json()['generation_tps'],10);self.assertEqual(r.json()['sampled_peak_mib'],1000);self.assertIn('not_full_context',r.json()['probe_kind']);self.assertTrue(self.c.get('/api/v1/vram/history').json())
     def test_role_and_exact_edit(self):
-        self.assertEqual(model_for('code',self.m.CONFIG),'mellum');self.assertEqual(model_for('design',self.m.CONFIG),'gemma');self.assertEqual(apply_edits('abc',[{'old':'b','new':'d'}]),'adc')
+        self.assertEqual(model_for('code',self.m.CONFIG),'qwen');self.assertEqual(model_for('design',self.m.CONFIG),'gemma');self.assertEqual(apply_edits('abc',[{'old':'b','new':'d'}]),'adc')
         with self.assertRaises(ValueError):apply_edits('abcabc',[{'old':'abc','new':'d'}])
     def test_regression_execution_requires_opt_in(self):
         with patch.dict(os.environ,{'LOCALAI_ENABLE_UNSANDBOXED_TESTS':'1'}):self.assertEqual(asyncio.run(run_regressions(self.base,self.m.CONFIG))['status'],'skipped')

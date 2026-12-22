@@ -23,7 +23,7 @@ from fastapi import HTTPException
 from .chat_agent import SYSTEM_GUIDANCE, chat_agent_config, parse_tool_call
 from .chat_tool_loop import InferenceTurn, ReadLog, make_room, read_signature, should_wait, wait_for_change
 from .context import ceiling as _context_ceiling, plan as _context_plan
-from .delegation import model_for as specialist_model, record_partial_answer, record_phase, reset_partial_answer, validate_override
+from .delegation import default_thinking, model_for as specialist_model, record_partial_answer, record_phase, reset_partial_answer, validate_override
 from .ide_protocol import context_cost
 from .inference import native_chat
 from .instruction_conflicts import detect_instruction_conflicts, format_conflicts
@@ -231,7 +231,7 @@ def install(S):
                                 yield S.event('stage',model=specialist,text='コード実装' if mode=='code' else '詳細検討・独立レビュー')
                                 # specialist_only では元要求と文脈（取得済み根拠を含む）を
                                 # そのまま専門モデルへ渡す。review の独立性は維持する。
-                                specialist_context=([ {k:v for k,v in m.items() if k!='images'} for m in context] if specialist=='mellum' else context)+[{'role':'user','content':('次の仕様に沿ってコードを実装せよ。画像は直接参照できない。仕様案（参考情報）:\n'+plan) if mode=='code' and plan else ('一次案を参考として詳細設計を行い、根拠と未確認条件を明記する。\n一次案:\n'+plan if mode=='detail' and plan else '元の要求に対し独立して設計・検証を行い、根拠と未確認条件を明記する。')}]
+                                specialist_context=([ {k:v for k,v in m.items() if k!='images'} for m in context] if specialist=='mellum' else context)+[{'role':'user','content':('次の仕様に沿ってコードを実装せよ。'+('画像は直接参照できない。' if specialist=='mellum' else '')+'仕様案（参考情報）:\n'+plan) if mode=='code' and plan else ('一次案を参考として詳細設計を行い、根拠と未確認条件を明記する。\n一次案:\n'+plan if mode=='detail' and plan else '元の要求に対し独立して設計・検証を行い、根拠と未確認条件を明記する。')}]
                                 specialist_policy=policy
                                 try:
                                     if staged_web:
@@ -504,9 +504,9 @@ def install(S):
         trace=development_trace.get()
         # Development control tasks are short and structured. General delegated design remains unchanged.
         budgets={'planning':(False,0,768),'test_design':(False,0,768),'code':(False,0,4096),'review':(False,0,1024),'design':(True,1024,2048)}
-        think,t,a=budgets.get(role,(False,0,1024)) if trace else (role in ('design','review','test_design'),2048,4096 if role=='code' else 2048)
-        if thinking is not None:
-            think=thinking; t=2048 if thinking else 0
+        think,t,a=budgets.get(role,(False,0,1024)) if trace else (default_thinking(role,alias),2048,4096 if role=='code' else 2048)
+        if thinking is not None:think=thinking
+        if not trace or thinking is not None:t=2048 if think else 0
         pol=Policy(thinking=think,thinking_budget=t,answer_budget=a,auto_retry=not bool(trace))
         with closing(S.db()) as c:
             row=c.execute("SELECT value FROM settings WHERE key='global_rules'").fetchone();rules=row[0] if row else ''
