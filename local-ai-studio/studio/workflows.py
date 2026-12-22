@@ -126,6 +126,10 @@ class Workflows:
         if not row:raise KeyError('Unknown workflow')
         out=dict(row);out['request']=json.loads(out['request']);out['state']=json.loads(out['state']);return out
 
+    # 認可判定用（§71）。各段階の対象を実行前に確定するために使う。
+    def recorded_request(self,id):
+        return self._raw(id)['request']
+
     # 表示用読み取り。壊れたrequest/state JSONで照会・一覧全体を
     # 落とさず、data_corruptを明示して劣化表示する（ジョブ表示と同方針）。
     # 実行系（_run/resume/cancel）は従来通り_rawの明示エラーで止まる。

@@ -26,7 +26,7 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
 from .agent_server import AgentError
 from .full_regression import health_summary as full_regression_summary
 from .permission_status import effective_permission, permission_status
-from .capability_registry import JOB_ID_ALIASES, authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request
+from .capability_registry import JOB_ID_ALIASES, authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
 from .promotion import promote_candidate
 from .studio_control import StudioControl
 from .chat_agent import ChatAgentTools
@@ -99,6 +99,18 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # §62資源判定: 引数から資源を導出できるREST入口で、資源×操作の
     # 明示拒否（不正値含む）だけを併せて止める。未設定時は実効不変で、
     # allow_*必要条件は§58どおり他入口では強制しない。
+    # §71: workspace省略のgit操作は git_for(None)＝本体の親フォルダへ
+    # 作用する。判定もその場所の登録名で行い、実行対象と一致させる。
+    def _git_default():
+        return workspace_names_for_root(config,base,Path(base).parent)
+    # §71: 省略時に記録側の対象で動く入口は、判定の前に対象を確定して
+    # 引数へ入れる。判定した引数をそのまま実行へ渡す。未知の作業は
+    # 変更せず、従来のエラー経路に委ねる。
+    def _resolve_args(alias,args):
+        if alias!='continue_work_session' or not isinstance(args,dict) or args.get('workspace') is not None:return args
+        try:recorded=get_work_session(args.get('work_session_id')).get('workspace')
+        except Exception:return args
+        return {**args,'workspace':recorded} if recorded else args
     def _agent_resources(alias,args,known,error):
         # §65: agent_id未指定一覧は全登録agentを判定対象にし、
         # 取消はjob_idからagentを解決する。未知ジョブは導出せず
@@ -112,7 +124,11 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             agent_id,job_error=remote.agent_job_agent_id(args.get('job_id'))
             if agent_id:return ['agent:'+str(agent_id)]
             return ['agent:*'] if job_error else []
-        return resource_ids_for_alias(alias,args)
+        if alias in WORKFLOW_ID_ALIASES:
+            # 未知・壊れた記録では導出しない（ジョブIDの§63と同じ）。
+            try:return resource_ids_for_workflow_request(workflows.recorded_request(args.get('id')))
+            except Exception:return []
+        return resource_ids_for_alias(alias,args,git_default=_git_default())
     def _require_resource(alias,args):
         known,error=remote.agent_resource_ids()
         decision=authorize_alias(config,alias,_agent_resources(alias,args,known,error),extra_known_resources=known,known_error=error)
@@ -394,7 +410,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return {'version':APP_VERSION,'development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':effective_permission(config.get('development',{}),'allow_source_read'),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':effective_permission(config.get('development',{}),'allow_supervisor_patch'),'deterministic_patch_enabled':jobs.deterministic_patch_enabled(),'auto_promote_enabled':effective_permission(config.get('development',{}),'allow_auto_promote'),'mcp_restart_enabled':control.restart_enabled(),'supervisor_patch_max_files':jobs.supervisor_patch_max_files(),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch','deterministic_patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'git_pull_enabled':git.settings()[0] and git.pull_enabled(),'git_push_enabled':git.settings()[0] and git.push_enabled(),'web_tools':['read_web_page','summarize_web_page','fetch_url_raw'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config),'permissions':permission_status(config),'capability_registry':capability_registry_summary(config,[t['name'] for t in build_mcp_tools()],extra_known_resources=remote.agent_resource_ids()[0],known_error=remote.agent_resource_ids()[1],extra_known_principals=_known_principals()[0],principal_known_error=_known_principals()[1]),'full_regression':full_regression_summary(base),'work_branch_configured':bool(str(config.get('development',{}).get('work_branch') or '').strip()),'record_stores':delegate_service.record_health(),'delegation':{'models':[{'alias':a,'thinking_supported':a in config.get('thinking_models',['qwen','gemma'])} for a in sorted(config.get('models',{}))],'role_models':{r:delegation_model(r,config) for r in DELEGATION_ROLES if _role_model_ok(r,config)}},'remote':remote.status()}
     @app.post('/api/v1/dev/workflows',status_code=202)
     async def submit_workflow(p:dict):
-        _require_capability('submit_development_workflow')
+        _require_capability('submit_development_workflow');_require_resource('submit_development_workflow',p)
         try:return workflows.submit(p)
         except (ValueError,OSError,KeyError) as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/workflows')
@@ -404,18 +420,18 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except ValueError as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/workflows/{id}')
     def get_workflow(id:str):
-        _require_capability('get_development_workflow')
+        _require_capability('get_development_workflow');_require_resource('get_development_workflow',{'id':id})
         try:return workflows.get(id)
         except KeyError:raise HTTPException(404,'Unknown workflow')
     @app.post('/api/v1/dev/workflows/{id}/resume',status_code=202)
     async def resume_workflow(id:str):
-        _require_capability('resume_development_workflow')
+        _require_capability('resume_development_workflow');_require_resource('resume_development_workflow',{'id':id})
         try:return workflows.resume(id)
         except KeyError:raise HTTPException(404,'Unknown workflow')
         except ValueError as e:raise HTTPException(400,str(e))
     @app.delete('/api/v1/dev/workflows/{id}')
     async def cancel_workflow(id:str):
-        _require_capability('cancel_development_workflow')
+        _require_capability('cancel_development_workflow');_require_resource('cancel_development_workflow',{'id':id})
         try:return workflows.cancel(id)
         except KeyError:raise HTTPException(404,'Unknown workflow')
     @app.get('/dev')
@@ -463,23 +479,23 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 許可ネットワーク直接アクセス、または admin ユーザセッションだけ許可する。任意コマンドは受けない。
     @app.get('/api/v1/dev/git/status')
     def git_ui_status(request:Request,workspace:str|None=None,limit:int=20):
-        _require_allowed_network(request);_require_capability('git_status');_require_resource('git_status',{'workspace':workspace or 'project'})
+        _require_allowed_network(request);_require_capability('git_status');_require_resource('git_status',{'workspace':workspace})
         try:return git_for(workspace).ui_status(limit)
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/dev/git/diff')
     def git_ui_diff(p:dict,request:Request):
-        _require_allowed_network(request);_require_capability('git_diff');_require_resource('git_diff',{'workspace':p.get('workspace') or 'project'})
+        _require_allowed_network(request);_require_capability('git_diff');_require_resource('git_diff',p)
         try:return git_for(p.get('workspace')).diff(p.get('paths'),bool(p.get('staged',False)),p.get('commit'),p.get('offset',0),p.get('limit',12000))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/dev/git/commit')
     def git_ui_commit(p:dict,request:Request):
-        _require_allowed_network(request);_require_capability('git_commit');_require_resource('git_commit',{'workspace':p.get('workspace') or 'project'})
+        _require_allowed_network(request);_require_capability('git_commit');_require_resource('git_commit',p)
         if p.get('confirm') is not True:raise HTTPException(400,'コミットには確認（confirm=true）が必要です')
         try:return git_for(p.get('workspace')).commit(p.get('paths'),p.get('message'))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/dev/git/revert')
     def git_ui_revert(p:dict,request:Request):
-        _require_allowed_network(request);_require_operation('git.revert');_require_operation_resource('git.revert',['workspace:'+str(p.get('workspace') or 'project')])
+        _require_allowed_network(request);_require_operation('git.revert');_require_operation_resource('git.revert',['workspace:'+str(n) for n in ([p['workspace']] if p.get('workspace') else _git_default())])
         if p.get('confirm') is not True:raise HTTPException(400,'revertには確認（confirm=true）が必要です')
         try:return git_for(p.get('workspace')).revert(p.get('commit'))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
@@ -695,6 +711,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 # §63: ジョブID入口はジョブ記録から資源を解決する。
                 # 未知・壊れた記録では導出せず従来エラー経路のまま。
                 _known,_known_error=remote.agent_resource_ids()
+                args=_resolve_args(name,args)
                 _resources=_agent_resources(name,args,_known,_known_error)
                 if name in JOB_ID_ALIASES:
                     _resources+=_job_resource_ids(args.get('id'),args.get('overrides') if name=='retry_development_job' else None)

@@ -8,7 +8,10 @@
 # §64で拒否へ期限（{"until": ISO8601}）を付けられるようにする。
 # 期限後は拒否なしとして既存実効へ戻り、新規付与はしない。
 # §65でDB登録agent（失効済み含む）を既知資源として渡せるようにする。
+# §71で、省略時の既定と記録側の対象を、実際に作用する対象に合わせる。
 """Resource-scoped explicit deny for the common authorization check."""
+from pathlib import Path
+
 from .permission_status import parse_deadline
 
 
@@ -177,22 +180,53 @@ def resource_block_reasons(config, operation_id, resource_ids,
 _WORKSPACE_DEFAULT = frozenset({
     'submit_development_job', 'submit_supervisor_patch',
     'list_workspace_files', 'read_workspace_source',
-    'search_workspace_text', 'git_status', 'git_log', 'git_diff',
-    'git_commit', 'git_fetch', 'git_pull', 'git_push'})
+    'search_workspace_text'})
+# MCP/RESTのgit操作は、workspace省略時に self ではなく Studio の
+# リポジトリ全体（本体の親フォルダ）へ作用する（§71）。
+_GIT_DEFAULT = frozenset({
+    'git_status', 'git_log', 'git_diff', 'git_commit', 'git_fetch',
+    'git_pull', 'git_push'})
 _WORKSPACE_OPTIONAL = frozenset({'continue_work_session'})
 
 
-def resource_ids_for_alias(alias, args):
+def workspace_names_for_root(config, base, root):
+    """rootを指す登録名の一覧を返す（§71）。
+
+    workspace省略時に作用する対象を、名前の決め打ちではなく実体で
+    決める。同じ場所の登録名が複数あれば全て判定対象にする。
+    登録が無ければ、標準構成の名前 project で判定する。
+    """
+    workspaces = _dev(config).get('workspaces')
+    base, root = Path(base), Path(root).resolve()
+    names = []
+    for name, value in (workspaces.items()
+                        if isinstance(workspaces, dict) else ()):
+        try:
+            # 相対パスは本体フォルダ基準（jobs.workspace_rootと同じ）。
+            if (base / Path(value)).resolve() == root:
+                names.append(str(name))
+        except (TypeError, ValueError, OSError):
+            continue  # 壊れた登録は実行側の既存検証が明示エラーにする
+    return sorted(names) or ['project']
+
+
+def resource_ids_for_alias(alias, args, git_default=('project',)):
     """MCP入口の引数から対象資源IDを導出する（§61）。
 
     導出できない入口は空を返し、従来判定のまま通す。§65で
     agent入口（agent_id引数）も導出する。agent_id未指定一覧の
     全件判定と取消のjob_id解決は呼び出し側で資源を補う。
+    git_defaultは、git操作でworkspace省略時に作用する登録名（§71）。
     """
     args = args if isinstance(args, dict) else {}
     ids = []
     if alias in _WORKSPACE_DEFAULT:
         ids.append('workspace:' + str(args.get('workspace') or 'self'))
+    elif alias in _GIT_DEFAULT:
+        ids += ['workspace:' + str(name) for name in (
+            [args['workspace']] if args.get('workspace') else git_default)]
+    elif alias == 'submit_development_workflow':
+        ids += resource_ids_for_workflow_request(args)
     elif alias in _WORKSPACE_OPTIONAL or alias.startswith('delegate_'):
         if args.get('workspace'):
             ids.append('workspace:' + str(args['workspace']))
@@ -214,6 +248,23 @@ JOB_ID_ALIASES = frozenset({
     'get_development_job', 'cancel_development_job',
     'get_development_diff', 'get_development_events',
     'read_candidate_source', 'retry_development_job'})
+# ワークフローIDだけを受け、対象が各段階の記録側にある入口（§71）。
+WORKFLOW_ID_ALIASES = frozenset({
+    'get_development_workflow', 'resume_development_workflow',
+    'cancel_development_workflow'})
+
+
+def resource_ids_for_workflow_request(request):
+    """ワークフローの各段階が作用する資源IDを導出する（§71）。
+
+    段階の形式不正は投入側の既存検証が明示エラーにするため、ここでは
+    読める段階だけを対象にする。fallbackは対象を変更できない。
+    """
+    steps = request.get('steps') if isinstance(request, dict) else None
+    ids = []
+    for step in steps if isinstance(steps, list) else ():
+        ids += resource_ids_for_job_request(step)
+    return list(dict.fromkeys(ids))
 
 
 def resource_ids_for_job_request(request, overrides=None):

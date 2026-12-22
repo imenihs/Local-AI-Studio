@@ -28,17 +28,21 @@ from .capability_principals import (current_principal_ids,
                                      principal_confirm_reasons,
                                      principal_state)
 from .capability_resources import (JOB_ID_ALIASES,
+                                   WORKFLOW_ID_ALIASES,
                                    resource_block_reasons,
                                    resource_ids_for_alias,
                                    resource_ids_for_job_request,
-                                   resource_state)
+                                   resource_ids_for_workflow_request,
+                                   resource_state,
+                                   workspace_names_for_root)
 from .permission_status import permission_status
 
-__all__ = ['JOB_ID_ALIASES', 'authorize_alias',
+__all__ = ['JOB_ID_ALIASES', 'WORKFLOW_ID_ALIASES', 'authorize_alias',
            'authorize_operation', 'coverage', 'descriptors',
            'lookup_alias', 'registry_summary',
            'require_operation_switch', 'resource_ids_for_alias',
-           'resource_ids_for_job_request']
+           'resource_ids_for_job_request',
+           'resource_ids_for_workflow_request', 'workspace_names_for_root']
 
 DESCRIPTOR_VERSION = 1
 

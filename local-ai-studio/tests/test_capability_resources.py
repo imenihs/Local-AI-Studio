@@ -113,8 +113,12 @@ class CapabilityResourceTest(unittest.TestCase):
 
     def test_resource_derivation(self):
         self.assertEqual(
-            resource_ids_for_alias('git_push', {}),
+            resource_ids_for_alias('list_workspace_files', {}),
             ['workspace:self'])
+        # git操作の省略時は Studio のリポジトリ全体へ作用する（§71）。
+        self.assertEqual(
+            resource_ids_for_alias('git_push', {}),
+            ['workspace:project'])
         self.assertEqual(
             resource_ids_for_alias('read_workspace_source',
                                    {'workspace': 'project'}),

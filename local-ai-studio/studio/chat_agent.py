@@ -212,6 +212,52 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                     raise ValueError('選択中のプロジェクトの実行ではありません')
         return args
 
+    def _resolve_target(self, scope, level, name, args, connection):
+        """実行用引数と対象資源IDを、共通判定より先に確定する（§71）。
+
+        選択中の接続先と既定の workspace を引数へ入れ、記録側に対象が
+        ある入口は記録から引く。戻り値の引数だけを判定・確認・実行に
+        使い、判定後に対象を変えない。割当・所有者の照合を先に行い、
+        他人の対象が拒否理由に出ないようにする。
+        """
+        args = dict(args)
+        properties = TOOL_DEFINITIONS[name][1]['properties']
+        if connection is not None:
+            args = self._connection_args(scope, level, name, args, connection)
+        elif 'workspace' in properties:
+            args.setdefault('workspace', 'self')
+        if 'workspace' in properties:
+            self._require_workspace(scope, level, self._workspace(args))
+        if 'id' in properties:
+            if args.get('id') is None:
+                return args, []  # 引数不足は _check_args が説明する
+            self._require_own_job(scope, level, args['id'])
+            return args, self._job_resources(args['id'])
+        if name == 'get_candidate_test_result':
+            with self._test_lock:
+                record = dict(self._test_runs.get(
+                    args.get('test_run_id')) or {})
+            if not record or (level == 'operator' and
+                              record.get('owner_id') != scope.owner_id):
+                return args, []  # 実行側が従来の非存在応答を返す
+            return args, self._job_resources(record.get('job_id'))
+        if name == 'get_execution_result':
+            with self._execution_lock:
+                record = self._executions.get(args.get('execution_id')) or {}
+                summary = record.get('summary') or {}
+            return args, [kind + ':' + str(summary[key]) for kind, key in (
+                ('workspace', 'workspace'), ('ssh', 'target'))
+                if summary.get(key)]
+        return args, resource_ids_for_alias(
+            _CAPABILITY_ALIASES.get(name, name), args)
+
+    def _job_resources(self, job_id):
+        # 未知・壊れた記録では導出せず、従来のエラー経路を変えない（§63）。
+        try:
+            return resource_ids_for_job_request(self.jobs.raw_request(job_id))
+        except Exception:
+            return []
+
     # --- 権限の実判定（定義を渡した後でも毎回ここで判定する） ---
     def _require_workspace(self, scope, level, workspace):
         if level == 'operator':
@@ -360,23 +406,29 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             # （所有者判定前に解決して他者の資源IDを漏らさない）。
             # §67: チャット主体はscopeから明示する。共有資格
             # （unrestricted）はResolver状態のservice主体を使う。
+            # §71: 判定の前に接続先・既定値・記録から対象を確定する。
+            level = access_level(scope)
+            connection = turn.get('development_connection') \
+                if isinstance(turn, dict) else None
+            args, resources = self._resolve_target(
+                scope, level, name, args, connection)
+            known, error = self._agent_known()
             principals = None if getattr(scope, 'unrestricted', False) \
                 else (['user:' + str(scope.owner_id)]
                       if getattr(scope, 'owner_id', None) else [])
             if name in _CAPABILITY_OPERATIONS:
                 decision = authorize_operation(
-                    self.config, _CAPABILITY_OPERATIONS[name],
+                    self.config, _CAPABILITY_OPERATIONS[name], resources,
+                    extra_known_resources=known, known_error=error,
                     principal_ids=principals)
                 if not decision['allowed'] and not decision.get(
                         'confirmation_required'):
                     raise ValueError('共通判定で停止: '
                                      + '; '.join(decision['reasons']))
             else:
-                alias = _CAPABILITY_ALIASES.get(name, name)
-                known, error = self._agent_known()
                 decision = authorize_alias(
-                    self.config, alias,
-                    resource_ids_for_alias(alias, args),
+                    self.config, _CAPABILITY_ALIASES.get(name, name),
+                    resources,
                     extra_known_resources=known, known_error=error,
                     principal_ids=principals)
                 if decision['switch_blocked'] \
@@ -394,10 +446,6 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                     scope, turn, name, args, has_confirm)
                 if pending is not None:
                     return pending
-            level = access_level(scope)
-            connection = turn.get('development_connection') if isinstance(turn, dict) else None
-            if connection is not None:
-                args = self._connection_args(scope, level, name, args, connection)
             self._check_args(name, args)
             return self._dispatch(scope, level, name, args, turn)
         except Exception as e:  # モデルへ戻して説明・再試行させるため握る
