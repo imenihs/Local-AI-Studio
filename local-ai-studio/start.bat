@@ -18,7 +18,9 @@ set "PYTHONDONTWRITEBYTECODE=1"
 rem Optional per-PC settings (not in git), e.g. set "LOCALAI_ENABLE_UNSANDBOXED_TESTS=1".
 if exist "%~dp0start.local.bat" call "%~dp0start.local.bat"
 
-curl.exe --silent --fail --output nul http://127.0.0.1:8765/dev
+rem --max-time: a hung Studio accepts the connection but never answers; without
+rem a limit this check waits forever and hidden start.bat processes pile up.
+curl.exe --silent --fail --max-time 5 --output nul http://127.0.0.1:8765/dev
 if not errorlevel 1 (
   echo [OK] Local AI Studio is already running. Web UI: http://127.0.0.1:8765/
   exit /b 0

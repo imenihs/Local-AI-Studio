@@ -43,6 +43,7 @@ from studio.runtime import (CONTINUE_TOKEN_RATIO, MODES, SYSTEM, URL,
                               Incomplete, StudioContext)
 from studio.backup_api import install_backup
 from studio.audit_api import install_audit
+from studio.loop_watchdog import install as install_loop_watchdog
 from studio.model_updates_api import install_model_updates
 from studio.body_limit import BodyLimitMiddleware
 from studio.schemas import Chat, Policy
@@ -305,6 +306,10 @@ S.backup_service = install_backup(
 
 # 監査ログ検索の管理API（担当AN）。AuditLog.search を admin 向けに露出する。
 S.audit_search = install_audit(app, BASE, CONFIG)
+
+# イベントループ停止の監視（MCP無応答の原因調査）。停止したら全スレッドの
+# スタックを runtime/logs/loop-stall-YYYY-MM-DD.log へ記録する。
+S.loop_watchdog = install_loop_watchdog(app, BASE.parent / 'runtime' / 'logs')
 
 # 従来の app モジュール属性として公開する（テスト・外部からの参照互換）。
 # 差し替え（m.infer = fake など）は下の転送機構が S へも反映する。

@@ -35,6 +35,7 @@ from .user_auth import is_admin_session
 from .resource_grants_api import install_resource_grants
 from .context import ceiling
 from .mcp_tools import build_mcp_tools
+from .loop_watchdog import WATCHDOG as LOOP_WATCHDOG
 from .delegate_service import DelegateService
 from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure, ROLES as DELEGATION_ROLES, classify_delegate_failure, delegate_failure_message, model_for as delegation_model, new_partial_sink, partial_answer_of, validate_override)
 from .delegation_session import (CORRECTION_MAX, EXTENSION_RATIO, FETCH_MAX, SessionStore, build_file_context, evidence_refs, parse_fetch_requests, resolve_budget, sha256_text, validate_answer)
@@ -675,6 +676,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if method=='tools/list':return reply({'tools':tools})
         if method=='tools/call':
             name=params.get('name');args=params.get('arguments') or {};error=False
+            # 実行中ツールを停止監視へ登録する。ループが止まったとき、どの
+            # ツールの最中だったかを記録に残すため（引数は記録しない）。
+            _watch=LOOP_WATCHDOG.begin('mcp',name if isinstance(name,str) else '?')
             try:
                 if not isinstance(args,dict):raise ValueError('Invalid arguments')
                 # 実行可能ツールは定義済み一覧に限定する。名前の前方一致などで
@@ -758,6 +762,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             # 鍵や本文が外部へ漏れる経路を塞ぎ、長さにも上限を置く。
             except DelegateFailure as e:result=_delegate_failure_result(e);error=True
             except Exception as e:result={'error':jobs.events_store.clean(str(e))[:2000]};error=True
+            except BaseException:
+                # 取消等で抜けるときも実行中扱いを残さない
+                LOOP_WATCHDOG.end(_watch,'cancelled');raise
+            LOOP_WATCHDOG.end(_watch,'error' if error else 'ok')
             return reply({'content':[{'type':'text','text':json.dumps(result,ensure_ascii=False)}],'isError':error})
         return {'jsonrpc':'2.0','id':id,'error':{'code':-32601,'message':'Method not found'}}
     # チャットエージェント段階1〜3の実行器。engine が S.dev_jobs 経由で使う。
