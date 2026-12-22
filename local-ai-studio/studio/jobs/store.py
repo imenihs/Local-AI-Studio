@@ -36,27 +36,35 @@ def _num(value):
 # 統合完了を示す stage の完全一致/接頭辞で integrated に分ける。
 # 'auto-promoting' のような処理中 stage や、壊れた promotion.json は
 # 統合済みにしない(不明なものを対応不要と誤表示しないため)。
+# 残りから、却下済み(rejected)と、元のファイルが変わって反映できない候補
+# (outdated)を分ける。判定は review_state.py。outdated は未反映の変更を
+# 含むため、破棄可とは表示しない。
 CATEGORY_LABELS={'awaiting_review':'承認待ち（真）','integrated':'統合済み',
+                 'outdated':'古い候補（反映不可）','rejected':'却下済み',
                  'active':'実行中・待機','failed':'失敗','closed':'中止・中断'}
 # 対応不要・破棄可として表示してよい分類。削除機能は作らず表示のみ。
-DISPOSABLE_CATEGORIES=('integrated','failed','closed')
+DISPOSABLE_CATEGORIES=('integrated','rejected','failed','closed')
+# needs_review の内訳を示す疑似状態。状態の絞り込みにも使う。
+REVIEW_CATEGORIES=('awaiting_review','integrated','outdated','rejected')
 # 検索語から分類への対応。日本語の分類名で一覧を絞れるようにする。
 CATEGORY_SEARCH={'統合済み':'integrated','承認待ち':'awaiting_review',
-                 '承認待ち（真）':'awaiting_review','破棄可':'disposable'}
+                 '承認待ち（真）':'awaiting_review','古い候補':'outdated',
+                 '却下済み':'rejected','破棄可':'disposable'}
 
-def _job_category(status,stage,promotion_status=None):
+def _job_category(status,stage,promotion_status=None,rejected=False,outdated=False):
     if status in ('queued','running'):return 'active'
     if status=='needs_review':
         stage=stage if isinstance(stage,str) else ''
         if promotion_status=='promoted' or stage=='auto-promoted' or stage.startswith('auto-promoted '):
             return 'integrated'
-        return 'awaiting_review'
+        if rejected:return 'rejected'
+        return 'outdated' if outdated else 'awaiting_review'
     if status=='failed':return 'failed'
     if status in ('cancelled','interrupted'):return 'closed'
     return 'active'
 
-def _category_fields(status,stage,promotion_status=None):
-    category=_job_category(status,stage,promotion_status)
+def _category_fields(status,stage,promotion_status=None,rejected=False,outdated=False):
+    category=_job_category(status,stage,promotion_status,rejected,outdated)
     return {'category':category,'category_label':CATEGORY_LABELS[category],
             'disposable':category in DISPOSABLE_CATEGORIES}
 
@@ -74,6 +82,7 @@ class JobStoreMixin:
         with closing(db()) as c:
             c.executescript('''CREATE TABLE IF NOT EXISTS dev_jobs(id TEXT PRIMARY KEY,status TEXT NOT NULL,stage TEXT,request TEXT NOT NULL,result TEXT,error TEXT,created REAL,updated REAL); CREATE TABLE IF NOT EXISTS agent_steps(id INTEGER PRIMARY KEY,job_id TEXT,role TEXT,status TEXT,elapsed REAL,created REAL); CREATE TABLE IF NOT EXISTS verification_results(id INTEGER PRIMARY KEY,job_id TEXT,result TEXT,created REAL); CREATE TABLE IF NOT EXISTS vram_measurements(id INTEGER PRIMARY KEY,measurement TEXT,created REAL);''')
             c.execute('CREATE TABLE IF NOT EXISTS dev_request_ids(key TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,job_id TEXT NOT NULL)')
+            self._init_review_state(c)
             # 一覧 (created降順・status絞り) とステップ照会の索引。ジョブが
             # 数千件に増えても全件走査+整列にならないようにする。
             c.executescript('CREATE INDEX IF NOT EXISTS dev_jobs_created ON dev_jobs(created DESC); CREATE INDEX IF NOT EXISTS dev_jobs_status_created ON dev_jobs(status,created DESC); CREATE INDEX IF NOT EXISTS agent_steps_job ON agent_steps(job_id,id);');c.commit()
@@ -186,8 +195,11 @@ class JobStoreMixin:
                     if not isinstance(data,dict):raise ValueError('promotion journal is not an object')
                     result['promotion']={'status':data.get('status'),'changed':data.get('changed',[]) if isinstance(data.get('changed',[]),list) else []}
                 except (OSError,ValueError):result['promotion']={'status':'unknown','changed':[]}
-            result.update(_category_fields(result['status'],result.get('stage'),
-                                           (result.get('promotion') or {}).get('status')))
+            promotion_status=(result.get('promotion') or {}).get('status')
+            result['rejection']=self.rejection(id) if result['status']=='needs_review' else None
+            result['outdated']=self._is_outdated(id,result['status'],result.get('stage'),promotion_status)
+            result.update(_category_fields(result['status'],result.get('stage'),promotion_status,
+                                           bool(result['rejection']),result['outdated']))
             result['next_action']=self.next_action(result)
             # パッチ本文は照会応答へ返さない。大きな本文や秘密を含み得る内容を
             # 状態確認のたびに外部へ流さないための秘匿であり、実体はDBに残る。
@@ -199,6 +211,8 @@ class JobStoreMixin:
     def next_action(result):
         status=result['status'];error=result.get('error') if isinstance(result.get('error'),str) else '';stage=result.get('stage') if isinstance(result.get('stage'),str) else ''
         if result.get('category')=='integrated':return '統合済みのため対応不要です。候補は破棄可の表示のみで、削除機能はありません。差分と検証結果は履歴として確認できます。'
+        if result.get('category')=='rejected':return '却下済みの候補です。理由: '+((result.get('rejection') or {}).get('reason') or '記録なし')+('。元のファイルも変わっているため、直す場合は新しいジョブで作り直してください。' if result.get('outdated') else '。直す場合は「候補を継承」で新しいジョブを作ると、この理由がモデルへ渡ります。')
+        if result.get('category')=='outdated':return '候補の作成後に元のファイルが変わったため、このままでは正式反映も継承もできません。必要な変更なら、差分を参考に今のファイルに対して新しいジョブを作ってください。不要なら「却下」で理由を残せます。'
         if status=='queued':return 'GPU/development queue: inspect current job or cancel queued job.'
         if status=='running' and result.get('current_model_state')=='model_idle_timeout':return f'モデル応答が{MODEL_IDLE_TIMEOUT_SECONDS}秒間停止。モデルとサーバの状態を確認し、必要ならキャンセル後に手動再試行。'
         if status=='running':return 'Inspect events and last model activity; stage deadlines are enforced.'
@@ -225,10 +239,14 @@ class JobStoreMixin:
         except (OSError,ValueError):
             return 'unknown'
         return data.get('status') if isinstance(data,dict) else 'unknown'
+    def _is_outdated(self,id,status,stage,promotion_status,hashes=None):
+        # 反映の途中・記録が壊れた候補は、ファイルが変わっていて当然か判断
+        # できないため対象外にする。取り消し済みは元へ戻っているので照合する。
+        if _job_category(status,stage,promotion_status)!='awaiting_review' or stage=='auto-promoting' or promotion_status not in (None,'rolled_back'):return False
+        return self._candidate_outdated(id,hashes)
     def list(self,limit=30,offset=0,status=None,q=None,owner_id=None):
         if type(limit)!=int or type(offset)!=int or not 1<=limit<=100 or offset<0:raise ValueError('Invalid job page')
-        # awaiting_review/integrated は needs_review の内訳を示す疑似状態。
-        if status is not None and status not in ('queued','running','needs_review','failed','cancelled','interrupted','awaiting_review','integrated'):raise ValueError('Invalid job status')
+        if status is not None and status not in ('queued','running','needs_review','failed','cancelled','interrupted',*REVIEW_CATEGORIES):raise ValueError('Invalid job status')
         if owner_id is not None and (not isinstance(owner_id,str) or not owner_id):raise ValueError('Invalid job owner')
         if q is not None and (not isinstance(q,str) or len(q)>200):raise ValueError('Invalid search query')
         # 検索語は空白(全角含む)区切りの複数語AND。分類名(統合済み/
@@ -237,7 +255,7 @@ class JobStoreMixin:
         tokens=q.replace('\u3000',' ').split() if isinstance(q,str) else []
         if len(tokens)>8:raise ValueError('Invalid search query')
         category_filters=[]
-        if status in ('awaiting_review','integrated'):category_filters.append(status)
+        if status in REVIEW_CATEGORIES:category_filters.append(status)
         for token in tokens:
             if token in CATEGORY_SEARCH and CATEGORY_SEARCH[token] not in category_filters:
                 category_filters.append(CATEGORY_SEARCH[token])
@@ -258,7 +276,7 @@ class JobStoreMixin:
                 # json_extract は壊れたJSONで例外になるため json_valid で守る
                 # (壊れた1件で本人一覧全体が落ちないようにする)。
                 clauses.append("json_valid(request) AND json_extract(request,'$.owner_id')=?");params.append(owner_id)
-            if status in ('awaiting_review','integrated') or (not status and any(f in ('awaiting_review','integrated') for f in category_filters)):
+            if status in REVIEW_CATEGORIES or (not status and any(f in REVIEW_CATEGORIES for f in category_filters)):
                 clauses.append('status=?');params.append('needs_review')
             elif status:clauses.append('status=?');params.append(status)
             for token in search_tokens:
@@ -272,11 +290,12 @@ class JobStoreMixin:
                 cursor=c.execute(sql+' ORDER BY created DESC',params)
             else:
                 cursor=c.execute(sql+' ORDER BY created DESC LIMIT ? OFFSET ?',(*params,limit,offset))
-            rows=[]
+            rows=[];rejected=self._rejected_ids(c);hashes={}
             for r in cursor:
                 row=dict(r);row['data_corrupt']=['request'] if row.pop('_corrupt') else []
                 promotion_status=self._promotion_status(row['id']) if row['status']=='needs_review' else None
-                row.update(_category_fields(row['status'],row.get('stage'),promotion_status))
+                row.update(_category_fields(row['status'],row.get('stage'),promotion_status,row['id'] in rejected,
+                                            self._is_outdated(row['id'],row['status'],row.get('stage'),promotion_status,hashes)))
                 rows.append(row)
             for category in category_filters:
                 if category=='disposable':

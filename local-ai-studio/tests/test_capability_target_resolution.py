@@ -313,6 +313,8 @@ class EntryTargetResolutionTest(unittest.TestCase):
                 'role': 'review', 'status': 'partial'}
         with patch.object(WorkSessionStore, 'get_aggregated', autospec=True,
                           return_value=work), \
+                patch.object(WorkSessionStore, 'get', autospec=True,
+                             return_value=work), \
                 patch.object(WorkSessionStore, 'claim_continuation',
                              autospec=True, return_value='not_applicable'), \
                 patch.object(DelegateService, 'specialist',

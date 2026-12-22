@@ -249,6 +249,11 @@ class JobRunnerMixin:
                 await asyncio.to_thread(history.commit,candidate,[n for n in scope if n in inherit_set],inherit_message)
             self.checkpoint(id,folder,candidate,originals,root)
             goal=req['goal'];mode=req.get('mode','auto');degraded=[];rules=instructions['text']
+            # 却下された候補を継承した場合は、理由を要求に続けて全工程へ渡す（§77）。
+            rejections=await asyncio.to_thread(self.rejection_notes,req.get('parent_job_id'))
+            if rejections:
+                goal+='\n\n継承元の候補が却下された理由（同じ問題を残さない）:\n'+'\n'.join(rejections)
+                self.events_store.add(id,'rejection_reasons_applied',count=len(rejections))
             # auto は計画・テスト設計をモデルに委ねるが、失敗しても全体を
             # 落とさず degraded として記録し、要求文自体を計画として続行する。
             # ただし劣化したことは結果に残し、成功と区別できるようにする。

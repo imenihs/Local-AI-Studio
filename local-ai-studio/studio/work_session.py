@@ -137,10 +137,12 @@ class WorkSessionStore(JsonRecordStore):
         result['child_status_counts'] = status_counts
         return result
 
-    def list(self, limit=20, status=None):
+    def list(self, limit=20, status=None, visible=None):
         if type(limit) is not int or not 1 <= limit <= 100:
             raise ValueError('limit must be an integer in 1..100')
         sessions = self._load()
+        if visible is not None:
+            sessions = [s for s in sessions if visible(s) is not None]
         if status is not None:
             sessions = [s for s in sessions if s.get('status') == status]
         out = []

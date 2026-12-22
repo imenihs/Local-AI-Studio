@@ -12,6 +12,7 @@
 - paths.py:     対象パス検証（許可・拒否リスト、safe_name 等）。副作用なし。
 - store.py:     SQLite 永続化と状態照会（表示用派生情報の組み立て）。
 - workspace.py: ワークスペース解決、ソース読み取り、親候補引き継ぎ判定。
+- review_state.py: 却下の記録と、反映できない古い候補の判定。
 - submit.py:    受付検証（権限・冪等キー・パッチ事前検証）と再試行、投入。
 - runner.py:    実行本体（候補作成→編集→検証→レビュー）と期限・予算管理。
 - remote_verify.py: 候補生成後のリモート固定操作列（A/C共通）と合格判定。
@@ -36,6 +37,7 @@ from ..verification import verify_candidate
 from .paths import (DENY, DETERMINISTIC_MODE, EXTS, MAX_FILE, PATCH_MODES,
                     SPECIAL_NAMES, digest, is_regression_test, safe_name,
                     source_path)
+from .review_state import JobReviewStateMixin
 from .runner import JobRunnerMixin
 from .store import JobStoreMixin
 from .submit import JobSubmitMixin
@@ -46,7 +48,8 @@ from .workspace import JobWorkspaceMixin
 # 同時実行は run_gate で直列化し、GPUや候補ディレクトリの競合を避ける。
 # 実装は機能別 mixin（store / workspace / submit / runner）に分割し、
 # ここでは合成だけを行う。メソッドの呼び合い（self.submit 等）は従来通り。
-class Jobs(JobStoreMixin, JobWorkspaceMixin, JobSubmitMixin, JobRunnerMixin):
+class Jobs(JobStoreMixin, JobReviewStateMixin, JobWorkspaceMixin,
+           JobSubmitMixin, JobRunnerMixin):
     pass
 
 

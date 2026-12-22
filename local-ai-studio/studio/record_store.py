@@ -5,6 +5,25 @@ import json, os, threading, time, uuid
 from pathlib import Path
 
 
+# 他のプログラム（ウイルス対策・バックアップ等）が記録ファイルを開いて
+# いる間、Windows は読取や置換を一時的に断る。すぐ放されるのが普通なので、
+# 合計1秒まで待つ。記録の保存はイベントループ上でも行うため、それ以上は
+# 待たずにエラーにする。
+SHARING_WAIT_SECONDS = 1.0
+
+
+def _wait_sharing(action):
+    deadline, pause = time.monotonic() + SHARING_WAIT_SECONDS, 0.005
+    while True:
+        try:
+            return action()
+        except PermissionError:
+            if time.monotonic() + pause > deadline:
+                raise
+            time.sleep(pause)
+            pause = min(pause * 2, 0.1)
+
+
 class JsonRecordStore:
     """runtime配下JSONの記録一覧を直列化して読み書きする共通層。
 
@@ -13,8 +32,8 @@ class JsonRecordStore:
     リストでない・要素が記録でない）を検出したら、破損ファイルを
     時刻付き隔離ファイルへ退避してから空で再開し、破損の事実を
     record_health で読める形にする（§32）。ファイル不在は正常な
-    空であり、権限等のOSErrorでは退避できないものを消さないため
-    隔離しない。
+    空である。権限等で読めないときは、隔離も空扱いもせずエラーに
+    する。空として続けると、次の保存で既存の記録を全て失う。
     """
 
     _locks = {}
@@ -46,10 +65,9 @@ class JsonRecordStore:
 
     def _load(self):
         try:
-            text = self.path.read_text(encoding='utf-8')
+            text = _wait_sharing(
+                lambda: self.path.read_text(encoding='utf-8'))
         except FileNotFoundError:
-            return []
-        except OSError:
             return []
         try:
             data = json.loads(text)
@@ -72,7 +90,7 @@ class JsonRecordStore:
             tmp.write_text(json.dumps(sessions[-self._keep:],
                                       ensure_ascii=False),
                            encoding='utf-8')
-            os.replace(tmp, self.path)
+            _wait_sharing(lambda: os.replace(tmp, self.path))
         finally:
             try:
                 tmp.unlink()

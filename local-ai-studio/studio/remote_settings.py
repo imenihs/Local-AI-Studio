@@ -3,8 +3,8 @@
 従来、権限設定はローカル config の手編集のみだった。手編集が面倒という
 要望に応え、Web UI から設定できるようにする。ただし安全性は落とさない:
 
-- 設定変更 API は許可ネットワーク（初期値: localhost + LAN
-  192.168.1.0/24 + OpenVPN 10.8.0.0/24）からの直接アクセス、または
+- 設定変更 API は許可ネットワーク（初期値: localhost だけ。LAN・VPN は
+  ローカル設定で明示する）からの直接アクセス、または
   admin ユーザセッション（プロキシ経由含む）の場合だけ許可する
   （admin 判定は integration.py の共通ゲート）。許可範囲はローカルconfigの
   development.remote.config_allowed_networks でのみ変更でき、Web UIからは

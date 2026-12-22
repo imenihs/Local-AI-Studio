@@ -48,7 +48,7 @@ def build_mcp_tools():
     tools.extend([{'name':'list_workspace_files','description':'List approved local source files with cursor paging (total/next_cursor); requires source-read opt-in','inputSchema':schema({'workspace':s,'cursor':s,'limit':{'type':'integer'}},[])},{'name':'read_workspace_source','description':'Read a bounded source range; truncation is explicit with next_start; requires explicit source-read opt-in','inputSchema':schema({'workspace':s,'file':s,'start':{'type':'integer'},'end':{'type':'integer'}},['file'])},{'name':'search_workspace_text','description':'Literal full-text search in an approved workspace; returns match path/line/excerpt and next_cursor; requires source-read opt-in','inputSchema':schema({'workspace':s,'terms':{'type':'array','items':s},'directory':s,'max_hits':{'type':'integer'},'cursor':s},['terms'])}])
     integer={'type':'integer'}
     for name,description,props,required in [
-        ('list_development_jobs','List recent jobs with status and errors; page with limit/offset',{'limit':integer,'offset':integer,'status':s,'q':s},[]),
+        ('list_development_jobs','List recent jobs with status and errors; page with limit/offset. status also accepts awaiting_review, outdated (source changed; cannot be promoted), rejected, integrated',{'limit':integer,'offset':integer,'status':s,'q':s},[]),
         ('get_development_events','Read persistent incremental development events',{'id':s,'after':integer,'limit':integer},['id']),
         ('read_candidate_source','Read explicitly permitted candidate source',{'id':s,'file':s,'start':integer,'end':integer},['id','file']),
         ('retry_development_job','Retry unsuccessful job with optional explicit new plan/mode',{'id':s,'overrides':{'type':'object'}},['id']),

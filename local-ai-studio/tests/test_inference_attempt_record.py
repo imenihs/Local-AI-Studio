@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""推論試行の記録（設計ID T、DESIGN_IN_PROGRESS T 対策3）。
+"""推論試行の記録（設計ID T、AUTONOMOUS_WORK_DESIGN §12）。
 
 engine.checked の上限到達による作り直しを含め、試行ごとの上限・終了理由・
 トークン数・速度が phase sink に残り、委任記録の generate 項目へ写ること。

@@ -514,6 +514,8 @@ class StudioAppAuthTest(unittest.TestCase):
             json={'confirm': True}).status_code, 403)
         # operator の許可ネットワーク直接アクセスでも第1段階は閉鎖のまま
         # （ネットワークは個別主体の実行許可の代用にしない）。
+        self.m.CONFIG.setdefault('development', {}).setdefault('remote', {})[
+            'config_allowed_networks'] = ['localhost', '192.168.1.0/24']
         ops_lan = self.client(host='192.168.1.20')
         self.assertEqual(ops_lan.post('/api/auth/login', json={
             'username': 'ops', 'password': 'ops-password'}).status_code, 200)

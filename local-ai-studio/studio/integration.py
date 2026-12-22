@@ -503,6 +503,15 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except (ValueError,RuntimeError,OSError) as e:raise refusal(e)
         jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False))
         return result
+    @app.post('/api/v1/dev/jobs/{id}/reject')
+    # 候補の却下（§77）。候補は残し、理由だけを記録する。稼働版は変わらない
+    # ので、個別ユーザーも自分のジョブなら行える。
+    @off_loop('work','task.reject')
+    def reject_job(id:str,p:dict,request:Request):
+        owner=_require_own_job(request,id);_require_operation('task.reject');_require_operation_resource('task.reject',_job_resource_ids(id))
+        try:return jobs.reject(id,p.get('reason'),actor='user:'+str(owner.get('username')) if owner else _audit_client(request))
+        except KeyError:raise HTTPException(404,'Unknown job')
+        except ValueError as e:raise HTTPException(400,str(e))
     # Web UI git操作。固定操作のみ (状態/差分/ログ/コミット/revert) で、
     # 許可ネットワーク直接アクセス、または admin ユーザセッションだけ許可する。任意コマンドは受けない。
     @app.get('/api/v1/dev/git/status')

@@ -116,7 +116,7 @@ if __name__ == '__main__':
 class PromoteApiTest(unittest.TestCase):
     """REST面: 許可ネットワーク外・プロキシ経由は403、LAN直接は反映できる。"""
 
-    def _client(self, client_host):
+    def _client(self, client_host, networks=None):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         from studio.integration import install
@@ -128,7 +128,9 @@ class PromoteApiTest(unittest.TestCase):
                      'remote-settings.js', 'dev.html'):
             (base / 'static' / name).write_text('x', encoding='utf-8', newline='\n')
         shutil.copy2(ROOT / 'release_guard.py', base / 'release_guard.py')
-        config = {'models': {}, 'development': {'enabled': True, 'remote': {}}}
+        remote = {'config_allowed_networks': networks} if networks else {}
+        config = {'models': {},
+                  'development': {'enabled': True, 'remote': remote}}
         (base / 'config.json').write_text(json.dumps(config), encoding='utf-8', newline='\n')
 
         def db():
@@ -182,8 +184,13 @@ class PromoteApiTest(unittest.TestCase):
         res = client.post(f'/api/v1/dev/jobs/{job_id}/promote',
                           json={'diff_hash': diff_hash})
         self.assertEqual(res.status_code, 400, res.text)
-        # LAN直接アクセスは反映できる。
+        # LAN直接アクセスは、ローカル設定で許可したときだけ反映できる。
         client, base, job_id, diff_hash = self._client('192.168.1.20')
+        res = client.post(f'/api/v1/dev/jobs/{job_id}/promote',
+                          json=payload(diff_hash))
+        self.assertEqual(res.status_code, 403, res.text)
+        client, base, job_id, diff_hash = self._client(
+            '192.168.1.20', ['localhost', '192.168.1.0/24'])
         res = client.post(f'/api/v1/dev/jobs/{job_id}/promote',
                           json=payload(diff_hash))
         self.assertEqual(res.status_code, 200, res.text)

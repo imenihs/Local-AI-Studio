@@ -120,7 +120,6 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         self.approvals = approvals
         # 却下の記録（候補削除はしない）。イベント記録と併用し、
         # 却下済み候補の正式反映を止める。
-        self._rejected = {}
         # チャットから開始したテスト実行の状態（プロセス内のみ。
         # 再起動で消える場合は get で明示エラーにし、成功扱いしない）。
         self._test_runs = {}

@@ -492,6 +492,8 @@ class FamilyExecutionApiTest(unittest.TestCase):
                  {'file': 'a.py'}),
                 ('POST', f'/api/v1/dev/jobs/{job_id}/retry',
                  {'confirm': True}),
+                ('POST', f'/api/v1/dev/jobs/{job_id}/reject',
+                 {'reason': 'x'}),
                 ('DELETE', f'/api/v1/dev/jobs/{job_id}', None),
             ]
             for method, path, body in routes:

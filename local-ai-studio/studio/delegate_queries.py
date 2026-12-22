@@ -7,31 +7,54 @@ import json
 import time
 
 from .budget_guidance import outcome_prompt
+from .capability_principals import current_owner_scope
 from .delegation import ROLES as DELEGATION_ROLES
 from .delegation_session import evidence_ref_checks
 
 
 class DelegateQueriesMixin:
-    """セッション一覧・取得・継続入口・取消入口・却下記録。"""
+    """セッション一覧・取得・継続入口・取消入口・却下記録。
+
+    どの入口も、現在の主体が触れてよい記録だけを対象にする（§76）。
+    他人の記録は、存在することも知らせず「無い」と返す。
+    """
+
+    @staticmethod
+    def _owned(record):
+        if record is None or not current_owner_scope().can_access(
+                record.get('owner_id')):
+            return None
+        return record
+
+    def _own_delegation(self, session_id):
+        found = self._owned(self._sessions.get(session_id))
+        if found is None:
+            raise ValueError('Unknown delegation session: ' + str(session_id))
+        return found
+
+    def _own_work(self, work_session_id):
+        # 証拠を統合する前に、対象そのものの所有者を確かめる。
+        if self._owned(self._work_sessions.get(work_session_id)) is None:
+            raise ValueError('Unknown work session: ' + str(work_session_id))
+        return self._work_sessions.get_aggregated(work_session_id)
 
     def list_delegation_sessions(self, limit=20, status=None):
         if status is not None and (not isinstance(status, str)
                                    or len(status) > 40):
             raise ValueError('status must be a string of at most 40 characters')
-        return self._sessions.list(limit=limit, status=status)
+        return self._sessions.list(limit=limit, status=status,
+                                   visible=self._owned)
 
     def list_work_sessions(self, limit=20, status=None):
         if status is not None and (not isinstance(status, str)
                                    or len(status) > 40):
             raise ValueError('status must be a string of at most 40 characters')
-        return self._work_sessions.list(limit=limit, status=status)
+        return self._work_sessions.list(limit=limit, status=status,
+                                        visible=self._owned)
 
     def get_work_session(self, work_session_id):
         # 対象と子孫の実取得証拠を重複なく統合して返す（第二スライス）。
-        found = self._work_sessions.get_aggregated(work_session_id)
-        if found is None:
-            raise ValueError('Unknown work session: ' + str(work_session_id))
-        return found
+        return self._own_work(work_session_id)
 
     async def continue_work_session(self, work_session_id, prompt, role=None,
                                     workspace=None, files=None, model=None,
@@ -42,13 +65,10 @@ class DelegateQueriesMixin:
         """checkpointから作業を継続する入口（第二スライス）。
 
         元の目標・受入条件・checkpointの未達条件・統合証拠参照を
-        引き継いで次の委任を開始する。所有者・認可の束縛は主体が
-        確定する入口の実装と合わせるため、ここでは新しい許可を
-        発明せず現行の入口側認可を弱めない。
+        引き継いで次の委任を開始する。続きの記録は元の所有者を
+        引き継ぐ（§76）。
         """
-        work = self._work_sessions.get_aggregated(work_session_id)
-        if work is None:
-            raise ValueError('Unknown work session: ' + str(work_session_id))
+        work = self._own_work(work_session_id)
         if not isinstance(prompt, str) or not prompt.strip():
             raise ValueError('prompt is required for continuation')
         # 継続時の前回採否同時記録（§42）。任意であり、指定なしでも
@@ -132,9 +152,7 @@ class DelegateQueriesMixin:
         return result
 
     def get_delegation_session(self, session_id):
-        found = self._sessions.get(session_id)
-        if found is None:
-            raise ValueError('Unknown delegation session: ' + str(session_id))
+        found = self._own_delegation(session_id)
         # 回収応答へ未記録案内を付ける（§42）。記録自体は変えない。
         result = dict(found)
         result['outcome_prompt'] = outcome_prompt(
@@ -161,9 +179,7 @@ class DelegateQueriesMixin:
         """
         if not isinstance(session_id, str) or not session_id:
             raise ValueError('session_id is required')
-        found = self._sessions.get(session_id)
-        if found is None:
-            raise ValueError('Unknown delegation session: ' + str(session_id))
+        found = self._own_delegation(session_id)
         if found.get('status') != 'running':
             return {'session_id': session_id, 'status': found.get('status'),
                     'cancelled': False,
@@ -234,6 +250,7 @@ class DelegateQueriesMixin:
         if reason is not None and (not isinstance(reason, str)
                                    or len(reason) > 4000):
             raise ValueError('reason must be a string up to 4000 chars')
+        self._own_delegation(session_id)
         found = self._sessions.record_outcome(
             session_id, outcome, reason or None)
         if found is None:
@@ -250,6 +267,7 @@ class DelegateQueriesMixin:
             raise ValueError('category is required (up to 100 characters)')
         if not isinstance(text, str) or not text or len(text) > 4000:
             raise ValueError('text is required (up to 4000 characters)')
+        self._own_delegation(session_id)
         found = self._sessions.add_rejection(session_id, category, text)
         if found is None:
             raise ValueError('Unknown delegation session: ' + str(session_id))

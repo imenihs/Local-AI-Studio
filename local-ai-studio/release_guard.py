@@ -66,8 +66,13 @@ def load(base,id):
 # 承認できるのは検証を終えてレビュー待ちになった候補だけ。未完了ジョブの先行承認を防ぐ。
 def completed(base,id):
     db=sqlite3.connect(base/'chats.sqlite3')
-    try:row=db.execute('SELECT status,result FROM dev_jobs WHERE id=?',(id,)).fetchone()
+    try:
+        row=db.execute('SELECT status,result FROM dev_jobs WHERE id=?',(id,)).fetchone()
+        # 却下の記録は全ての反映経路（CLI・画面・チャット）で効かせるため、ここで見る。
+        known=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='dev_job_rejections'").fetchone()
+        rejected=known and db.execute('SELECT 1 FROM dev_job_rejections WHERE job_id=?',(id,)).fetchone()
     finally:db.close()
+    if rejected:raise RuntimeError('却下済みの候補は正式反映できません。候補を継承して新しいジョブを作ってください')
     if not row or row[0]!='needs_review' or not row[1]:raise RuntimeError('Only a completed review candidate can be approved')
     return json.loads(row[1])
 

@@ -145,6 +145,7 @@ class VramMeasureParallelTest(unittest.TestCase):
             with mock.patch.object(vram.httpx, 'AsyncClient', Client), \
                     mock.patch.object(vram.shutil, 'which',
                                       return_value='nvidia-smi'), \
+                    mock.patch.object(vram, 'ollama_vram_mib', return_value=1), \
                     mock.patch('studio.vram.asyncio.create_subprocess_exec',
                                fake_exec):
                 start = time.monotonic()

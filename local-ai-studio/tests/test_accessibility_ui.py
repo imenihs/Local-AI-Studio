@@ -239,7 +239,7 @@ class AccessibilityUiTest(unittest.TestCase):
         for marker in ("let cancelling=false;",
                        "cancelling=true;syncDetailButtons();",
                        "$('cancelJob').disabled=cancelling||promoting||!detail||!activeStates.includes(r.status);",
-                       "$('promoteJob').disabled=cancelling||promoting||!detail||r.status!=='needs_review'||promoted;",
+                       "$('promoteJob').disabled=cancelling||promoting||!detail||r.status!=='needs_review'||promoted||rejecting||rejected||outdated;",
                        "finally{cancelling=false;if(selected===id&&detail?.id===id&&!promoting){",
                        "if(cancelled)detail.status='cancelled';syncDetailButtons()",
                        "if(promoted)detail.promotion={...(detail.promotion||{}),status:'promoted'};syncDetailButtons()"):
@@ -420,7 +420,7 @@ class AccessibilityUiTest(unittest.TestCase):
                        "cancelling=true;syncDetailButtons();",
                        "promoting=true;syncDetailButtons();",
                        "$('extendJob').disabled=cancelling||promoting||!detail||"
-                       "r.status!=='needs_review';"):
+                       "r.status!=='needs_review'||rejecting||outdated;"):
             self.assertIn(marker, dev)
 
     def test_dev_cancel_promote_completion_restores_current_detail(self):

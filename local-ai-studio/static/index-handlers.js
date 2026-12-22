@@ -303,6 +303,7 @@ function vramSummaryText(x){
         const pct=gpu.total_mib?Math.round(gpu.used_mib/gpu.total_mib*100):null;
         lines.push('GPU: '+(gpu.name||'不明'));
         lines.push('VRAM使用: '+gpu.used_mib+' / '+gpu.total_mib+' MiB'+(pct===null?'':'（'+pct+'%）')+'、空き '+gpu.free_mib+' MiB');
+        lines.push(gpu.others_used_mib==null?'内訳: 計測できませんでした':'内訳: Ollama '+gpu.ollama_used_mib+' MiB / 画面表示・他のアプリ '+gpu.others_used_mib+' MiB');
     }else lines.push('GPU: 取得できませんでした');
     if(Array.isArray(x&&x.loaded_models)){
         if(x.loaded_models.length)for(const m of x.loaded_models)lines.push('読込中: '+m.name+(m.ps_report_incomplete?'（VRAM 不明: Ollama の報告が不完全。実使用量は上の VRAM使用を参照）':m.size_vram!=null?'（VRAM '+Math.round(m.size_vram/1048576)+' MiB）':'')+(m.context_length?'、コンテキスト '+m.context_length:''));

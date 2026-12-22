@@ -4,6 +4,8 @@
 import asyncio, json, shutil, time
 import httpx
 
+from .gpu_share import ollama_vram_mib
+
 def _urls(url):
     # One Ollama URL or a list (several servers share the GPU, see ollama_servers.py).
     return [url] if isinstance(url,str) else list(url)
@@ -67,8 +69,8 @@ async def measure(url, gpu_index=0):
             return {'name':name,'uuid':uuid,'total_mib':int(total),'used_mib':int(used),'free_mib':int(free),'driver':driver}
         finally:
             if proc and proc.returncode is None:proc.kill();await proc.wait()
-    ollama,gpu=await asyncio.gather(_ollama(),_gpu(),return_exceptions=True)
-    for _r in (ollama,gpu):
+    ollama,gpu,ollama_mib=await asyncio.gather(_ollama(),_gpu(),asyncio.to_thread(ollama_vram_mib),return_exceptions=True)
+    for _r in (ollama,gpu,ollama_mib):
         if isinstance(_r,asyncio.CancelledError):raise _r
     if isinstance(ollama,BaseException):out['errors'].append('Ollama /api/ps: '+type(ollama).__name__)
     else:
@@ -76,7 +78,13 @@ async def measure(url, gpu_index=0):
         out['loaded_models']=models if ok else None
     if isinstance(gpu,FileNotFoundError):out['errors'].append('nvidia-smi unavailable')
     elif isinstance(gpu,BaseException):out['errors'].append('nvidia-smi: '+type(gpu).__name__)
-    else:out['gpu']=gpu
+    else:
+        out['gpu']=gpu
+        # 設計ID I: この GPU は画面表示や他アプリと共有する。/api/ps の報告は
+        # 欠けることがあるため、プロセスごとの実測で分ける。未計測は None。
+        measured=type(ollama_mib) is int
+        gpu['ollama_used_mib']=ollama_mib if measured else None
+        gpu['others_used_mib']=max(0,gpu['used_mib']-ollama_mib) if measured else None
     return out
 
 # 明示実行のプローブ。実行中1秒間隔でVRAMを採取し、ピークと最小空きを記録する。

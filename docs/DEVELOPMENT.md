@@ -483,7 +483,14 @@ MCPからは変更できない。Web UI `/remote` の設定セクションから
 セッション（プロキシ経由含む）の場合だけ**許可する。候補の正式反映と
 Web UI git 操作も同じゲートである。個別ユーザーの権限境界はマルチユーザー詳細設計に従う。許可範囲の実値は
 ローカルconfigの `development.remote.config_allowed_networks` でのみ変更できる
-（Web UIからは変更できない。公開ネットワークは指定できない）。
+（Web UIからは変更できない。公開ネットワークは指定できない）。既定は
+`localhost` だけで、LAN・VPNから操作する場合は次のように明示し、再起動する。
+
+```json
+{"development": {"remote": {"config_allowed_networks": ["localhost", "192.0.2.0/24"]}}}
+```
+
+（`192.0.2.0/24` は例。設置先の範囲に置き換える。）
 送信元IPは直接接続のもので判定し、`X-Forwarded-For` は信頼しない。
 プロキシ経由の operator/chat セッションと、ユーザログインでない
 キーセッション（ログインコード含む）は、中継で送信元が localhost に

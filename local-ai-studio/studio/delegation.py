@@ -3,6 +3,9 @@
 """Role selection and strict parsing; never executes model-provided commands."""
 import json
 import time
+
+from .gpu_share import GpuShare
+
 ROLES={'general':'qwen','planning':'qwen','code':'mellum','design':'gemma','review':'gemma','test_design':'gemma'}
 
 # 未知の役割や未設定モデルは黙って代替せず、エラーにして設定不備に気づけるようにする。
@@ -150,7 +153,7 @@ def progress_summary(sink, partial_chars=0, elapsed_seconds=0.0):
                                       if elapsed >= 1.0 else None),
     }
 
-# 推論試行の記録（設計ID T、DESIGN_IN_PROGRESS T 対策3）。
+# 推論試行の記録（設計ID T・I、AUTONOMOUS_WORK_DESIGN §12・§13）。
 # engine.checked は上限到達（length）で上限を倍にして作り直すが、従来は
 # 途中の試行の終わり方が記録に残らず、作り直しの頻度・捨てた時間・実測
 # 速度を後から確かめられなかった。phase sink の 'inference_attempts' に
@@ -186,7 +189,9 @@ def start_inference_attempt(sink, attempt, plan):
         'thinking_frames': 0,
         'content_frames': 0,
         # 経過計算用の単調時計。記録へ写すときに取り除く。
-        '_started': time.monotonic()})
+        '_started': time.monotonic(),
+        # 試行中の GPU の分け合い。閉じるときに gpu_share へ置き換える。
+        '_gpu': GpuShare()})
     del records[:-INFERENCE_ATTEMPTS_MAX]
 
 def count_inference_frame(sink, thinking=False, content=False):
@@ -205,6 +210,7 @@ def finish_inference_attempt(sink, finish, frame=None):
         return
     record = records[-1]
     record['finish'] = str(finish)
+    record['gpu_share'] = record.pop('_gpu').finish()
     record['elapsed_seconds'] = round(
         time.monotonic() - record.get('_started', time.monotonic()), 3)
     data = frame if isinstance(frame, dict) else {}
@@ -231,6 +237,7 @@ def take_inference_attempts(sink, terminal):
         started = item.pop('_started', None)
         if item.get('finish') == 'running':
             item['finish'] = terminal
+            item['gpu_share'] = item.pop('_gpu').finish()
             if isinstance(started, float):
                 item['elapsed_seconds'] = round(time.monotonic() - started, 3)
         out.append(item)

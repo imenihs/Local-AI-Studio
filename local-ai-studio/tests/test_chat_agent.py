@@ -49,6 +49,9 @@ class FakeJobs:
     def list(self, limit, offset, status, q, owner_id=None):
         return [{'id': 'own-job', 'status': 'queued', 'owner_id': owner_id}]
 
+    def rejection(self, job_id):
+        return None
+
     def raw_request(self, job_id):
         if job_id not in self.requests:
             raise KeyError(job_id)

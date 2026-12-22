@@ -38,6 +38,7 @@ class FakeJobs:
     def __init__(self):
         self.submitted = []
         self.retried = []
+        self.rejections = {}
         self.events_store = FakeEvents()
         self.base = '/nonexistent'
         self.requests = {'own-job': {'owner_id': 'op-id', 'goal': 'g',
@@ -88,6 +89,12 @@ class FakeJobs:
     def candidate_source(self, job_id, name, start, end):
         return {'id': job_id, 'file': name, 'start': start, 'end': end,
                 'total_lines': end, 'text': 'candidate body\n'}
+
+    def rejection(self, job_id):
+        return self.rejections.get(job_id)
+
+    def reject(self, job_id, reason, actor='local'):
+        self.rejections[job_id] = {'reason': reason, 'actor': actor}
 
     def retry(self, job_id, overrides=None):
         self.retried.append((job_id, overrides))
@@ -344,8 +351,8 @@ class Stage2Test(unittest.TestCase):
                               {'id': 'own-job', 'reason': '方向が違う'},
                               turn('t2'))
         self.assertEqual(result['status'], 'rejected')
-        self.assertIn(('own-job', 'candidate_rejected'),
-                      [(j, k) for j, k, _ in jobs.events_store.added])
+        self.assertEqual(jobs.rejections['own-job'],
+                         {'reason': '方向が違う', 'actor': 'chat'})
         # 却下済み候補は承認できない（再候補が必要）。
         bad = tools.execute(ADMIN, 'approve_candidate_job',
                             {'id': 'own-job'}, turn=turn('t3', '見せて'))

@@ -21,8 +21,11 @@ _FORWARDED_HEADERS = ('x-forwarded-for', 'x-forwarded-host', 'forwarded',
 _TOP_KEYS = {'allow_ssh', 'ssh_targets', 'agent', 'allow_github_source',
              'github_sources', 'config_allowed_networks',
              'audit_retention_days', 'worktree_retention_days'}
-# 設定変更を許可する送信元の初期値。localhost + 自宅LAN + OpenVPN既定網。
-DEFAULT_ALLOWED_NETWORKS = ['localhost', '192.168.1.0/24', '10.8.0.0/24']
+# 設定変更を許可する送信元の初期値。このPC自身だけ。設置先のLAN・VPNは
+# 環境ごとに違い、推測した範囲を開けると他人のPCを許可しかねないため、
+# config.local.json の development.remote.config_allowed_networks へ
+# 利用者が明示したときだけ許可する。
+DEFAULT_ALLOWED_NETWORKS = ['localhost']
 _AGENT_KEYS = {'enabled', 'lease_seconds', 'db_path'}
 _GITHUB_KEYS = {'repository_root', 'worktree_root', 'branch', 'remote',
                 'base_sha', 'base_branch', 'enabled',

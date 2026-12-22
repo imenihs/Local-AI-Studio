@@ -27,7 +27,7 @@ chat である。分類に無い経路は admin 必須（既定拒否）に倒�
   4. ユーザセッション Cookie（本モジュール）… ロールでカテゴリ判定。
 
 ユーザ登録・変更は「ローカル管理のみ」: admin（APIキー含む）であり、かつ
-許可ネットワーク（localhost + 192.168.1.0/24 + 10.8.0.0/24、config の
+許可ネットワーク（初期値は localhost だけ。LAN・VPN は config.local.json の
 development.remote.config_allowed_networks）からの直接アクセスの場合だけ
 API で行える。CLI（python -m studio.user_auth）も同じ DB を直接触る
 ローカル管理経路として用意する。自己登録は無い。
@@ -280,7 +280,7 @@ SHARED_CREDENTIAL_PATHS = frozenset(
 
 
 _FAMILY_JOB = re.compile(
-    r'^/api/v1/dev/jobs/[^/]+(?:/(?:events|diff|source|retry))?$')
+    r'^/api/v1/dev/jobs/[^/]+(?:/(?:events|diff|source|retry|reject))?$')
 
 
 def _family_execution_path(method, path):

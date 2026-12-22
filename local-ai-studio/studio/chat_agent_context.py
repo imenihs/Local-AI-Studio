@@ -49,8 +49,7 @@ class ContextMixin:
             decision = ''
             if (summary.get('promotion') or {}).get('status') == 'promoted':
                 decision = '、決定: 正式反映済み'
-            elif summary.get('diff_hash') and self._is_rejected(
-                    job_id, summary['diff_hash']):
+            elif self._is_rejected(job_id):
                 decision = '、決定: 却下記録あり'
             lines.append(
                 '- ジョブID: %s、状態: %s、変更: %s、検証: %s'

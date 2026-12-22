@@ -26,6 +26,7 @@ FAMILY_OPEN_PATHS = (
     ('GET', '/api/v1/dev/jobs/some-id'),
     ('GET', '/api/v1/dev/jobs/some-id/events'),
     ('POST', '/api/v1/dev/jobs/some-id/retry'),
+    ('POST', '/api/v1/dev/jobs/some-id/reject'),
     ('POST', '/api/v1/dev/jobs/some-id/source'),
     ('GET', '/api/v1/dev/jobs/some-id/diff'),
     ('DELETE', '/api/v1/dev/jobs/some-id'),

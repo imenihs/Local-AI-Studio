@@ -54,15 +54,32 @@ class LoopbackTest(unittest.TestCase):
         require_loopback('127.0.0.1', {})  # 直接アクセスは許可
 
     def test_allowed_networks_default(self):
-        # 初期値: localhost + LAN 192.168.1.0/24 + OpenVPN 10.8.0.0/24。
-        for host in ('127.0.0.1', '::1', '192.168.1.20', '10.8.0.2'):
+        # 初期値はこのPC自身だけ。私設網でも明示が無ければ許可しない。
+        for host in ('127.0.0.1', '::1'):
             self.assertTrue(is_allowed_client(host), host)
             require_allowed_client(host, {})
-        for host in ('192.168.2.10', '10.0.0.5', '10.9.0.2', '8.8.8.8',
-                     '203.0.113.1', None):
+        for host in ('192.168.1.20', '10.8.0.2', '192.168.2.10', '10.0.0.5',
+                     '8.8.8.8', '203.0.113.1', None):
             self.assertFalse(is_allowed_client(host), host)
             with self.assertRaises(SettingsError):
                 require_allowed_client(host, {})
+
+    def test_distributed_config_allows_only_this_pc(self):
+        # 配布設定とコードの既定が食い違うと、片方だけ広いまま残る。
+        shipped = json.loads(
+            (Path(__file__).resolve().parent.parent / 'config.json')
+            .read_text(encoding='utf-8'))
+        self.assertEqual(
+            shipped['development']['remote']['config_allowed_networks'],
+            validate_allowed_networks(None))
+
+    def test_explicit_networks_are_allowed(self):
+        networks = ['localhost', '192.168.1.0/24', '10.8.0.0/24']
+        for host in ('127.0.0.1', '192.168.1.20', '10.8.0.2'):
+            require_allowed_client(host, {}, networks)
+        for host in ('192.168.2.10', '10.9.0.2', '203.0.113.1'):
+            with self.assertRaises(SettingsError):
+                require_allowed_client(host, {}, networks)
 
     def test_forwarded_for_not_trusted(self):
         # X-Forwarded-For が許可範囲内でも、直接接続が公開IPなら拒否する。
@@ -75,8 +92,7 @@ class LoopbackTest(unittest.TestCase):
                 '127.0.0.1', {'x-forwarded-for': '192.168.1.20'})
 
     def test_allowed_networks_config_validation(self):
-        self.assertEqual(validate_allowed_networks(None),
-                         ['localhost', '192.168.1.0/24', '10.8.0.0/24'])
+        self.assertEqual(validate_allowed_networks(None), ['localhost'])
         self.assertEqual(validate_allowed_networks(['192.168.20.0/24']),
                          ['192.168.20.0/24'])
         for bad in (['0.0.0.0/0'], ['8.8.8.0/24'], ['not-a-network'], [],
@@ -285,7 +301,7 @@ class AgentAdminTest(unittest.TestCase):
 class SettingsApiTest(unittest.TestCase):
     """REST面: localhost以外は403、localhostは保存・登録・失効ができる。"""
 
-    def _client(self, client_host):
+    def _client(self, client_host, networks=None):
         from fastapi import FastAPI
         from fastapi.testclient import TestClient
         from studio.integration import install
@@ -296,7 +312,9 @@ class SettingsApiTest(unittest.TestCase):
         for name in ('remote.html', 'remote.css', 'remote.js',
                      'remote-settings.js', 'dev.html'):
             (base / 'static' / name).write_text('x', encoding='utf-8')
-        config = {'models': {}, 'development': {'enabled': True, 'remote': {}}}
+        remote = {'config_allowed_networks': networks} if networks else {}
+        config = {'models': {},
+                  'development': {'enabled': True, 'remote': remote}}
         (base / 'config.json').write_text(json.dumps(config), encoding='utf-8')
 
         def db():
@@ -328,13 +346,18 @@ class SettingsApiTest(unittest.TestCase):
         self.assertEqual(res.status_code, 403)
 
     def test_lan_and_vpn_clients_allowed(self):
+        networks = ['localhost', '192.168.1.0/24', '10.8.0.0/24']
         for host in ('192.168.1.20', '10.8.0.2'):
+            # 明示が無ければ拒否し、ローカル設定に書けば許可する。
             client, _, _ = self._client(host)
+            res = client.get('/api/v1/remote/settings')
+            self.assertEqual(res.status_code, 403, host)
+            client, _, _ = self._client(host, networks)
             res = client.get('/api/v1/remote/settings')
             self.assertEqual(res.status_code, 200, host)
         # 許可範囲外のLAN・公開IPは拒否する。
         for host in ('192.168.2.10', '10.0.0.5', '203.0.113.1'):
-            client, _, _ = self._client(host)
+            client, _, _ = self._client(host, networks)
             res = client.get('/api/v1/remote/settings')
             self.assertEqual(res.status_code, 403, host)
 

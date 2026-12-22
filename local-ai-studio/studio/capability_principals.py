@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 from .capability_resources import _until_state
+from .ownership import INTERNAL, Scope
 from .permission_status import parse_deadline
 
 # 共有資格の主体。個別ユーザーは不変user_idで user:<user_id> とし、
@@ -55,6 +56,19 @@ def reset_current_principal(token):
 def current_principal_ids():
     """現在のリクエスト主体ID一覧を返す。"""
     return list(_current_principal_ids.get())
+
+
+def current_owner_scope():
+    """現在の主体の、記録に触れてよい範囲（§76）。
+
+    個別ユーザは本人の記録だけ。共有資格（APIキー・MCPキー・中継キー）と
+    HTTPを経由しない内部呼び出しは、チャット等（ownership.py）と同じく
+    全件に触れ、新しい記録は所有者なしになる。
+    """
+    for principal in _current_principal_ids.get():
+        if principal.startswith('user:'):
+            return Scope('user', owner_id=principal[len('user:'):])
+    return INTERNAL
 
 
 @contextmanager

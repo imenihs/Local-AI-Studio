@@ -1,2 +1,0 @@
-旧版検証証跡の正本: ../archive/verification/TEST_RESULTS.txt
-現行の検証管理: ../VERIFICATION.md

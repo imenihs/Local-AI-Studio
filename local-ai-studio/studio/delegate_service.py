@@ -26,6 +26,7 @@ from .delegation_session import (EXTENSION_RATIO, ResourceWaitTimeout,
                                  resolve_budget, validate_coverage)
 from .project_instructions import collect_instructions, require_instructions
 from .budget_guidance import outcome_prompt
+from .capability_principals import current_owner_scope
 from .delegate_context import DelegateContextMixin
 from .delegate_loop import DelegateLoopMixin
 from .delegate_queries import DelegateQueriesMixin
@@ -224,9 +225,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
         previous = None
         claim_token = None
         if session_id is not None:
-            previous = self._sessions.get(session_id)
-            if previous is None:
-                raise ValueError('Unknown delegation session: ' + str(session_id))
+            previous = self._own_delegation(session_id)
             # interrupted/cancelledへの同時継続の二重開始防止（§32）。
             # awaitを跨ぐ前に記録側で一意にclaimし、継続先が実行中の
             # 間は二重継続を明示エラーにする。
@@ -273,8 +272,12 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
         truncated_paths = ctx['truncated_paths']
         partial_entries = ctx['partial_entries']
         partial_paths = ctx['partial_paths']
+        # 続きの記録は元の所有者を引き継ぐ。共有資格が本人の作業を続けても、
+        # 本人から見えなくならないようにする（§76）。
+        owner_id = (previous.get('owner_id') if previous is not None
+                    else current_owner_scope().new_owner_id)
         session = self._sessions.create({
-            'role': role, 'model': resolved_model, 'thinking': thinking,
+            'owner_id': owner_id, 'role': role, 'model': resolved_model, 'thinking': thinking,
             'status': 'running', 'phase': 'waiting_resource',
             'manifest': manifest, 'partial_answer': '', 'prompt': prompt,
             'parent_session_id': session_id})
@@ -285,7 +288,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
         # 作業セッションを作成し、継続元があれば親子リンクを記録する。
         # 証拠は実取得ファイルの参照だけ（生成文は証拠にしない）。
         work = self._work_sessions.create({
-            'goal': (purpose or prompt)[:500], 'acceptance': acceptance,
+            'owner_id': owner_id, 'goal': (purpose or prompt)[:500], 'acceptance': acceptance,
             'status': 'running', 'workspace': workspace,
             'role': role, 'model': resolved_model,
             'parent_work_session_id': (parent_work_session_id

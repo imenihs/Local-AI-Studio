@@ -465,7 +465,7 @@ class SessionStore(JsonRecordStore):
                     return s
         return None
 
-    def list(self, limit=20, status=None):
+    def list(self, limit=20, status=None, visible=None):
         # 長い委任で呼び出し側が時間切れになっても、セッションIDを
         # 知らなくても直近の記録から結果を回収できるようにする。
         # 一覧は要約だけを返し、本文は get で取得する。
@@ -473,6 +473,9 @@ class SessionStore(JsonRecordStore):
             raise ValueError('limit must be an integer in 1..100')
         with self._lock:
             sessions = self._load()
+        if visible is not None:
+            # 他人の記録は件数・集計にも含めない（§76）。
+            sessions = [s for s in sessions if visible(s) is not None]
         # 予約判定の集計入口（§31）。状態フィルタや表示件数に依らず
         # 全記録の入力内訳から集計し、記録不足を明示する。集計で
         # 予約を自動変更しない。

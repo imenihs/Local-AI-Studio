@@ -96,27 +96,9 @@ class CandidateDecisionMixin:
         regressions = verification.get('regressions') or {}
         return regressions.get('status') in ('fail', 'error', 'timeout')
 
-    def _is_rejected(self, job_id, diff_hash):
-        if self._rejected.get(job_id) == diff_hash:
-            return True
-        # 再起動後もイベント記録から却下を引く（候補削除はしない）。
-        store = getattr(self.jobs, 'events_store', None)
-        if store is None:
-            return False
-        try:
-            page = store.page(job_id, 0, 200)
-        except Exception:
-            return False
-        events = page.get('events') if isinstance(page, dict) else page
-        for event in events or []:
-            if not isinstance(event, dict):
-                continue
-            payload = event.get('payload') or event
-            if event.get('kind') == 'candidate_rejected' and isinstance(
-                    payload, dict) \
-                    and payload.get('diff_hash') == diff_hash:
-                return True
-        return False
+    def _is_rejected(self, job_id):
+        # 正本はジョブ側の却下記録（§77）。イベント履歴は件数上限で消える。
+        return bool(self.jobs.rejection(job_id))
 
     def _approve(self, scope, level, args, turn=None):
         # admin のみ（allowed_tool_names で operator/chat には出ない）。
@@ -137,7 +119,7 @@ class CandidateDecisionMixin:
             return {'id': args['id'], 'status': 'already_promoted',
                     'summary': summary,
                     'note': 'この候補は既に正式反映済みです。'}
-        if self._is_rejected(args['id'], result['diff_hash']):
+        if self._is_rejected(args['id']):
             raise ValueError(
                 'この候補は却下記録があります。修正指示で再候補を'
                 '作ってください')
@@ -165,6 +147,9 @@ class CandidateDecisionMixin:
         self._require_own_job(scope, level, args['id'])
         self._require_job_resource('task.reject', args['id'])
         row, result = self._candidate_for_decision(args['id'])
+        # 理由は後の作り直しで使うため、承認カードを出す前に求める。
+        if not str(args.get('reason') or '').strip():
+            raise ValueError('却下の理由をユーザーに確認して指定してください')
         summary = {**self._decision_summary(row, result),
                    'reason': args.get('reason')}
         pending = self._approval(
@@ -172,10 +157,7 @@ class CandidateDecisionMixin:
             body=lambda: self._full_diff(args['id']))
         if pending is not None:
             return pending
-        self._rejected[args['id']] = result['diff_hash']
-        self._record_event(args['id'], 'candidate_rejected',
-                           diff_hash=result['diff_hash'],
-                           reason=str(args.get('reason') or '')[:500])
+        self.jobs.reject(args['id'], args['reason'], actor='chat')
         return {'id': args['id'], 'status': 'rejected', 'summary': summary,
-                'note': '却下を記録した（候補は削除していない）。修正指示は '
-                        'parent_job_id 付きの再投入で新しい候補を作れる。'}
+                'note': '却下を記録した（候補は削除していない）。parent_job_id '
+                        '付きで再投入すると、却下理由を渡して新しい候補を作れる。'}

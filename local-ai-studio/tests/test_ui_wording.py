@@ -34,7 +34,7 @@ class UiWordingTest(unittest.TestCase):
         self.assertNotIn("個別admin", remote)
         self.assertIn("個別管理者", remote)
         self.assertNotIn("needs_review 全件", dev)
-        self.assertIn("承認待ち＋統合済み（全件）", dev)
+        self.assertIn("完成した候補すべて", dev)
         self.assertNotIn("モデルの thinking", dev)
         self.assertIn("モデルの思考（thinking）", dev)
         self.assertIn("ロール（チャット利用者／開発者／管理者）", read("index-ui.js"))
