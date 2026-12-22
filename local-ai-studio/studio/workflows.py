@@ -12,11 +12,13 @@ not repeated. Job submission has a deterministic request ID for deduplication.
 # 中断後の再開は明示操作のみで、成功済み段階は繰り返さない。
 import asyncio
 import json
+import threading
 import time
 import uuid
 from contextlib import closing
 from .jobs import safe_name
 from .jobs.remote_verify import normalize_remote_spec
+from .tool_lanes import admission, cancel_task, spawn
 
 # 終端状態の集合。blocked は「失敗して人間の判断待ち」であり、
 # 自動で先へ進まないことを状態名の時点で表す。
@@ -28,6 +30,7 @@ class Workflows:
         self.jobs = jobs
         self.db = jobs.db
         self.active = {}
+        self._admission = threading.Lock()
         with closing(self.db()) as c:
             c.execute('''CREATE TABLE IF NOT EXISTS dev_workflows(
                 id TEXT PRIMARY KEY,title TEXT NOT NULL,status TEXT NOT NULL,
@@ -116,9 +119,11 @@ class Workflows:
         if parent:self.jobs.parent(parent,self.jobs.workspace_root(workspace))
         id=uuid.uuid4().hex;now=time.time()
         state={'index':0,'parent_job_id':parent,'stages':[{'status':'pending','attempts':[],'next_attempt':0} for _ in steps]}
-        with closing(self.db()) as c:
+        with admission(self._admission,'開発計画'):
+          if len(self.active)>=2:raise ValueError('Workflow limit reached')
+          with closing(self.db()) as c:
             c.execute('INSERT INTO dev_workflows VALUES (?,?,?,?,?,?,?,?)',(id,title,'queued',json.dumps(request,ensure_ascii=False),json.dumps(state),None,now,now));c.commit()
-        self._launch(id)
+          self._launch(id)
         return {'id':id,'status':'queued'}
 
     def _raw(self,id):
@@ -183,10 +188,11 @@ class Workflows:
     def _launch(self,id):
         # 起動失敗（実行中ループなし等）でqueuedのまま詰まらせない。
         # blockedへ落としてから例外を返し、一覧・照会で発見可能にする。
-        try:task=asyncio.create_task(self._run(id))
+        def register(task):
+            self.active[id]=task;task.add_done_callback(lambda _:self.active.pop(id,None))
+        try:spawn(lambda:self._run(id),register)
         except RuntimeError as e:
             self._mark_blocked(id,f'Workflow worker could not start: {e}'[:2000]);raise
-        self.active[id]=task;task.add_done_callback(lambda _:self.active.pop(id,None))
 
     # 実行ループ。子ジョブの終端を待ってから次段階へ進む直列実行で、
     # needs_review（検証通過）だけが成功として親候補を更新する。
@@ -265,8 +271,11 @@ class Workflows:
             stage['status']='pending'
         # 再開は blocked/interrupted→queued の原子遷移でclaimする。
         # 同時再開・再送が競合しても実行ループは1つだけ起動する。
-        if not self._save(id,state,'queued',from_statuses=('blocked','interrupted')):raise ValueError('Only blocked/interrupted workflows may resume')
-        self._launch(id);return {'id':id,'status':'queued'}
+        with admission(self._admission,'開発計画'):
+            if len(self.active)>=2:raise ValueError('Workflow limit reached')
+            if not self._save(id,state,'queued',from_statuses=('blocked','interrupted')):raise ValueError('Only blocked/interrupted workflows may resume')
+            self._launch(id)
+        return {'id':id,'status':'queued'}
 
     # 実行中タスクへキャンセルを通知し状態を記録する。実ソースは
     # そもそも変更されていないため、巻き戻し処理は不要。
@@ -275,5 +284,5 @@ class Workflows:
         # 先に終端をclaimしてから通知する。実行ループ側の保存は
         # 遷移元条件で弾かれ、cancelled を running へ戻さない。
         if self._save(id,data['state'],'cancelled') and task:
-            task.cancel()
+            cancel_task(task)
         return self.get(id)

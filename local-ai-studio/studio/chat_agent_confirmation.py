@@ -31,10 +31,6 @@ class ConfirmationMixin:
         'retry_development_job', 'run_candidate_tests',
         'approve_candidate_job', 'reject_candidate_job',
         'git_commit', 'git_fetch', 'git_pull', 'git_push'})
-    # jobs.submit がasyncioのタスクを作るため、ループ上で実行する操作。
-    _LOOP_BOUND = frozenset({
-        'submit_development_job', 'submit_candidate_patch',
-        'retry_development_job'})
 
     def _approval(self, scope, turn, tool, args, summary, body=None):
         """承認済みの実行なら None、まだなら承認要求の内容を返す。
@@ -72,8 +68,7 @@ class ConfirmationMixin:
             state=lambda: target_state(
                 tool, args, self.jobs, self.git_for)[0],
             content=content, chat_id=turn.get('chat_id'),
-            turn_id=turn.get('turn_id'), connection=connection,
-            on_loop=tool in self._LOOP_BOUND)
+            turn_id=turn.get('turn_id'), connection=connection)
         return self._approval_result(record)
 
     @staticmethod

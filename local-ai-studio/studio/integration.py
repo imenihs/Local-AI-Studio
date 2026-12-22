@@ -11,6 +11,7 @@ from fastapi import HTTPException,Request
 from fastapi.responses import JSONResponse,Response
 from .jobs import Jobs
 from .version import APP_VERSION
+from .tool_lanes import EXTERNAL_SECONDS, LANES, install as install_lanes, off_loop, refusal
 from .workflows import Workflows
 from .vram import measure,load_probe,model_identity
 from .vram_policy import select_verified_context
@@ -36,7 +37,7 @@ from .approvals_api import install_approvals
 from .user_auth import is_admin_session
 from .resource_grants_api import install_resource_grants
 from .context import ceiling
-from .mcp_tools import build_mcp_tools
+from .mcp_tools import build_mcp_tools, mcp_lane, mcp_limit
 from .loop_watchdog import WATCHDOG as LOOP_WATCHDOG
 from .delegate_service import DelegateService
 from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure, ROLES as DELEGATION_ROLES, classify_delegate_failure, delegate_failure_message, model_for as delegation_model, new_partial_sink, partial_answer_of, validate_override)
@@ -49,6 +50,7 @@ from fastapi.responses import FileResponse
 # ask はモデル呼び出し、probe/gpu_lock はVRAM計測用で、未提供なら
 # 該当機能は503で明示的に無効化される（黙って動いたふりをしない）。
 def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
+    install_lanes(app)
     remote=RemoteService(base,config)
     jobs=Jobs(db,base,config,ask,remote_service=remote)
     # 秘密鍵ファイルの所在だけを列挙する（中身はここでは読まない）。
@@ -237,7 +239,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     async def gpu():
         vm=config.get('vram_management',{})
         result=await measure(url,vm.get('gpu_index',0) if isinstance(vm,dict) else 0)
-        store_measurement(result)
+        await LANES.run('control','VRAM記録',store_measurement,result)
         return result
     # 専門家委任・Web取得は studio/delegate_service.py（設計ID Rで分割）。
     delegate_service=DelegateService(config,base,ask,jobs)
@@ -258,7 +260,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 未検証の上限を「検証済み」と表示しない。
     async def refresh_policy():
         vm=config.get('vram_management',{});vm=vm if isinstance(vm,dict) else {};now=time.time()
-        with closing(db()) as c:rows=[r[0] for r in c.execute('SELECT measurement FROM vram_measurements ORDER BY id DESC LIMIT 1000')]
+        def read():
+            with closing(db()) as c:return [r[0] for r in c.execute('SELECT measurement FROM vram_measurements ORDER BY id DESC LIMIT 1000')]
+        rows=await LANES.run('work','VRAM記録の読取',read)
         records=[r for r in (_measurement_record(row) for row in rows) if r is not None]
         corrupt=len(rows)-len(records)
         full=[r for r in records if r.get('probe_kind')=='full_context_validation']
@@ -350,7 +354,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except DelegateFailure as e:raise HTTPException(400,_delegate_failure_result(e))
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/verify')
-    async def verify(p:dict):
+    @off_loop('work','verify_code')
+    def verify(p:dict):
         _require_capability('verify_code')
         if not isinstance(p.get('name'),str) or not isinstance(p.get('text'),str) or len(p['text'])>200000:raise HTTPException(400,'name and bounded text required')
         return verify_text(p['name'],p['text'])
@@ -365,17 +370,20 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         try:return jobs.read_source(p.get('workspace','self'),p.get('file'),p.get('start',1),p.get('end',120))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs',status_code=202)
-    async def submit(p:dict,request:Request):
+    @off_loop('work','submit_development_job')
+    def submit(p:dict,request:Request):
         _require_capability('submit_development_job');_require_resource('submit_development_job',p)
         payload,owner_id=_execution_payload(request,p)
         try:return jobs.submit(payload,owner_id=owner_id)
         except (ValueError,KeyError,OSError) as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/jobs/{id}')
+    @off_loop('control','get_development_job')
     def status(id:str,request:Request):
         _require_own_job(request,id);_require_capability('get_development_job');_require_job_resource('get_development_job',id)
         try:return jobs.get(id)
         except KeyError:raise HTTPException(404,'Unknown job')
     @app.get('/api/v1/dev/jobs')
+    @off_loop('control','list_development_jobs')
     def list_jobs(request:Request,limit:int=30,offset:int=0,status:str|None=None,q:str|None=None):
         p=_individual(request)
         # 個別ユーザーで本人IDが無い場合は全件へ倒さず閉じる。
@@ -388,13 +396,15 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                              owner_id=p['user_id'] if p else None)
         except ValueError as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/jobs/{id}/events')
+    @off_loop('control','get_development_events')
     def job_events(id:str,request:Request,after:int=0,limit:int=100):
         _require_own_job(request,id);_require_capability('get_development_events');_require_job_resource('get_development_events',id)
         try:return jobs.events(id,after,limit)
         except KeyError:raise HTTPException(404,'Unknown job')
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs/{id}/retry',status_code=202)
-    async def retry(id:str,p:dict,request:Request):
+    @off_loop('work','retry_development_job')
+    def retry(id:str,p:dict,request:Request):
         _require_own_job(request,id);_require_capability('retry_development_job');_require_job_resource('retry_development_job',id,p if isinstance(p,dict) else None)
         if _individual(request) is not None:
             if p.get('confirm') is not True:raise HTTPException(400,'実行前確認が必要です（confirm=true）')
@@ -415,31 +425,39 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     @app.get('/api/v1/dev/health')
     # ヘルス情報は有効化フラグや件数などのメタ情報のみを返し、
     # 鍵や設定値そのものは含めない。外部から到達範囲を確認するための面。
+    @off_loop('control','get_development_health')
+    def health_api():
+        return health()
     def health():
-        return {'version':APP_VERSION,'development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':effective_permission(config.get('development',{}),'allow_source_read'),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':effective_permission(config.get('development',{}),'allow_supervisor_patch'),'deterministic_patch_enabled':jobs.deterministic_patch_enabled(),'auto_promote_enabled':effective_permission(config.get('development',{}),'allow_auto_promote'),'mcp_restart_enabled':control.restart_enabled(),'supervisor_patch_max_files':jobs.supervisor_patch_max_files(),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch','deterministic_patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'git_pull_enabled':git.settings()[0] and git.pull_enabled(),'git_push_enabled':git.settings()[0] and git.push_enabled(),'web_tools':['read_web_page','summarize_web_page','fetch_url_raw'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config),'permissions':permission_status(config),'capability_registry':capability_registry_summary(config,[t['name'] for t in build_mcp_tools()],extra_known_resources=remote.agent_resource_ids()[0],known_error=remote.agent_resource_ids()[1],extra_known_principals=_known_principals()[0],principal_known_error=_known_principals()[1]),'full_regression':full_regression_summary(base),'work_branch_configured':bool(str(config.get('development',{}).get('work_branch') or '').strip()),'record_stores':delegate_service.record_health(),'delegation':{'models':[{'alias':a,'thinking_supported':a in config.get('thinking_models',['qwen','gemma'])} for a in sorted(config.get('models',{}))],'role_models':{r:delegation_model(r,config) for r in DELEGATION_ROLES if _role_model_ok(r,config)}},'remote':remote.status()}
+        return {'version':APP_VERSION,'tool_lanes':LANES.snapshot(),'development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':effective_permission(config.get('development',{}),'allow_source_read'),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':effective_permission(config.get('development',{}),'allow_supervisor_patch'),'deterministic_patch_enabled':jobs.deterministic_patch_enabled(),'auto_promote_enabled':effective_permission(config.get('development',{}),'allow_auto_promote'),'mcp_restart_enabled':control.restart_enabled(),'supervisor_patch_max_files':jobs.supervisor_patch_max_files(),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch','deterministic_patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'git_pull_enabled':git.settings()[0] and git.pull_enabled(),'git_push_enabled':git.settings()[0] and git.push_enabled(),'web_tools':['read_web_page','summarize_web_page','fetch_url_raw'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config),'permissions':permission_status(config),'capability_registry':capability_registry_summary(config,[t['name'] for t in build_mcp_tools()],extra_known_resources=remote.agent_resource_ids()[0],known_error=remote.agent_resource_ids()[1],extra_known_principals=_known_principals()[0],principal_known_error=_known_principals()[1]),'full_regression':full_regression_summary(base),'work_branch_configured':bool(str(config.get('development',{}).get('work_branch') or '').strip()),'record_stores':delegate_service.record_health(),'delegation':{'models':[{'alias':a,'thinking_supported':a in config.get('thinking_models',['qwen','gemma'])} for a in sorted(config.get('models',{}))],'role_models':{r:delegation_model(r,config) for r in DELEGATION_ROLES if _role_model_ok(r,config)}},'remote':remote.status()}
     @app.post('/api/v1/dev/workflows',status_code=202)
-    async def submit_workflow(p:dict):
+    @off_loop('work','submit_development_workflow')
+    def submit_workflow(p:dict):
         _require_capability('submit_development_workflow');_require_resource('submit_development_workflow',p)
         try:return workflows.submit(p)
         except (ValueError,OSError,KeyError) as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/workflows')
+    @off_loop('control','list_development_workflows')
     def list_workflows(limit:int=30,offset:int=0):
         _require_capability('list_development_workflows')
         try:return workflows.list(limit,offset)
         except ValueError as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/workflows/{id}')
+    @off_loop('control','get_development_workflow')
     def get_workflow(id:str):
         _require_capability('get_development_workflow');_require_resource('get_development_workflow',{'id':id})
         try:return workflows.get(id)
         except KeyError:raise HTTPException(404,'Unknown workflow')
     @app.post('/api/v1/dev/workflows/{id}/resume',status_code=202)
-    async def resume_workflow(id:str):
+    @off_loop('work','resume_development_workflow')
+    def resume_workflow(id:str):
         _require_capability('resume_development_workflow');_require_resource('resume_development_workflow',{'id':id})
         try:return workflows.resume(id)
         except KeyError:raise HTTPException(404,'Unknown workflow')
         except ValueError as e:raise HTTPException(400,str(e))
     @app.delete('/api/v1/dev/workflows/{id}')
-    async def cancel_workflow(id:str):
+    @off_loop('control','cancel_development_workflow')
+    def cancel_workflow(id:str):
         _require_capability('cancel_development_workflow');_require_resource('cancel_development_workflow',{'id':id})
         try:return workflows.cancel(id)
         except KeyError:raise HTTPException(404,'Unknown workflow')
@@ -480,9 +498,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if p.get('confirm') is not True:
             raise HTTPException(400,'正式反映には差分確認後の確認（confirm=true）が必要です')
         try:
-            result=await asyncio.to_thread(promote_candidate,base,id,p.get('diff_hash'))
+            result=await LANES.run('work','release.apply',promote_candidate,base,id,p.get('diff_hash'),limit=None)
         except KeyError:raise HTTPException(404,'Unknown job')
-        except (ValueError,RuntimeError,OSError) as e:raise HTTPException(400,str(e)[:1000])
+        except (ValueError,RuntimeError,OSError) as e:raise refusal(e)
         jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False))
         return result
     # Web UI git操作。固定操作のみ (状態/差分/ログ/コミット/revert) で、
@@ -510,7 +528,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         try:return git_for(p.get('workspace')).revert(p.get('commit'))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.delete('/api/v1/dev/jobs/{id}')
-    async def cancel(id:str,request:Request):
+    @off_loop('control','cancel_development_job')
+    def cancel(id:str,request:Request):
         _require_own_job(request,id);_require_capability('cancel_development_job');_require_job_resource('cancel_development_job',id)
         try:return jobs.cancel(id)
         except KeyError:raise HTTPException(404,'Unknown job')
@@ -568,7 +587,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             if bundle is None:registered=remote.agent_register(p.get('name'))
             elif isinstance(bundle,dict):registered=remote.agent_register_bundle(p.get('name'),bundle.get('server_url'),bundle.get('workspaces'),bundle.get('test_profiles'),bundle.get('poll_interval_seconds'),bundle.get('heartbeat_interval_seconds'))
             else:raise ValueError('bundle must be an object')
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        except Exception as e:raise refusal(e)
         # トークンは監査ログに残さない。平文はこの応答で一度だけ返す。
         remote_settings.audit('agent_registered',
             {'agent_id':registered['agent_id'],'name':registered['name'],'bundle':bundle is not None},client=_audit_client(request))
@@ -579,7 +598,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if p.get('confirm') is not True:
             raise HTTPException(400,'エージェント失効には内容確認（confirm=true）が必要です')
         try:revoked=remote.agent_revoke(agent_id)
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        except Exception as e:raise refusal(e)
         remote_settings.audit('agent_revoked',{'agent_id':agent_id},client=_audit_client(request))
         return revoked
     @app.post('/api/v1/remote/agents/{agent_id}/rename')
@@ -588,67 +607,67 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if p.get('confirm') is not True:
             raise HTTPException(400,'エージェント名変更には内容確認（confirm=true）が必要です')
         try:renamed=remote.agent_rename(agent_id,p.get('name'))
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        except Exception as e:raise refusal(e)
         remote_settings.audit('agent_renamed',{'agent_id':agent_id,'name':renamed['name']},client=_audit_client(request))
         return renamed
     @app.post('/api/v1/remote/ssh/plan')
     def remote_ssh_plan(p:dict):
         _require_capability('ssh_plan');_require_resource('ssh_plan',p)
         try:return remote.ssh_plan(p['target'],p['job_id'],p.get('files') or [],p.get('profile'),p.get('base_sha'))
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        except Exception as e:raise refusal(e)
     @app.post('/api/v1/remote/ssh/operation')
     async def remote_ssh_operation(p:dict):
         _require_capability('ssh_operation');_require_resource('ssh_operation',p)
-        try:return await asyncio.to_thread(remote.ssh_operation,p['target'],p['operation'],p.get('params'),p.get('job_id'),p.get('base_sha'),p.get('files'))
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        try:return await LANES.run('work','ssh_operation',remote.ssh_operation,p['target'],p['operation'],p.get('params'),p.get('job_id'),p.get('base_sha'),p.get('files'),limit=EXTERNAL_SECONDS)
+        except Exception as e:raise refusal(e)
     @app.get('/api/v1/remote/agent/jobs')
     def remote_agent_jobs(agent_id:str|None=None,status:str|None=None,limit:int=50):
         _require_capability('agent_list_jobs');_require_resource('agent_list_jobs',{'agent_id':agent_id})
         try:return {'jobs':remote.agent_jobs(agent_id,status,limit)}
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        except Exception as e:raise refusal(e)
     @app.post('/api/v1/remote/agent/jobs')
     def remote_agent_submit(p:dict):
         _require_capability('agent_submit_operation');_require_resource('agent_submit_operation',p)
         try:return remote.agent_submit(p['agent_id'],p['operation'],p.get('args'),p.get('operation_id'))
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        except Exception as e:raise refusal(e)
     @app.delete('/api/v1/remote/agent/jobs/{job_id}')
     def remote_agent_cancel(job_id:str):
         _require_capability('agent_cancel_job');_require_resource('agent_cancel_job',{'job_id':job_id})
         try:return remote.agent_cancel(job_id)
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        except Exception as e:raise refusal(e)
     @app.post('/api/v1/remote/github/verify')
     async def remote_github_verify(p:dict):
         _require_capability('github_verify_sha');_require_resource('github_verify_sha',p)
-        try:return await asyncio.to_thread(remote.github_verify,p['source'],p['sha'],p['job_id'],p.get('profile','default'))
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        try:return await LANES.run('work','github_verify',remote.github_verify,p['source'],p['sha'],p['job_id'],p.get('profile','default'),limit=EXTERNAL_SECONDS)
+        except Exception as e:raise refusal(e)
     # B方式の出口実行REST。書き込みは allow_github_write + confirm=true が
     # サービス側で必須（dry_run は事前条件確認のみ）。ロール分類は
     # /api/v1/remote/ 配下として operator の remote カテゴリになる。
     @app.post('/api/v1/remote/github/exit-status')
     async def remote_github_exit_status(p:dict):
         _require_capability('github_exit_status');_require_resource('github_exit_status',p)
-        try:return await asyncio.to_thread(remote.github_exit_status,p['source'],p.get('job_id'),p.get('profile','default'))
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        try:return await LANES.run('work','github_exit_status',remote.github_exit_status,p['source'],p.get('job_id'),p.get('profile','default'),limit=EXTERNAL_SECONDS)
+        except Exception as e:raise refusal(e)
     @app.post('/api/v1/remote/github/branch/create')
     async def remote_github_branch_create(p:dict):
         _require_capability('github_create_work_branch');_require_resource('github_create_work_branch',p)
-        try:return await asyncio.to_thread(remote.github_create_branch,p['source'],p['base_sha'],p['job_id'],p.get('confirm',False),p.get('dry_run',False))
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        try:return await LANES.run('work','github_create_branch',remote.github_create_branch,p['source'],p['base_sha'],p['job_id'],p.get('confirm',False),p.get('dry_run',False),limit=EXTERNAL_SECONDS)
+        except Exception as e:raise refusal(e)
     @app.post('/api/v1/remote/github/pull-request/create')
     async def remote_github_pr_create(p:dict):
         _require_capability('github_create_pull_request');_require_resource('github_create_pull_request',p)
-        try:return await asyncio.to_thread(remote.github_create_pr,p['source'],p['sha'],p['job_id'],p['title'],p.get('body',''),p.get('profile','default'),p.get('confirm',False),p.get('dry_run',False))
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        try:return await LANES.run('work','github_create_pr',remote.github_create_pr,p['source'],p['sha'],p['job_id'],p['title'],p.get('body',''),p.get('profile','default'),p.get('confirm',False),p.get('dry_run',False),limit=EXTERNAL_SECONDS)
+        except Exception as e:raise refusal(e)
     @app.post('/api/v1/remote/github/pull-request/merge')
     async def remote_github_pr_merge(p:dict):
         _require_capability('github_merge_pull_request');_require_resource('github_merge_pull_request',p)
-        try:return await asyncio.to_thread(remote.github_merge_pr,p['source'],p['pr_number'],p['sha'],p['job_id'],p.get('profile','default'),p.get('method','merge'),p.get('confirm',False),p.get('dry_run',False))
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        try:return await LANES.run('work','github_merge_pr',remote.github_merge_pr,p['source'],p['pr_number'],p['sha'],p['job_id'],p.get('profile','default'),p.get('method','merge'),p.get('confirm',False),p.get('dry_run',False),limit=EXTERNAL_SECONDS)
+        except Exception as e:raise refusal(e)
     @app.post('/api/v1/remote/github/branch/delete')
     async def remote_github_branch_delete(p:dict):
         _require_capability('github_delete_work_branch');_require_resource('github_delete_work_branch',p)
-        try:return await asyncio.to_thread(remote.github_delete_branch,p['source'],p.get('sha'),p.get('job_id'),p.get('confirm',False),p.get('dry_run',False))
-        except Exception as e:raise HTTPException(400,str(e)[:1000])
+        try:return await LANES.run('work','github_delete_branch',remote.github_delete_branch,p['source'],p.get('sha'),p.get('job_id'),p.get('confirm',False),p.get('dry_run',False),limit=EXTERNAL_SECONDS)
+        except Exception as e:raise refusal(e)
     # エージェント側からの外向きpolling用。認証はMCP共通キーと分離し、Agent単位トークンで検証する。
     # エージェント用polling面はMCP共通キーと分離し、エージェント単位の
     # トークンで認証する。結果報告はリース所有者確認付きの厳しい側を使う。
@@ -693,14 +712,14 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                     or (decision['gate_mode']=='all' and decision['blocked_gates']) or not decision['confirmation_required'])
     # 確認付き許可の操作をMCPから呼んだときは、実行せず承認要求を返す。
     # 決定は管理者のログインセッションだけが行える（approvals_api.py）。
-    # 対象の状態を調べるのにgitを動かすため、ワーカースレッドで呼ぶ。
+    # 対象の状態を調べるのにgitを動かすため、実行枠で呼ぶ。
     def _mcp_approval(name,args,resources,decision):
         # confirm は「うっかり実行」を防ぐ引数で、依頼側が付けても承認には
         # ならない。人が承認した後は満たされたものとして扱う。
         own_confirm=any(t['name']==name and 'confirm' in t['inputSchema'].get('properties',{}) for t in tools)
         args={k:v for k,v in args.items() if k!='confirm'}
         async def run(_state):
-            again,_,latest=_mcp_authorize(name,args)
+            again,_,latest=await LANES.run('work',name,_mcp_authorize,name,args)
             if _hard_block(latest) and not latest['allowed']:raise ValueError('共通判定で停止: '+'; '.join(latest['reasons']))
             return await _mcp_call(name,{**again,'confirm':True} if own_confirm else again)
         preview=target_state(name,args,jobs,git_for)[1]
@@ -714,19 +733,15 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 'expires_in_seconds':record.get('expires_in_seconds'),
                 'instruction':'Not executed. This operation needs approval by a signed-in administrator in the Studio development page (/dev, section 承認待ち). '
                               'Once approved, the server runs exactly this call once; do not resend it. Poll get_approval_request with approval_request_id for the state and result. confirm=true does not approve it.'}
-    # MCPツールの実処理。判定を済ませてから呼ぶこと。
-    async def _mcp_call(name,args):
-        if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False))
-        elif name=='list_delegation_sessions':result=list_delegation_sessions(args.get('limit',20),args.get('status'))
+    # MCPツールの実処理（§73）。判定を済ませてから呼ぶこと。
+    # 同期ツールは実行枠のスレッドで動かし、戻らなくても他の要求を止めない。
+    def _mcp_sync(name,args):
+        if name=='list_delegation_sessions':result=list_delegation_sessions(args.get('limit',20),args.get('status'))
         elif name=='get_delegation_session':result=get_delegation_session(args.get('session_id'))
         elif name=='list_work_sessions':result=list_work_sessions(args.get('limit',20),args.get('status'))
         elif name=='get_work_session':result=get_work_session(args.get('work_session_id'))
-        elif name=='continue_work_session':result=await continue_work_session(args.get('work_session_id'),args.get('prompt'),role=args.get('role'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),output_format=args.get('output_format','prose'),previous_outcome=args.get('previous_outcome'),previous_outcome_reason=args.get('previous_outcome_reason'))
         elif name=='reject_delegation_session':result=reject_delegation_session(args.get('session_id'),args.get('category'),args.get('text'))
         elif name=='record_delegation_outcome':result=record_delegation_outcome(args.get('session_id'),args.get('outcome'),args.get('reason'))
-        elif name=='cancel_delegation_session':result=await cancel_delegation_session(args.get('session_id'))
-        elif name=='get_vram_status':result=await gpu()
-        elif name=='verify_code':result=await verify(args)
         elif name=='submit_development_job':result=jobs.submit(args)
         elif name=='submit_supervisor_patch':result=jobs.submit({**args,'mode':'deterministic_patch'})
         elif name=='get_development_job':result=jobs.get(args['id'])
@@ -743,16 +758,13 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='studio_status':result=control.status()
         elif name=='get_approval_request':result=approvals.get(args.get('approval_request_id'),SHARED)
         elif name=='studio_restart':result=control.request_restart(args.get('force',False),args.get('reason'),args.get('scope','app'))
-        elif name=='git_status':result=await asyncio.to_thread(git_for(args.get('workspace')).status)
-        elif name=='git_log':result=await asyncio.to_thread(git_for(args.get('workspace')).log,args.get('limit',20),args.get('path'))
-        elif name=='git_diff':result=await asyncio.to_thread(git_for(args.get('workspace')).diff,args.get('paths'),bool(args.get('staged',False)),args.get('commit'),args.get('offset',0),args.get('limit',12000))
-        elif name=='git_commit':result=await asyncio.to_thread(git_for(args.get('workspace')).commit,args.get('paths'),args.get('message'))
-        elif name=='git_fetch':result=await asyncio.to_thread(git_for(args.get('workspace')).fetch)
-        elif name=='git_pull':result=await asyncio.to_thread(git_for(args.get('workspace')).pull)
-        elif name=='git_push':result=await asyncio.to_thread(git_for(args.get('workspace')).push,args.get('confirm',False))
-        elif name=='read_web_page':result=await web_page(args,False)
-        elif name=='summarize_web_page':result=await web_page(args,True)
-        elif name=='fetch_url_raw':result=await web_raw(args)
+        elif name=='git_status':result=git_for(args.get('workspace')).status()
+        elif name=='git_log':result=git_for(args.get('workspace')).log(args.get('limit',20),args.get('path'))
+        elif name=='git_diff':result=git_for(args.get('workspace')).diff(args.get('paths'),bool(args.get('staged',False)),args.get('commit'),args.get('offset',0),args.get('limit',12000))
+        elif name=='git_commit':result=git_for(args.get('workspace')).commit(args.get('paths'),args.get('message'))
+        elif name=='git_fetch':result=git_for(args.get('workspace')).fetch()
+        elif name=='git_pull':result=git_for(args.get('workspace')).pull()
+        elif name=='git_push':result=git_for(args.get('workspace')).push(args.get('confirm',False))
         elif name=='submit_development_workflow':result=workflows.submit(args)
         elif name=='list_development_workflows':result=workflows.list(args.get('limit',30),args.get('offset',0))
         elif name=='get_development_workflow':result=workflows.get(args['id'])
@@ -760,21 +772,33 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='cancel_development_workflow':result=workflows.cancel(args['id'])
         elif name=='get_ide_diagnostics':result=ide_diagnostics()
         elif name=='get_vram_history':result=vram_history()
-        elif name=='get_vram_policy':result=await refresh_policy()
-        elif name=='benchmark_vram':result=await benchmark(args)
         elif name=='remote_status':result=remote.status()
-        elif name=='ssh_operation':result=await asyncio.to_thread(remote.ssh_operation,args['target'],args['operation'],args.get('params'),args.get('job_id'),args.get('base_sha'),args.get('files'))
+        elif name=='ssh_operation':result=remote.ssh_operation(args['target'],args['operation'],args.get('params'),args.get('job_id'),args.get('base_sha'),args.get('files'))
         elif name=='ssh_plan':result=remote.ssh_plan(args['target'],args['job_id'],args.get('files') or [],args.get('profile'),args.get('base_sha'))
         elif name=='agent_submit_operation':result=remote.agent_submit(args['agent_id'],args['operation'],args.get('args'),args.get('operation_id'))
         elif name=='agent_list_jobs':result=remote.agent_jobs(args.get('agent_id'),args.get('status'),args.get('limit',50))
         elif name=='agent_cancel_job':result=remote.agent_cancel(args['job_id'])
-        elif name=='github_verify_sha':result=await asyncio.to_thread(remote.github_verify,args['source'],args['sha'],args['job_id'],args.get('profile','default'))
-        elif name=='github_exit_status':result=await asyncio.to_thread(remote.github_exit_status,args['source'],args.get('job_id'),args.get('profile','default'))
-        elif name=='github_create_work_branch':result=await asyncio.to_thread(remote.github_create_branch,args['source'],args['base_sha'],args['job_id'],args.get('confirm',False),args.get('dry_run',False))
-        elif name=='github_create_pull_request':result=await asyncio.to_thread(remote.github_create_pr,args['source'],args['sha'],args['job_id'],args['title'],args.get('body',''),args.get('profile','default'),args.get('confirm',False),args.get('dry_run',False))
-        elif name=='github_merge_pull_request':result=await asyncio.to_thread(remote.github_merge_pr,args['source'],args['pr_number'],args['sha'],args['job_id'],args.get('profile','default'),args.get('method','merge'),args.get('confirm',False),args.get('dry_run',False))
-        elif name=='github_delete_work_branch':result=await asyncio.to_thread(remote.github_delete_branch,args['source'],args.get('sha'),args.get('job_id'),args.get('confirm',False),args.get('dry_run',False))
+        elif name=='github_verify_sha':result=remote.github_verify(args['source'],args['sha'],args['job_id'],args.get('profile','default'))
+        elif name=='github_exit_status':result=remote.github_exit_status(args['source'],args.get('job_id'),args.get('profile','default'))
+        elif name=='github_create_work_branch':result=remote.github_create_branch(args['source'],args['base_sha'],args['job_id'],args.get('confirm',False),args.get('dry_run',False))
+        elif name=='github_create_pull_request':result=remote.github_create_pr(args['source'],args['sha'],args['job_id'],args['title'],args.get('body',''),args.get('profile','default'),args.get('confirm',False),args.get('dry_run',False))
+        elif name=='github_merge_pull_request':result=remote.github_merge_pr(args['source'],args['pr_number'],args['sha'],args['job_id'],args.get('profile','default'),args.get('method','merge'),args.get('confirm',False),args.get('dry_run',False))
+        elif name=='github_delete_work_branch':result=remote.github_delete_branch(args['source'],args.get('sha'),args.get('job_id'),args.get('confirm',False),args.get('dry_run',False))
         else:raise ValueError('Unknown tool')
+        return result
+    # 生成・外部取得を待つツールだけをループ上で動かす。
+    async def _mcp_call(name,args):
+        if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False))
+        elif name=='continue_work_session':result=await continue_work_session(args.get('work_session_id'),args.get('prompt'),role=args.get('role'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),output_format=args.get('output_format','prose'),previous_outcome=args.get('previous_outcome'),previous_outcome_reason=args.get('previous_outcome_reason'))
+        elif name=='cancel_delegation_session':result=await cancel_delegation_session(args.get('session_id'))
+        elif name=='get_vram_status':result=await gpu()
+        elif name=='verify_code':result=await verify(args)
+        elif name=='read_web_page':result=await web_page(args,False)
+        elif name=='summarize_web_page':result=await web_page(args,True)
+        elif name=='fetch_url_raw':result=await web_raw(args)
+        elif name=='get_vram_policy':result=await refresh_policy()
+        elif name=='benchmark_vram':result=await benchmark(args)
+        else:result=await LANES.run(mcp_lane(name),name,_mcp_sync,name,args,limit=mcp_limit(name))
         return result
     @app.post('/mcp')
     # MCP入口。認証は既存のBearerミドルウェアが担い、ここではOrigin確認、
@@ -818,9 +842,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 # 資源は引数から導出し、導出できない入口は従来判定。
                 # §63: ジョブID入口はジョブ記録から資源を解決する。
                 # 未知・壊れた記録では導出せず従来エラー経路のまま。
-                args,_resources,_decision=_mcp_authorize(name,args)
+                # 判定もDBと登録情報を読むため、ツールと同じ枠で動かす（§73）。
+                args,_resources,_decision=await LANES.run(mcp_lane(name),name,_mcp_authorize,name,args)
                 if _decision['enforcement']=='common' and not _decision['allowed'] and _hard_block(_decision):raise ValueError('共通判定で停止: '+'; '.join(_decision['reasons']))
-                if _decision['confirmation_required'] and not _hard_block(_decision):result=await asyncio.to_thread(_mcp_approval,name,args,_resources,_decision)
+                if _decision['confirmation_required'] and not _hard_block(_decision):result=await LANES.run('work',name,_mcp_approval,name,args,_resources,_decision,limit=EXTERNAL_SECONDS)
                 else:result=await _mcp_call(name,args)
             # 例外は秘匿処理（clean）を通してから返す。エラーメッセージ経由で
             # 鍵や本文が外部へ漏れる経路を塞ぎ、長さにも上限を置く。

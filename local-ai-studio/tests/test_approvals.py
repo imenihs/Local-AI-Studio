@@ -16,6 +16,7 @@ from approval_helpers import approve, make_service, session
 from studio.approvals import ApprovalError
 from studio.git_tools import make_git_tools
 from studio.ownership import SHARED, Scope
+from studio.tool_lanes import NoResponse
 from test_chat_agent_stage3 import (ADMIN, CONFIG, FakeAudit, OPERATOR,
                                     make_tools, turn)
 
@@ -83,6 +84,17 @@ class DecisionTest(unittest.TestCase):
         for event in ('approval_requested', 'approval_decided',
                       'approval_finished'):
             self.assertIn(event, events)
+
+    def test_no_response_is_unknown_not_failed(self):
+        # 戻らなかった処理は続いている可能性があるので、失敗と断定しない。
+        rid = self.ask()
+
+        async def stuck(_state):
+            raise NoResponse('戻りませんでした')
+        self.service._live[rid]['run'] = stuck
+        record = approve(self.service, rid, session(ADMIN))
+        self.assertEqual(record['status'], 'unknown')
+        self.assertIn('戻りませんでした', record['reason'])
 
     def test_concurrent_execution_consumes_once(self):
         rid = self.ask()

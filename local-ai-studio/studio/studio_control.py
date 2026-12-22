@@ -19,12 +19,14 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
 from .permission_status import effective_permission
 from .remote_ops.masking import mask_secrets
+from .tool_lanes import spawn
 from .version import APP_VERSION
 
 # 再起動監査ログ (mcp-restart.log) のサイズ上限。超えたら .1 へ退避し
@@ -55,6 +57,7 @@ class StudioControl:
         self._exit = exit_process or os._exit
         self._delay = delay_seconds
         self._restart_scheduled = False
+        self._restart_lock = threading.Lock()
 
     # --- 設定・状態 ---
     def restart_enabled(self):
@@ -244,10 +247,13 @@ class StudioControl:
                      'reason': reason, 'active_jobs': job_ids,
                      'active_workflows': workflow_ids,
                      'version': APP_VERSION})
-        self._restart_scheduled = True
+        # 確認と予約の間に別の要求が入らないようにする（§73で要求は並行する）。
+        with self._restart_lock:
+            if self._restart_scheduled:
+                raise ValueError('Restart already scheduled')
+            self._restart_scheduled = True
         try:
-            asyncio.get_running_loop().create_task(
-                self._restart_after_response(scope))
+            spawn(lambda: self._restart_after_response(scope))
         except RuntimeError:
             self._restart_scheduled = False
             raise ValueError('Restart requires a running event loop')

@@ -8,6 +8,7 @@ from fastapi import HTTPException, Request
 
 from .approvals import ApprovalError
 from .ownership import request_scope
+from .tool_lanes import LANES, off_loop
 
 
 def install_approvals(app, service):
@@ -19,6 +20,7 @@ def install_approvals(app, service):
             'X-Error-Code': e.code})
 
     @app.get('/api/v1/dev/approval-requests')
+    @off_loop('control', '承認要求の一覧')
     def approval_list(request: Request, chat_id: str | None = None,
                       open_only: bool = False, limit: int = 50):
         return {'requests': service.list(
@@ -26,6 +28,7 @@ def install_approvals(app, service):
             open_only, limit)}
 
     @app.get('/api/v1/dev/approval-requests/{request_id}')
+    @off_loop('control', '承認要求の照会')
     def approval_detail(request: Request, request_id: str):
         try:
             return service.get(request_id, request_scope(request),
@@ -36,8 +39,9 @@ def install_approvals(app, service):
     @app.post('/api/v1/dev/approval-requests/{request_id}/decision')
     async def approval_decision(request: Request, request_id: str, p: dict):
         try:
-            record = service.decide(request_id, p.get('decision'),
-                                    p.get('digest'), principal(request))
+            record = await LANES.run(
+                'control', '承認の決定', service.decide, request_id,
+                p.get('decision'), p.get('digest'), principal(request))
         except ApprovalError as e:
             fail(e)
         if record['status'] == 'approved':

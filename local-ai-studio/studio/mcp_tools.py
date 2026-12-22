@@ -5,6 +5,8 @@
 additionalProperties=False で未知引数を拒否し、スキーマ外の項目で
 権限や対象範囲を広げられないようにする。
 """
+from .tool_lanes import EXTERNAL_SECONDS, LOCAL_SECONDS
+
 
 
 def build_mcp_tools():
@@ -79,3 +81,26 @@ def build_mcp_tools():
     # （localhost/LAN/VPN、config_allowed_networks）直接アクセス、または
     # admin ユーザセッション（中継経由の署名付きユーザ申告含む）の場合だけ
     return tools
+
+
+# 状態確認・取消・復旧のツール。戻らない作業ツールが作業用の枠を使い切っても
+# 受け付けられるよう、別の枠で動かす（§73、tool_lanes.py）。
+CONTROL_TOOLS = frozenset({
+    'get_development_health', 'studio_status', 'studio_restart',
+    'get_development_job', 'list_development_jobs', 'get_development_events',
+    'cancel_development_job', 'list_development_workflows',
+    'get_development_workflow', 'cancel_development_workflow',
+    'list_delegation_sessions', 'get_delegation_session',
+    'cancel_delegation_session', 'list_work_sessions', 'get_work_session',
+    'get_approval_request', 'get_vram_status', 'remote_status',
+    'agent_list_jobs', 'agent_cancel_job'})
+
+
+def mcp_lane(name):
+    return 'control' if name in CONTROL_TOOLS else 'work'
+
+
+def mcp_limit(name):
+    """応答なしと判断するまでの秒数。外部コマンドを動かすものだけ長い。"""
+    external = name.startswith(('git_', 'github_')) or name == 'ssh_operation'
+    return EXTERNAL_SECONDS if external else LOCAL_SECONDS

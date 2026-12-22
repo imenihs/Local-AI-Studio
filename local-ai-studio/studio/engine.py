@@ -31,6 +31,7 @@ from .runtime import Incomplete, MODES, SYSTEM, URL
 from .schemas import Policy
 from .storage import normalize_chat_title
 from .telemetry import current as development_trace
+from .tool_lanes import LANES, LaneBusy, NoResponse
 from .engine_inference import install as install_inference
 from .web_sources import sources_for as web_sources_for  # noqa: F401 互換再輸出
 
@@ -113,13 +114,12 @@ def install(S):
                     elif persist:
                         raise ValueError('チャットを取得できません。')
                     # SSH待ちの間に他のチャットの推論を止めない。
-                    result=await asyncio.wait_for(
-                        asyncio.to_thread(agent.execute,scope,'ssh_operation',operation,turn=turn),
-                        agent_cfg['tool_timeout_seconds'])
+                    result=await LANES.run('work','ssh_operation',agent.execute,scope,'ssh_operation',operation,
+                                           limit=agent_cfg['tool_timeout_seconds'],turn=turn)
                     ssh_files=_ssh_root_instructions(result)
                     if instruction_file and instruction_file not in ssh_files:
                         raise ValueError(f'{instruction_file} がルートに見つかりませんでした。')
-                except asyncio.TimeoutError:
+                except NoResponse:
                     reason='指示書の取得がタイムアウトしました。'
                 except Exception as failure:
                     reason=str(failure) or type(failure).__name__
@@ -387,17 +387,16 @@ def install(S):
                                                     'previous_result':executed_reads[signature]}
                                         else:
                                           try:
-                                            # ジョブ投入・再試行は asyncio タスク生成を伴うため
-                                            # イベントループ上で実行する（検証＋登録のみ）。
-                                            # それ以外はスレッドで実行しタイムアウトを掛ける。
+                                            # どのツールもループの外の実行枠で動かし、時間を
+                                            # 区切る（§73）。ジョブ投入もタスク生成だけが
+                                            # ループへ戻る。
                                             # 承認が要る操作はここでは要求の登録だけで、実行は
                                             # 承認窓口（approvals.py）が本人の決定後に行う（§72）。
-                                            if name in ('submit_development_job','submit_candidate_patch','retry_development_job'):
-                                                result=agent.execute(scope,name,args,turn=turn) if agent_accepts_turn else agent.execute(scope,name,args)
-                                            else:
-                                                result=await asyncio.wait_for(asyncio.to_thread(agent.execute,scope,name,args,turn) if agent_accepts_turn else asyncio.to_thread(agent.execute,scope,name,args),agent_cfg['tool_timeout_seconds'])
-                                          except asyncio.TimeoutError:
-                                            result={'error':f"ツール実行が{agent_cfg['tool_timeout_seconds']}秒でタイムアウトしました（処理自体は継続している可能性があり、結果は破棄しました）"}
+                                            result=await LANES.run('work',name,agent.execute,scope,name,args,*((turn,) if agent_accepts_turn else ()),limit=agent_cfg['tool_timeout_seconds'])
+                                          except NoResponse:
+                                            result={'error':f"ツール実行が{agent_cfg['tool_timeout_seconds']}秒でタイムアウトしました（処理自体は継続している可能性があり、結果は破棄しました）。変更を伴う操作は、対象の状態を確認してからやり直してください"}
+                                          except LaneBusy as e:
+                                            result={'error':str(e)}
                                     if isinstance(result,dict) and result.get('status')=='no_progress':status='error'
                                     elif isinstance(result,dict) and result.get('error'):status='error'
                                     elif isinstance(result,dict) and result.get('status')=='confirmation_required':status='confirmation_required'

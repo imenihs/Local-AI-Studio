@@ -5,9 +5,10 @@
   ウェイ）は生きて 504 を返し続け、Studio から Ollama への毎分の状態確認も
   止まっていた。GPU 待ちではなく、本体のイベントループが止まっていたと
   推定されるが、どの処理で止まったかを示す記録が無かった。
-- MCP の同期ツールはイベントループのスレッド上で直接動くため、1つが戻らない
-  だけで health・状態確認・取消まで全部止まる。止まった瞬間の各スレッドの
-  スタックがあれば、原因の行を推測なしに特定できる。
+- 当時は MCP の同期ツールがループのスレッド上で直接動き、1つが戻らないだけで
+  health・状態確認・取消まで全部止まった（0.34.71 で実行枠 tool_lanes.py へ
+  移した）。ループ自体が止まる場合に備え、監視は続ける。止まった瞬間の各
+  スレッドのスタックがあれば、原因の行を推測なしに特定できる。
 
 仕組み:
 - ループ上の心拍タスクが一定間隔で時刻を更新する。
@@ -93,6 +94,10 @@ class LoopWatchdog:
         elapsed = self.clock() - started
         if elapsed >= self.threshold:
             self._write(f'[slow] {kind} {name} {elapsed:.1f}s outcome={outcome}')
+
+    def note(self, text):
+        """実行枠（tool_lanes）の応答なし等を同じログへ残す。"""
+        self._write(text)
 
     def in_flight(self):
         now = self.clock()

@@ -5,12 +5,13 @@
 親候補の基準確認）をここに集約し、前提不足のジョブは投入時点で弾く。
 実行そのものは runner.py が担い、ここは検証とキュー投入まで。
 """
-import asyncio, json, re, sqlite3, time, uuid
+import json, re, sqlite3, time, uuid
 from contextlib import closing
 from ..delegation import apply_edits
 from ..full_regression import is_docs_only
 from ..permission_status import effective_permission
 from ..test_runner import resolve_test_profile
+from ..tool_lanes import admission, can_spawn, spawn
 from ..remote_ops.protocol import MAX_FILES_PER_OP
 from .paths import (DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
                     is_regression_test, require_editable_file, safe_name, source_path)
@@ -35,6 +36,12 @@ class JobSubmitMixin:
             if req.get('mode') not in PATCH_MODES:req.pop('patches',None)
         req['retry_of']=id
         return self.submit(req,owner_id=req.get('owner_id'))
+    # 実行タスクを作り、同時に実行中一覧へ載せる。受付は実行枠の
+    # スレッドで動くため、タスク生成だけを元のループへ頼む（§73）。
+    def _start(self,id,root,request):
+        def register(task):
+            self.active[id]=task;task.add_done_callback(lambda _:self.active.pop(id,None))
+        spawn(lambda:self.run_timed(id,root,request),register)
     # 冪等キーの既存ジョブを返す共通口。queued のまま実行タスクが
     # このプロセスに無い場合（投入直後の異常終了・別プロセス投入）
     # は、保存済み要求で実行を再開する。実行開始claim（queued→
@@ -45,14 +52,12 @@ class JobSubmitMixin:
         if not old:return None
         if old[0]!=fingerprint:raise ValueError('client_request_id reused with different request')
         row=self.get(old[1])
-        if row['status']=='queued' and row['id'] not in self.active:
+        # 実行ループ外からの照会では再開せず、次回の再送に委ねる。
+        if row['status']=='queued' and row['id'] not in self.active and can_spawn():
             try:
-                asyncio.get_running_loop()
                 req=self.raw_request(row['id']);root=self.workspace_root(req.get('workspace','self'))
-                task=asyncio.create_task(self.run_timed(row['id'],root,req));self.active[row['id']]=task;task.add_done_callback(lambda _:self.active.pop(row['id'],None))
+                self._start(row['id'],root,req)
                 self.events_store.add(row['id'],'resumed_queued')
-            except RuntimeError:
-                pass  # 実行ループ外からの照会。再開は次回再送に委ねる
             except Exception as e:
                 try:self.events_store.add(row['id'],'resume_failed',error=self.events_store.clean(str(e))[:1000])
                 except Exception:pass
@@ -206,28 +211,34 @@ class JobSubmitMixin:
             request['owner_id']=owner_id
         if key:request['client_request_id']=key
         id=uuid.uuid4().hex
-        try:
-            with closing(self.db()) as c:
-                # 予約・ジョブ行・束縛・冪等キーは同一トランザクションで
-                # 確定させる。どれか失敗すれば全体rollbackし、予約だけ・
-                # ジョブだけが残る状態を作らない。同時投入の競合では
-                # 主キー制約が最後の防壁になる。
-                c.execute('BEGIN IMMEDIATE')
-                if owner_id is not None:
-                    # grants実体はJobs初期化時に構築済み。tx内で新規構築すると
-                    # 別接続のBEGIN IMMEDIATEが自txと競合しdatabase is lockedになる。
-                    reservations=self.grants._reserve_in_tx(c,owner_id,[workspace],f'job:{id}')
-                c.execute('INSERT INTO dev_jobs VALUES (?,?,?,?,?,?,?,?)',(id,'queued','queued',json.dumps(request,ensure_ascii=False),None,None,time.time(),time.time()))
-                if owner_id is not None:self.grants.bind_job_in_tx(c,owner_id,reservations,id)
-                if key:c.execute('INSERT INTO dev_request_ids VALUES (?,?,?)',(key,fingerprint,id))
-                c.commit()
-        except sqlite3.IntegrityError:
-            # 受付検証の間に同一キーの投入が先に確定した。自分の
-            # ジョブ行はロールバック済みなので、既存ジョブを
-            # duplicate として返す（内容違いは明示拒否）。
+        with admission(self.admission,'ジョブ'):
+            # 待つ間に同じキーの投入が確定していれば、満杯より先に既存を返す。
             if key:
                 duplicate=self._duplicate_result(key,fingerprint)
                 if duplicate:return duplicate
-            raise
-        self.events_store.add(id,'queued',mode=mode,files=files+new_files,parent_job_id=parent_id,retry_of=request.get('retry_of'),remote=({k:remote_spec[k] for k in ('method','target','profile','base_sha')} if remote_spec else None))
-        task=asyncio.create_task(self.run_timed(id,root,request));self.active[id]=task;task.add_done_callback(lambda _:self.active.pop(id,None));return {'id':id,'status':'queued'}
+            if len(self.active)>=max(1,min(16,int(cfg.get('max_queued_jobs',4)))):raise ValueError('Development queue full')
+            try:
+                with closing(self.db()) as c:
+                    # 予約・ジョブ行・束縛・冪等キーは同一トランザクションで
+                    # 確定させる。どれか失敗すれば全体rollbackし、予約だけ・
+                    # ジョブだけが残る状態を作らない。同時投入の競合では
+                    # 主キー制約が最後の防壁になる。
+                    c.execute('BEGIN IMMEDIATE')
+                    if owner_id is not None:
+                        # grants実体はJobs初期化時に構築済み。tx内で新規構築すると
+                        # 別接続のBEGIN IMMEDIATEが自txと競合しdatabase is lockedになる。
+                        reservations=self.grants._reserve_in_tx(c,owner_id,[workspace],f'job:{id}')
+                    c.execute('INSERT INTO dev_jobs VALUES (?,?,?,?,?,?,?,?)',(id,'queued','queued',json.dumps(request,ensure_ascii=False),None,None,time.time(),time.time()))
+                    if owner_id is not None:self.grants.bind_job_in_tx(c,owner_id,reservations,id)
+                    if key:c.execute('INSERT INTO dev_request_ids VALUES (?,?,?)',(key,fingerprint,id))
+                    c.commit()
+            except sqlite3.IntegrityError:
+                # 受付検証の間に同一キーの投入が先に確定した。自分の
+                # ジョブ行はロールバック済みなので、既存ジョブを
+                # duplicate として返す（内容違いは明示拒否）。
+                if key:
+                    duplicate=self._duplicate_result(key,fingerprint)
+                    if duplicate:return duplicate
+                raise
+            self.events_store.add(id,'queued',mode=mode,files=files+new_files,parent_job_id=parent_id,retry_of=request.get('retry_of'),remote=({k:remote_spec[k] for k in ('method','target','profile','base_sha')} if remote_spec else None))
+            self._start(id,root,request);return {'id':id,'status':'queued'}

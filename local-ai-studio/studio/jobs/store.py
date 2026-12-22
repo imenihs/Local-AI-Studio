@@ -5,7 +5,7 @@ SQLite への保存（dev_jobs 等のテーブル作成・更新）と、状態�
 表示用派生情報（失敗分類・モデル無通信時間・次の行動）の組み立てを担う。
 受付検証は submit.py、実行は runner.py が担当し、ここは保存と読み出しだけ。
 """
-import asyncio, json, re, time
+import asyncio, json, re, threading, time
 from pathlib import Path
 from contextlib import closing
 from ..inference import MODEL_IDLE_TIMEOUT_SECONDS
@@ -63,7 +63,7 @@ def _category_fields(status,stage,promotion_status=None):
 
 class JobStoreMixin:
     def __init__(self,db,base,config,ask,remote_service=None):
-        self.db=db;self.base=base;self.config=config;self.ask=ask;self.active={};self.run_gate=asyncio.Lock();self.events_store=Events(db,config,base)
+        self.db=db;self.base=base;self.config=config;self.ask=ask;self.active={};self.admission=threading.Lock();self.run_gate=asyncio.Lock();self.events_store=Events(db,config,base)
         # リモート固定操作列の実行口。統合側からは設定保存と共有する
         # RemoteService 実体を注入し、テストでは差し替えられる。
         # 未注入時は config から構築する（構築自体に接続副作用はない）。

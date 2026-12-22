@@ -23,6 +23,7 @@ from contextlib import closing
 
 from .capability_principals import (current_principal_ids,
                                     use_principal_ids)
+from .tool_lanes import EXTERNAL_SECONDS, LANES, NoResponse
 from .user_auth import INDIVIDUAL_KINDS
 
 # 単発承認の有効期限（CAPABILITY_AUTH_DESIGN §5 の既定）。
@@ -39,7 +40,7 @@ STATUS_LABELS = {
     'invalidated': '失効（未実行）',
     'cancelled': '取消（未実行）',
     'interrupted': '再起動で失効（未実行）',
-    'unknown': '実行中に再起動した（結果不明）',
+    'unknown': '結果不明（終わったか確認できない）',
 }
 # 結果の全文を保持する件数と、DBへ残す抜粋の文字数。抜粋はチャットの
 # ツール結果表示（engine）と同じ2000字で、超えたことは明示する。
@@ -264,13 +265,11 @@ class ApprovalService:
     # --- 登録・照会 ---
     def request(self, *, entry, scope, tool, args, summary, run,
                 operation_id=None, resources=(), state=None, content='',
-                chat_id=None, turn_id=None, connection=None,
-                on_loop=False):
+                chat_id=None, turn_id=None, connection=None):
         """承認要求を登録し、公開形で返す。実行はしない。
 
         state は「今の対象の状態」を返す関数。run は承認後に呼ぶ関数で、
-        対象の状態を1つ受け取る。on_loop=True はイベントループ上で動かす
-        （asyncioのタスクを作る操作のため）。
+        対象の状態を1つ受け取る。
         """
         digest = call_digest(tool, args, connection)
         current = state() if state is not None else {}
@@ -308,7 +307,7 @@ class ApprovalService:
                 'expires': now + TTL_SECONDS, 'status': 'pending'}
             self._live[row['id']] = {
                 'scope': scope, 'state': state, 'run': run,
-                'on_loop': on_loop, 'content': self._clean(content),
+                'content': self._clean(content),
                 'principals': current_principal_ids()}
             try:
                 with closing(self.db()) as c:
@@ -458,7 +457,9 @@ class ApprovalService:
         # 実行中の共通判定は、承認者ではなく要求した主体で行う。
         with use_principal_ids(live['principals'] if live else []):
             try:
-                problem = await asyncio.to_thread(self._precheck, row, live)
+                problem = await LANES.run(
+                    'work', '承認の照合', self._precheck, row, live,
+                    limit=EXTERNAL_SECONDS)
             except Exception as e:
                 problem = ('failed', '実行前の照合に失敗したため実行して'
                            'いません: ' + (str(e) or type(e).__name__)[:500])
@@ -471,15 +472,12 @@ class ApprovalService:
             result, reason, status = None, None, 'executed'
             try:
                 bound = json.loads(row['state'])
-                if live['on_loop'] or inspect.iscoroutinefunction(
-                        live['run']):
-                    # 待つ前の処理オブジェクトを result へ入れない。例外で
-                    # 終わったときに残ると、状態の照会まで失敗する。
-                    started = live['run'](bound)
-                    result = await started \
-                        if inspect.isawaitable(started) else started
+                if inspect.iscoroutinefunction(live['run']):
+                    result = await live['run'](bound)
                 else:
-                    result = await asyncio.to_thread(live['run'], bound)
+                    # 承認後の処理は背景で待つので、時間では打ち切らない。
+                    result = await LANES.run(
+                        'work', row['tool'], live['run'], bound, limit=None)
                 if isinstance(result, dict) and result.get('error'):
                     status, reason = 'failed', str(result['error'])[:1000]
             except asyncio.CancelledError:
@@ -487,6 +485,9 @@ class ApprovalService:
                              '実行が中断されました。対象の状態を確認して'
                              'ください', None)
                 raise
+            except NoResponse as e:
+                # 続いている可能性があるものを、失敗とは断定しない。
+                status, reason = 'unknown', str(e)
             except Exception as e:
                 status = 'failed'
                 reason = (str(e) or type(e).__name__)[:1000]

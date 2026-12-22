@@ -15,6 +15,7 @@ from ..project_instructions import collect_instructions
 from ..telemetry import Trace, current
 from ..test_runner import (resolve_test_profile, run_test_profile,
                            snapshot_self, snapshot_workspace)
+from ..tool_lanes import cancel_task
 from ..verification import verify_candidate
 from .paths import (DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
                     is_regression_test, source_path)
@@ -440,5 +441,5 @@ class JobRunnerMixin:
         # cancelled にしておけば後続のclaimで実行されない。
         if self.update(id,status='cancelled',stage='cancelled'):
             t=self.active.get(id)
-            if t:t.cancel()
+            if t:cancel_task(t)
         return self.get(id)
