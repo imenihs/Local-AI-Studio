@@ -29,9 +29,8 @@ from .access_audit import configured_retention
 from .audit_sources import SOURCES, collect
 from .capability_registry import require_operation_switch
 from .remote_ops import mask_secrets
-from .remote_settings import SettingsError, require_allowed_client
+from .settings_gate import require_settings_access
 from .retention import DEFAULT_AUDIT_RETENTION_DAYS
-from .user_auth import is_admin_session
 
 # 応答へ出す項目の許可リスト。ファイルに余分なキーがあっても出さない。
 _ENTRY_FIELDS = ('ts', 'event', 'operation', 'job_id', 'target',
@@ -140,27 +139,8 @@ def search_audit(base, config, params, store=None):
 
 
 def require_audit_admin(request, config):
-    """admin セッション／許可ネットワーク直接だけを通す（backup と同型）。"""
-    from fastapi import HTTPException
-
-    principal = getattr(request.state, 'principal', None) or {}
-    if is_admin_session(principal):
-        return
-    if principal.get('kind') in ('gateway_user', 'gateway_key'):
-        raise HTTPException(
-            403, '監査ログの検索は、許可ネットワークからの直接アクセス、'
-                 'またはadminロールでログインした場合のみ許可されます')
-    development = (config or {}).get('development')
-    remote = development.get('remote') \
-        if isinstance(development, dict) else None
-    allowed = remote.get('config_allowed_networks') \
-        if isinstance(remote, dict) else None
-    try:
-        require_allowed_client(
-            request.client.host if request.client else None,
-            request.headers, allowed)
-    except SettingsError as exc:
-        raise HTTPException(403, str(exc))
+    """admin セッション／許可ネットワーク直接だけを通す（W-01）。"""
+    require_settings_access(request, config, '監査ログの検索')
 
 
 def install_audit(app, base, config, store=None):

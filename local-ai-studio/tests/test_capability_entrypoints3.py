@@ -88,7 +88,7 @@ class CapabilityDataEntrypointTest(unittest.TestCase):
                          status_body.split('@S.app', 1)[0])
         projects = (ROOT / 'studio/chats_projects_api.py').read_text(
             encoding='utf-8')
-        rules_body = projects.split('def set_rules(p: Rules):', 1)[1]
+        rules_body = projects.split('def set_rules(', 1)[1]
         self.assertNotIn('require_operation_switch', rules_body)
 
 

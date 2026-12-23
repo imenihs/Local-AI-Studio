@@ -14,6 +14,7 @@ from fastapi import HTTPException, Request
 from .capability_registry import require_operation_switch
 from .ownership import decorate_owner, request_scope
 from .schemas import ChatUpdate, Links, Project, Rules
+from .settings_gate import require_settings_access
 from .storage import normalize_chat_title
 
 
@@ -218,7 +219,9 @@ def install(S):
             return {'rules': r['value'] if r else ''}
 
     @S.app.put('/api/settings/rules')
-    def set_rules(p: Rules):
+    def set_rules(p: Rules, request: Request):
+        # 全員のチャットに入る設定なので、接続キーだけでは変えさせない（W-01）。
+        require_settings_access(request, S.CONFIG, 'グローバルルールの変更')
         with closing(S.db()) as c:
             c.execute(
                 "INSERT INTO settings VALUES ('global_rules',?)"

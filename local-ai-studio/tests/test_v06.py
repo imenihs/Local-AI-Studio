@@ -26,7 +26,7 @@ class TestV06(unittest.TestCase):
         m=self.m;m.CLOUD={'enabled':True};m.CLOUD_KEY='test';m.CLOUD_MODEL='test';sent=[]
         async def fake(messages,policy):sent.extend(messages);yield 'OK'
         m.cloud_stream=fake
-        with TestClient(m.app) as c:
+        with TestClient(m.app,client=('127.0.0.1',50000)) as c:
             c.headers.update({'Authorization':'Bearer '+m.API_KEY});c.put('/api/settings/rules',json={'rules':'PRIVATE_RULE'}).raise_for_status();id=c.post('/api/chats',json={}).json()['id']
             body={'model':'cloud','messages':[{'role':'user','content':'PUBLIC'}],'chat_id':id}
             self.assertEqual(c.post('/v1/chat/completions',json=body).status_code,502);self.assertEqual(sent,[])

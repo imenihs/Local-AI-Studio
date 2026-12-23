@@ -26,7 +26,7 @@ class TestV05(unittest.TestCase):
                     async for d in original(h,model,messages,stream,**extra):yield d
                 else:yield {'message':{'content':'SUMMARY_OK' if '会話記録の要約担当' in messages[0]['content'] else 'team reply'},'done':True,'done_reason':'stop'}
             m.infer=fake
-            with TestClient(m.app) as c:
+            with TestClient(m.app,client=('127.0.0.1',50000)) as c:
                 self.assertEqual(c.get('/ide/any/v1/models').status_code,401)
                 c.headers.update({'Authorization':'Bearer '+m.API_KEY})
                 proj=c.post('/api/projects',json={'name':'A','rules':'PROJECT_A'}).json()['id'];other=c.post('/api/projects',json={'name':'B','rules':'PRIVATE_B'}).json()['id']

@@ -14,7 +14,7 @@ class TestStudio(unittest.TestCase):
             async def fake(h,model,messages,stream=False,**extra):
                 seen.append((model,messages)); content='{"mode":"normal"}' if 'format' in extra else 'test answer';yield {'message':{'content':content},'done':True,'eval_count':2,'eval_duration':1000000000}
             m.infer=fake
-            with TestClient(m.app) as c:
+            with TestClient(m.app,client=('127.0.0.1',50000)) as c:
                 self.assertEqual(c.get('/api/chats').status_code,401);c.headers.update({'Authorization':'Bearer '+m.API_KEY})
                 self.assertEqual(c.get('/api/chats/old').json()[0]['content'],'旧データ')
                 project=c.post('/api/projects',json={'name':'A','rules':'PROJECT_RULE'}).json()['id']; other=c.post('/api/projects',json={'name':'B'}).json()['id']

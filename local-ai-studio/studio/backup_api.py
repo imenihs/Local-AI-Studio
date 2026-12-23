@@ -26,9 +26,8 @@ from pathlib import Path
 
 from . import backup as backup_core
 from .capability_registry import require_operation_switch
-from .remote_settings import (RemoteSettingsStore, SettingsError,
-                              require_allowed_client)
-from .user_auth import is_admin_session
+from .remote_settings import RemoteSettingsStore, SettingsError
+from .settings_gate import require_settings_access
 
 DEFAULT_INTERVAL_HOURS = 24
 _POLL_SECONDS = 60.0
@@ -375,26 +374,7 @@ def install_backup(app, base, config_provider, config=None,
     service = BackupService(base, config_provider)
 
     def require_admin(request):
-        # 設定変更（integration._require_allowed_network）と同じゲート。
-        principal = getattr(request.state, 'principal', None) or {}
-        if is_admin_session(principal):
-            return
-        if principal.get('kind') in ('gateway_user', 'gateway_key'):
-            raise HTTPException(
-                403, 'バックアップの表示・作成は、許可ネットワークからの'
-                     '直接アクセス、またはadminロールでログインした'
-                     '場合のみ許可されます')
-        development = (config or {}).get('development')
-        remote = development.get('remote') \
-            if isinstance(development, dict) else None
-        allowed = remote.get('config_allowed_networks') \
-            if isinstance(remote, dict) else None
-        try:
-            require_allowed_client(
-                request.client.host if request.client else None,
-                request.headers, allowed)
-        except SettingsError as exc:
-            raise HTTPException(403, str(exc))
+        require_settings_access(request, config, 'バックアップの表示・作成')
 
     @app.get('/api/v1/admin/backup/status')
     def backup_status(request: Request):
