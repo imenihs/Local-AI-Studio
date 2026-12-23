@@ -18,13 +18,14 @@ import uuid
 from contextlib import closing
 from .capability_resources import resource_ids_for_workflow_request
 from .jobs import safe_name
+from .project_instructions import check_decisions
 from .jobs.remote_verify import normalize_remote_spec
 from .tool_lanes import admission, cancel_task, spawn
 
 # 終端状態の集合。blocked は「失敗して人間の判断待ち」であり、
 # 自動で先へ進まないことを状態名の時点で表す。
 TERMINAL = {'completed', 'blocked', 'cancelled', 'interrupted'}
-REQUEST_FIELDS = {'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','test_profile','remote'}
+REQUEST_FIELDS = {'goal','files','new_files','deleted_files','workspace','mode','plan','acceptance','ranges','patches','local_review','test_profile','remote'}
 
 class Workflows:
     def __init__(self, jobs):
@@ -49,15 +50,19 @@ class Workflows:
             raise ValueError('Invalid workflow stage fields')
         if not isinstance(spec.get('goal'),str) or not spec['goal'].strip() or len(spec['goal'])>8000:
             raise ValueError('Every stage requires a bounded goal')
-        files=spec.get('files',[]);new=spec.get('new_files',[])
-        if not isinstance(files,list) or not isinstance(new,list) or not 1<=len(files)+len(new)<=8:
+        files=spec.get('files',[]);new=spec.get('new_files',[]);deleted=spec.get('deleted_files',[])
+        if any(not isinstance(names,list) for names in (files,new,deleted)) or not 1<=len(files)+len(new)+len(deleted)<=8:
             raise ValueError('Every stage requires 1–8 explicit files')
-        if any(not isinstance(n,str) or not n.strip() for n in files+new):
+        if any(not isinstance(n,str) or not n.strip() for n in files+new+deleted):
             raise ValueError('Stage files must be non-empty paths')
-        names=[safe_name(n) for n in files+new]
+        names=[safe_name(n) for n in files+new+deleted]
         if len(set(n.casefold() for n in names))!=len(names):raise ValueError('Duplicate stage file')
         mode=spec.get('mode','auto')
         if mode not in ('auto','direct','patch'):raise ValueError('Invalid stage mode')
+        # 削除は、名指しできる patch だけで受ける（§82）。途中の段階で初めて
+        # 断られて計画が止まらないよう、単発ジョブと同じ条件を先に見る。
+        if deleted and mode!='patch':raise ValueError('deleted_files は patch の段階だけで使えます。代替経路も patch にしてください')
+        if deleted and spec.get('remote') is not None:raise ValueError('deleted_files のある段階では remote を使えません')
         # 任意フィールドも投入時点で型を固定する。型違いをDBへ入れて
         # 段階実行時（モデル呼出後）に初めて落ちる形にしない。
         if 'workspace' in spec and (not isinstance(spec['workspace'],str) or not 1<=len(spec['workspace'].strip())<=64):
@@ -83,12 +88,15 @@ class Workflows:
     # 引き継ぎ先が途中で変わると基準管理が破綻するため）。
     def submit(self, request):
         if not self.jobs.config.get('development',{}).get('enabled',False):raise ValueError('Development disabled locally')
-        if not isinstance(request,dict) or set(request)-{'title','steps','parent_job_id'}:raise ValueError('Invalid workflow fields')
+        if not isinstance(request,dict) or set(request)-{'title','steps','parent_job_id','instruction_decisions'}:raise ValueError('Invalid workflow fields')
         title=request.get('title');steps=request.get('steps')
         if not isinstance(title,str) or not title.strip() or len(title)>200 or not isinstance(steps,list) or not 1<=len(steps)<=12:
             raise ValueError('Title and 1–12 explicit stages required')
         if len(json.dumps(request,ensure_ascii=False).encode('utf-8'))>1_500_000:raise ValueError('Workflow request too large')
         if len(self.active)>=2:raise ValueError('Workflow limit reached')
+        # 指示書の判断（§84）は計画で1つ。全段階が同じワークスペースを使い、
+        # 同じ指示書に従うため。
+        check_decisions(request.get('instruction_decisions',[]))
         workspace=None
         for stage in steps:
             if not isinstance(stage,dict):raise ValueError('Invalid stage')
@@ -103,6 +111,7 @@ class Workflows:
                     normalize_remote_spec(main['remote']))
             if workspace is None:workspace=ws
             if ws!=workspace:raise ValueError('A workflow must use one workspace')
+            if main.get('deleted_files'):self.jobs._check_deletion('patch',ws)
             # フォールバックはモード・計画・範囲・パッチの差し替えだけを許し、
             # 目的・ワークスペース・許可パスの変更は禁止する。失敗を口実に
             # 対象範囲を広げる経路を作らないため。auto への後退も不可。
@@ -160,6 +169,7 @@ class Workflows:
         state['stages']=stages
         # Return structure and conditions, not full patch bodies.
         out['steps']=[{**{k:v for k,v in s.items() if k not in ('patches','fallback')},'fallback_available':'fallback' in s} if isinstance(s,dict) else {'invalid_stage':True,'fallback_available':False} for s in steps]
+        if req.get('instruction_decisions'):out['instruction_decisions']=req['instruction_decisions']
         out['completed_steps']=sum(isinstance(s,dict) and s.get('status')=='completed' for s in stages);out['total_steps']=len(steps);out['final_candidate_job_id']=state.get('parent_job_id') if out['status']=='completed' else None
         out['active_in_process']=id in self.active
         out['next_action']={'queued':'Waiting for workflow worker','running':'Inspect current stage and child job','completed':'Review final cumulative diff and required tests; approve locally','blocked':'Inspect failed child; resume explicitly or supply a corrected new workflow','interrupted':'Inspect recorded child jobs and resume explicitly','cancelled':'Inspect retained candidates; no live source changed'}.get(out['status'],'Unknown workflow status; inspect the stored record before resuming')
@@ -227,6 +237,7 @@ class Workflows:
                     attempt=stage['next_attempt'];use_fallback=bool(stage.get('fallback_used'))
                     main={k:v for k,v in spec.items() if k!='fallback'}
                     if use_fallback:main.update(spec['fallback'])
+                    if req.get('instruction_decisions'):main['instruction_decisions']=req['instruction_decisions']
                     main['parent_job_id']=state['parent_job_id'];main['client_request_id']=f'wf:{id}:{i}:{attempt}'
                     # Queue pressure is transient, but must not become an indefinite hidden wait.
                     # キュー満杯は一時的な圧力として最大60秒だけ待つ。

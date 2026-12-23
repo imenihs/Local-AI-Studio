@@ -164,6 +164,14 @@ $('addRange').onclick=()=>addRangeRow($('rangeRows')).querySelector('.range-file
 $('addPatch').onclick=()=>addPatchRow($('patchRows')).querySelector('.patch-file').focus();
 setRangeRows($('rangeRows'),{});setPatchRows($('patchRows'),{});
 
+// 指示書の矛盾について、どちらに従うか（§84）。番号は保留されたときのエラーに出る。
+function collectDecisions(id,fail){
+    return lines(id).map(line=>{
+        const hit=line.match(/^\[?([0-9a-f]{12})\]?\s*[:：]\s*(.{1,500})$/);
+        if(!hit)fail('「12桁の番号: 判断と理由（500文字まで）」の形で、1行に1件書いてください: '+line.slice(0,40));
+        return {id:hit[1],decision:hit[2]};
+    });
+}
 // 開発計画も工程ごとの意味欄で編集する。代替経路（fallback）も
 // 方式・指示・受入条件・範囲・パッチの欄に分ける。
 function addWorkflowStep(step={}){
@@ -172,6 +180,7 @@ function addWorkflowStep(step={}){
     const [gl,goal]=labeledInput('改修目標','wf-goal',{tag:'textarea',maxlength:'8000'});goal.value=step.goal||'';
     const [fl,files]=labeledInput('既存ファイル（1行1件）','wf-files',{tag:'textarea',autocapitalize:'off',autocorrect:'off',spellcheck:'false'});files.value=(step.files||[]).join('\n');
     const [nl,news]=labeledInput('新規ファイル（1行1件）','wf-new-files',{tag:'textarea',autocapitalize:'off',autocorrect:'off',spellcheck:'false'});news.value=(step.new_files||[]).join('\n');
+    const [dl,gone]=labeledInput('消すファイル（1行1件・パッチ方式だけ）','wf-deleted-files',{tag:'textarea',autocapitalize:'off',autocorrect:'off',spellcheck:'false'});gone.value=(step.deleted_files||[]).join('\n');
     const [wl,workspace]=labeledInput('ワークスペース','wf-workspace',{value:step.workspace||'self',autocapitalize:'off',autocorrect:'off',spellcheck:'false'});
     const modeLabel=node('label','実装経路');const mode=document.createElement('select');mode.className='wf-mode';
     for(const[v,t]of[['auto','自動'],['direct','直接'],['patch','パッチ']]){const o=node('option',t);o.value=v;mode.append(o)}
@@ -179,7 +188,7 @@ function addWorkflowStep(step={}){
     const [pl,plan]=labeledInput('設計・実装指示','wf-plan',{tag:'textarea'});plan.value=step.plan||'';
     const [al,acceptance]=labeledInput('受入条件','wf-acceptance',{tag:'textarea'});acceptance.value=step.acceptance||'';
     const reviewLabel=node('label',null,'inline');const review=document.createElement('input');review.type='checkbox';review.className='wf-local-review';review.checked=step.local_review??true;reviewLabel.append(review,document.createTextNode('ローカルLLMレビューを行う'));
-    fields.append(gl,fl,nl,wl,modeLabel,pl,al,reviewLabel);box.append(fields);
+    fields.append(gl,fl,nl,dl,wl,modeLabel,pl,al,reviewLabel);box.append(fields);
     const rangeBox=node('div');rangeBox.append(node('p','編集行範囲（任意）','muted subtle'));const rangeRows=node('div',null,'wf-range-rows');rangeBox.append(rangeRows);
     const addRange=node('button','＋ 編集範囲');addRange.type='button';addRange.onclick=()=>addRangeRow(rangeRows).querySelector('.range-file').focus();rangeBox.append(addRange);box.append(rangeBox);
     setRangeRows(rangeRows,step.ranges);
@@ -223,7 +232,10 @@ function collectWorkflowRequest(){
         const ranges=collectRanges(box.querySelector('.wf-range-rows'),at+'の編集行範囲');
         if(Object.keys(ranges).length)step.ranges=ranges;
         const patches=collectPatches(box.querySelector('.wf-patch-rows'),at+'の厳密な編集内容');
-        if(Object.keys(patches).length)step.patches=patches;
+        const deleted=box.querySelector('.wf-deleted-files').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+        if(deleted.length)step.deleted_files=deleted;
+        // 消すだけの工程には編集が無い。空のまま送り、入力漏れと区別する。
+        if(Object.keys(patches).length||deleted.length&&step.mode==='patch')step.patches=patches;
         const fbMode=box.querySelector('.wf-fallback-mode').value;
         if(fbMode){
             const fb={mode:fbMode};
@@ -238,6 +250,8 @@ function collectWorkflowRequest(){
         return step;
     });
     const req={title:title.value.trim(),steps};
+    const decisions=collectDecisions('workflowDecisions',m=>fieldError($('workflowDecisions'),'指示書の判断は'+m));
+    if(decisions.length)req.instruction_decisions=decisions;
     if($('workflowParent').value.trim())req.parent_job_id=$('workflowParent').value.trim();
     return req;
 }
@@ -252,9 +266,12 @@ function validateWorkflowRequest(){
     req.steps.forEach((step,i)=>{
         const at='工程'+(i+1);
         if(!step.goal||step.goal.length>8000)workflowFieldError(at+'の改修目標は空白でない8000文字以内で入力してください。');
-        if(step.files.length+step.new_files.length<1||step.files.length+step.new_files.length>8)
-            workflowFieldError(at+'の既存・新規ファイルは合わせて1〜8件で入力してください。');
-        const names=[...step.files,...step.new_files].map(n=>n.toLowerCase());
+        const deleted=step.deleted_files||[],count=step.files.length+step.new_files.length+deleted.length;
+        if(count<1||count>8)
+            workflowFieldError(at+'の既存・新規ファイルは合わせて1〜8件で入力してください。消すファイルも数に入ります。');
+        if(deleted.length&&(step.mode!=='patch'||step.fallback&&step.fallback.mode!=='patch'))
+            workflowFieldError(at+'でファイルを消すには、実装経路をパッチにしてください。代替経路を使うときは、代替方式もパッチにします。');
+        const names=[...step.files,...step.new_files,...deleted].map(n=>n.toLowerCase());
         if(new Set(names).size!==names.length)workflowFieldError(at+'の対象ファイルが重複しています（大文字小文字違いも同じ扱い）。');
         if(step.mode!=='auto')for(const k of ['plan','acceptance'])
             if(!step[k]||step[k].length>8000)workflowFieldError(at+'は '+step.mode+' 方式のため '+(k==='plan'?'設計・実装指示':'受入条件')+' が必須です。空白でない8000文字以内で入力してください。');

@@ -212,12 +212,7 @@ function validateJobForm(){
     }
     const req={goal,workspace,files,new_files:newFiles,mode:m,local_review:$('localReview').checked,client_request_id:crypto.randomUUID?crypto.randomUUID():String(Date.now())+'-'+Math.random().toString(36).slice(2)};
     if(deletedFiles.length||formRetry)req.deleted_files=deletedFiles;
-    // 指示書の矛盾について、どちらに従うか（§84）。番号は保留されたときのエラーに出る。
-    const decisions=lines('instructionDecisions').map(line=>{
-        const hit=line.match(/^\[?([0-9a-f]{12})\]?\s*[:：]\s*(.{1,500})$/);
-        if(!hit)jobFieldError('instructionDecisions','「12桁の番号: 判断と理由（500文字まで）」の形で、1行に1件書いてください: '+line.slice(0,40));
-        return {id:hit[1],decision:hit[2]};
-    });
+    const decisions=collectDecisions('instructionDecisions',m=>jobFieldError('instructionDecisions',m));
     if(decisions.length||formRetry)req.instruction_decisions=decisions;
     if($('parent').value.trim())req.parent_job_id=$('parent').value.trim();else if(formRetry)req.parent_job_id=null;
     if(m!=='auto'){
