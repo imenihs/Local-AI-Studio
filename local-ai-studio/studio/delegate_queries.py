@@ -1,5 +1,5 @@
 # 委任・作業セッションの参照・継続・取消・却下（設計ID B/T/E、
-# 確定設計 §32で機能分割）。新しい許可は発明せず、既存の
+# 委任と調査の設計 §32で機能分割）。新しい許可は発明せず、既存の
 # 回収・取消経路の範囲に限る。
 """Delegation/work session queries, continuation, cancel and rejection."""
 import asyncio

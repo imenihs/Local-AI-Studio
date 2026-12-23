@@ -1,4 +1,4 @@
-# 委任の予算実行・進捗保存（設計ID T、確定設計 §32で機能分割）。
+# 委任の予算実行・進捗保存（設計ID T、委任と調査の設計 §32で機能分割）。
 # 資源待ちは生成予算に数えず、進展時は1回延長する。意味判断はしない。
 """Budgeted delegation execution and progress persistence."""
 import asyncio

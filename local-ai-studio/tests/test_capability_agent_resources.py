@@ -1,4 +1,4 @@
-# agent資源（確定設計 §65、設計ID D-01）の回帰テスト。
+# agent資源（機能別認可設計 §65、設計ID D-01）の回帰テスト。
 import unittest
 from pathlib import Path
 

@@ -17,7 +17,7 @@ class TestRequireEditableFile(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError) as ctx:
                 require_editable_file(Path(tmp) / "docs" / "動作確認.md",
-                                      "docs/動作確認.md")
+                                      "docs/管理/動作確認.md")
         message = str(ctx.exception)
         self.assertIn("not found", message)
         self.assertIn("workspace", message)

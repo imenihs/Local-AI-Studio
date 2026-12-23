@@ -1,4 +1,4 @@
-# 機能/操作スイッチ（確定設計 §57、設計ID D-01）の回帰テスト。
+# 機能/操作スイッチ（機能別認可設計 §57、設計ID D-01）の回帰テスト。
 import unittest
 
 from studio.capability_registry import authorize_alias, registry_summary

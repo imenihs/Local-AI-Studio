@@ -1,4 +1,4 @@
-# 共通判定への切替（確定設計 §56、設計ID D-01）の回帰テスト。
+# 共通判定への切替（機能別認可設計 §56、設計ID D-01）の回帰テスト。
 import unittest
 
 from studio.capability_registry import authorize_alias, registry_summary

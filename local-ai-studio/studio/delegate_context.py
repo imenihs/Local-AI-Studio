@@ -1,4 +1,4 @@
-# 委任の文脈構築（設計ID B/T/E、確定設計 §33で機能分割）。
+# 委任の文脈構築（設計ID B/T/E、委任と調査の設計 §33で機能分割）。
 # 予算計算・ファイル供給・manifest・プロンプト組み立てを担い、
 # 生成ループ（追加取得・訂正・結果確定）とは分離する。
 """Delegation context construction (budget, manifest, prompt)."""

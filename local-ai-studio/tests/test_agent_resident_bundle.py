@@ -3,7 +3,7 @@
 Windows 実機は使わず、Job Object API / schtasks / systemctl を
 差し替えて割り当て・停止・失敗経路を検証する。実機でしか確認
 できない項目（実際の Job Object 停止、タスク登録、pythonw 起動）は
-docs/動作確認.md 側の未確認項目として分ける。
+docs/管理/動作確認.md 側の未確認項目として分ける。
 """
 import base64
 import hashlib

@@ -1,4 +1,4 @@
-# 委任のWeb取得（設計ID T、確定設計 §32で機能分割）。
+# 委任のWeb取得（設計ID T、委任と調査の設計 §32で機能分割）。
 # 公開URL専用フェッチャ経由のみ。本文は信頼できない参考情報として扱う。
 """Web fetching for delegation (public URLs only)."""
 import asyncio

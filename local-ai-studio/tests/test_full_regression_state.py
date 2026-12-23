@@ -63,8 +63,8 @@ class FullRegressionStateTest(unittest.TestCase):
         self.assertIsNotNone(escalation_reason(load_state(self.base)))
 
     def test_docs_only_scope(self):
-        self.assertTrue(is_docs_only(['docs/確定設計.md']))
-        self.assertTrue(is_docs_only(['local-ai-studio/docs/画面の配置.md']))
+        self.assertTrue(is_docs_only(['docs/設計/確定設計/全体共通.md']))
+        self.assertTrue(is_docs_only(['docs/設計/確定設計/画面の配置.md']))
         self.assertFalse(is_docs_only(['CHANGELOG.md']))
         self.assertFalse(is_docs_only(['CLAUDE.md']))
         self.assertFalse(is_docs_only(['docs/x.py']))

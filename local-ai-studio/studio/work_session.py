@@ -110,7 +110,7 @@ class WorkSessionStore(JsonRecordStore):
             c.get('work_session_id') for c in children]
         result['aggregated_evidence_refs'] = aggregated
         result['aggregated_evidence_count'] = len(aggregated)
-        # 専門委任の親子状態（B/T、確定設計 §26）: 親が子の
+        # 専門委任の親子状態（B/T、委任と調査の設計 §26）: 親が子の
         # 状態・到達点・証拠件数を一覧できる要約と状態別件数。
         # 子の生成文は含めず、記録済みの状態と参照件数だけを返す。
         summaries = []

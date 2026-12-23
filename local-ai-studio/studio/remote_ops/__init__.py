@@ -1,6 +1,6 @@
 """Common fixed-operation protocol for remote development (A: SSH, later C: agent).
 
-Design: docs/外部プロジェクト開発方式.md sections 2, 3.2 and 4.2.
+Design: docs/設計/確定設計/外部プロジェクト開発方式.md sections 2, 3.2 and 4.2.
 
 This module is transport-independent. It defines the *only* operations a
 remote target may be asked to perform, the request/result data structures

@@ -3,7 +3,7 @@
 
 再起動は spawn/exit を差し替えて検証し、実プロセスは落とさない。
 Windows実機での通し（応答後に本体だけ入れ替わること、バルーン通知）は
-docs/動作確認.md 側で管理する。
+docs/管理/動作確認.md 側で管理する。
 """
 import asyncio
 import importlib.util

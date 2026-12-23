@@ -1,4 +1,4 @@
-# 対象・環境の能力表示統一の単体テスト（設計ID E/V、確定設計 §26）。
+# 対象・環境の能力表示統一の単体テスト（設計ID E/V、委任と調査の設計 §26）。
 import unittest
 
 from studio.target_descriptor import DESCRIPTOR_VERSION, build_target_descriptors

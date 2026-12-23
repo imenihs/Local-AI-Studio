@@ -1,4 +1,4 @@
-# 他入口への資源判定配線（確定設計 §62、設計ID D-01）の回帰テスト。
+# 他入口への資源判定配線（機能別認可設計 §62、設計ID D-01）の回帰テスト。
 import unittest
 from pathlib import Path
 from unittest.mock import Mock

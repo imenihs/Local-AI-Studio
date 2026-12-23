@@ -432,7 +432,7 @@ async function loadStatus() {
   renderPermissionStatus(s.permissions);
   updateStepBadges();
 }
-// 対象・環境の能力表示（確定設計 §27）。remote_statusのtargetsを
+// 対象・環境の能力表示（委任と調査の設計 §27）。remote_statusのtargetsを
 // そのまま同じ形で出し、操作入口は増やさない。値は必ずエスケープする。
 function renderTargetCapabilities(targets) {
   const box = $("target-capabilities");
