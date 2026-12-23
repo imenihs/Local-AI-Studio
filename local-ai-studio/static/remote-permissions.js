@@ -22,8 +22,8 @@ function permissionKey(change) {
 }
 function validPermissionView(v) {
   return isPlainObject(v) && typeof v.revision === "string"
-    && ["rules", "operations", "features", "resources", "principals"]
-      .every((key) => Array.isArray(v[key]));
+    && ["rules", "operations", "features", "resources", "principals", "git"]
+      .every((key) => Array.isArray(v[key])) && isPlainObject(v.git_operations);
 }
 async function sendPermissions(changes, extra) {
   const r = await api(PERMISSION_API, {
@@ -102,28 +102,53 @@ function renderPermissionOperations() {
       return row;
     })));
 }
+// Gitのブランチとリモートは、リポジトリを選んで名前を書く（§80）。
+const isGitScope = (scope) => scope === "branch" || scope === "remote";
+function permissionGitNote(scope, target, operation) {
+  if (!isGitScope(scope)) {
+    const git = scope === "resource" && operation.startsWith("git.")
+      && permissionView.git.find((g) => g.names.some((n) => "workspace:" + n === target));
+    return git && git.names.length > 1
+      ? `${git.label}は同じリポジトリなので、どの名前から実行しても止まります。` : "";
+  }
+  const git = permissionView.git.find((g) => g.id === target);
+  if (!git) return "Gitのリポジトリになっている作業フォルダーがありません。";
+  const text = scope === "branch"
+    ? "main のように書きます。origin/ は付けません。pushは送り先のブランチ、ほかの操作は今のブランチで判定します。"
+    : "origin のような、Gitに登録した名前を書きます。URLではありません。";
+  return git.error ? `${text}${git.error}。` : text;
+}
 function renderPermissionForm() {
   const scope = $("permission-scope").value;
-  const targets = scope === "feature" ? permissionView.features
+  const targets = isGitScope(scope) ? permissionView.git
+    : scope === "feature" ? permissionView.features
     : scope === "resource" ? permissionView.resources
       : scope === "principal" ? permissionView.principals : [];
   $("permission-target-field").hidden = scope === "operation";
   $("permission-operation-field").hidden = scope === "feature";
   fillSelect("permission-target", targets.map((t) => [t.id, t.label]));
   const target = targets.find((t) => t.id === $("permission-target").value);
+  $("permission-name-field").hidden = !isGitScope(scope);
+  if (isGitScope(scope)) {
+    $("permission-name-label").textContent = scope === "branch" ? "ブランチ名" : "リモート名";
+    $("permission-names").replaceChildren(...((scope === "branch"
+      ? target?.branches : target?.remotes) || []).map((name) => new Option(name)));
+  }
+  const operations = isGitScope(scope) ? permissionView.git_operations[scope]
+    : scope === "resource" ? target?.operations || [] : null;
   const effect = $("permission-effect");
   // 「毎回確認」は、利用者・入口ごとのときだけ選べる。
   effect.querySelector('[value="confirm"]').disabled = scope !== "principal";
   if (scope !== "principal") effect.value = "deny";
   fillSelect("permission-operation", permissionView.operations
     .filter((op) => op.settable
-      && (scope !== "resource" || target?.operations.includes(op.id))
+      && (!operations || operations.includes(op.id))
       && (effect.value !== "confirm" || op.confirmable))
     .map((op) => [op.id, `${op.feature_label}: ${op.label}`]));
   $("permission-confirm-note").hidden = effect.value !== "confirm";
-  $("permission-git-note").hidden = !(scope === "resource"
-    && $("permission-target").value.startsWith("workspace:")
-    && $("permission-operation").value.startsWith("git."));
+  const note = permissionGitNote(scope, $("permission-target").value, $("permission-operation").value);
+  $("permission-git-note").textContent = note;
+  $("permission-git-note").hidden = !note;
   refreshPermissionButtons();
 }
 function refreshPermissionButtons() {
@@ -133,7 +158,8 @@ function refreshPermissionButtons() {
   const ready = !!permissionView && !permissionBusy;
   $("permission-add").disabled = !ready
     || (!$("permission-operation-field").hidden && !$("permission-operation").value)
-    || (!$("permission-target-field").hidden && !$("permission-target").value);
+    || (!$("permission-target-field").hidden && !$("permission-target").value)
+    || (!$("permission-name-field").hidden && !$("permission-name").value.trim());
   $("permission-save").disabled = !ready || !permissionChanges.length;
   $("permission-discard").disabled = !ready;
   $("permission-reload").disabled = permissionBusy;
@@ -202,8 +228,10 @@ function showPermissionError(prefix, e) {
 }
 $("permission-add").onclick = async () => {
   const scope = $("permission-scope").value, raw = $("permission-until").value;
-  const change = { action: "set", scope,
-    target: scope === "operation" ? null : $("permission-target").value,
+  const change = { action: "set", scope: isGitScope(scope) ? "resource" : scope,
+    target: scope === "operation" ? null : isGitScope(scope)
+      ? `${scope}:${$("permission-target").value}:${$("permission-name").value.trim()}`
+      : $("permission-target").value,
     operation_id: scope === "feature" ? null : $("permission-operation").value,
     effect: $("permission-effect").value,
     // 入力はこの端末の時刻なので、時差の付いた時刻に直して送る。
@@ -248,6 +276,7 @@ $("permission-reload").onclick = () => {
 };
 for (const id of ["permission-scope", "permission-target", "permission-operation", "permission-effect"])
   $(id).addEventListener("change", renderPermissionForm);
+$("permission-name").addEventListener("input", refreshPermissionButtons);
 $("permission-filter").addEventListener("change", () => {
   $("permission-filter").dataset.touched = "1"; renderPermissionOperations(); });
 window.addEventListener("beforeunload", (e) => {

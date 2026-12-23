@@ -63,13 +63,14 @@ def repo_toplevel(root):
     return Path(result.stdout.strip()).resolve()
 
 
-def make_git_tools(root, config, secret_files, workspace=None):
+def make_git_tools(root, config, secret_files, workspace=None, guard=None):
     root = Path(root).resolve()
     top = repo_toplevel(root)
     if top is None or not root.is_relative_to(top):
-        return GitTools(root, config, secret_files, workspace=workspace)
+        return GitTools(root, config, secret_files, workspace=workspace,
+                        guard=guard)
     return GitTools(top, config, secret_files, workspace=workspace,
-                    workspace_root=root)
+                    workspace_root=root, guard=guard)
 
 
 # 1インスタンス＝1リポジトリ。secret_files は鍵ファイル所在を返す
@@ -77,7 +78,7 @@ def make_git_tools(root, config, secret_files, workspace=None):
 # lock は同一リポジトリへの並行git実行による競合・破損を避けるため。
 class GitTools(GitToolsSafetyMixin):
     def __init__(self, root, config, secret_files, workspace=None,
-                 workspace_root=None):
+                 workspace_root=None, guard=None):
         # root はリポジトリトップレベルへ正規化済みの前提
         # （integration.make_git_tools が rev-parse で確定する）。
         # workspace_root はワークスペース自体の場所で、トップレベル
@@ -95,6 +96,9 @@ class GitTools(GitToolsSafetyMixin):
         self.exe = shutil.which('git')
         self.lock = threading.Lock()
         self._prefix_cache = None
+        # 実際の対象（リポジトリ・ブランチ・リモート）への拒否の判定（§80）。
+        # (操作ID, root, 対象を返す関数) を受け、止める理由の一覧を返す。
+        self.guard = guard
 
     # --- settings ------------------------------------------------------------------
     # 読み取り許可とcommit許可は別フラグ。閲覧だけ許して書き込みは
@@ -126,6 +130,43 @@ class GitTools(GitToolsSafetyMixin):
             raise ValueError('Git push is disabled (config.json development.allow_git_push)')
         if not self.exe:
             raise ValueError('git executable not found')
+
+    # --- 実際の対象（§80） ----------------------------------------------------------
+    def _remote_name(self, branch):
+        """この操作が通信するリモート名。gitの既定と同じ順で決める。"""
+        name = self.run('config', f'branch.{branch}.remote',
+                        check=False).strip() if branch else ''
+        if name:
+            return name
+        names = self.run('remote').split()
+        return names[0] if len(names) == 1 else 'origin'
+
+    def target(self, operation_id):
+        """操作が実際に変える (ブランチ, リモート) を返す。
+
+        pushは手元の名前ではなく、送り先のブランチで判定する。手元で別名の
+        ブランチからmainへ送る設定を、見落とさないため。
+        """
+        branch = self.run('branch', '--show-current').strip()
+        remote = self._remote_name(branch)
+        if operation_id == 'git.push':
+            merge = self.run('config', f'branch.{branch}.merge',
+                             check=False).strip() if branch else ''
+            branch = merge.removeprefix('refs/heads/')
+        return branch, remote
+
+    def blocked(self, operation_id):
+        """この操作を止める拒否の理由。実行はしない（入口での早い判定用）。"""
+        return self.guard(operation_id, self.root,
+                          lambda: self.target(operation_id)) \
+            if self.guard else []
+
+    def _check_target(self, operation_id):
+        # 入口の判定から実行までにブランチが変わり得るので、ロックの中で、
+        # 書き込みや通信の直前にもう一度判定する。
+        reasons = self.blocked(operation_id)
+        if reasons:
+            raise ValueError('共通判定で停止: ' + '; '.join(reasons))
 
     # --- helpers -------------------------------------------------------------------
     # gitはシェルを介さずargv配列で実行し、引数注入の余地をなくす。
@@ -178,6 +219,7 @@ class GitTools(GitToolsSafetyMixin):
             # '.' でワークスペース配下に限定する。サブディレクトリが
             # ワークスペースの場合に親側の変更（../top.txt 等）を
             # このワークスペースの状態として見せないため。
+            self._check_target('git.status')
             out = self._status_text()
         return {'workspace': self.workspace, 'repository': str(self.root), 'status': self.redact(out)[:20000]}
 
@@ -189,6 +231,7 @@ class GitTools(GitToolsSafetyMixin):
         limit = max(1, min(50, int(limit)))
         args = ['log', f'-n{limit}', '--date=iso-strict', '--format=%h %ad %an%n    %s']
         with self.lock:
+            self._check_target('git.log')
             if path:
                 args += ['--', self._to_repo(self.check_paths([path])[0])]
             elif self._prefix():
@@ -210,6 +253,7 @@ class GitTools(GitToolsSafetyMixin):
         else:
             args = ['diff', '--no-color'] + (['--cached'] if staged else [])
         with self.lock:
+            self._check_target('git.diff')
             if paths:
                 # パスはワークスペース相対（cwd 基準の pathspec として効く）。
                 args += ['--'] + [self._to_repo(p) for p in self.check_paths(paths)]
@@ -229,8 +273,12 @@ class GitTools(GitToolsSafetyMixin):
         """Fetch the configured remote (no remote/branch arguments accepted)."""
         self.require(pull=True)
         with self.lock:
+            self._check_target('git.fetch')
             before = self.run('rev-parse', '--short', 'HEAD').strip()
-            out = self.run('fetch', '--prune', timeout=120)
+            # 判定したリモートと必ず同じ所から取得する。fetch.all 等の
+            # 設定で、対象が増えないようにする。
+            remote = self.target('git.fetch')[1]
+            out = self.run('fetch', '--prune', remote, timeout=120)
             status = self._status_text()
         return {'workspace': self.workspace, 'repository': str(self.root), 'head': before,
                 'fetch': self.redact(out)[:4000], 'status': self.redact(status)[:20000]}
@@ -247,6 +295,7 @@ class GitTools(GitToolsSafetyMixin):
         """
         self.require(pull=True)
         with self.lock:
+            self._check_target('git.pull')
             # pull はリポジトリ全体を更新するため、クリーン判定も
             # ワークスペース外を含めたリポジトリ全体（リポジトリ相対）で行う。
             dirty = sorted(self._changed_repo())
@@ -272,16 +321,22 @@ class GitTools(GitToolsSafetyMixin):
     # 検出し、リモート側の新しいコミットを上書き・競合させる前に止める。
     # 認証情報はgit側の設定（資格情報ヘルパー等）に委ね、remote URLや
     # トークンを結果・エラーへ出さない（URL内資格情報は伏せる）。
-    def push(self, confirm=False):
+    def push(self, confirm=False, expected_head=None):
         """Push the current branch to its configured upstream.
 
         Fixed operation only: no remote, ref or option arguments, never
         force. Requires confirm=True and development.allow_git_push.
-        Fetches first and refuses when behind or diverged.
+        Fetches first and refuses when behind or diverged. expected_head
+        is the full commit id the caller verified; a moved HEAD is refused.
         """
         self.require(push=True)
         if confirm is not True:
             raise ValueError('Git push requires confirm=true; nothing was pushed')
+        if expected_head is not None and not (
+                isinstance(expected_head, str) and
+                re.fullmatch(r'[0-9a-fA-F]{40}|[0-9a-fA-F]{64}',
+                             expected_head)):
+            raise ValueError('expected_head must be a full commit id; nothing was pushed')
         with self.lock:
             branch = self.run('branch', '--show-current', check=False).strip()
             if not branch:
@@ -296,14 +351,25 @@ class GitTools(GitToolsSafetyMixin):
                               check=False).strip()
             merge_ref = self.run('config', f'branch.{branch}.merge',
                                  check=False).strip()
-            if not re.fullmatch(r'[A-Za-z0-9._-]+', remote or ''):
+            # 「.」と「..」はリモート名ではなく、手元のフォルダーを指す。
+            if not re.fullmatch(r'[A-Za-z0-9._-]+', remote or '') \
+                    or remote in ('.', '..'):
                 raise ValueError('Upstream remote is not a plain remote name; refusing to push')
             if not merge_ref.startswith('refs/heads/') or '..' in merge_ref:
                 raise ValueError('Upstream merge ref is not a branch ref; refusing to push')
+            self._check_target('git.push')
+            # 検査したコミットを固定し、そのSHAだけを送る。検査から送信まで
+            # の間に手元のブランチが動いても、別の内容を送らない。
+            head = self.run('rev-parse', 'HEAD').strip()
+            if expected_head is not None and head != expected_head.lower():
+                raise ValueError('HEAD is ' + head + ', not expected_head '
+                                 + expected_head.lower()
+                                 + '; verify the new commit first. '
+                                 'Nothing was pushed')
             try:
                 self.run('fetch', '--prune', remote, timeout=120)
                 counts = self.run('rev-list', '--left-right', '--count',
-                                  '@{upstream}...HEAD').split()
+                                  '@{upstream}...' + head).split()
                 behind, ahead = int(counts[0]), int(counts[1])
                 if behind:
                     raise ValueError(
@@ -311,14 +377,17 @@ class GitTools(GitToolsSafetyMixin):
                         f'({"diverged" if ahead else "behind"}); '
                         'refusing to push. Fetch/pull first.')
                 before = self.run('rev-parse', '@{upstream}').strip()
-                head = self.run('rev-parse', 'HEAD').strip()
                 if not ahead:
                     return {'workspace': self.workspace,
                             'repository': str(self.root), 'branch': branch,
                             'upstream': upstream, 'pushed': False,
                             'nothing_to_push': True, 'commits': 0,
                             'before': before, 'after': before, 'head': head}
-                out = self.run('push', remote, f'HEAD:{merge_ref}', timeout=180)
+                # 送るのは、このブランチ1本だけ。設定でタグやサブモジュール
+                # まで送られないようにする。
+                out = self.run('push', '--no-follow-tags',
+                               '--recurse-submodules=no', remote,
+                               f'{head}:{merge_ref}', timeout=180)
             except ValueError as e:
                 # remote URLに資格情報が埋まっている場合に備え、
                 # エラー文中のURL資格情報を伏せてから返す。
@@ -339,6 +408,7 @@ class GitTools(GitToolsSafetyMixin):
     def approval_state(self, operation, paths=None):
         self.require()
         with self.lock:
+            self._check_target(operation.replace('_', '.', 1))
             branch = self.run('branch', '--show-current', check=False).strip()
             upstream = self.run('rev-parse', '--abbrev-ref', '--symbolic-full-name',
                                 '@{upstream}', check=False).strip()
@@ -355,6 +425,14 @@ class GitTools(GitToolsSafetyMixin):
                 state['upstream'] = upstream
                 state['remote_url'] = self.redact(
                     re.sub(r'://[^/@\s]+@', '://<redacted>@', url))
+                if operation == 'git_push' and remote:
+                    # 送信先だけを別のURLにする設定（pushurl）があるので、
+                    # 承認する人には実際の送信先を見せ、変わったら無効にする。
+                    urls = self.run('remote', 'get-url', '--push', '--all',
+                                    remote, check=False).split()
+                    state['push_urls'] = [self.redact(
+                        re.sub(r'://[^/@\s]+@', '://<redacted>@', item))
+                        for item in urls]
             if operation == 'git_push' and upstream:
                 preview = '送信するコミット（手元の情報での比較）:\n' + self.run(
                     'log', '--format=%h %s', '@{upstream}..HEAD', check=False)
@@ -397,6 +475,7 @@ class GitTools(GitToolsSafetyMixin):
         if not isinstance(paths, list) or not 1 <= len(paths) <= MAX_PATHS:
             raise ValueError(f'paths must list 1–{MAX_PATHS} changed files')
         with self.lock:
+            self._check_target('git.commit')
             wanted = sorted(set(self.check_paths(paths)))
             changed = self.changed()
             missing = [p for p in wanted if p not in changed]
@@ -431,12 +510,28 @@ class GitTools(GitToolsSafetyMixin):
         return {'committed': True, 'workspace': self.workspace, 'paths': wanted,
                 'summary': self.redact(head)[:6000]}
 
+    # 許可の設定画面の選択肢（§80）。手元と取得済みのブランチ名、リモート名。
+    def ref_names(self, limit=500):
+        self.require()
+        remotes = self.run('remote', timeout=5).split()
+        refs = self.run('for-each-ref', '--format=%(refname)', 'refs/heads',
+                        'refs/remotes', timeout=5).splitlines()
+        branches = set()
+        for ref in refs:
+            name = ref.removeprefix('refs/heads/')
+            for remote in remotes:
+                name = name.removeprefix(f'refs/remotes/{remote}/')
+            if not name.startswith('refs/') and name != 'HEAD':
+                branches.add(name)
+        return {'branches': sorted(branches)[:limit], 'remotes': remotes}
+
     # Web UI 用の構造化状態。ブランチ・変更一覧・直近コミットを
     # 固定操作だけで返し、任意コマンドは受け付けない。
     def ui_status(self, limit=20):
         self.require()
         limit = max(1, min(50, int(limit)))
         with self.lock:
+            self._check_target('git.status')
             branch = self.run('rev-parse', '--abbrev-ref', 'HEAD', check=False).strip()
             raw = self.run('status', '--porcelain=v1', '-z', '--untracked-files=all')
             changed, items, i = [], raw.split('\0'), 0
@@ -475,6 +570,7 @@ class GitTools(GitToolsSafetyMixin):
         if not isinstance(commit, str) or not commit.isalnum() or not 4 <= len(commit) <= 40:
             raise ValueError('commit must be a hex commit id')
         with self.lock:
+            self._check_target('git.revert')
             # revert もリポジトリ全体の操作のため、クリーン判定は全体で行う。
             dirty = sorted(self._changed_repo())
             if dirty:

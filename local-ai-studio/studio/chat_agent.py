@@ -56,6 +56,7 @@ from .chat_agent_definitions import (ADMIN_ONLY_TOOLS, ALL_TOOLS,
 from .chat_agent_execution import ExecutionMixin
 from .chat_agent_jobs import JobSubmitMixin
 from .chat_agent_tests import CandidateTestsMixin
+from .git_targets import judge_git
 from .capability_registry import (authorize_alias, authorize_operation,
                                   lookup_alias,
                                   resource_ids_for_alias,
@@ -444,6 +445,11 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                     resources,
                     extra_known_resources=known, known_error=error,
                     principal_ids=principals)
+                # §80: 同じリポジトリの別名と、ブランチ・リモートの拒否。
+                decision = judge_git(
+                    decision, self.config, self.git_for,
+                    _CAPABILITY_ALIASES.get(name, name),
+                    args.get('workspace', 'self'))
                 if decision['switch_blocked'] \
                         or decision['resource_blocked'] \
                         or decision['principal_blocked']:

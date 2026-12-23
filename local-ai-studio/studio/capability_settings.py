@@ -13,7 +13,8 @@ from .capability_principals import _confirm_until_state
 from .capability_registry import (_EXTRA_OPERATIONS, _effective_map,
                                   _gate_mode, authorize_operation,
                                   descriptors)
-from .capability_resources import _until_state
+from .capability_resources import (_until_state, is_known_resource,
+                                   parse_git_rule)
 from .permission_status import parse_deadline, permission_status
 
 # 範囲 → development の下の設定キー。
@@ -52,12 +53,25 @@ def revision(config):
 class Targets:
     """選べる対象と、その表示名。未知の名前の見分けにも使う。"""
 
-    def __init__(self, resources=(), principals=(), names=None, error=None):
+    def __init__(self, resources=(), principals=(), names=None, error=None,
+                 git=()):
         self.resources = sorted(set(resources))
         self.names = dict(names or {})
         self.principals = list(labels.SERVICES) + sorted(
             p for p in set(principals) if p not in labels.SERVICES)
         self.error = error
+        # リポジトリごとの登録名・ブランチ・リモート（§80）。
+        self.git = list(git)
+
+    def missing_git_name(self, target):
+        """今のリポジトリに無いブランチ・リモートか。書き間違いを知らせる。"""
+        rule = parse_git_rule(target)
+        for row in self.git if rule else ():
+            if rule[1].partition(':')[2] in row['names']:
+                listed = row['branches' if rule[0] == 'branch' else 'remotes']
+                return not row['error'] and rule[2].casefold() not in {
+                    name.casefold() for name in listed}
+        return False
 
     def label(self, scope, target):
         if scope == 'resource':
@@ -95,7 +109,7 @@ def _known(rule, targets, features):
             and rule['operation_id'] not in features:
         return False
     if rule['scope'] == 'resource':
-        return rule['target'] in targets.resources or bool(
+        return is_known_resource(rule['target'], targets.resources) or bool(
             targets.error and str(rule['target']).startswith('agent:'))
     if rule['scope'] == 'principal':
         # 一覧を読めないときは、消えた利用者だと決めつけない。
@@ -255,7 +269,12 @@ def apply_changes(maps, changes, targets, now=None):
         else:
             if scope == 'operation' and target is not None:
                 raise CapabilitySettingsError('変更の形式が正しくありません')
-            if scope == 'resource' and target not in targets.resources:
+            if scope == 'resource' and not is_known_resource(
+                    target, targets.resources):
+                if str(target).startswith(('branch:', 'remote:')):
+                    raise CapabilitySettingsError(
+                        'Gitの名前として使えないか、作業フォルダーが登録'
+                        f'されていません: {target}')
                 raise CapabilitySettingsError(f'知らない対象です: {target}')
             if scope == 'principal' and target not in targets.principals:
                 raise CapabilitySettingsError(
@@ -378,6 +397,8 @@ def describe_changes(before, after, targets, now=None):
                 note, level = 'できることが増えます', 'grant'
         elif _strength(now_rule) == _strength(was) == 0:
             note = '動作は変わりません'
+        elif now_rule and targets.missing_git_name(rule['target']):
+            note = '今のリポジトリに無い名前です。書き間違いでないか確かめてください'
         rows.append({'key': key, 'label': rule['label'],
                      'text': f'{_effect_text(was)} → '
                              f'{_effect_text(now_rule)}'
@@ -475,6 +496,11 @@ def build_view(saved, effective, targets):
              'operations': sorted(labels.RESOURCE_OPERATIONS.get(
                  item.partition(':')[0], ()))}
             for item in targets.resources],
+        'git': [{**row, 'label': labels.RESOURCE_KINDS['workspace'] + ''.join(
+            f'「{name}」' for name in row['names'])} for row in targets.git],
+        'git_operations': {
+            kind: sorted(labels.RESOURCE_OPERATIONS[kind])
+            for kind in ('branch', 'remote')},
         'principals': [{'id': item, 'label': targets.label('principal', item)}
                        for item in targets.principals],
         'target_error': targets.error,

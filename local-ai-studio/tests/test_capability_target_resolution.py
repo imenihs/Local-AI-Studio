@@ -117,7 +117,9 @@ class ChatTargetResolutionTest(unittest.TestCase):
         result = tools.execute(ADMIN, 'git_status', {}, self.turn())
         self.assertIn('workspace:self', result.get('error', ''))
         tools.git_for.assert_not_called()
-        tools = self.tools({'workspace:project': {'git.status': False}})
+        # project の拒否は、同じリポジトリの self にも効く（§80）。その検査は
+        # test_git_targets.py。ここでは、既定の対象が self であることを見る。
+        tools = self.tools(None)
         self.assertEqual(tools.execute(ADMIN, 'git_status', {}, self.turn()),
                          {'status': ''})
         tools.git_for.assert_called_once_with('self')

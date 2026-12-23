@@ -40,18 +40,29 @@ try{
   pick('#permission-scope','principal');pick('#permission-target','service:mcp_key');pick('#permission-effect','confirm');pick('#permission-operation','git.push');
   assert(!q('#permission-confirm-note').hidden,'confirm note');q('#permission-add').click();
   await until(()=>q('#permission-changes').textContent.includes('毎回確認'),'confirm change');
+  // Gitのブランチ（§80）。リポジトリを選び、名前を書いて止める。
+  pick('#permission-scope','branch');assert(q('#permission-target').options.length===1,'one repository');
+  assert(q('#permission-target').textContent==='作業フォルダー「project」「self」','both names');
+  assert([...q('#permission-names').options].some(o=>o.value==='main'),'branch list');
+  assert(!q('#permission-name-field').hidden&&q('#permission-add').disabled,'name required');
+  assert(q('#permission-git-note').textContent.includes('送り先のブランチ'),'branch note');
+  assert(![...q('#permission-operation').options].some(o=>o.value==='git.log'),'only branch operations');
+  pick('#permission-operation','git.push');q('#permission-name').value='main';q('#permission-name').dispatchEvent(new Event('input',{bubbles:true}));
+  q('#permission-add').click();await until(()=>q('#permission-changes').textContent.includes('ブランチ「main」'),'branch change');
+  pick('#permission-scope','resource');pick('#permission-target','workspace:self');pick('#permission-operation','git.push');
+  assert(q('#permission-name-field').hidden,'name hidden');assert(q('#permission-git-note').textContent.includes('同じリポジトリ'),'shared repository note');
   pick('#permission-scope','feature');
   const all=[...q('#permission-target').options].map(o=>o.value);assert(all.length>8,'features');
   for(const [i,f] of all.entries()){pick('#permission-target',f);q('#permission-add').click();
-   await until(()=>q('#permission-changes').children.length===i+2&&!q('#permission-add').disabled,'add '+f)}
+   await until(()=>q('#permission-changes').children.length===i+3&&!q('#permission-add').disabled,'add '+f)}
   await save();assert(await status('/api/chats')===403,'chats stopped');
-  assert(q('#permission-rules').querySelectorAll('tbody tr').length===all.length+1,'rules');
+  assert(q('#permission-rules').querySelectorAll('tbody tr').length===all.length+2,'rules');
   assert(q('#permission-operations').textContent.includes('機能「Git」の全部を止めています'),'reason');
   assert(asked===0,'no dialog');sessionStorage.stage='restore';location.reload();return;
  }
  // 読み込み直した後も、同じ画面から全部を外せる。
  const buttons=()=>[...document.querySelectorAll('[data-permission-rule]')];
- const total=buttons().length;assert(total>9,'kept after reload');
+ const total=buttons().length;assert(total>10,'kept after reload');
  for(let i=0;i<total;i++){buttons()[i].click();await until(()=>q('#permission-changes').children.length===i+1&&!buttons()[i].disabled,'remove '+i)}
  assert(q('#permission-changes').textContent.includes('できることが増えます'),'loosen note');
  // 1つ戻しても、残りの変更は消えない。

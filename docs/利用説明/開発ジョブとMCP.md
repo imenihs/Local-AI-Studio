@@ -357,8 +357,12 @@ AI や利用者にさせたくない操作を、画面から止める。何も�
 | 操作を1つ止める | だれにも push をさせない |
 | 機能をまとめて止める | 外部サイトの読み取りを全部止める |
 | 対象を決めて止める | あるSSH接続先でだけ、実行を止める |
+| Gitのブランチを決めて止める | `main` への push と commit だけを止める |
+| Gitのリモートを決めて止める | `backup` という送信先への push だけを止める |
 | 利用者・入口を決めて制限する | つないだAI（MCP）の push だけ、毎回自分が承認する |
 
+- ブランチ名は `main` のように書く。`origin/` は付けない。push は送り先のブランチで判定する。
+- 同じリポジトリを別の名前でも登録しているときは、1つの名前で止めれば全部に効く。
 - 「毎回確認」は、利用者・入口を決めたときだけ選べる。承認は `/dev` かチャットのカードで行う。
 - 全部の機能を止めても、この画面は使える。同じ画面から元に戻せる。
 - 保存すると、承認待ちの操作は失効する。必要なら、もう一度頼み直す。
@@ -446,7 +450,8 @@ Ollama の自動オフロードを維持し、実測を根拠としない GPU �
   `git_fetch` / `git_pull` は `development.allow_git_pull`（初期値 false）の
   明示許可が必要で、remote・ブランチ・オプション引数は受け付けない。
   `git_pull` は fast-forward のみで、作業ツリーが完全にクリーンなときだけ
-  実行される。push・reset・checkout・amend は提供しない。
+  実行される。`git_push` は `development.allow_git_push`（初期値 false）と
+  `confirm=true` が必要。reset・checkout・amend は提供しない。
 - 候補反映の条件と停止要否は §4 と設計ID Aを参照。
 
 ### MCPのGit操作契約
@@ -459,6 +464,7 @@ Ollama の自動オフロードを維持し、実測を根拠としない GPU �
 | `git_commit` | `paths` に挙げた変更ファイルだけをコミットする。メッセージの末尾に `Via: Local AI Studio MCP` を付ける |
 | `git_fetch` | 設定済み remote を prune 付きで fetch する。remote・ブランチ引数は受け付けない |
 | `git_pull` | 現在ブランチの upstream を fast-forward のみで pull する。作業ツリーが完全にクリーンなときだけ実行される |
+| `git_push` | 現在ブランチを設定済みの送り先へ送る。`expected_head` に検証したコミットの完全なSHAを渡すと、違うときは送らない |
 
 - `runtime`・`backup`・`ollama`・`.venv`・`.git` 以下、`api-key.txt`、`.env*`、`.sqlite3*`・`.pem`・`.key` などはコミットを拒否する。
 - 接続用キーの値を含むファイルはコミットを拒否し、差分や状態の出力ではキーの値を伏せる。

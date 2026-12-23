@@ -20,6 +20,7 @@ from .verification import verify_text
 from .test_runner import host_execution_enabled,test_profile_names
 from . import web_sources
 from .textutil import fit_text
+from .git_targets import GitTargets, git_block_reasons, judge_git
 from .git_tools import GitTools, make_git_tools
 from .project_instructions import collect_instructions, require_instructions
 from .remote_service import RemoteService
@@ -62,7 +63,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def secret_files():
         runtime=Path(base).parent/'runtime'
         return [Path(base)/'api-key.txt',*sorted((runtime/'keys').glob('*.txt')),*sorted((runtime/'mcp-gateway').glob('*.txt'))]
-    git=make_git_tools(Path(base).parent,config,secret_files)
+    # §80: 拒否は、登録名ではなく実際のリポジトリ・ブランチ・リモートで判定する。
+    git_targets=GitTargets(config,base)
+    git=make_git_tools(Path(base).parent,config,secret_files,guard=git_targets.block_reasons)
     git_by_workspace={}
     # ワークスペースごとに GitTools を分ける。登録済み名以外は
     # jobs.workspace_root が拒否するため、任意リポジトリへは到達できない。
@@ -74,7 +77,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if workspace not in git_by_workspace:
             root=jobs.workspace_root(workspace)
             extra=[root/'api-key.txt',root/'.env']
-            git_by_workspace[workspace]=make_git_tools(root,config,lambda extra=extra:secret_files()+extra,workspace=workspace)
+            git_by_workspace[workspace]=make_git_tools(root,config,lambda extra=extra:secret_files()+extra,workspace=workspace,guard=git_targets.block_reasons)
         return git_by_workspace[workspace]
     workflows=Workflows(jobs)
     control=StudioControl(base,config,jobs,workflows,gpu_lock)
@@ -147,6 +150,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def _require_resource(alias,args):
         known,error=remote.agent_resource_ids()
         decision=authorize_alias(config,alias,_agent_resources(alias,args,known,error),extra_known_resources=known,known_error=error)
+        decision=judge_git(decision,config,git_for,alias,args.get('workspace'))
         if decision['resource_blocked'] or decision['principal_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     def _require_operation_resource(operation_id,resource_ids):
@@ -539,6 +543,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     @app.post('/api/v1/dev/git/revert')
     def git_ui_revert(p:dict,request:Request):
         _require_allowed_network(request);_require_operation('git.revert');_require_operation_resource('git.revert',['workspace:'+str(n) for n in ([p['workspace']] if p.get('workspace') else _git_default())])
+        _git=git_block_reasons(config,git_for,'git.revert',p.get('workspace'))
+        if _git:raise HTTPException(403,'共通判定で停止: '+'; '.join(_git))
         if p.get('confirm') is not True:raise HTTPException(400,'revertには確認（confirm=true）が必要です')
         try:return git_for(p.get('workspace')).revert(p.get('commit'))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
@@ -569,7 +575,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         for key in [k for k in config if k not in merged]:config.pop(key,None)
         return remote.reload(config)
     # 許可の設定画面（§79）。拒否の判定は通さず、必ず画面から戻せるようにする。
-    install_capability_settings(app,db,config,remote_settings,remote._agents,_apply_saved_config,_audit_client)
+    install_capability_settings(app,db,config,remote_settings,remote._agents,_apply_saved_config,_audit_client,lambda:git_targets.repositories(git_for))
     @app.get('/api/v1/remote/settings')
     def remote_settings_get(request:Request):
         _require_local_settings(request)
@@ -733,7 +739,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         resources=_agent_resources(name,args,known,known_error)
         if name in JOB_ID_ALIASES:
             resources+=_job_resource_ids(args.get('id'),args.get('overrides') if name=='retry_development_job' else None)
-        return args,resources,authorize_alias(config,name,resources,extra_known_resources=known,known_error=known_error)
+        decision=authorize_alias(config,name,resources,extra_known_resources=known,known_error=known_error)
+        return args,resources,judge_git(decision,config,git_for,name,args.get('workspace'))
     # 承認では解除できない停止理由があるか。拒否・スイッチ無効・許可設定の
     # 無効は、確認付き許可と重なっていても承認要求にせず止める。
     def _hard_block(decision):
@@ -794,7 +801,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='git_commit':result=git_for(args.get('workspace')).commit(args.get('paths'),args.get('message'))
         elif name=='git_fetch':result=git_for(args.get('workspace')).fetch()
         elif name=='git_pull':result=git_for(args.get('workspace')).pull()
-        elif name=='git_push':result=git_for(args.get('workspace')).push(args.get('confirm',False))
+        elif name=='git_push':result=git_for(args.get('workspace')).push(args.get('confirm',False),args.get('expected_head'))
         elif name=='submit_development_workflow':result=workflows.submit(args)
         elif name=='list_development_workflows':result=workflows.list(args.get('limit',30),args.get('offset',0))
         elif name=='get_development_workflow':result=workflows.get(args['id'])

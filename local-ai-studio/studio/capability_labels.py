@@ -1,6 +1,7 @@
 # 許可の設定画面（機能別認可設計 §79、設計ID N-02）に出す日本語名と、
 # 選んでも効かない組み合わせを見分けるための表。判定には使わない。
 """Japanese labels and applicability tables for the permission screen."""
+from .capability_resources import parse_git_rule
 
 FEATURES = {
     'source': 'ソースの読み取り', 'candidate': '候補の作成と編集',
@@ -74,7 +75,8 @@ SERVICES = {
 }
 
 RESOURCE_KINDS = {'workspace': '作業フォルダー', 'ssh': 'SSH接続先',
-                  'github': 'GitHubソース', 'agent': 'エージェント'}
+                  'github': 'GitHubソース', 'agent': 'エージェント',
+                  'branch': 'Gitのブランチ', 'remote': 'Gitのリモート'}
 
 # 状態の確認は、設定を間違えたときの診断に使うので止められない（§57）。
 ALWAYS_ON = frozenset({'service.status'})
@@ -102,6 +104,9 @@ RESOURCE_OPERATIONS = {
     'agent': _JOB_OPERATIONS,
     'github': frozenset({'git.verify', 'git.branch_create',
                          'git.branch_delete', 'git.pr_create', 'git.merge'}),
+    # §80。pushは送り先のブランチ、それ以外は今のブランチで判定する。
+    'branch': frozenset({'git.commit', 'git.revert', 'git.pull', 'git.push'}),
+    'remote': frozenset({'git.fetch', 'git.pull', 'git.push'}),
 }
 
 
@@ -114,6 +119,10 @@ def feature_label(feature_id):
 
 
 def resource_label(resource_id, names=None):
+    rule = parse_git_rule(resource_id)
+    if rule:
+        kind = 'ブランチ' if rule[0] == 'branch' else 'リモート'
+        return f'{resource_label(rule[1], names)}の{kind}「{rule[2]}」'
     kind, _, name = str(resource_id).partition(':')
     shown = (names or {}).get(resource_id, name)
     return f'{RESOURCE_KINDS[kind]}「{shown}」' \

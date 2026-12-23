@@ -24,11 +24,12 @@ class _Conflict(Exception):
 
 
 def install_capability_settings(app, db, config, store, agents, apply_saved,
-                                audit_client):
+                                audit_client, git_repositories=list):
     """許可の設定の読み取りと保存を登録する。
 
     agents はエージェントの一覧（読めなければ error 付きの行）、apply_saved は保存した設定を再起動なしで
-    全体へ反映する関数。どちらも integration が渡す。
+    全体へ反映する関数、git_repositories はGitのブランチと
+    リモートの一覧（§80）。どれも integration が渡す。
     """
 
     def require_admin(request):
@@ -62,7 +63,7 @@ def install_capability_settings(app, db, config, store, agents, apply_saved,
         except sqlite3.Error:
             error = '利用者の一覧を読めませんでした'
         return Targets(known_resource_ids(current, resources), principals,
-                       names, error)
+                       names, error, git_repositories())
 
     def load():
         try:

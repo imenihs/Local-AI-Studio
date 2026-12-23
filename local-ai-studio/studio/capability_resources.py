@@ -8,8 +8,10 @@
 # §64で拒否へ期限（{"until": ISO8601}）を付けられるようにする。
 # 期限後は拒否なしとして既存実効へ戻り、新規付与はしない。
 # §65でDB登録agent（失効済み含む）を既知資源として渡せるようにする。
+# §80で、Gitのブランチとリモートを資源として指せるようにする。
 # §71で、省略時の既定と記録側の対象を、実際に作用する対象に合わせる。
 """Resource-scoped explicit deny for the common authorization check."""
+import re
 from pathlib import Path
 
 from .permission_status import parse_deadline
@@ -43,6 +45,36 @@ def known_resource_ids(config, extra_known=None):
         ids += ['github:' + str(name) for name in sources]
     ids += [str(item) for item in (extra_known or [])]
     return sorted(set(ids))
+
+
+# 作業フォルダーのリポジトリの中の、1つのブランチかリモートを指す資源ID
+# （§80）。例: branch:workspace:project:main。Gitの名前に「:」は使えない
+# ので、最後の区切りで一意に分けられる。
+_GIT_RULE_NAMES = {
+    'branch': re.compile(r'(?![-/.])(?!.*(?:\.\.|//|@\{|/\.|\.lock(?:/|$)))'
+                         r'[^\x00-\x20\x7f~^:?*\[\\]{1,200}(?<![/.])'),
+    'remote': re.compile(r'[A-Za-z0-9_][A-Za-z0-9._-]{0,99}')}
+
+
+def parse_git_rule(resource_id):
+    """ブランチ・リモートの資源IDを (種類, 作業フォルダーの資源ID, 名前) へ。
+
+    形が違うもの、Gitの名前として使えないものはNoneを返す。
+    """
+    kind, _, rest = str(resource_id).partition(':')
+    owner, _, name = rest.rpartition(':')
+    if kind not in _GIT_RULE_NAMES or not owner.startswith('workspace:') \
+            or not _GIT_RULE_NAMES[kind].fullmatch(name):
+        return None
+    return kind, owner, name
+
+
+def is_known_resource(resource_id, known):
+    """登録済みの資源か。ブランチとリモートは、持ち主の登録で決まる。"""
+    if resource_id in known:
+        return True
+    rule = parse_git_rule(resource_id)
+    return rule is not None and rule[1] in known
 
 
 def _until_state(value, now=None):
@@ -88,7 +120,7 @@ def resource_state(config, known_operations, now=None,
         return state
     known = set(state['known_resources'])
     for resource_id in sorted(raw, key=str):
-        if resource_id not in known:
+        if not is_known_resource(resource_id, known):
             state['unknown_resources'].append(str(resource_id))
             continue
         operations = raw[resource_id]

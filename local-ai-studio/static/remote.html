@@ -293,14 +293,16 @@
     <div id="permission-rules" class="table-scroll" tabindex="0" role="region" aria-label="今の設定（横スクロール可能）"></div>
     <h3>設定を追加</h3>
     <div class="fields">
-      <label>範囲 <select id="permission-scope"><option value="operation">操作を1つ止める</option><option value="feature">機能をまとめて止める</option><option value="resource">対象を決めて止める</option><option value="principal">利用者・入口を決めて制限する</option></select></label>
+      <label>範囲 <select id="permission-scope"><option value="operation">操作を1つ止める</option><option value="feature">機能をまとめて止める</option><option value="resource">対象を決めて止める</option><option value="branch">Gitのブランチを決めて止める</option><option value="remote">Gitのリモート（送信先・取得元）を決めて止める</option><option value="principal">利用者・入口を決めて制限する</option></select></label>
       <label id="permission-target-field">対象 <select id="permission-target"></select></label>
+      <label id="permission-name-field" hidden><span id="permission-name-label">ブランチ名</span> <input id="permission-name" list="permission-names" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="permission-git-note"></label>
       <label id="permission-operation-field">操作 <select id="permission-operation"></select></label>
       <label>効き方 <select id="permission-effect"><option value="deny">止める</option><option value="confirm">毎回確認する</option></select></label>
       <label>期限（空なら、外すまで続く） <input id="permission-until" type="datetime-local"></label>
     </div>
     <p id="permission-confirm-note" class="note" hidden>チャットとMCPから頼むと、承認待ちになります。画面のボタンやAPIからは、理由を出して止まります。</p>
-    <p id="permission-git-note" class="note" hidden>同じリポジトリを別の名前でも登録しているときは、その名前も止めてください。片方だけでは、もう片方から実行できます。</p>
+    <datalist id="permission-names"></datalist>
+    <p id="permission-git-note" class="note" hidden></p>
     <button type="button" id="permission-add">一覧へ反映（未保存）</button>
   </div>
   <div class="step">
