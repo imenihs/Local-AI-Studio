@@ -211,6 +211,22 @@ class Stage2Test(unittest.TestCase):
                             turn=turn('t3', '直して'))
         self.assertIn('error', bad)
 
+    def test_candidate_patch_can_delete_after_approval(self):
+        # A-02: 消すファイルは承認の要約に出し、承認後にそのまま渡す。
+        tools, jobs = make_tools()
+        args = {'goal': '整理', 'files': [], 'workspace': 'self',
+                'deleted_files': ['old.py'], 'patches': {}}
+        asked = tools.execute(OPERATOR, 'submit_candidate_patch', args,
+                              turn=turn('t1', '消して'))
+        self.assertEqual(asked['status'], 'confirmation_required')
+        self.assertIn('old.py', str(asked))
+        self.assertEqual(jobs.submitted, [])
+        run_approved(tools, OPERATOR, 'submit_candidate_patch', args,
+                     turn('t1'))
+        self.assertEqual(jobs.submitted[0][0]['deleted_files'], ['old.py'])
+        self.assertIn('error', tools.execute(
+            ADMIN, 'submit_candidate_patch', {**args, 'deleted_files': []}))
+
     def test_revision_submit_carries_parent_and_profile_name_only(self):
         tools, jobs = make_tools()
         result = tools.execute(ADMIN, 'submit_development_job', {

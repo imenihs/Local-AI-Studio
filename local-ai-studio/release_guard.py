@@ -63,6 +63,18 @@ def load(base,id):
     for name in files:safe_path(root,name);safe_path(candidate,name)
     return folder,root,files,candidate
 
+# 候補が「消す」と宣言したファイル。宣言の無い欠落は、消す意図ではなく壊れた候補とみなす。
+def load_deleted(folder,files):
+    names=json.loads((folder/'manifest.json').read_text(encoding='utf-8')).get('deleted',[])
+    if not isinstance(names,list) or any(n not in files for n in names):raise ValueError('Invalid manifest')
+    return set(names)
+
+# 候補の中身。残すファイルはハッシュ、消すファイルは None。どちらでもなければ None を返す。
+def candidate_state(candidate,files,deleted):
+    hashes={n:digest(safe_path(candidate,n)) for n in files}
+    if any((v is None)!=(n in deleted) for n,v in hashes.items()) or any(safe_path(candidate,n).exists() for n in deleted):return None
+    return hashes
+
 # 承認できるのは検証を終えてレビュー待ちになった候補だけ。未完了ジョブの先行承認を防ぐ。
 def completed(base,id):
     db=sqlite3.connect(base/'chats.sqlite3')
@@ -90,16 +102,17 @@ def approve(base,id,confirmed=False):
     if result['verification']['status']=='fail':raise RuntimeError('Verification failed')
     safe_print(f"Diff: {folder/'changes.diff'}");safe_print('Verification: '+json.dumps(result['verification'],ensure_ascii=False))
     safe_print(f'Candidate: {candidate}')
+    for name in sorted(load_deleted(folder,files)):safe_print('消すファイル: '+name)
     # Display the full diff, then bind approval to hashes of the reviewed files.
     # 差分全文はcp932に無い文字を含み得るため、表示はsafe_print経由にする。
     diff=(folder/'changes.diff').read_text(encoding='utf-8');safe_print(diff)
     if hashlib.sha256(diff.encode('utf-8')).hexdigest()!=result.get('diff_hash'):raise RuntimeError('Diff changed after job')
     # 承認対象を内容ハッシュで固定する。承認後に候補が変われば反映時に不一致で止まる。
-    hashes={n:digest(safe_path(candidate,n)) for n in files}
-    if any(v is None for v in hashes.values()) or hashes!=result.get('candidate_hashes'):raise RuntimeError('Candidate changed since job')
+    deleted=load_deleted(folder,files);hashes=candidate_state(candidate,files,deleted)
+    if hashes is None or hashes!=result.get('candidate_hashes'):raise RuntimeError('Candidate changed since job')
     # confirmed=True は許可ネットワーク上のWeb UIで人が差分確認後に承認した場合のみ。
     if not confirmed and input('After reviewing changes and required tests, type APPROVE: ')!='APPROVE':raise RuntimeError('Not approved')
-    if hashes!={n:digest(safe_path(candidate,n)) for n in files}:raise RuntimeError('Candidate changed during review')
+    if hashes!=candidate_state(candidate,files,deleted):raise RuntimeError('Candidate changed during review')
     (folder/'approved-result.json').write_text(json.dumps({'job_id':id,'candidate_hashes':hashes},indent=2),encoding='utf-8')
 
 # 反映先がアプリ本体に触れるか。本体そのもの・本体の親(プロジェクトルート)だけでなく、
@@ -151,11 +164,11 @@ def promote(base,id,require_stopped=True):
     completed(base,id);approval=json.loads((folder/'approved-result.json').read_text(encoding='utf-8'))
     if approval.get('job_id')!=id:raise RuntimeError('Approval mismatch')
     # 反映前に現行・候補・承認記録の三者照合を済ませ、途中まで書いてから気付く事態を避ける。
-    changed=[]
+    changed=[];deleted=load_deleted(folder,files)
     for name,old in files.items():
         dst=safe_path(root,name);src=safe_path(candidate,name);new=digest(src)
         if digest(dst)!=old or (old is None and dst.exists()):raise RuntimeError('Source changed: '+name)
-        if not new or approval['candidate_hashes'].get(name)!=new:raise RuntimeError('Candidate changed: '+name)
+        if (new is None)!=(name in deleted) or (name in deleted and src.exists()) or approval['candidate_hashes'].get(name,'')!=new:raise RuntimeError('Candidate changed: '+name)
         if new!=old:changed.append(name)
     # 記録を書く前に落ちた残りのバックアップは、元のファイルに触れていないので作り直す。
     backup=folder/'backup';backup.mkdir(exist_ok=True)
@@ -167,7 +180,11 @@ def promote(base,id,require_stopped=True):
     journal={'root':str(root),'changed':changed,'original_hashes':files,'candidate_hashes':approval['candidate_hashes'],'status':'applying','started_at':time.time()}
     write_journal(folder,journal)
     try:
-        for name in changed:atomic_copy(safe_path(candidate,name),safe_path(root,name))
+        # 置いてから消す。改名の途中で落ちても、新旧どちらかの中身は必ず残る。
+        for name in changed:
+            if name not in deleted:atomic_copy(safe_path(candidate,name),safe_path(root,name))
+        for name in changed:
+            if name in deleted:safe_path(root,name).unlink()
         # 書けたつもりで終わらせず、置いた中身を読み直して確かめてから反映済みにする。
         for name in changed:
             if digest(safe_path(root,name))!=approval['candidate_hashes'][name]:raise RuntimeError('反映した中身が候補と一致しません: '+name)

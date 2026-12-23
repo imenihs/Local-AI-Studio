@@ -52,11 +52,13 @@ class JobSubmitMixin:
         new_files = args.get('new_files', [])
         parent_id = args.get('parent_job_id')
         self._parent_workspace(scope, level, parent_id, workspace)
+        deleted = args.get('deleted_files', [])
         patches = args.get('patches')
-        if not isinstance(patches, dict) or not patches:
+        if not isinstance(patches, dict) or not (patches or deleted):
             raise ValueError('patches must be a non-empty object')
         summary = {'workspace': workspace, 'goal': goal, 'files': files,
                    'new_files': new_files, 'parent_job_id': parent_id,
+                   'deleted_files': deleted,
                    'patch_files': sorted(patches)}
         pending = self._operator_confirmation(
             scope, level, args, turn, 'submit_candidate_patch', summary)
@@ -66,6 +68,8 @@ class JobSubmitMixin:
                    'workspace': workspace, 'mode': 'deterministic_patch',
                    'patches': patches, 'verification_level': 'related',
                    'local_review': False}
+        if deleted:
+            payload['deleted_files'] = deleted
         if parent_id:
             payload['parent_job_id'] = parent_id
         owner_id = scope.owner_id if level == 'operator' else None

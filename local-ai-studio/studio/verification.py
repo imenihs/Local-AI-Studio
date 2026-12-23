@@ -17,7 +17,8 @@ def verify_text(name, text):
     if ext in NOT_APPLICABLE_EXTS:
         return {'file':name,'status':'not_applicable','check':'syntax','detail':'Document/text file: no syntax check applies (not a pass; content not verified)'}
     try:
-        if ext=='.py': ast.parse(text,filename=name)
+        # 先頭のBOMは Python が受け付けるので、構文エラーにしない。
+        if ext=='.py': ast.parse(text.removeprefix('\ufeff'),filename=name)
         elif ext=='.json': json.loads(text)
         elif ext=='.toml': tomllib.loads(text)
         elif ext in ('.xml','.svg'): ElementTree.fromstring(text)

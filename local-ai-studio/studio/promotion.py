@@ -417,6 +417,9 @@ def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level=
     base = Path(base).resolve()
     guard = _load_guard(base)
     folder, root, files, candidate = guard.load(base, job_id)
+    # 投入時にも断っているが、消す変更だけは最後の口でも人の承認を必須にする。
+    if guard.load_deleted(folder, files):
+        raise RuntimeError('ファイルを消す候補は自動適用しません。差分を見て承認してください')
     # 先に git リポジトリとコミット対象パスを確定する。反映後に
     # コミットできないと分かる事態を避けるための事前確認。
     top = Path(_git(root, 'rev-parse', '--show-toplevel').strip()).resolve()

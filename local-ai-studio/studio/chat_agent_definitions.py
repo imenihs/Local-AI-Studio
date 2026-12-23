@@ -166,16 +166,20 @@ TOOL_DEFINITIONS = {
     'submit_candidate_patch': (
         '決定的パッチで候補を編集する（実ソースは変わらず承認待ちで止まる）。'
         'patches はファイルごとに edits（old は完全一致する既存文字列、'
-        'new は置換後）の配列、新規ファイルは content。parent_job_id で'
+        'new は置換後）の配列、新規ファイルは content。消すファイルは'
+        'deleted_files に挙げる。改名は、古い名前を deleted_files、新しい'
+        '名前を new_files に入れ、patches を {"from": 古い名前, "edits": []}'
+        'とする。parent_job_id で'
         '前候補を継承できる。検証は関係回帰のみ。confirmation_required が'
         '返ったら未実行で、承認カードでの本人の決定を待つ。',
         _schema({'goal': _S, 'files': {'type': 'array', 'items': _S},
                  'new_files': {'type': 'array', 'items': _S},
+                 'deleted_files': {'type': 'array', 'items': _S},
                  'workspace': _S, 'parent_job_id': _S,
                  'patches': {'type': 'object', 'additionalProperties': {
                      'type': 'object',
                      'properties': {
-                         'content': _S,
+                         'content': _S, 'from': _S,
                          'edits': {'type': 'array', 'items': {
                              'type': 'object',
                              'properties': {'old': _S, 'new': _S},

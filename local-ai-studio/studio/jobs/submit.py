@@ -33,7 +33,7 @@ class JobSubmitMixin:
         if overrides is not None:
             if not isinstance(overrides,dict):raise ValueError('Expected override object')
             req.update(overrides)
-            if req.get('mode') not in PATCH_MODES:req.pop('patches',None)
+            if req.get('mode') not in PATCH_MODES:req.pop('patches',None);req.pop('deleted_files',None)
         req['retry_of']=id
         return self.submit(req,owner_id=req.get('owner_id'))
     # 実行タスクを作り、同時に実行中一覧へ載せる。受付は実行枠の
@@ -63,6 +63,21 @@ class JobSubmitMixin:
                 except Exception:pass
             row=self.get(old[1])
         return {'id':row['id'],'status':row['status'],'duplicate':True}
+    # 候補でファイルを消すジョブの受付条件（A-02）。モデルに消すものを選ばせず、
+    # 名指しされたものだけを消す。入口が増えても抜けないよう、判定はここで行う。
+    def _check_deletion(self,mode,workspace):
+        from ..capability_registry import authorize_operation
+        if mode not in PATCH_MODES:raise ValueError('deleted_files は patch / deterministic_patch だけで使えます')
+        decision=authorize_operation(self.config,'candidate.delete_path',['workspace:'+workspace])
+        if not decision['allowed']:raise ValueError('共通判定で停止: '+'; '.join(decision['reasons']))
+    # 改名は「古い名前を消し、その中身に編集を当てて新しい名前で作る」と表す。
+    @staticmethod
+    def _check_rename(name,item,deleted,base_path,deterministic):
+        if set(item)!={'from','edits'} or not isinstance(item['edits'],list) or item['from'] not in deleted:
+            raise ValueError('改名は {"from": 消す側の名前, "edits": [...]} で、from を deleted_files に入れてください: '+name)
+        if item['edits']:
+            text=apply_edits(base_path(item['from']).read_text(encoding='utf-8'),item['edits'],max_edits=64 if deterministic else 12,max_new=MAX_FILE if deterministic else 24000)
+            if len(text.encode('utf-8'))>MAX_FILE:raise ValueError('Patched file too large')
     # 受付時の検証をここに集約する。実行開始後に前提不足で落ちるより、
     # 投入時点で弾く方が安全で、キューや候補も汚れない。
     # 未知フィールドの拒否は、権限や対象範囲を広げる項目の混入を防ぐため。
@@ -74,7 +89,7 @@ class JobSubmitMixin:
         cfg=self.config.get('development',{})
         if not cfg.get('enabled',False):raise ValueError('Development disabled; enable locally in config.json')
         if not isinstance(request,dict):raise ValueError('Expected object')
-        if set(request)-{'goal','files','new_files','workspace','mode','plan','acceptance','ranges','patches','local_review','parent_job_id','client_request_id','retry_of','test_profile','full_regression','verification_level','auto_promote','remote','model','thinking'}:raise ValueError('Unknown development request field')
+        if set(request)-{'goal','files','new_files','deleted_files','workspace','mode','plan','acceptance','ranges','patches','local_review','parent_job_id','client_request_id','retry_of','test_profile','full_regression','verification_level','auto_promote','remote','model','thinking'}:raise ValueError('Unknown development request field')
         if len(json.dumps(request,ensure_ascii=False).encode('utf-8'))>1_500_000:raise ValueError('Development request too large')
         # 冪等キー: 同一キー・同一内容の再送は既存ジョブを返し、二重実行を防ぐ。
         # 同一キーで内容が違う場合は、取り違えとして明示的に拒否する。
@@ -87,10 +102,10 @@ class JobSubmitMixin:
         # model/thinking上書きは投入時点で検証し、未知モデルを後段で代替しない。
         from ..delegation import validate_override
         validate_override(self.config,request.get('model'),request.get('thinking'))
-        goal=request.get('goal');files=request.get('files');workspace=request.get('workspace','self');new_files=request.get('new_files',[])
+        goal=request.get('goal');files=request.get('files');workspace=request.get('workspace','self');new_files=request.get('new_files',[]);deleted=request.get('deleted_files',[])
         mode=request.get('mode','auto');deterministic=mode==DETERMINISTIC_MODE
         max_files=self.supervisor_patch_max_files() if deterministic else 8
-        if not isinstance(goal,str) or not 1<=len(goal)<=8000 or not isinstance(files,list) or not isinstance(new_files,list) or not 1<=len(files)+len(new_files)<=max_files:raise ValueError(f'goal and 1–{max_files} explicit files required')
+        if not isinstance(goal,str) or not 1<=len(goal)<=8000 or not isinstance(files,list) or not isinstance(new_files,list) or not isinstance(deleted,list) or not 1<=len(files)+len(new_files)+len(deleted)<=max_files:raise ValueError(f'goal and 1–{max_files} explicit files required')
         root=self.workspace_root(workspace)
         test_profile=request.get('test_profile')
         if test_profile is not None and (not isinstance(test_profile,str) or not re.fullmatch(r'[a-zA-Z0-9_.:-]{1,64}',test_profile)):raise ValueError('Invalid test_profile name')
@@ -103,19 +118,23 @@ class JobSubmitMixin:
         # 外部から任意の置換を流し込める経路なので、既定では閉じておく。
         if mode=='patch' and not effective_permission(cfg,'allow_supervisor_patch'):raise ValueError('Supervisor patch mode disabled locally')
         if deterministic and not self.deterministic_patch_enabled():raise ValueError('Deterministic supervisor patch disabled locally; enable development.allow_deterministic_patch in local config')
-        files=[safe_name(x) for x in files];new_files=[safe_name(x) for x in new_files]
+        files=[safe_name(x) for x in files];new_files=[safe_name(x) for x in new_files];deleted=[safe_name(x) for x in deleted]
+        if deleted:self._check_deletion(mode,workspace)
         # project ワークスペース (プロジェクトルート) は start.bat / CLAUDE.md /
         # docs 等のルート側ファイル用。本体配下は self 経由に限定し、回帰保護と
         # スナップショット検証を迂回する経路を作らない。
-        if root==self.base.resolve().parent and any(n==self.base.name or n.startswith(self.base.name+'/') for n in files+new_files):
+        if root==self.base.resolve().parent and any(n==self.base.name or n.startswith(self.base.name+'/') for n in files+new_files+deleted):
             raise ValueError('App files must use the self workspace, not project: '+self.base.name+'/')
-        if len({n.casefold() for n in files+new_files})!=len(files)+len(new_files):raise ValueError('Duplicate paths')
+        if len({n.casefold() for n in files+new_files+deleted})!=len(files)+len(new_files)+len(deleted):raise ValueError('Duplicate paths')
         parent_id=request.get('parent_job_id');parent_root=root;inherited={};plan_parent=None
         if parent_id is not None:
-            plan_parent=self.parent_plan(parent_id,root,deterministic=deterministic,edit_files=files)
+            plan_parent=self.parent_plan(parent_id,root,deterministic=deterministic,edit_files=files+deleted)
             parent_root=plan_parent['candidate'];inherited=plan_parent['files']
         inherit_set=set(plan_parent['inherit']) if plan_parent else set(inherited)
-        if len((inherit_set|set(files)|set(new_files)))>64:raise ValueError('Candidate chain exceeds 64 files; review and promote a checkpoint')
+        gone={n for n in inherit_set if plan_parent['hashes'][n] is None} if plan_parent else set()
+        again=gone&set(files+new_files+deleted)
+        if again:raise ValueError('親候補で消したファイルです。扱いを変えるときは、消す前の候補を継承してください: '+', '.join(sorted(again)))
+        if len((inherit_set|set(files)|set(new_files)|set(deleted)))>64:raise ValueError('Candidate chain exceeds 64 files; review and promote a checkpoint')
         def base_path(name):
             # Reconciled edit base: inherited candidate content only when the
             # live source has not drifted; otherwise the current live content.
@@ -124,7 +143,7 @@ class JobSubmitMixin:
         for name in new_files:
             if name in inherited or source_path(root,name).exists():raise ValueError('New file already exists: '+name)
             base_hashes[name]=None
-        for name in files:
+        for name in files+deleted:
             p=base_path(name)
             # 決定的パッチで上限以下へ縮小する編集（アーカイブ移動等）は
             # 現行サイズが上限超過でも受け付ける。縮小後のサイズが
@@ -137,6 +156,8 @@ class JobSubmitMixin:
             # 親候補で新規作成されたテストだけは引き継ぎ編集を許す例外扱い。
             if root==self.base.resolve() and is_regression_test(name) and (name not in inherited or inherited[name] is not None) and not effective_permission(cfg,'allow_existing_test_edits'):raise ValueError('Existing regression tests protected: '+name)
             base_hashes[name]=digest(p.read_bytes())
+            # 差分に全文を出せないファイルは、消した内容を確認できないので断る。
+            if name in deleted:p.read_text(encoding='utf-8')
         plan=request.get('plan');acceptance=request.get('acceptance');ranges=request.get('ranges',{});patches=request.get('patches',{})
         if deterministic:
             # Exact edits are the plan; no local model is consulted.
@@ -155,7 +176,8 @@ class JobSubmitMixin:
             if not isinstance(patches,dict) or set(patches)!=set(files+new_files):raise ValueError('Patch entries must exactly match declared files')
             for n,item in patches.items():
                 if not isinstance(item,dict):raise ValueError('Invalid patch entry')
-                if n in new_files:
+                if n in new_files and 'from' in item:self._check_rename(n,item,deleted,base_path,deterministic)
+                elif n in new_files:
                     if set(item)!={'content'} or not isinstance(item['content'],str) or not item['content'].strip() or len(item['content'].encode('utf-8'))>MAX_FILE:raise ValueError('Invalid new file content')
                 else:
                     if set(item)!={'edits'}:raise ValueError('Expected exact edits')
@@ -202,8 +224,14 @@ class JobSubmitMixin:
             if len(inherit_set|set(files)|set(new_files))>MAX_FILES_PER_OP:raise ValueError(f'remote verification supports at most {MAX_FILES_PER_OP} files including inherited candidate files')
             self.remote_service.validate_remote_job(remote_spec)
         retry_of=request.get('retry_of')
+        if deleted or gone:
+            # 消す変更は、必ず人が差分を見てから反映する。対象PCへ送る手順は
+            # 削除を表せないので、消さないまま「検証済み」にしない。
+            if auto_promote:raise ValueError('ファイルを消す候補は auto_promote にできません。差分を見て承認してください')
+            if remote_spec is not None:raise ValueError('ファイルを消す候補は、対象PCでの検証（remote）と組み合わせられません')
         request={'goal':goal,'files':files+new_files,'new_files':new_files,'workspace':workspace,'mode':mode,'plan':plan,'acceptance':acceptance,'ranges':ranges,'local_review':review,'base_hashes':base_hashes,'parent_job_id':parent_id,'test_profile':resolved_profile['name'] if resolved_profile else None,'full_regression':full_regression,'verification_level':verification_level,'auto_promote':auto_promote,'model':request.get('model'),'thinking':request.get('thinking')}
         if mode in PATCH_MODES:request['patches']=patches
+        if deleted:request['deleted_files']=deleted
         if remote_spec is not None:request['remote']=remote_spec
         if retry_of:request['retry_of']=retry_of
         if owner_id is not None:
@@ -240,5 +268,5 @@ class JobSubmitMixin:
                     duplicate=self._duplicate_result(key,fingerprint)
                     if duplicate:return duplicate
                 raise
-            self.events_store.add(id,'queued',mode=mode,files=files+new_files,parent_job_id=parent_id,retry_of=request.get('retry_of'),remote=({k:remote_spec[k] for k in ('method','target','profile','base_sha')} if remote_spec else None))
+            self.events_store.add(id,'queued',mode=mode,files=files+new_files,deleted_files=deleted,parent_job_id=parent_id,retry_of=request.get('retry_of'),remote=({k:remote_spec[k] for k in ('method','target','profile','base_sha')} if remote_spec else None))
             self._start(id,root,request);return {'id':id,'status':'queued'}

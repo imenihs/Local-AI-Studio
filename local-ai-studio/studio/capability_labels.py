@@ -81,7 +81,7 @@ RESOURCE_KINDS = {'workspace': '作業フォルダー', 'ssh': 'SSH接続先',
 # 状態の確認は、設定を間違えたときの診断に使うので止められない（§57）。
 ALWAYS_ON = frozenset({'service.status'})
 # 操作IDは決まっているが、呼び出す入口がまだ無い。止めても何も変わらない。
-NO_ENTRY = frozenset({'candidate.delete_path', 'candidate.discard',
+NO_ENTRY = frozenset({'candidate.discard',
                       'exec.cancel'})
 # MCPの入口は無いが、チャットから承認を求められる操作（§72）。
 APPROVABLE_WITHOUT_ALIAS = frozenset({'release.apply'})
@@ -89,7 +89,8 @@ APPROVABLE_WITHOUT_ALIAS = frozenset({'release.apply'})
 # ジョブと開発計画は、記録にある対象（作業フォルダー・SSH・エージェント）で
 # 判定する（§63・§71）。
 _JOB_OPERATIONS = frozenset({
-    'candidate.create', 'candidate.edit', 'candidate.read', 'candidate.diff',
+    'candidate.create', 'candidate.edit', 'candidate.delete_path',
+    'candidate.read', 'candidate.diff',
     'exec.test', 'release.apply', 'release.rollback', 'task.read', 'task.cancel', 'task.retry',
     'task.reject', 'task.workflow'})
 # 対象の種類ごとに、対象別の判定が届く操作。ここに無い組み合わせは、設定

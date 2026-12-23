@@ -24,6 +24,7 @@ class JobWorkspaceMixin:
         name=safe_name(name)
         if name not in manifest['files']:raise ValueError('File outside candidate scope')
         path=source_path(folder/'candidate',name)
+        if name in manifest.get('deleted',[]):raise ValueError('この候補で消すファイルです。元の内容は差分で確認してください: '+name)
         lines=path.read_text(encoding='utf-8').splitlines(keepends=True);text=''.join(lines[start-1:end])
         if len(text)>24000:raise ValueError('Line range too large')
         return {'id':id,'file':name,'start':start,'end':min(end,len(lines)),'total_lines':len(lines),'text':text}
@@ -68,11 +69,15 @@ class JobWorkspaceMixin:
         if not isinstance(files,dict) or not files:raise ValueError('Parent manifest mismatch')
         recorded=(row['result'] or {}).get('candidate_hashes') if isinstance(row['result'],dict) else None
         if recorded is not None and set(files)!=set(recorded):raise ValueError('Parent manifest mismatch')
+        # 消すと宣言したファイルだけは、候補に無いのが正しい（A-02）。
+        deleted=manifest.get('deleted',[])
+        if not isinstance(deleted,list) or any(n not in files for n in deleted):raise ValueError('Parent manifest mismatch')
         hashes={};inherit=[];superseded=[];dropped=[]
         for n,old in files.items():
             dest=source_path(root,n);src=source_path(candidate,n)
-            if not src.is_file():raise ValueError('Parent candidate incomplete, missing file: '+n)
-            candidate_hash=digest(src.read_bytes())
+            if n in deleted and src.exists():raise ValueError('Parent candidate changed: '+n)
+            if n not in deleted and not src.is_file():raise ValueError('Parent candidate incomplete, missing file: '+n)
+            candidate_hash=None if n in deleted else digest(src.read_bytes())
             if recorded is not None and candidate_hash!=recorded[n]:raise ValueError('Parent candidate changed: '+n)
             hashes[n]=candidate_hash
             actual=digest(dest.read_bytes()) if dest.is_file() else None
@@ -80,6 +85,8 @@ class JobWorkspaceMixin:
             if not drifted:inherit.append(n)
             elif not deterministic:raise ValueError('Source changed since parent: '+n)
             elif n in edit_files:superseded.append(n)
+            # 削除だけを黙って落とすと、改名の新しい側だけが残る。止めて知らせる。
+            elif n in deleted:raise ValueError('親候補で消したファイルが、元の場所で変わっています。新しいジョブで作り直してください: '+n)
             else:dropped.append(n)
         return {'candidate':candidate,'files':files,'hashes':hashes,'inherit':inherit,'superseded':superseded,'dropped':dropped,'status':row['status']}
     # ワークスペースはローカル設定に登録済みの名前だけを受け付ける。

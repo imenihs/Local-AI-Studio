@@ -242,7 +242,7 @@ set "LOCALAI_ENABLE_UNSANDBOXED_TESTS=1"
 | --- | --- | --- |
 | POST | `/api/v1/delegate` | `{role,prompt}` 専門モデルへの直接委任（planning, code, design, review, test_design, general） |
 | POST | `/api/v1/verify` | `{name,text}` 非実行の構文検査 |
-| POST | `/api/v1/dev/jobs` | `{goal,files,new_files?,workspace?,mode?,plan?,acceptance?,ranges?,patches?,local_review?,parent_job_id?,client_request_id?,test_profile?}` 開発ジョブ登録 |
+| POST | `/api/v1/dev/jobs` | `{goal,files,new_files?,deleted_files?,workspace?,mode?,plan?,acceptance?,ranges?,patches?,local_review?,parent_job_id?,client_request_id?,test_profile?}` 開発ジョブ登録 |
 | GET | `/api/v1/dev/jobs` | ジョブ一覧（状態・検索で絞り込み、ページング） |
 | GET | `/api/v1/dev/jobs/{id}` | 状態、段階、レビュー、検証、差分概要 |
 | DELETE | `/api/v1/dev/jobs/{id}` | キャンセル |
@@ -504,6 +504,11 @@ v0.7.3 の `patch` モード（§1）とは別の経路である。
   `new_files` に挙げて `{"content": "..."}`。`workspace`、
   `parent_job_id`、`client_request_id`、`test_profile`、`plan`、
   `acceptance` は任意（`plan` / `acceptance` 省略時は自動補完）。
+- ファイルを消すときは、`deleted_files` に名前を挙げる（`patches` は不要）。
+- 改名は、古い名前を `deleted_files`、新しい名前を `new_files` に入れる。
+  `patches` には `{"from": "古い名前", "edits": []}` を書く。中身も直すなら
+  `edits` に書く。
+- 消す候補は、必ず差分を見て承認する。`auto_promote` と `remote` は使えない。
 - ローカルモデルは一切使わない。`local_review: true` は拒否される。
   適用後は構文検査と、設定済みの回帰試験（自己ワークスペースの固定
   回帰、外部ワークスペースの固定テストプロファイル）まで回し、

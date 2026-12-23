@@ -6,12 +6,13 @@
 予算・期限管理（call）と全体の時間上限・直列実行ゲート（run_timed）も
 ここに置き、呼び出し側が個別に上限を破れないようにする。
 """
-import asyncio, difflib, json, re, time
+import asyncio, difflib, json, re, subprocess, time
 from contextlib import closing
 from ..delegation import apply_edits, edit_prompt, parse_object
 from ..history import History
 from ..instruction_conflicts import format_conflicts
 from ..project_instructions import collect_instructions
+from ..promotion import _git
 from ..telemetry import Trace, current
 from ..test_runner import (resolve_test_profile, run_test_profile,
                            snapshot_self, snapshot_workspace)
@@ -47,7 +48,7 @@ def _development_config(config):
     return cfg
 
 
-def make_diff(original,updated,name,is_new=False):
+def make_diff(original,updated,name,is_new=False,is_deleted=False):
     """Unified diff with explicit line terminators.
 
     splitlines() alone erases a change that only adds/removes the final
@@ -60,9 +61,26 @@ def make_diff(original,updated,name,is_new=False):
     """
     original=original.replace('\r\n','\n').replace('\r','\n')
     updated=updated.replace('\r\n','\n').replace('\r','\n')
-    if original==updated:return ''
-    lines=difflib.unified_diff(original.splitlines(True),updated.splitlines(True),fromfile='/dev/null' if is_new else 'a/'+name,tofile='b/'+name,lineterm='\n')
+    # 空のファイルを消す変更は、中身の差が無くても差分に出す。
+    if original==updated:return f'--- a/{name}\n+++ /dev/null\n' if is_deleted else ''
+    lines=difflib.unified_diff(original.splitlines(True),updated.splitlines(True),fromfile='/dev/null' if is_new else 'a/'+name,tofile='/dev/null' if is_deleted else 'b/'+name,lineterm='\n')
     return ''.join(line if line.endswith('\n') else line+'\n\\ No newline at end of file\n' for line in lines)
+
+
+def source_revision(root):
+    """候補を作った時点のコミット。Git管理でない・調べられないときは None。
+
+    反映の可否はファイルのハッシュで決める。これは後から経緯を追うための記録。
+    """
+    try:return _git(root,'rev-parse','HEAD',timeout=10).strip() or None
+    except (OSError,RuntimeError,subprocess.SubprocessError):return None
+
+
+def verify_scope(candidate,scope,deletes):
+    """残すファイルだけ構文を調べ、消すファイルは「検査の対象外」と明記する。"""
+    result=verify_candidate(candidate,[n for n in scope if n not in deletes])
+    result['checks']+=[{'file':n,'status':'not_applicable','check':'deletion','detail':'候補で消すファイル。構文検査の対象外（合格ではない）。参照の残りは回帰テストか差分で確認する'} for n in scope if n in deletes]
+    return result
 
 
 class JobRunnerMixin:
@@ -126,11 +144,14 @@ class JobRunnerMixin:
             if self.update(id,status='failed',error=self.events_store.clean(str(e))[:2000]):self.events_store.add(id,'job_failed',error=self.events_store.clean(str(e))[:2000])
     # 現在の候補と基準との差分をファイルへ原子的に書き出す（tmp経由の置換）。
     # 途中失敗やキャンセル時でも、その時点の部分差分を確認できるようにする。
-    def checkpoint(self,id,folder,candidate,originals,root=None):
+    # deleted は、消すと宣言したファイル。宣言の無い欠落は差分に出さない。
+    def checkpoint(self,id,folder,candidate,originals,root=None,deleted=()):
         changes=[]
         for name,raw in originals.items():
             path=source_path(candidate,name)
-            if not path.is_file():continue
+            if not path.is_file():
+                if name in deleted and (raw or ((root or self.base)/name).is_file()):changes.append({'file':name,'diff':make_diff(raw.decode('utf-8'),'',name,is_deleted=True)})
+                continue
             original=raw.decode('utf-8').replace('\r\n','\n');updated=path.read_text(encoding='utf-8')
             diff=make_diff(original,updated,name,is_new=not raw and not ((root or self.base)/name).is_file())
             if diff:changes.append({'file':name,'diff':diff})
@@ -202,7 +223,8 @@ class JobRunnerMixin:
             profile=resolve_test_profile(self.config,req.get('workspace','self'),req.get('test_profile'))
             # 対象プロジェクトの指示ファイル（CLAUDE.md等）を収集し、ハッシュを
             # 記録する。どの規約で編集したかを後から検証できるようにするため。
-            instructions=collect_instructions(root,req['files'])
+            removing=req.get('deleted_files',[]);moved={}
+            instructions=collect_instructions(root,[*req['files'],*removing])
             self.events_store.add(id,'project_instructions',workspace=req.get('workspace','self'),missing=instructions['missing'],conflict_check=instructions.get('conflict_check'),conflicts=instructions.get('conflicts',[]),files=[{k:f[k] for k in ('path','sha256','truncated') if k in f} for f in instructions['files']])
             # 機械的に検出できる指示矛盾がある場合はモデルを呼ばず停止する。
             # どちらを優先すべきか推測で決めない。missing は従来どおり
@@ -227,27 +249,34 @@ class JobRunnerMixin:
             # 編集範囲は「引き継ぐ親ファイル＋今回の宣言ファイル」に固定する。
             # ドリフトで引き継ぎを落としたファイルは範囲外に置き、昇格時に
             # 新しい実ソースを古い候補で上書きする経路を断つ。
-            scope=list(dict.fromkeys([*[n for n in inherited if n in inherit_set],*req['files']]))
+            scope=list(dict.fromkeys([*[n for n in inherited if n in inherit_set],*req['files'],*removing]))
+            # 今回消すファイルと、親候補が消したファイル（ハッシュが None）。
+            deletes=set(removing)|{n for n in inherit_set if parent_hashes[n] is None}
             for name in scope:
                 p=source_path(root,name);old=p.read_bytes() if p.is_file() else b'';old_hash=digest(old) if p.is_file() else None
                 originals[name]=old;manifest[name]=old_hash
-                if name in req['files']:
+                if name in req['files'] or name in removing:
                     src=source_path(parent_root,name) if name in inherit_set else p
                     actual=digest(src.read_bytes()) if src.is_file() else None
                     # 投入時から基準が変わっていたら即中止する。古い前提で作った
                     # 編集を新しいソースへ当てる事故を、ハッシュ照合で防ぐ。
                     if actual!=req['base_hashes'][name] or (actual is None and src.exists()):raise ValueError('Source changed since submission: '+name)
-                raw=source_path(parent_root,name).read_bytes() if name in inherit_set else old
-                if name in inherit_set and (digest(raw)!=parent_hashes[name] or old_hash!=inherited[name]):raise ValueError('Parent or live source changed while copying: '+name)
-                dest=source_path(candidate,name);dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
-            (folder/'manifest.json').write_text(json.dumps({'root':str(root),'workspace':req.get('workspace','self'),'files':manifest,'parent_job_id':req.get('parent_job_id'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instruction_conflicts':instructions.get('conflicts',[]),'snapshot':snapshot},indent=2),encoding='utf-8')
+                src=source_path(parent_root,name)
+                raw=(src.read_bytes() if src.is_file() else None) if name in inherit_set else old
+                if name in inherit_set and ((None if raw is None else digest(raw))!=parent_hashes[name] or old_hash!=inherited[name]):raise ValueError('Parent or live source changed while copying: '+name)
+                dest=source_path(candidate,name)
+                # 写しに入っている分も含めて候補から消す。改名の元になる中身は控える。
+                if name in deletes:moved[name]=raw;dest.unlink(missing_ok=True);continue
+                dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
+            (folder/'manifest.json').write_text(json.dumps({'root':str(root),'workspace':req.get('workspace','self'),'files':manifest,'deleted':sorted(deletes),'source_revision':await asyncio.to_thread(source_revision,root),'parent_job_id':req.get('parent_job_id'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instruction_conflicts':instructions.get('conflicts',[]),'snapshot':snapshot},indent=2),encoding='utf-8')
             history=await asyncio.to_thread(History,folder,self.config.get('development',{}).get('candidate_git',True))
             await asyncio.to_thread(history.commit,root,[n for n in scope if manifest[n] is not None],'基準ソース')
             self.events_store.add(id,'git_checkpoint',**(await asyncio.to_thread(history.report)))
             if inherit_set:
                 inherit_message='レビュー済み候補を継承 '+req['parent_job_id'][:8] if plan_parent['status']=='needs_review' else '失敗候補を継承 '+req['parent_job_id'][:8]
                 await asyncio.to_thread(history.commit,candidate,[n for n in scope if n in inherit_set],inherit_message)
-            self.checkpoint(id,folder,candidate,originals,root)
+            if removing:await asyncio.to_thread(history.commit,candidate,removing,'削除: '+', '.join(removing)[:200])
+            self.checkpoint(id,folder,candidate,originals,root,deletes)
             goal=req['goal'];mode=req.get('mode','auto');degraded=[];rules=instructions['text']
             if any(is_regression_test(n) for n in req['files']):rules+='\n'+TEST_EDIT_RULE
             # 却下された候補を継承した場合は、理由を要求に続けて全工程へ渡す（§77）。
@@ -272,9 +301,13 @@ class JobRunnerMixin:
                 path=candidate/name;raw=path.read_bytes();original=raw.decode('utf-8');newline='\r\n' if b'\r\n' in raw else '\n';original=original.replace('\r\n','\n');text=original;feedback=''
                 self.events_store.add(id,'file_started',file=name,mode=mode)
                 if mode in PATCH_MODES:
-                    entry=req['patches'][name];modified=entry['content'] if name in req['new_files'] else apply_edits(original,entry['edits'],max_edits=64 if deterministic else 12,max_new=MAX_FILE if deterministic else 24000)
-                    path.write_bytes(modified.replace('\n',newline).encode('utf-8'))
-                    check=verify_candidate(candidate,[name]);self.checkpoint(id,folder,candidate,originals,root)
+                    entry=req['patches'][name];origin=entry.get('from')
+                    if origin is not None:
+                        # 改名: 消す側の中身に編集を当てる。編集が無ければ1バイトも変えない。
+                        raw=moved[origin];original=raw.decode('utf-8');newline='\r\n' if b'\r\n' in raw else '\n';original=original.replace('\r\n','\n')
+                    modified=entry['content'] if 'content' in entry else original if entry['edits']==[] and origin is not None else apply_edits(original,entry['edits'],max_edits=64 if deterministic else 12,max_new=MAX_FILE if deterministic else 24000)
+                    path.write_bytes(raw if origin is not None and modified==original else modified.replace('\n',newline).encode('utf-8'))
+                    check=verify_candidate(candidate,[name]);self.checkpoint(id,folder,candidate,originals,root,deletes)
                     if check['status']=='fail':raise ValueError('Supervisor patch syntax failed: '+name+' '+json.dumps(check,ensure_ascii=False))
                     await asyncio.to_thread(history.commit,candidate,[name],'監督パッチ: '+name)
                     self.events_store.add(id,'git_checkpoint',**(await asyncio.to_thread(history.report)))
@@ -327,14 +360,14 @@ class JobRunnerMixin:
                 else:raise ValueError('Edit/verification failed: '+name+' '+feedback[:500])
                 diff=make_diff(original,text,name,is_new=name in req['new_files'])
                 if diff:changes.append({'file':name,'diff':diff})
-                self.checkpoint(id,folder,candidate,originals,root)
+                self.checkpoint(id,folder,candidate,originals,root,deletes)
                 await asyncio.to_thread(history.commit,candidate,[name],'実装: '+name)
                 self.events_store.add(id,'git_checkpoint',**(await asyncio.to_thread(history.report)))
                 self.events_store.add(id,'file_finished',file=name,verification=result['status'])
             # 全ファイル編集後に候補全体を検証する。テスト実行は固定プロファイル
             # または自プロジェクトの回帰スイートのみで、任意コマンドは受け付けない。
             # プロファイル未設定の外部プロジェクトは構文確認のみとし、その旨を明記する。
-            verification=verify_candidate(candidate,scope)
+            verification=verify_scope(candidate,scope,deletes)
             self.update(id,stage='verification')
             self.events_store.add(id,'verification_started',files=scope)
             timeout=self.config.get('development',{}).get('test_timeout_seconds',180)
@@ -367,8 +400,8 @@ class JobRunnerMixin:
                         path.write_bytes(updated.replace('\n',newline).encode('utf-8'));check=verify_candidate(candidate,[name])
                         if check['status']=='fail':path.write_bytes(raw);raise ValueError('Repair syntax check failed')
                         repairs.append({'file':name,'status':'applied_to_candidate'})
-                        self.checkpoint(id,folder,candidate,originals,root);await asyncio.to_thread(history.commit,candidate,[name],'回帰試験の修復: '+name)
-                        verification=verify_candidate(candidate,scope);verification['regressions']=await self._run_verification_tests(test_candidate if (self_job or project_job) and not profile else candidate,profile,timeout,scope,req,deterministic)
+                        self.checkpoint(id,folder,candidate,originals,root,deletes);await asyncio.to_thread(history.commit,candidate,[name],'回帰試験の修復: '+name)
+                        verification=verify_scope(candidate,scope,deletes);verification['regressions']=await self._run_verification_tests(test_candidate if (self_job or project_job) and not profile else candidate,profile,timeout,scope,req,deterministic)
                     except (ValueError,TypeError,KeyError,RuntimeError) as e:repairs.append({'status':'failed','detail':str(e)[:500]})
                 verification['repairs']=repairs
                 if verification['regressions']['status'] in ('fail','error','timeout'):verification['status']='fail'
@@ -377,7 +410,7 @@ class JobRunnerMixin:
             else:verification['regressions']={'status':'skipped','test_scope':'skipped','verification_level':req.get('verification_level'),'detail':('Syntax checks only: no test profile configured for workspace '+repr(req.get('workspace','self'))+' (development.test_profiles in local config), so no project tests were run.' if not self_job else 'Syntax checks failed; regression suite not run.')}
             self.events_store.add(id,'verification_finished',verification=verification)
             with closing(self.db()) as c:c.execute('INSERT INTO verification_results(job_id,result,created) VALUES (?,?,?)',(id,json.dumps(verification,ensure_ascii=False),time.time()));c.commit()
-            changes,diff=self.checkpoint(id,folder,candidate,originals,root)
+            changes,diff=self.checkpoint(id,folder,candidate,originals,root,deletes)
             # New files are compared to an absent source in the final manifest. Empty diffs never pass.
             # 差分が空なら検証結果によらず失敗。何も変えていない候補を
             # needs_review に上げて承認判断を誤らせることを防ぐ。
@@ -404,7 +437,7 @@ class JobRunnerMixin:
                     review=await self.call(id,'review','独立レビュー。要求:'+goal+'\n受入条件:'+test_plan+'\n'+rules+'\n変更差分（抜粋）:\n'+diff[:12000]+'\n検証:'+json.dumps(verification,ensure_ascii=False)[:3000]+'\n未確認事項と問題を明示。');review_status='completed'
                 except (ValueError,RuntimeError) as e:review=self.events_store.clean(str(e));review_status='failed_external_review_required'
             with closing(self.db()) as c:model_steps=c.execute('SELECT COUNT(*) FROM agent_steps WHERE job_id=?',(id,)).fetchone()[0]
-            result={'plan':plan,'test_plan':test_plan,'files':[x['file'] for x in changes],'diff_chars':len(diff),'verification':verification,'review':review,'review_status':review_status,'degraded_steps':degraded,'candidate':str(candidate),'diff_preview':diff[:12000],'candidate_hashes':{n:digest((candidate/n).read_bytes()) for n in scope},'diff_hash':digest(diff.encode('utf-8')),'git':await asyncio.to_thread(history.report),'parent_job_id':req.get('parent_job_id'),'deterministic':deterministic,'model_used':model_steps>0,'parent_reconciliation':reconciliation,'workspace':req.get('workspace','self'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instructions_missing':instructions['missing'],'project_instruction_conflicts':instructions.get('conflicts',[]),'project_instruction_conflict_check':instructions.get('conflict_check'),'remote_verification':remote_result,'snapshot':snapshot}
+            result={'plan':plan,'test_plan':test_plan,'files':[x['file'] for x in changes],'diff_chars':len(diff),'verification':verification,'review':review,'review_status':review_status,'degraded_steps':degraded,'candidate':str(candidate),'diff_preview':diff[:12000],'candidate_hashes':{n:None if n in deletes else digest((candidate/n).read_bytes()) for n in scope},'deleted_files':sorted(deletes),'source_revision':json.loads((folder/'manifest.json').read_text(encoding='utf-8'))['source_revision'],'diff_hash':digest(diff.encode('utf-8')),'git':await asyncio.to_thread(history.report),'parent_job_id':req.get('parent_job_id'),'deterministic':deterministic,'model_used':model_steps>0,'parent_reconciliation':reconciliation,'workspace':req.get('workspace','self'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instructions_missing':instructions['missing'],'project_instruction_conflicts':instructions.get('conflicts',[]),'project_instruction_conflict_check':instructions.get('conflict_check'),'remote_verification':remote_result,'snapshot':snapshot}
             # 終端は needs_review か failed のどちらか。ここで実ソースへの
             # 反映は決して行わず、最終判断は差分を見た人間側に残す。
             status='needs_review' if verification['status']!='fail' else 'failed'
@@ -430,11 +463,11 @@ class JobRunnerMixin:
                 self.update(id,from_statuses=('needs_review',),status=status,stage=stage,result=json.dumps(result,ensure_ascii=False))
             self.events_store.add(id,'job_finished',status=status,verification=verification['status'],review_status=review_status)
         except asyncio.CancelledError:
-            if originals and candidate.is_dir():self.checkpoint(id,folder,candidate,originals,root)
+            if originals and candidate.is_dir():self.checkpoint(id,folder,candidate,originals,root,deletes)
             self.update(id,status='cancelled',stage='cancelled');self.events_store.add(id,'job_cancelled');raise
         except Exception as e:
             if originals and candidate.is_dir():
-                try:self.checkpoint(id,folder,candidate,originals,root)
+                try:self.checkpoint(id,folder,candidate,originals,root,deletes)
                 except (OSError,ValueError):pass
             error=self.events_store.clean(str(e))[:2000];self.update(id,status='failed',error=error);self.events_store.add(id,'job_failed',error=error)
     # キャンセルは実行中タスクへの通知と状態記録のみ。候補と部分差分は
