@@ -11,6 +11,7 @@
   残す。再起動で本文は失われるため、未実行の要求は「再起動で失効」になる。
 - 状態の遷移はDBの条件付き更新で行い、同時に承認されても1回しか進まない。
 - 実行の直前に、認可の版・対象の状態・チャットの存在を照合し直す。
+- 終わった要求の記録は、監査ログと同じ保持日数で消す（§85）。
 """
 import asyncio
 import hashlib
@@ -21,6 +22,7 @@ import time
 import uuid
 from contextlib import closing
 
+from .approval_context import approved_operation
 from .capability_principals import (current_principal_ids,
                                     use_principal_ids)
 from .tool_lanes import EXTERNAL_SECONDS, LANES, NoResponse
@@ -114,12 +116,15 @@ def target_state(tool, args, jobs, git_for):
 class ApprovalService:
     """承認要求の登録・決定・実行。1プロセスに1つだけ作る。"""
 
-    def __init__(self, db, config, clean=None, audit=None, grants=None):
+    def __init__(self, db, config, clean=None, audit=None, grants=None,
+                 retention_days=None):
         self.db = db
         self.config = config
         self.clean_text = clean or (lambda text: text)
         self.audit = audit
         self.grants = grants
+        # 保持日数を返す関数。渡されなければ、記録を消さない。
+        self.retention_days = retention_days
         self._lock = threading.RLock()
         self._live = {}
         self._results = {}
@@ -149,8 +154,29 @@ class ApprovalService:
                       "対象の状態を確認してください' WHERE status='running'",
                       (time.time(),))
             c.commit()
+        self._prune()
 
     # --- 補助 ---
+    def _prune(self):
+        """保持日数を過ぎた、終わった要求だけを消す（§85）。
+
+        決定の証跡は監査ログにもあり、どちらも同じ日数で消える。日数を
+        読めないときは消さない。消せなくても、承認の受付は止めない。
+        """
+        if self.retention_days is None:
+            return
+        try:
+            cutoff = time.time() - self.retention_days() * 86400
+            with closing(self.db()) as c:
+                c.execute(
+                    'DELETE FROM approval_requests WHERE status NOT IN (%s)'
+                    ' AND COALESCE(finished, created)<?'
+                    % ','.join('?' * len(OPEN_STATES)),
+                    (*OPEN_STATES, cutoff))
+                c.commit()
+        except Exception:
+            return
+
     def _clean(self, value):
         # 鍵などの値を伏せる。構造は保ち、文字列だけを通す。
         if isinstance(value, str):
@@ -274,6 +300,7 @@ class ApprovalService:
         digest = call_digest(tool, args, connection)
         current = state() if state is not None else {}
         revision = self.revision(scope)
+        self._prune()
         with self._lock:
             self._expire()
             existing = self._same_request(
@@ -455,7 +482,8 @@ class ApprovalService:
         with self._lock:
             live = self._live.get(request_id)
         # 実行中の共通判定は、承認者ではなく要求した主体で行う。
-        with use_principal_ids(live['principals'] if live else []):
+        with use_principal_ids(live['principals'] if live else []), \
+                approved_operation(row['operation_id']):
             try:
                 problem = await LANES.run(
                     'work', '承認の照合', self._precheck, row, live,

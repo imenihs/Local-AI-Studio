@@ -1,13 +1,14 @@
 # Git操作の対象を、登録名ではなく実体（リポジトリ・ブランチ・リモート）で
 # 判定する（機能別認可設計 §80、設計ID O-02）。同じリポジトリを複数の名前で
 # 登録していても、1つの名前への拒否を別の名前で素通りさせない。
-# 扱うのは拒否だけで、許可は増やさない。
-"""Match deny rules against the repository, branch and remote actually used."""
+# 扱うのは拒否と「毎回確認」（§85）だけで、許可は増やさない。
+"""Match deny and confirm rules against the repository, branch and remote actually used."""
 import os
 from pathlib import Path
 
 from .capability_registry import _known_operations
-from .capability_resources import parse_git_rule, resource_state
+from .capability_resources import (confirm_reason, parse_git_rule,
+                                   resource_state)
 
 # MCP・チャットの入口名 → 操作ID。どれも登録済み作業フォルダーのGit操作。
 GIT_ALIASES = {'git_status': 'git.status', 'git_log': 'git.log',
@@ -83,13 +84,36 @@ class GitTargets:
         書いた登録名を出さない（割当の無い利用者へ名前を見せないため）。
         """
         state = resource_state(self.config, _known_operations())
-        if not (state['denied'] or state['invalid'] or state['map_errors']):
-            return []
-        names = set(self.names_for(root))
-        reasons, actual = list(state['map_errors']), None
-        for row in state['denied'] + state['invalid']:
-            if row['operation_id'] not in (operation_id, None):
-                continue
+        reasons = list(state['map_errors'])
+        for row, where in self._matching(
+                state['denied'] + state['invalid'], operation_id, root,
+                target):
+            until = row.get('until')
+            reasons.append(
+                f'{where} への操作 {operation_id} がcapability_resource_'
+                'operationsで無効化されています'
+                + (f'（期限 {until}）' if until else '')
+                if 'until' in row else
+                f'{where} への操作 {operation_id} の設定値が正しくないため'
+                '実効は無効')
+        return list(dict.fromkeys(reasons))
+
+    def confirm_reasons(self, operation_id, root, target=None):
+        """実際の対象に効く「毎回確認」の理由（§85）。拒否は含まない。"""
+        rows = resource_state(self.config, _known_operations())['confirm']
+        return list(dict.fromkeys(
+            confirm_reason(f'{where} への操作 {operation_id}', row['until'])
+            for row, where in self._matching(rows, operation_id, root,
+                                             target)))
+
+    def _matching(self, rows, operation_id, root, target):
+        """実際の対象に当てはまる設定の行と、その対象の呼び方を返す。"""
+        rows = [row for row in rows
+                if row['operation_id'] in (operation_id, None)]
+        if not rows:
+            return
+        names, actual = set(self.names_for(root)), None
+        for row in rows:
             rule = parse_git_rule(row['resource_id'])
             if rule is None:
                 kind, _, name = row['resource_id'].partition(':')
@@ -108,15 +132,7 @@ class GitTargets:
                     continue
                 where = ('ブランチ ' if kind == 'branch'
                          else 'リモート ') + used
-            until = row.get('until')
-            reasons.append(
-                f'{where} への操作 {operation_id} がcapability_resource_'
-                'operationsで無効化されています'
-                + (f'（期限 {until}）' if until else '')
-                if 'until' in row else
-                f'{where} への操作 {operation_id} の設定値が正しくないため'
-                '実効は無効')
-        return list(dict.fromkeys(reasons))
+            yield row, where
 
     def repositories(self, git_for):
         """許可の設定画面で選ぶ、リポジトリごとの登録名・ブランチ・リモート。"""
@@ -139,16 +155,20 @@ class GitTargets:
         return rows
 
 
+def _has_rules(config):
+    """対象ごとの設定があるか。1つも無ければ、リポジトリを調べない。"""
+    dev = (config or {}).get('development')
+    return isinstance(dev, dict) and bool(
+        dev.get('capability_resource_operations'))
+
+
 def git_block_reasons(config, git_for, operation_id, workspace):
     """入口での早い判定。承認要求を作る前に止めるために使う。
 
-    対象ごとの拒否が1つも無ければ、リポジトリを調べない。対象を調べられ
-    ないときは理由なしで返す。GitTools が実行の直前に同じ判定をもう一度
-    行い、そこで調べられなければ操作を止める。
+    対象を調べられないときは理由なしで返す。GitTools が実行の直前に同じ
+    判定をもう一度行い、そこで調べられなければ操作を止める。
     """
-    dev = (config or {}).get('development')
-    if not isinstance(dev, dict) or \
-            not dev.get('capability_resource_operations'):
+    if not _has_rules(config):
         return []
     try:
         return git_for(workspace).blocked(operation_id)
@@ -157,20 +177,33 @@ def git_block_reasons(config, git_for, operation_id, workspace):
 
 
 def judge_git(decision, config, git_for, alias, workspace):
-    """実体での拒否を、共通判定の結果へ重ねる。拒否は確認より優先する。
+    """実体での拒否と「毎回確認」を、共通判定の結果へ重ねる。
 
-    Gitの入口でないときと、登録名での拒否がもう出ているときは、そのまま
-    返す（同じ拒否を二重に書かない）。
+    拒否は確認より優先する。Gitの入口でないときと、ほかの理由での拒否が
+    もう出ているときは、そのまま返す（同じ理由を二重に書かない）。
     """
-    if alias not in GIT_ALIASES or decision.get('resource_blocked'):
+    if alias not in GIT_ALIASES or decision.get('resource_blocked') \
+            or not _has_rules(config):
         return decision
-    reasons = git_block_reasons(config, git_for, GIT_ALIASES[alias],
-                                workspace)
+    operation_id = GIT_ALIASES[alias]
+    reasons = git_block_reasons(config, git_for, operation_id, workspace)
+    if reasons:
+        return {**decision, 'allowed': False, 'resource_blocked': True,
+                'enforcement': 'common', 'confirmation_required': False,
+                'confirmation_reasons': [],
+                'reasons': reasons + [
+                    r for r in decision['reasons']
+                    if r not in decision.get('confirmation_reasons', ())]}
+    if decision.get('switch_blocked') or decision.get('principal_blocked') \
+            or decision.get('confirmation_required'):
+        return decision
+    try:
+        reasons = git_for(workspace).confirm_reasons(operation_id)
+    except Exception:
+        # ここで分からなくても、GitTools が実行の直前に止める。
+        return decision
     if not reasons:
         return decision
-    return {**decision, 'allowed': False, 'resource_blocked': True,
-            'enforcement': 'common', 'confirmation_required': False,
-            'confirmation_reasons': [],
-            'reasons': reasons + [
-                r for r in decision['reasons']
-                if r not in decision.get('confirmation_reasons', ())]}
+    return {**decision, 'allowed': False, 'enforcement': 'common',
+            'confirmation_required': True, 'confirmation_reasons': reasons,
+            'reasons': decision['reasons'] + reasons}

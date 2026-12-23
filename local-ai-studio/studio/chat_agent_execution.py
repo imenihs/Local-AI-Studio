@@ -6,6 +6,7 @@ admin・共有資格のみ。読み取り系 SSH 操作は即時、実行系・�
 監査は既存監査ログへ残し、記録できない場合は実行しない fail-closed。
 任意コマンド・force・送り先指定の引数は存在しない（分割前と同一）。
 """
+import contextvars
 import threading
 import time
 import uuid
@@ -72,9 +73,11 @@ class ExecutionMixin:
             raise ValueError(
                 '監査ログへ記録できないため実行しません: %s'
                 % (str(e) or type(e).__name__)[:500]) from None
+        # 承認済みの目印と依頼した主体を、背景の実行にも引き継ぐ（§85）。
         thread = threading.Thread(
-            target=self._execution_thread,
-            args=(execution_id, fn, audit_target, job_id),
+            target=contextvars.copy_context().run,
+            args=(self._execution_thread, execution_id, fn, audit_target,
+                  job_id),
             daemon=True, name='chat-agent-execution')
         thread.start()
         return {'execution_id': execution_id, 'kind': kind,

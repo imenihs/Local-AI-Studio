@@ -28,11 +28,13 @@ from .capability_principals import (current_principal_ids,
                                      principal_block_reasons,
                                      principal_confirm_reasons,
                                      principal_state)
-from .capability_resources import (JOB_ID_ALIASES,
+from .capability_resources import (JOB_ID_ALIASES, confirm_reason,
+                                   confirm_value,
                                    WORKFLOW_ID_ALIASES, _until_state,
                                    resource_block_reasons,
                                    resource_ids_for_alias,
                                    resource_ids_for_job_request,
+                                   resource_confirm_reasons,
                                    resource_ids_for_workflow_request,
                                    resource_state,
                                    workspace_names_for_root)
@@ -46,6 +48,10 @@ __all__ = ['JOB_ID_ALIASES', 'WORKFLOW_ID_ALIASES', 'authorize_alias',
            'resource_ids_for_workflow_request', 'workspace_names_for_root']
 
 DESCRIPTOR_VERSION = 1
+
+# 承認要求を作れない入口（REST・画面のボタン）で、理由の後ろに付ける文。
+NO_APPROVAL_HERE = ('。この入口からは承認要求を作れません。チャットかMCPから'
+                    '依頼し、表示される承認待ちで承認してください')
 
 # (入口alias, operation_id, feature_id, effect_class, 対応ゲート)
 # ゲートは "scope:key" 形式で permission_status の行に対応する。
@@ -274,17 +280,26 @@ def _switch_map(dev, key):
     return raw, ''
 
 
-def _switch_values(values, known):
+def _switch_values(values, known, confirmable=False):
     """スイッチの値を、停止中・期限切れ・不正に分ける（§57・§79）。
 
     期限の解釈は資源×操作の拒否（§64）と同じにする。期限後は停止なし
-    として既存実効へ戻り、新規付与はしない。
+    として既存実効へ戻り、新規付与はしない。confirmable は「毎回確認」を
+    書ける設定（操作スイッチ、§85）だけで真にする。機能ごとには書けない。
     """
-    state = {'disabled': [], 'invalid': [], 'expired': [], 'until': {}}
+    state = {'disabled': [], 'invalid': [], 'expired': [], 'until': {},
+             'confirm': {}, 'confirm_expired': []}
     for key in sorted(k for k in values if k in known):
         value = values[key]
         if value is False:
             state['disabled'].append(key)
+        elif confirmable and confirm_value(value) is not None:
+            kind, until = confirm_value(value)
+            if kind == 'active':
+                state['confirm'][key] = until
+            else:
+                state['invalid' if kind == 'invalid'
+                      else 'confirm_expired'].append(key)
         elif isinstance(value, dict):
             kind, until = _until_state(value)
             if kind == 'active':
@@ -314,7 +329,8 @@ def _switch_state(config):
     known_operations = ({row[1] for row in _DESCRIPTORS}
                         | set(_EXTRA_OPERATIONS))
     feature_state = _switch_values(features, known_features)
-    operation_state = _switch_values(operations, known_operations)
+    operation_state = _switch_values(operations, known_operations,
+                                     confirmable=True)
     return {
         'disabled_features': feature_state['disabled'],
         'disabled_operations': operation_state['disabled'],
@@ -325,6 +341,9 @@ def _switch_state(config):
         'operation_until': operation_state['until'],
         'expired_features': feature_state['expired'],
         'expired_operations': operation_state['expired'],
+        # 確認付き許可（§85）。操作ID → 期限（無ければNone）。
+        'confirm_operations': operation_state['confirm'],
+        'confirm_expired_operations': operation_state['confirm_expired'],
         'unknown_features': sorted(
             k for k in features if k not in known_features),
         'unknown_operations': sorted(
@@ -364,9 +383,29 @@ def _switch_block_reasons(state, row):
                            row['operation_id'])))
     if row['operation_id'] in state['invalid_operations']:
         reasons.append('操作 ' + row['operation_id']
-                       + ' のcapability_operations値が真偽でないため'
+                       + ' のcapability_operations値が真偽でないか、confirmの書き方が'
+                       '違うため'
                        '実効は無効')
     return reasons
+
+
+def _confirm_reasons(config, operation_id, resource_ids, principals,
+                     switch_state, resources, users):
+    """確認付き許可の理由を、操作・対象・主体の設定から集める（§85）。
+
+    拒否が1つも無いときだけ呼ぶ。どれか1つでも確認付きなら、承認が要る。
+    resources と users は、既知判定に渡す (追加の一覧, 読取の失敗)。
+    """
+    found = switch_state['confirm_operations']
+    reasons = [confirm_reason('操作 ' + operation_id, found[operation_id])] \
+        if operation_id in found else []
+    return reasons + resource_confirm_reasons(
+        config, operation_id, resource_ids, _known_operations(),
+        extra_known=resources[0], known_error=resources[1]) \
+        + principal_confirm_reasons(
+            config, operation_id, principals, _known_operations(),
+            extra_known=users[0], known_error=users[1])
+
 
 def authorize_alias(config, alias, resource_ids=None,
                     extra_known_resources=None, known_error=None,
@@ -394,7 +433,8 @@ def authorize_alias(config, alias, resource_ids=None,
                if not effective.get(gate, False)]
     reasons = [gate_reasons.get(gate, gate + ' が無効のため実効は無効')
                for gate in blocked]
-    switch_reasons = _switch_block_reasons(_switch_state(config), row)
+    switch_state = _switch_state(config)
+    switch_reasons = _switch_block_reasons(switch_state, row)
     # §61資源×操作の明示拒否。状態読取は診断入口として対象外。
     resource_reasons = [] if alias in _SWITCH_EXEMPT else \
         resource_block_reasons(config, row['operation_id'],
@@ -415,10 +455,10 @@ def authorize_alias(config, alias, resource_ids=None,
     confirm_reasons = [] if (alias in _SWITCH_EXEMPT
                              or switch_reasons or resource_reasons
                              or principal_reasons) else \
-        principal_confirm_reasons(
-            config, row['operation_id'], principals,
-            _known_operations(), extra_known=extra_known_principals,
-            known_error=principal_known_error)
+        _confirm_reasons(
+            config, row['operation_id'], resource_ids, principals,
+            switch_state, (extra_known_resources, known_error),
+            (extra_known_principals, principal_known_error))
     enforcement = {'all': 'common', 'conditional': 'legacy',
                    'none': 'none'}[mode]
     if switch_reasons or resource_reasons or principal_reasons \
@@ -468,7 +508,8 @@ def authorize_operation(config, operation_id, resource_ids=None,
                             '公開してください']}
     row = {'alias': '', 'operation_id': operation_id,
            'feature_id': feature_id}
-    switch_reasons = _switch_block_reasons(_switch_state(config), row)
+    switch_state = _switch_state(config)
+    switch_reasons = _switch_block_reasons(switch_state, row)
     resource_reasons = resource_block_reasons(
         config, operation_id, resource_ids, _known_operations(),
         extra_known=extra_known_resources, known_error=known_error)
@@ -485,10 +526,10 @@ def authorize_operation(config, operation_id, resource_ids=None,
     confirm_reasons = [] if (operation_id == 'service.status'
                              or switch_reasons or resource_reasons
                              or principal_reasons) else \
-        principal_confirm_reasons(
-            config, operation_id, principals,
-            _known_operations(), extra_known=extra_known_principals,
-            known_error=principal_known_error)
+        _confirm_reasons(
+            config, operation_id, resource_ids, principals, switch_state,
+            (extra_known_resources, known_error),
+            (extra_known_principals, principal_known_error))
     reasons = switch_reasons + resource_reasons + principal_reasons \
         + confirm_reasons
     return {'registered': True, 'operation_id': operation_id,
@@ -518,7 +559,9 @@ def require_operation_switch(config, operation_id, resource_ids=None,
     if not decision['allowed']:
         from fastapi import HTTPException
         raise HTTPException(
-            403, '共通判定で停止: ' + '; '.join(decision['reasons']))
+            403, '共通判定で停止: ' + '; '.join(decision['reasons'])
+            + (NO_APPROVAL_HERE if decision.get('confirmation_required')
+               else ''))
 
 
 def registry_summary(config, entry_names=None,

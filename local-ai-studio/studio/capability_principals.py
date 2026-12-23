@@ -10,9 +10,9 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 
-from .capability_resources import _until_state
+from .capability_resources import (_until_state, confirm_reason,
+                                   confirm_value)
 from .ownership import INTERNAL, Scope
-from .permission_status import parse_deadline
 
 # 共有資格の主体。個別ユーザーは不変user_idで user:<user_id> とし、
 # 中継経由（gateway_user）と直接ログイン（user）は同一主体にする。
@@ -144,15 +144,9 @@ def principal_state(config, known_operations, now=None,
                 state['denied'].append(
                     {'principal_id': principal_id,
                      'operation_id': operation_id, 'until': None})
-            elif operations[operation_id] == 'confirm':
-                # §70確認付き許可。期限なし。
-                state['confirm'].append(
-                    {'principal_id': principal_id,
-                     'operation_id': operation_id, 'until': None})
-            elif isinstance(operations[operation_id], dict) and \
-                    operations[operation_id].get('effect') == 'confirm':
-                # §70期限付きconfirm。期限後は確認なしの既存実効へ戻る。
-                confirm_state, until = _confirm_until_state(
+            elif confirm_value(operations[operation_id]) is not None:
+                # §70確認付き許可。期限後は確認なしの既存実効へ戻る。
+                confirm_state, until = confirm_value(
                     operations[operation_id], now=now)
                 if confirm_state == 'active':
                     state['confirm'].append(
@@ -240,25 +234,6 @@ def principal_block_reasons(config, operation_id, principal_ids,
     return reasons
 
 
-def _confirm_until_state(value, now=None):
-    """期限付きconfirmの値判定（§70）。
-
-    {effect: confirm, until: ISO8601} だけを正とし、余分なキー・
-    until欠落・不正な期限は誤記で確認付きのつもりを防ぐため
-    invalidに倒す（当該操作だけ実効無効）。
-    """
-    if set(value) != {'effect', 'until'}:
-        return 'invalid', None
-    until = value.get('until')
-    if not isinstance(until, str) or not until.strip():
-        return 'invalid', None
-    text = until.strip()
-    expired, invalid = parse_deadline(text, now=now)
-    if invalid:
-        return 'invalid', None
-    return ('expired' if expired else 'active'), text
-
-
 def principal_confirm_reasons(config, operation_id, principal_ids,
                               known_operations, extra_known=None,
                               known_error=None):
@@ -280,11 +255,7 @@ def principal_confirm_reasons(config, operation_id, principal_ids,
     reasons = []
     for principal_id in principal_ids:
         if (principal_id, operation_id) in confirm:
-            until = confirm[(principal_id, operation_id)]
-            reasons.append(
-                'APPROVAL_REQUIRED: 主体 ' + principal_id + ' の操作 '
-                + operation_id + ' は確認付き許可（confirm）です'
-                + ('（期限 ' + until + '）' if until else '')
-                + '。承認待ちに登録し、ログインした本人が'
-                '承認すると実行します')
+            reasons.append(confirm_reason(
+                '主体 ' + principal_id + ' の操作 ' + operation_id,
+                confirm[(principal_id, operation_id)]))
     return reasons

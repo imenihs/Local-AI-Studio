@@ -6,7 +6,7 @@
 const PERMISSION_API = "/api/v1/admin/capabilities";
 const PERMISSION_STATES = {
   open: ["止めていません", ""], partial: ["一部で制限", "todo"],
-  stopped: ["止めています", "todo"], none: ["入口なし", ""] };
+  stopped: ["止めています", "todo"], confirm: ["毎回確認", "todo"], none: ["入口なし", ""] };
 const PERMISSION_RULE_STATES = {
   expired: "期限切れ。今は効いていません", noop: "動作を変えない値です",
   unknown: "知らない名前なので効いていません",
@@ -85,7 +85,7 @@ function renderPermissionOperations() {
   const wanted = $("permission-filter").value;
   const rows = permissionView.operations.filter((op) =>
     wanted === "" || (wanted === "limited"
-      ? ["stopped", "partial"].includes(op.state) : op.feature_id === wanted));
+      ? ["stopped", "confirm", "partial"].includes(op.state) : op.feature_id === wanted));
   const box = $("permission-operations");
   if (!rows.length) { box.replaceChildren(cell("止めている操作はありません。", "p")); return; }
   box.replaceChildren(permissionTable(["機能", "操作", "今の効き方", "理由"],
@@ -109,7 +109,7 @@ function permissionGitNote(scope, target, operation) {
     const git = scope === "resource" && operation.startsWith("git.")
       && permissionView.git.find((g) => g.names.some((n) => "workspace:" + n === target));
     return git && git.names.length > 1
-      ? `${git.label}は同じリポジトリなので、どの名前から実行しても止まります。` : "";
+      ? `${git.label}は同じリポジトリなので、どの名前から実行しても効きます。` : "";
   }
   const git = permissionView.git.find((g) => g.id === target);
   if (!git) return "Gitのリポジトリになっている作業フォルダーがありません。";
@@ -137,9 +137,9 @@ function renderPermissionForm() {
   const operations = isGitScope(scope) ? permissionView.git_operations[scope]
     : scope === "resource" ? target?.operations || [] : null;
   const effect = $("permission-effect");
-  // 「毎回確認」は、利用者・入口ごとのときだけ選べる。
-  effect.querySelector('[value="confirm"]').disabled = scope !== "principal";
-  if (scope !== "principal") effect.value = "deny";
+  // 機能には承認を待てない操作も含まれるので、「毎回確認」を選べない。
+  effect.querySelector('[value="confirm"]').disabled = scope === "feature";
+  if (scope === "feature") effect.value = "deny";
   fillSelect("permission-operation", permissionView.operations
     .filter((op) => op.settable
       && (!operations || operations.includes(op.id))

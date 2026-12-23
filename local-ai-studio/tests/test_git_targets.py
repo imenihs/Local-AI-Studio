@@ -44,7 +44,9 @@ def new_repo(root):
 
 
 @unittest.skipUnless(shutil.which('git'), 'git not installed')
-class GitTargetTest(unittest.TestCase):
+class RepositoryCase(unittest.TestCase):
+    """本物のリポジトリ2つと、同じリポジトリを指す登録名2つを用意する。"""
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         self.addCleanup(tmp.cleanup)
@@ -79,6 +81,8 @@ class GitTargetTest(unittest.TestCase):
         git(self.repo, 'remote', 'add', name, str(path))
         return path
 
+
+class GitTargetTest(RepositoryCase):
     def test_repository_key_follows_the_real_repository(self):
         key = repository_key(self.repo)
         self.assertEqual(repository_key(self.repo / 'app'), key)

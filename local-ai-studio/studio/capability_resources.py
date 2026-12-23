@@ -2,13 +2,13 @@
 # 資源別grantの既存等価部分として、特定の資源に対する特定の操作
 # だけを共通判定で止める。未設定・定義なしは既存実効の維持であり、
 # 定義の欠如を拒否と解釈しない。trueは新規付与ではなく無操作で、
-# 既存ゲート・割当が正である。主体別grant・confirm・期限付き
-# grantは後続スライスで置き換える。
+# 既存ゲート・割当が正である。
 # §63でジョブ記録のrequestから資源を導出するhelperを足す。
 # §64で拒否へ期限（{"until": ISO8601}）を付けられるようにする。
 # 期限後は拒否なしとして既存実効へ戻り、新規付与はしない。
 # §65でDB登録agent（失効済み含む）を既知資源として渡せるようにする。
 # §80で、Gitのブランチとリモートを資源として指せるようにする。
+# §85で、拒否のほかに「毎回確認」（confirm）を書けるようにする。
 # §71で、省略時の既定と記録側の対象を、実際に作用する対象に合わせる。
 """Resource-scoped explicit deny for the common authorization check."""
 import re
@@ -97,6 +97,37 @@ def _until_state(value, now=None):
     return ('expired' if expired else 'active'), text
 
 
+def _confirm_until_state(value, now=None):
+    """期限付きconfirmの値判定（§70）。
+
+    {effect: confirm, until: ISO8601} だけを正とし、余分なキー・
+    until欠落・不正な期限は誤記で確認付きのつもりを防ぐため
+    invalidに倒す（当該操作だけ実効無効）。
+    """
+    if set(value) != {'effect', 'until'}:
+        return 'invalid', None
+    return _until_state({'until': value['until']}, now=now)
+
+
+def confirm_value(value, now=None):
+    """「毎回確認」の値なら (状態, 期限)、そうでなければNone（§70・§85）。
+
+    主体・対象・操作のどの設定でも、同じ書き方と期限の数え方にする。
+    """
+    if value == 'confirm':
+        return 'active', None
+    if isinstance(value, dict) and value.get('effect') == 'confirm':
+        return _confirm_until_state(value, now=now)
+    return None
+
+
+def confirm_reason(where, until):
+    """「毎回確認」で止めた理由。どの設定によるかを where で示す。"""
+    return ('APPROVAL_REQUIRED: ' + where + ' は確認付き許可（confirm）です'
+            + ('（期限 ' + until + '）' if until else '')
+            + '。実行には、ログインした本人の承認が要ります')
+
+
 def resource_state(config, known_operations, now=None,
                    extra_known=None, known_error=None):
     """資源×操作設定の実効状態をまとめる（§61）。
@@ -107,7 +138,8 @@ def resource_state(config, known_operations, now=None,
     """
     raw = _dev(config).get('capability_resource_operations')
     state = {'known_resources': known_resource_ids(config, extra_known),
-             'denied': [], 'expired': [], 'invalid': [],
+             'denied': [], 'expired': [], 'confirm': [],
+             'confirm_expired': [], 'invalid': [],
              'unknown_resources': [],
              'unknown_operations': [], 'map_errors': [],
              'known_error': known_error}
@@ -137,6 +169,18 @@ def resource_state(config, known_operations, now=None,
                 state['denied'].append(
                     {'resource_id': resource_id,
                      'operation_id': operation_id, 'until': None})
+            elif confirm_value(operations[operation_id]) is not None:
+                # §85確認付き許可。期限後は確認なしの既存実効へ戻る。
+                confirm_state, until = confirm_value(
+                    operations[operation_id], now=now)
+                row = {'resource_id': resource_id,
+                       'operation_id': operation_id}
+                if confirm_state == 'invalid':
+                    state['invalid'].append(row)
+                else:
+                    state['confirm' if confirm_state == 'active'
+                          else 'confirm_expired'].append(
+                        {**row, 'until': until})
             elif isinstance(operations[operation_id], dict):
                 # §64期限付き拒否。期限内は拒否中、期限後は拒否なし。
                 until_state, until = _until_state(
@@ -203,8 +247,28 @@ def resource_block_reasons(config, operation_id, resource_ids,
             reasons.append(
                 '資源 ' + resource_id + ' の操作 ' + operation_id
                 + ' のcapability_resource_operations値が'
-                '真偽でないため実効は無効')
+                '真偽でないか、confirmの書き方が違うため実効は無効')
     return reasons
+
+
+def resource_confirm_reasons(config, operation_id, resource_ids,
+                             known_operations, extra_known=None,
+                             known_error=None):
+    """この資源×操作の確認付き許可の理由一覧（§85）。
+
+    拒否と不正な値の判定は resource_block_reasons が正で、呼び出し側は
+    拒否が無いときだけ使う。ブランチとリモートは、実体で判定する
+    git_targets が受け持つ。
+    """
+    if not resource_ids:
+        return []
+    state = resource_state(config, known_operations,
+                           extra_known=extra_known, known_error=known_error)
+    return [confirm_reason('資源 ' + row['resource_id'] + ' の操作 '
+                           + operation_id, row['until'])
+            for row in state['confirm']
+            if row['operation_id'] == operation_id
+            and row['resource_id'] in resource_ids]
 
 
 # workspace引数が資源を決める入口。既定値selfの入口と、指定時のみ

@@ -9,11 +9,11 @@ import json
 from datetime import datetime, timezone
 
 from . import capability_labels as labels
-from .capability_principals import _confirm_until_state
 from .capability_registry import (_EXTRA_OPERATIONS, _effective_map,
                                   _gate_mode, authorize_operation,
                                   descriptors)
-from .capability_resources import (_until_state, is_known_resource,
+from .capability_resources import (_until_state, confirm_value,
+                                   is_known_resource,
                                    parse_git_rule)
 from .permission_status import parse_deadline, permission_status
 
@@ -23,6 +23,8 @@ SCOPE_KEYS = {'feature': 'capability_features',
               'resource': 'capability_resource_operations',
               'principal': 'capability_principal_operations'}
 _NESTED = ('resource', 'principal')
+# 「毎回確認」を選べる範囲（§85）。機能は、承認を待てない操作も含むので外す。
+CONFIRM_SCOPES = ('operation', 'resource', 'principal')
 MAX_CHANGES = 100
 
 
@@ -90,12 +92,9 @@ def _read_value(value, scope, now=None):
         return 'deny', None, 'active'
     if value is True:
         return 'none', None, 'noop'
-    if scope == 'principal':
-        if value == 'confirm':
-            return 'confirm', None, 'active'
-        if isinstance(value, dict) and value.get('effect') == 'confirm':
-            state, until = _confirm_until_state(value, now=now)
-            return 'confirm', until, state
+    if scope in CONFIRM_SCOPES and confirm_value(value) is not None:
+        state, until = confirm_value(value, now=now)
+        return 'confirm', until, state
     if isinstance(value, dict):
         state, until = _until_state(value, now=now)
         return 'deny', until, state
@@ -215,9 +214,10 @@ def _new_value(change, now=None):
     if effect not in ('deny', 'confirm'):
         raise CapabilitySettingsError(
             '効き方は「止める」か「毎回確認」を選んでください')
-    if effect == 'confirm' and change['scope'] != 'principal':
+    if effect == 'confirm' and change['scope'] not in CONFIRM_SCOPES:
         raise CapabilitySettingsError(
-            '「毎回確認」は、利用者・入口ごとの設定でだけ選べます')
+            '「毎回確認」は、機能をまとめた設定では選べません。'
+            '操作を1つずつ選んでください')
     if until in (None, ''):
         return False if effect == 'deny' else 'confirm'
     expired, invalid = parse_deadline(until, now=now) \
@@ -447,9 +447,12 @@ def operation_states(config, rules):
             # 利用者ごとの設定の全体が壊れていると、全員が止まる（§67）。
             everyone = rule['scope'] in ('feature', 'operation') or (
                 whole and rule['scope'] == 'principal')
-            if everyone:
+            # 強いものを残す。止める > 全員が毎回確認 > 一部だけの制限。
+            if everyone and rule['effect'] == 'deny':
                 state = 'stopped'
-            elif state != 'stopped':
+            elif everyone and state != 'stopped':
+                state = 'confirm'
+            elif state not in ('stopped', 'confirm'):
                 state = 'partial'
             reasons.append(_reason(rule))
         gate = _gate_note(aliases.get(operation_id, []), config)

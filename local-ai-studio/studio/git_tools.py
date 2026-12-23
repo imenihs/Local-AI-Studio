@@ -34,6 +34,7 @@ from pathlib import Path, PurePosixPath
 
 # パス単位の拒否リスト。実行時データ・鍵・DB・候補作業領域は、
 # 読み取り対象としてもコミット対象としても扱わない。
+from .approval_context import ApprovalNeeded, is_approved
 from .permission_status import effective_permission
 from .git_tools_safety import (  # noqa: F401 互換再輸出
     DENY_NAMES, DENY_PARTS, DENY_SUFFIXES, GitToolsSafetyMixin,
@@ -63,14 +64,16 @@ def repo_toplevel(root):
     return Path(result.stdout.strip()).resolve()
 
 
-def make_git_tools(root, config, secret_files, workspace=None, guard=None):
+def make_git_tools(root, config, secret_files, workspace=None, guard=None,
+                   confirm_guard=None):
     root = Path(root).resolve()
     top = repo_toplevel(root)
     if top is None or not root.is_relative_to(top):
         return GitTools(root, config, secret_files, workspace=workspace,
-                        guard=guard)
+                        guard=guard, confirm_guard=confirm_guard)
     return GitTools(top, config, secret_files, workspace=workspace,
-                    workspace_root=root, guard=guard)
+                    workspace_root=root, guard=guard,
+                    confirm_guard=confirm_guard)
 
 
 # 1インスタンス＝1リポジトリ。secret_files は鍵ファイル所在を返す
@@ -78,7 +81,7 @@ def make_git_tools(root, config, secret_files, workspace=None, guard=None):
 # lock は同一リポジトリへの並行git実行による競合・破損を避けるため。
 class GitTools(GitToolsSafetyMixin):
     def __init__(self, root, config, secret_files, workspace=None,
-                 workspace_root=None, guard=None):
+                 workspace_root=None, guard=None, confirm_guard=None):
         # root はリポジトリトップレベルへ正規化済みの前提
         # （integration.make_git_tools が rev-parse で確定する）。
         # workspace_root はワークスペース自体の場所で、トップレベル
@@ -99,6 +102,8 @@ class GitTools(GitToolsSafetyMixin):
         # 実際の対象（リポジトリ・ブランチ・リモート）への拒否の判定（§80）。
         # (操作ID, root, 対象を返す関数) を受け、止める理由の一覧を返す。
         self.guard = guard
+        # 同じ形で「毎回確認」の理由を返す関数（§85）。
+        self.confirm_guard = confirm_guard
 
     # --- settings ------------------------------------------------------------------
     # 読み取り許可とcommit許可は別フラグ。閲覧だけ許して書き込みは
@@ -161,12 +166,26 @@ class GitTools(GitToolsSafetyMixin):
                           lambda: self.target(operation_id)) \
             if self.guard else []
 
-    def _check_target(self, operation_id):
-        # 入口の判定から実行までにブランチが変わり得るので、ロックの中で、
-        # 書き込みや通信の直前にもう一度判定する。
+    def confirm_reasons(self, operation_id):
+        """この操作に本人の承認が要る理由（§85）。実行はしない。"""
+        return self.confirm_guard(operation_id, self.root,
+                                  lambda: self.target(operation_id)) \
+            if self.confirm_guard else []
+
+    def _check_denied(self, operation_id):
         reasons = self.blocked(operation_id)
         if reasons:
             raise ValueError('共通判定で停止: ' + '; '.join(reasons))
+
+    def _check_target(self, operation_id):
+        # 入口の判定から実行までにブランチが変わり得るので、ロックの中で、
+        # 書き込みや通信の直前にもう一度判定する。
+        self._check_denied(operation_id)
+        if is_approved(operation_id):
+            return
+        reasons = self.confirm_reasons(operation_id)
+        if reasons:
+            raise ApprovalNeeded(operation_id, reasons)
 
     # --- helpers -------------------------------------------------------------------
     # gitはシェルを介さずargv配列で実行し、引数注入の余地をなくす。
@@ -408,7 +427,8 @@ class GitTools(GitToolsSafetyMixin):
     def approval_state(self, operation, paths=None):
         self.require()
         with self.lock:
-            self._check_target(operation.replace('_', '.', 1))
+            # 承認を頼むための下調べなので、「毎回確認」では止めない。
+            self._check_denied(operation.replace('_', '.', 1))
             branch = self.run('branch', '--show-current', check=False).strip()
             upstream = self.run('rev-parse', '--abbrev-ref', '--symbolic-full-name',
                                 '@{upstream}', check=False).strip()

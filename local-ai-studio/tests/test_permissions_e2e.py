@@ -32,7 +32,9 @@ try{
   await until(()=>q('#permission-result').textContent.includes('期限が過ぎています'),'past');assert(q('#permission-dirty').hidden,'nothing added');
   q('#permission-until').value='';
   assert(![...q('#permission-operation').options].some(o=>o.value==='service.status'),'status cannot be chosen');
-  assert(q('#permission-effect [value=confirm]').disabled,'confirm only for principals');
+  // 機能のまとめでは「毎回確認」を選べない。選んでいたら「止める」に戻る。
+  pick('#permission-effect','confirm');pick('#permission-scope','feature');
+  assert(q('#permission-effect [value=confirm]').disabled&&q('#permission-effect').value==='deny','no confirm for features');
   // 対象の種類に合わない操作は選べない。
   pick('#permission-scope','resource');pick('#permission-target','workspace:self');
   assert(![...q('#permission-operation').options].some(o=>o.value==='data.chat_read'),'only targeted operations');
@@ -40,6 +42,11 @@ try{
   pick('#permission-scope','principal');pick('#permission-target','service:mcp_key');pick('#permission-effect','confirm');pick('#permission-operation','git.push');
   assert(!q('#permission-confirm-note').hidden,'confirm note');q('#permission-add').click();
   await until(()=>q('#permission-changes').textContent.includes('毎回確認'),'confirm change');
+  // 操作ごとの「毎回確認」（§85）。承認を待てない操作は選べない。
+  pick('#permission-scope','operation');pick('#permission-effect','confirm');
+  assert(![...q('#permission-operation').options].some(o=>o.value==='data.chat_read'),'only approvable operations');
+  pick('#permission-operation','model.delegate');q('#permission-add').click();
+  await until(()=>q('#permission-changes').children.length===2,'operation confirm');pick('#permission-effect','deny');
   // Gitのブランチ（§80）。リポジトリを選び、名前を書いて止める。
   pick('#permission-scope','branch');assert(q('#permission-target').options.length===1,'one repository');
   assert(q('#permission-target').textContent==='作業フォルダー「project」「self」','both names');
@@ -54,9 +61,9 @@ try{
   pick('#permission-scope','feature');
   const all=[...q('#permission-target').options].map(o=>o.value);assert(all.length>8,'features');
   for(const [i,f] of all.entries()){pick('#permission-target',f);q('#permission-add').click();
-   await until(()=>q('#permission-changes').children.length===i+3&&!q('#permission-add').disabled,'add '+f)}
+   await until(()=>q('#permission-changes').children.length===i+4&&!q('#permission-add').disabled,'add '+f)}
   await save();assert(await status('/api/chats')===403,'chats stopped');
-  assert(q('#permission-rules').querySelectorAll('tbody tr').length===all.length+2,'rules');
+  assert(q('#permission-rules').querySelectorAll('tbody tr').length===all.length+3,'rules');
   assert(q('#permission-operations').textContent.includes('機能「Git」の全部を止めています'),'reason');
   assert(asked===0,'no dialog');sessionStorage.stage='restore';location.reload();return;
  }

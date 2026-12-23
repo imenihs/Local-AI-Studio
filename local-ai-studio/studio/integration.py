@@ -29,7 +29,7 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
 from .agent_server import AgentError
 from .full_regression import health_summary as full_regression_summary
 from .permission_status import effective_permission, permission_status
-from .capability_registry import JOB_ID_ALIASES, authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
+from .capability_registry import JOB_ID_ALIASES, NO_APPROVAL_HERE, authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
 from .promotion import promote_candidate, rollback_candidate
 from .studio_control import StudioControl
 from .chat_agent import ChatAgentTools
@@ -64,7 +64,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return [Path(base)/'api-key.txt',*sorted((runtime/'keys').glob('*.txt')),*sorted((runtime/'mcp-gateway').glob('*.txt'))]
     # §80: 拒否は、登録名ではなく実際のリポジトリ・ブランチ・リモートで判定する。
     git_targets=GitTargets(config,base)
-    git=make_git_tools(Path(base).parent,config,secret_files,guard=git_targets.block_reasons)
+    git=make_git_tools(Path(base).parent,config,secret_files,guard=git_targets.block_reasons,confirm_guard=git_targets.confirm_reasons)
     git_by_workspace={}
     # ワークスペースごとに GitTools を分ける。登録済み名以外は
     # jobs.workspace_root が拒否するため、任意リポジトリへは到達できない。
@@ -76,7 +76,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if workspace not in git_by_workspace:
             root=jobs.workspace_root(workspace)
             extra=[root/'api-key.txt',root/'.env']
-            git_by_workspace[workspace]=make_git_tools(root,config,lambda extra=extra:secret_files()+extra,workspace=workspace,guard=git_targets.block_reasons)
+            git_by_workspace[workspace]=make_git_tools(root,config,lambda extra=extra:secret_files()+extra,workspace=workspace,guard=git_targets.block_reasons,confirm_guard=git_targets.confirm_reasons)
         return git_by_workspace[workspace]
     workflows=Workflows(jobs)
     control=StudioControl(base,config,jobs,workflows,gpu_lock)
@@ -102,7 +102,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # チャットとMCPから作れるので、その経路を理由と一緒に返す。
     def _stop_unapproved(decision):
         if decision.get('confirmation_required'):
-            raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons'])+'。この入口からは承認要求を作れません。チャットかMCPから依頼し、表示される承認待ちで承認してください')
+            raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons'])+NO_APPROVAL_HERE)
     def _require_capability(alias):
         decision=authorize_alias(config,alias)
         _stop_unapproved(decision)
@@ -150,11 +150,13 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         known,error=remote.agent_resource_ids()
         decision=authorize_alias(config,alias,_agent_resources(alias,args,known,error),extra_known_resources=known,known_error=error)
         decision=judge_git(decision,config,git_for,alias,args.get('workspace'))
+        _stop_unapproved(decision)
         if decision['resource_blocked'] or decision['principal_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     def _require_operation_resource(operation_id,resource_ids):
         known,error=remote.agent_resource_ids()
         decision=authorize_operation(config,operation_id,resource_ids,extra_known_resources=known,known_error=error)
+        _stop_unapproved(decision)
         if decision['resource_blocked'] or decision['principal_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     # §63ジョブ経由の資源解決: ジョブ記録のrequestから資源を導出して
@@ -168,6 +170,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def _require_job_resource(alias,id,overrides=None):
         known,error=remote.agent_resource_ids()
         decision=authorize_alias(config,alias,_job_resource_ids(id,overrides),extra_known_resources=known,known_error=error)
+        _stop_unapproved(decision)
         if decision['resource_blocked'] or decision['principal_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     def _known_principals():
@@ -917,6 +920,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False),via='chat_agent')
         return result
     # 段階3の監査は SSH executor と同じ監査ログへ残す（検索APIでも引ける）。
+    from .access_audit import configured_retention
     from .audit_api import audit_log_path
     from .remote_ops import AuditLog
     from .retention import DEFAULT_AUDIT_RETENTION_DAYS
@@ -924,7 +928,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     chat_audit=AuditLog(audit_log_path(base),retention_days=_remote_cfg.get('audit_retention_days',DEFAULT_AUDIT_RETENTION_DAYS))
     isolated.audit=chat_audit
     # 承認窓口（§72）。チャットとMCPが同じ保管庫を使い、決定は1か所で行う。
-    approvals=ApprovalService(db,config,clean=jobs.events_store.clean,audit=chat_audit,grants=grants.list_for)
+    approvals=ApprovalService(db,config,clean=jobs.events_store.clean,audit=chat_audit,grants=grants.list_for,retention_days=configured_retention(base))
     jobs.approvals=approvals
     install_approvals(app,approvals)
     jobs.chat_agent=ChatAgentTools(jobs,git_for,grants,remote,config,health=health,promote=chat_promote,audit=chat_audit,approvals=approvals)

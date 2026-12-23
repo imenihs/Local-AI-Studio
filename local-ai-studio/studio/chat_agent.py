@@ -42,6 +42,7 @@ import json
 import threading
 from pathlib import Path
 
+from .approval_context import ApprovalNeeded, approved_operation, is_approved
 from .chat_agent_confirmation import ApprovedTurn, ConfirmationMixin
 from .chat_agent_context import ContextMixin
 from .chat_agent_decision import CandidateDecisionMixin
@@ -280,6 +281,8 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         # §63: 所有者判定の後に呼ぶ。ジョブ記録のrequestから資源を
         # 導出し、資源×操作の明示拒否だけをANDする。未知・壊れた
         # 記録では導出せず従来のエラー経路を変えない。
+        # §85: 対象の「毎回確認」もここで分かる。副作用の前に呼ぶこと
+        # （execute が承認要求へ切り替えて、処理を最初からやり直す）。
         try:
             request = self.jobs.raw_request(job_id)
         except Exception:
@@ -292,6 +295,9 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         if decision['resource_blocked']:
             raise ValueError('共通判定で停止: '
                              + '; '.join(decision['reasons']))
+        if decision.get('confirmation_required') \
+                and not is_approved(operation_id):
+            raise ApprovalNeeded(operation_id, decision['reasons'])
 
     def _agent_known(self):
         # §65: DB登録agentを既知資源として渡す。差し替えremoteで
@@ -459,18 +465,30 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             # §70: 主体×操作の確認付き許可は承認要求で満たす。設定した
             # 主体×操作だけが対象で、許可済み操作へ確認は増やさない。
             # 自前の確認を持つ操作は、そちらの要約で1回だけ確認する。
-            if not isinstance(turn, ApprovedTurn):
+            approved = isinstance(turn, ApprovedTurn)
+            own = name in self._OWN_CONFIRMATION or (
+                name == 'ssh_operation' and args.get('operation')
+                not in SSH_READ_OPERATIONS)
+            if not approved:
                 turn = {**(turn if isinstance(turn, dict) else {}),
                         '_resources': resources}
                 if decision.get('confirmation_required'):
                     turn['_confirm_by_policy'] = True
-                    own = name in self._OWN_CONFIRMATION or (
-                        name == 'ssh_operation' and args.get('operation')
-                        not in SSH_READ_OPERATIONS)
                     if not own:
                         return self._policy_confirmation(
                             scope, turn, name, args)
-            return self._dispatch(scope, level, name, args, turn)
+            try:
+                return self._dispatch(scope, level, name, args, turn)
+            except ApprovalNeeded as needed:
+                # §85: 対象がジョブの記録やGitの実体で決まる操作は、ここで
+                # 初めて確認付きと分かる。承認済みの実行なら、本人が見た
+                # この呼び出しに含まれるので進める。
+                if approved or own:
+                    if not approved:
+                        turn['_confirm_by_policy'] = True
+                    with approved_operation(needed.operation_id):
+                        return self._dispatch(scope, level, name, args, turn)
+                return self._policy_confirmation(scope, turn, name, args)
         except Exception as e:  # モデルへ戻して説明・再試行させるため握る
             return {'error': (str(e) or type(e).__name__)[:1000]}
 

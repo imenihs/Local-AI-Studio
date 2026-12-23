@@ -115,17 +115,43 @@ class RuleEditTest(unittest.TestCase):
                 # 空になった設定は残さない。
                 self.assertEqual(back['development'], {})
 
-    def test_confirm_is_only_for_principals_with_an_approval_path(self):
-        config = applied({}, change('principal', 'user:u1', 'git.push',
-                                    'confirm', later(hours=1)))
-        decision = authorize_operation(config, 'git.push',
-                                       principal_ids=['user:u1'])
-        self.assertTrue(decision['confirmation_required'])
-        for item in (change('operation', None, 'git.push', 'confirm'),
+    def test_confirm_needs_an_approval_path(self):
+        # 操作・対象・利用者のどれでも選べる（§85）。機能のまとめと、承認を
+        # 待つしくみが無い操作では選べない。
+        where = {'resource_ids': ['workspace:self'],
+                 'principal_ids': ['user:u1']}
+        for scope, target in (('operation', None),
+                              ('resource', 'workspace:self'),
+                              ('principal', 'user:u1')):
+            for until in (None, later(hours=1)):
+                with self.subTest(scope=scope, until=until):
+                    config = applied({}, change(
+                        scope, target, 'git.push', 'confirm', until))
+                    decision = authorize_operation(
+                        config, 'git.push', **where)
+                    self.assertTrue(decision['confirmation_required'])
+                    self.assertFalse(decision['allowed'])
+                    self.assertEqual(
+                        read_rules(config, TARGETS)[0]['effect'], 'confirm')
+        for item in (change('feature', 'git', None, 'confirm'),
+                     change('operation', None, 'data.chat_read', 'confirm'),
+                     change('resource', 'workspace:self', 'git.revert',
+                            'confirm'),
                      change('principal', 'user:u1', 'data.chat_read',
                             'confirm')):
             with self.assertRaises(CapabilitySettingsError):
                 applied({}, item)
+
+    def test_list_shows_the_strongest_effect(self):
+        def state(*changes):
+            config = applied({}, *changes)
+            rows = operation_states(config, read_rules(config, TARGETS))
+            return next(r['state'] for r in rows if r['id'] == 'git.push')
+        everyone = change('operation', None, 'git.push', 'confirm')
+        one = change('resource', 'workspace:self', 'git.push', 'confirm')
+        self.assertEqual(state(one), 'partial')
+        self.assertEqual(state(everyone, one), 'confirm')
+        self.assertEqual(state(everyone, change('feature', 'git')), 'stopped')
 
     def test_rules_that_would_not_work_are_refused(self):
         refused = (
