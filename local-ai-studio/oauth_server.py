@@ -96,11 +96,13 @@ def redirect_allowed(uri):
 
 # メタデータ/登録/認可/トークンの各口を中継(mcp_gateway)へ組み込む。公開URL配下に置くことで
 # リバースプロキシ側の変更なしに、401応答からの自動発見(discovery)が成立する。
-def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
+def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok,
+                     audit_ok=None, audit_refused=None):
     """Register metadata, registration, authorization and token endpoints.
 
     Returns an object whose access_valid()/challenge() the MCP route uses.
     Call before any catch-all route under the same prefix.
+    audit_ok / audit_refused は接続の許可を記録する関数（省略時は記録しない）。
     """
     issuer = origin + prefix
     resource = issuer + '/mcp'
@@ -297,17 +299,26 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok):
         if params.get('action') == 'deny':
             return back(params, error='access_denied')
         sender = failure_limit.client_key(request)
+        # 拒否には、だれでも付けられるアプリ名を残さない。
         if failures.locked(sender):
+            if audit_refused:
+                audit_refused(request, 'connector_approved', 'キーの誤りが続いたため受付を停止中', once=True)
             return page('<h1>しばらく待ってください</h1><p>キーの誤りが続いたため、承認を一時停止しています。</p>', 429)
         key = params.get('key', '').strip().encode()
         if not ((key and password_ok(key)) or (not key and session_ok(request))):
             failures.record(sender)
+            if audit_refused:
+                audit_refused(request, 'connector_approved', 'キーの違い、またはログインなし')
             return consent(params, client, 'キーが一致しません。' if key else 'Web UI のログインが確認できません。キーを入力してください。')
         now = time.time()
         for stale in [c for c, v in codes.items() if v['exp'] < now]:
             del codes[stale]
         if len(codes) >= 100:
             return page('<h1>混み合っています</h1><p>少し待ってからやり直してください。</p>', 503)
+        # 記録できない許可は成立させない。
+        if audit_ok and not audit_ok(request, 'connector_approved', target=client['n'],
+                                     detail='キーの入力' if key else 'ログイン済みの画面'):
+            return page('<h1>接続できません</h1><p>記録を書き込めないため、許可を取り消しました。</p>', 503)
         code = secrets.token_urlsafe(32)
         codes[code] = {'client': params['client_id'], 'redirect_uri': params['redirect_uri'],
                        'challenge': params['code_challenge'], 'exp': now + CODE_TTL}

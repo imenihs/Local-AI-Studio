@@ -53,10 +53,10 @@ assign-owner / assign-unowned だけが行い、自動では割り当てない�
 import base64
 import hashlib
 import hmac
-import math
 import re
 import secrets
 import sqlite3
+import sys
 import time
 import uuid
 from contextlib import closing
@@ -66,7 +66,9 @@ from urllib.parse import urlsplit
 from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from .access_audit import AccessAudit, WRITE_FAILED, request_by
 from .capability_registry import require_operation_switch
+from .login_limiter import LoginLimiter
 
 # ロール定義。カテゴリ集合の包含関係がそのまま権限の強弱になる。
 ROLE_CATEGORIES = {
@@ -402,45 +404,6 @@ def forbidden_payload(code=None, role=None, required=None):
         'contact_admin', role=role, required=required, required_label=label)
 
 
-class LoginLimiter:
-    """ログイン失敗の回数制限（ユーザ名+送信元単位、全体上限付き）。
-
-    failure_limit.py と同じ考え方だが、ユーザ名単位で数えることで
-    他人のアカウントへの総当たりで本人が締め出される範囲を狭める。
-    """
-
-    def __init__(self, per_key=5, total=50, window=600, clock=time.time):
-        self.per_key, self.total, self.window, self.clock = per_key, total, window, clock
-        self.recent = []  # (時刻, キー) の失敗記録
-
-    def _prune(self):
-        cutoff = self.clock() - self.window
-        self.recent = [item for item in self.recent if item[0] > cutoff]
-
-    def locked(self, key):
-        self._prune()
-        return (len(self.recent) >= self.total
-                or sum(1 for _, k in self.recent if k == key) >= self.per_key)
-
-    def record(self, key):
-        self._prune()
-        self.recent.append((self.clock(), key))
-
-    def retry_after(self, key):
-        """制限が解けるまでの秒数（制限中でなければ0）。表示・Retry-After用。"""
-        self._prune()
-        now = self.clock()
-        waits = []
-        mine = sorted(t for t, k in self.recent if k == key)
-        if len(mine) >= self.per_key:
-            waits.append(mine[len(mine) - self.per_key] + self.window - now)
-        if len(self.recent) >= self.total:
-            everyone = sorted(t for t, _ in self.recent)
-            waits.append(everyone[len(everyone) - self.total]
-                         + self.window - now)
-        return max(1, math.ceil(max(waits))) if waits else 0
-
-
 class UserStore:
     """ユーザとセッションの保存（chats.sqlite3 内の auth_* テーブル）。
 
@@ -451,7 +414,10 @@ class UserStore:
     def __init__(self, db_factory, clock=time.time):
         self.db_factory = db_factory
         self.clock = clock
+        # ログインと利用者変更の記録（§83）。同じDB・同じtxへ書く。
+        self.audit = AccessAudit(db_factory, clock)
         with closing(self.db_factory()) as c:
+            self.audit.create_table(c)
             c.executescript(
                 'CREATE TABLE IF NOT EXISTS auth_users('
                 ' username TEXT PRIMARY KEY, password_hash TEXT NOT NULL,'
@@ -511,19 +477,23 @@ class UserStore:
             raise UserAuthError(f'ロールは {"/".join(ROLES)} のいずれかです: {role!r}')
         return role
 
-    def create_user(self, username, password, role='chat'):
+    def create_user(self, username, password, role='chat', by=None):
         self._check_username(username)
         self._check_role(role)
+        password_hash = hash_password(password)
         now = self.clock()
         with closing(self.db_factory()) as c:
+            # 途中で例外になれば、確定せずに接続を閉じるので何も残らない。
+            c.execute('BEGIN IMMEDIATE')
             if c.execute('SELECT 1 FROM auth_users WHERE username=?',
                          (username,)).fetchone():
                 raise UserAuthError(f'ユーザ {username} は既に存在します')
             c.execute(
                 'INSERT INTO auth_users(username,password_hash,role,disabled,'
                 'created,updated,user_id) VALUES (?,?,?,0,?,?,?)',
-                (username, hash_password(password), role, now, now,
-                 uuid.uuid4().hex))
+                (username, password_hash, role, now, now, uuid.uuid4().hex))
+            self.audit.write(c, 'user_created', target=username,
+                             detail=f'ロール: {role}', by=by)
             c.commit()
         return self.get_user(username)
 
@@ -587,7 +557,8 @@ class UserStore:
                     f'有効化してから、もう一度{action}してください。'
                     '変更は行われていません')
 
-    def update_user(self, username, *, role=None, disabled=None, password=None):
+    def update_user(self, username, *, role=None, disabled=None,
+                    password=None, by=None):
         """ロール・無効化・パスワード変更。変更時は既存セッションを全失効する。"""
         if role is not None:
             self._check_role(role)
@@ -598,14 +569,16 @@ class UserStore:
             c.execute('BEGIN IMMEDIATE')
             try:
                 result = self._update_user_in_tx(c, username, role=role,
-                                                 disabled=disabled, password_hash=password_hash)
+                                                 disabled=disabled, password_hash=password_hash,
+                                                 by=by)
                 c.commit()
                 return result
             except BaseException:
                 c.rollback()
                 raise
 
-    def _update_user_in_tx(self, c, username, *, role=None, disabled=None, password_hash=None):
+    def _update_user_in_tx(self, c, username, *, role=None, disabled=None,
+                           password_hash=None, by=None):
         """呼出側のBEGIN IMMEDIATEを使用。例外時も確定・取消・closeしない。
 
         password_hashは公開ラッパーまたは信頼された呼出側が検証・生成する。
@@ -637,21 +610,29 @@ class UserStore:
              self.clock(), username))
         # 権限変更と旧セッション失効を同じ接続で確定する。
         c.execute('DELETE FROM auth_sessions WHERE username=?', (username,))
+        changes = [text for text, on in (
+            (f"ロール: {row['role']} → {role}",
+             role is not None and role != row['role']),
+            ('無効化' if disabled else '有効化',
+             disabled is not None and disabled != bool(row['disabled'])),
+            ('パスワード変更', password_hash is not None)) if on]
+        self.audit.write(c, 'user_updated', target=username,
+                         detail='、'.join(changes) or '値の変更なし', by=by)
         return self._public(c.execute('SELECT * FROM auth_users WHERE username=?',
                                       (username,)).fetchone())
 
-    def delete_user(self, username):
+    def delete_user(self, username, by=None):
         with closing(self.db_factory()) as c:
             c.execute('BEGIN IMMEDIATE')
             try:
-                result = self._delete_user_in_tx(c, username)
+                result = self._delete_user_in_tx(c, username, by)
                 c.commit()
                 return result
             except BaseException:
                 c.rollback()
                 raise
 
-    def _delete_user_in_tx(self, c, username):
+    def _delete_user_in_tx(self, c, username, by=None):
         """呼出側のBEGIN IMMEDIATE内で最終admin検査と削除を行う。"""
         if not c.in_transaction:
             raise UserAuthError('呼出側のトランザクションが必要です')
@@ -661,6 +642,7 @@ class UserStore:
         self._guard_last_admin(c, username, removing_admin=True, action='削除')
         c.execute('DELETE FROM auth_sessions WHERE username=?', (username,))
         c.execute('DELETE FROM auth_users WHERE username=?', (username,))
+        self.audit.write(c, 'user_deleted', target=username, by=by)
         return {'username': username, 'deleted': True}
 
     # --- セッション。トークン平文は Cookie にだけ置き、DB にはハッシュのみ。 ---
@@ -668,7 +650,9 @@ class UserStore:
     def _token_hash(token):
         return hashlib.sha256(token.encode('utf-8')).hexdigest()
 
-    def create_session(self, username, ttl_seconds):
+    def create_session(self, username, ttl_seconds, by=None, event='login'):
+        """ログイン済みの印を発行する。event=None は、利用者の操作としての
+        ログインではないとき（パスワード変更後の入れ直し）に使う。"""
         token = secrets.token_urlsafe(32)
         now = self.clock()
         with closing(self.db_factory()) as c:
@@ -677,6 +661,9 @@ class UserStore:
             c.execute('BEGIN IMMEDIATE')
             try:
                 self._create_session_in_tx(c, username, token, ttl_seconds, now)
+                if event:
+                    self.audit.write(c, event, target=username,
+                                     detail='利用者名とパスワード', by=by)
                 c.commit()
             except BaseException:
                 c.rollback()
@@ -723,12 +710,17 @@ class UserStore:
         return user
 
     def revoke_session(self, token):
+        """セッションを消し、持ち主の名前を返す（無ければ None）。"""
         if not token:
-            return
+            return None
         with closing(self.db_factory()) as c:
+            row = c.execute('SELECT username FROM auth_sessions'
+                            ' WHERE token_hash=?',
+                            (self._token_hash(token),)).fetchone()
             c.execute('DELETE FROM auth_sessions WHERE token_hash=?',
                       (self._token_hash(token),))
             c.commit()
+        return row['username'] if row else None
 
     def revoke_other_sessions(self, username, keep_token):
         with closing(self.db_factory()) as c:
@@ -796,14 +788,51 @@ def install(S):
         except SettingsError as e:
             raise HTTPException(403, str(e)) from None
 
+    def write_failed(e):
+        # 記録できない変更は、変更ごと取り消している（§6.3）。成功に見せない。
+        print('auth write failed: ' + type(e).__name__, file=sys.stderr,
+              flush=True)
+        return HTTPException(503, WRITE_FAILED)
+
+    def managed(request, event, username, action, confirm=None):
+        """利用者の変更を1つ行う。止めたときは、理由を拒否として残す。"""
+        by, reason = request_by(request), '許可されていない経路'
+        try:
+            require_local_admin(request)
+            # §59共通判定: 認証・一覧は対象外、ユーザ書込だけ止める。
+            # 復旧はローカルCLIと設定保存が残る。
+            reason = '「操作の許可」で停止中'
+            require_operation_switch(S.CONFIG, 'admin.user_manage')
+            if confirm:
+                raise HTTPException(400, confirm)
+            return action(by)
+        except UserAuthError as e:
+            target = store.audit.known(username)
+            # 登録の無い名前はエラー文にも入るので、文ごと書かない。
+            store.audit.refused(event, target, str(e) if target == username
+                                else '入力の誤り、または対象なし', by)
+            raise HTTPException(400, str(e)) from None
+        except HTTPException as e:
+            if e.status_code == 403:
+                store.audit.refused(event, store.audit.known(username),
+                                    reason, by)
+            raise
+        except sqlite3.Error as e:
+            raise write_failed(e) from None
+
     @S.app.post('/api/auth/login')
     def login(p: dict, request: Request):
         if not origin_ok(request):
             raise HTTPException(403, 'Origin が一致しません')
         username = p.get('username')
         key = f'{username}|{request.client.host if request.client else ""}'
+        by = request_by(request, store.audit.known(username))
         if limiter.locked(key):
             wait = limiter.retry_after(key)
+            # 停止中の試行は、10分に1件だけ残す。
+            store.audit.refused('login', by['actor'],
+                                '失敗が続いたため受付を停止中', by,
+                                once_seconds=600)
             message = ('ログイン失敗が続いたため、しばらく受け付けを'
                        f'停止しています。約{wait}秒後に再度お試しください')
             return JSONResponse(
@@ -814,6 +843,8 @@ def install(S):
         user = store.verify_credentials(username, p.get('password'))
         if user is None:
             limiter.record(key)
+            store.audit.refused('login', by['actor'],
+                                '利用者名かパスワードの違い、または無効化中', by)
             # ユーザ不在・パスワード違い・無効化を区別しない。
             return JSONResponse(
                 {'detail': 'ユーザ名かパスワードが違います',
@@ -822,10 +853,14 @@ def install(S):
                  'next_action': 'check_credentials'}, status_code=401)
         ttl = session_ttl()
         try:
-            token = store.create_session(user['username'], ttl)
+            token = store.create_session(user['username'], ttl, by)
+        except sqlite3.Error as e:
+            raise write_failed(e) from None
         except UserAuthError:
             # 照合後に無効化・削除された場合も理由を区別しない。
             limiter.record(key)
+            store.audit.refused('login', by['actor'],
+                                '照合の直後に無効化または削除', by)
             return JSONResponse(
                 {'detail': 'ユーザ名かパスワードが違います',
                  'code': 'INVALID_CREDENTIALS',
@@ -844,7 +879,11 @@ def install(S):
     def logout(request: Request):
         if not origin_ok(request):
             raise HTTPException(403, 'Origin が一致しません')
-        store.revoke_session(request.cookies.get(SESSION_COOKIE, ''))
+        name = store.revoke_session(request.cookies.get(SESSION_COOKIE, ''))
+        if name:
+            # 記録できなくても、ログアウトは止めない。
+            store.audit.note('logout', target=name,
+                             by=request_by(request, name))
         response = JSONResponse({'ok': True})
         response.delete_cookie(SESSION_COOKIE, path='/', httponly=True,
                                samesite='strict', secure=cookie_secure(request))
@@ -872,16 +911,21 @@ def install(S):
             raise HTTPException(400, 'ユーザログイン中のみパスワード変更できます')
         if store.verify_credentials(who['username'],
                                      p.get('current_password')) is None:
+            store.audit.refused('user_updated', who['username'],
+                                '現在のパスワードの違い', request_by(request))
             raise HTTPException(401, '現在のパスワードが違います')
         try:
             # update_user は全セッションを失効させるため、現在のセッションだけ
             # 新規発行し直してログイン状態を維持する（他端末は失効）。
-            store.update_user(who['username'], password=p.get('new_password'))
+            store.update_user(who['username'], password=p.get('new_password'),
+                              by=request_by(request))
         except UserAuthError as e:
             raise HTTPException(400, str(e)) from None
+        except sqlite3.Error as e:
+            raise write_failed(e) from None
         ttl = session_ttl()
         try:
-            token = store.create_session(who['username'], ttl)
+            token = store.create_session(who['username'], ttl, event=None)
         except UserAuthError:
             raise HTTPException(401, 'ユーザが有効ではありません') from None
         response = JSONResponse({'ok': True,
@@ -899,39 +943,27 @@ def install(S):
 
     @S.app.post('/api/auth/users', status_code=201)
     def users_create(p: dict, request: Request):
-        require_local_admin(request)
-        # §59共通判定: 認証・一覧は対象外、ユーザ書込だけ止める。
-        # 復旧はローカルCLIと設定保存が残る。
-        require_operation_switch(S.CONFIG, 'admin.user_manage')
-        if p.get('confirm') is not True:
-            raise HTTPException(400, 'ユーザ登録には内容確認（confirm=true）が必要です')
-        try:
-            return store.create_user(p.get('username'), p.get('password'),
-                                     p.get('role') or 'chat')
-        except UserAuthError as e:
-            raise HTTPException(400, str(e)) from None
+        return managed(
+            request, 'user_created', p.get('username'),
+            lambda by: store.create_user(p.get('username'), p.get('password'),
+                                         p.get('role') or 'chat', by=by),
+            confirm=None if p.get('confirm') is True else
+            'ユーザ登録には内容確認（confirm=true）が必要です')
 
     @S.app.patch('/api/auth/users/{username}')
     def users_update(username: str, p: dict, request: Request):
-        require_local_admin(request)
-        require_operation_switch(S.CONFIG, 'admin.user_manage')
-        if p.get('confirm') is not True:
-            raise HTTPException(400, 'ユーザ変更には内容確認（confirm=true）が必要です')
-        try:
-            return store.update_user(
+        return managed(
+            request, 'user_updated', username,
+            lambda by: store.update_user(
                 username, role=p.get('role'), disabled=p.get('disabled'),
-                password=p.get('password'))
-        except UserAuthError as e:
-            raise HTTPException(400, str(e)) from None
+                password=p.get('password'), by=by),
+            confirm=None if p.get('confirm') is True else
+            'ユーザ変更には内容確認（confirm=true）が必要です')
 
     @S.app.delete('/api/auth/users/{username}')
     def users_delete(username: str, request: Request):
-        require_local_admin(request)
-        require_operation_switch(S.CONFIG, 'admin.user_manage')
-        try:
-            return store.delete_user(username)
-        except UserAuthError as e:
-            raise HTTPException(400, str(e)) from None
+        return managed(request, 'user_deleted', username,
+                       lambda by: store.delete_user(username, by))
 
 
 def _cli(argv=None):

@@ -216,7 +216,16 @@ def _user_id_for(c, username):
     return row['user_id']
 
 
-def assign_owner(db_factory, username, chat_ids=(), project_ids=()):
+def _audit_assign(db_factory, c, username, result, by):
+    """引き継ぎを、同じtxで記録する（§83）。件数だけで、題名は書かない。"""
+    from .access_audit import AccessAudit
+    AccessAudit(db_factory).write(
+        c, 'owner_assigned', target=username, by=by,
+        detail='チャット%d件、プロジェクト%d件' % (
+            result['chats'], result['projects']))
+
+
+def assign_owner(db_factory, username, chat_ids=(), project_ids=(), by=None):
     """指定チャット／プロジェクトをユーザへ引き継ぐ（明示的な管理操作）。
 
     プロジェクト指定時は中のチャットも一緒に移る。全件を1トランザクション
@@ -234,6 +243,7 @@ def assign_owner(db_factory, username, chat_ids=(), project_ids=()):
         try:
             result = _assign(c, _user_id_for(c, username), chat_ids,
                              project_ids, move_all_project_chats=True)
+            _audit_assign(db_factory, c, username, result, by)
         except BaseException:
             c.rollback()
             raise
@@ -241,7 +251,8 @@ def assign_owner(db_factory, username, chat_ids=(), project_ids=()):
     return {'username': username, **result}
 
 
-def assign_unowned(db_factory, username, *, chats=False, projects=False):
+def assign_unowned(db_factory, username, *, chats=False, projects=False,
+                   by=None):
     """所有者なしデータだけをユーザへ割り当てる（移行用の一括操作）。
 
     既に所有者がいるデータには触れない。--chats / --projects の明示指定が
@@ -262,6 +273,7 @@ def assign_unowned(db_factory, username, *, chats=False, projects=False):
                 if projects else []
             result = _assign(c, user_id, chat_ids, project_ids,
                              move_all_project_chats=False)
+            _audit_assign(db_factory, c, username, result, by)
         except BaseException:
             c.rollback()
             raise

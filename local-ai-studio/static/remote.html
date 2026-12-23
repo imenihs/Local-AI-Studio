@@ -367,13 +367,14 @@
       <section id="audit" class="remote-panel" aria-labelledby="audit-heading">
         <a class="panel-back" href="#status">← 概要へ戻る</a>
   <h2 id="audit-heading">監査ログ</h2>
-  <p class="sub">SSH固定操作の開始・終了・拒否の記録を新しい順に検索します。表示はadminロールでログインした場合、または許可ネットワークからの直接アクセスのみです。本文・資格情報は記録されておらず、詳細はマスク済みです。</p>
+  <p class="sub">ログイン・利用者の変更・設定の変更・資源の割当・他PCの固定操作の記録を、新しい順に検索します。表示はadminロールでログインした場合、または許可ネットワークからの直接アクセスのみです。本文・資格情報は記録されておらず、詳細はマスク済みです。</p>
   <div class="step">
     <div class="fields">
-      <label>キーワード（空白区切りで複数語AND） <input id="audit-q" autocomplete="off" placeholder="例: my-project refused" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result" enterkeyhint="search"></label>
+      <label>キーワード（空白区切りで複数語AND） <input id="audit-q" autocomplete="off" placeholder="例: ログイン alice" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result" enterkeyhint="search"></label>
+      <label>種類 <select id="audit-source" aria-describedby="audit-result"><option value="">すべて</option><option value="access">ログイン・利用者</option><option value="settings">設定の変更</option><option value="grants">資源の割当</option><option value="remote">他PCの操作</option></select></label>
       <label>イベント <select id="audit-event" aria-describedby="audit-result"><option value="">すべて</option><option value="started">started（開始）</option><option value="finished">finished（終了）</option><option value="refused">refused（拒否）</option></select></label>
       <label>状態 <input id="audit-status" autocomplete="off" placeholder="例: succeeded / refused" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result" enterkeyhint="search"></label>
-      <label>操作 <input id="audit-operation" autocomplete="off" placeholder="例: probe" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result" enterkeyhint="search"></label>
+      <label>操作 <input id="audit-operation" autocomplete="off" placeholder="例: login / probe" autocapitalize="off" autocorrect="off" spellcheck="false" aria-describedby="audit-result" enterkeyhint="search"></label>
     </div>
     <button type="button" id="audit-search" class="primary">検索</button>
     <button type="button" id="audit-prev" disabled title="検索すると使えます">← 新しい50件</button>

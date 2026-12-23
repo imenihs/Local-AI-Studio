@@ -307,6 +307,8 @@ let auditLoading = false;
 const AUDIT_LIMIT = 50;
 const AUDIT_EVENT_LABELS = { started: "開始", finished: "終了",
   refused: "拒否" };
+const AUDIT_SOURCE_LABELS = { access: "ログイン・利用者",
+  settings: "設定の変更", grants: "資源の割当", remote: "他PCの操作" };
 const AUDIT_STATUS_LABELS = { succeeded: "成功", failed: "失敗",
   refused: "拒否", cancelled: "中止", timeout: "時間上限超過" };
 function auditLabel(labels, value) {
@@ -353,14 +355,15 @@ async function loadAudit() {
   // 検索中に条件を変えると、表示結果と画面上の条件・次ページの
   // 条件が食い違うため、完了まで条件欄も固定する。
   for (const id of ["audit-q", "audit-event", "audit-status",
-      "audit-operation"]) $(id).disabled = true;
+      "audit-operation", "audit-source"]) $(id).disabled = true;
   $("audit-entries").setAttribute("aria-busy", "true");
   $("audit-result").textContent = "検索中…";
   try {
     const params = new URLSearchParams({ limit: String(AUDIT_LIMIT),
       offset: String(auditOffset) });
     for (const [id, name] of [["audit-q", "q"], ["audit-event", "event"],
-        ["audit-status", "status"], ["audit-operation", "operation"]]) {
+        ["audit-status", "status"], ["audit-operation", "operation"],
+        ["audit-source", "source"]]) {
       const value = $(id).value.trim();
       if (value) params.set(name, value);
     }
@@ -374,19 +377,24 @@ async function loadAudit() {
       throw new Error("監査ログの応答を読み取れませんでした");
     const rows = (r.entries || []).map((e) =>
       "<tr><td>" + auditCell(String(e.ts || "").replace("T", " ")) +
+      "</td><td>" + auditCell(AUDIT_SOURCE_LABELS[e.source] || e.source) +
       "</td><td>" + htmlText(auditLabel(AUDIT_EVENT_LABELS, e.event)) +
-      "</td><td>" + auditCell(e.operation) + "</td><td>" +
-      auditCell(e.target) + "</td><td>" + auditCell(e.job_id) +
+      "</td><td>" + (e.label
+        ? htmlText(e.label + "（" + e.operation + "）")
+        : auditCell(e.operation)) +
+      "</td><td>" + auditCell(e.target) + "</td><td>" +
+      auditCell([e.actor, e.client].filter(Boolean).join(" / ")) +
+      "</td><td>" + auditCell(e.job_id) +
       "</td><td>" + htmlText(auditLabel(AUDIT_STATUS_LABELS, e.status)) +
       "</td><td>" +
       (e.duration_ms == null ? "—" : htmlText(e.duration_ms) + " ms") +
       "</td><td>" + auditDetailCell(e) + "</td></tr>").join("");
     $("audit-entries").innerHTML = rows
-      ? "<table><caption>監査ログの検索結果</caption><tr><th scope='col'>時刻</th><th scope='col'>イベント</th><th scope='col'>操作</th><th scope='col'>対象</th>" +
+      ? "<table><caption>監査ログの検索結果</caption><tr><th scope='col'>時刻</th><th scope='col'>種類</th><th scope='col'>イベント</th><th scope='col'>操作</th><th scope='col'>対象</th><th scope='col'>だれが・どこから</th>" +
         "<th scope='col'>ジョブID</th><th scope='col'>状態</th><th scope='col'>所要</th><th scope='col'>詳細</th></tr>" +
         rows + "</table>"
       : "<p class='note'>条件に合う記録はありません。キーワードや状態・操作の" +
-        "条件を減らすか、保持期間内にSSH固定操作が実行されたか確認してください。</p>";
+        "条件を減らすか、種類を「すべて」にしてください。保持期間を過ぎた記録は消えています。</p>";
     const from = r.total ? r.offset + 1 : 0;
     const to = r.offset + (r.entries || []).length;
     $("audit-result").textContent = "全" + r.total + "件中 " + from + "〜" +
@@ -414,7 +422,7 @@ async function loadAudit() {
     $("audit-search").disabled = false;
     $("audit-search").title = "監査ログを検索";
     for (const id of ["audit-q", "audit-event", "audit-status",
-        "audit-operation"]) $(id).disabled = false;
+        "audit-operation", "audit-source"]) $(id).disabled = false;
     $("audit-entries").removeAttribute("aria-busy");
   }
 }

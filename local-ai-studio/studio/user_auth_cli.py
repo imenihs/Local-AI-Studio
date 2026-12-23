@@ -9,6 +9,7 @@ import getpass
 import sqlite3
 from pathlib import Path
 
+from .access_audit import LOCAL_CLI, WRITE_FAILED
 from .user_auth import ROLES, UserAuthError, UserStore
 
 
@@ -63,18 +64,22 @@ def _cli(argv=None):
             password = getpass.getpass('パスワード: ')
             if password != getpass.getpass('パスワード（確認）: '):
                 parser.error('パスワードが一致しません')
-            print(store.create_user(args.username, password, args.role))
+            print(store.create_user(args.username, password, args.role,
+                                    by=LOCAL_CLI))
         elif args.command == 'list':
             for user in store.list_users():
                 print(user)
         elif args.command == 'set-role':
-            print(store.update_user(args.username, role=args.role))
+            print(store.update_user(args.username, role=args.role,
+                                    by=LOCAL_CLI))
         elif args.command == 'disable':
-            print(store.update_user(args.username, disabled=True))
+            print(store.update_user(args.username, disabled=True,
+                                    by=LOCAL_CLI))
         elif args.command == 'enable':
-            print(store.update_user(args.username, disabled=False))
+            print(store.update_user(args.username, disabled=False,
+                                    by=LOCAL_CLI))
         elif args.command == 'delete':
-            print(store.delete_user(args.username))
+            print(store.delete_user(args.username, by=LOCAL_CLI))
         elif args.command in ('assign-owner', 'assign-unowned'):
             from .ownership import (OwnershipError, assign_owner,
                                     assign_unowned)
@@ -82,19 +87,25 @@ def _cli(argv=None):
                 if args.command == 'assign-owner':
                     print(assign_owner(factory, args.username,
                                        chat_ids=args.chat,
-                                       project_ids=args.project))
+                                       project_ids=args.project,
+                                       by=LOCAL_CLI))
                 else:
                     print(assign_unowned(factory, args.username,
                                          chats=args.chats,
-                                         projects=args.projects))
+                                         projects=args.projects,
+                                         by=LOCAL_CLI))
             except OwnershipError as e:
                 parser.error(str(e))
         elif args.command == 'reset-password':
             password = getpass.getpass('新しいパスワード: ')
             if password != getpass.getpass('新しいパスワード（確認）: '):
                 parser.error('パスワードが一致しません')
-            print(store.update_user(args.username, password=password))
+            print(store.update_user(args.username, password=password,
+                                    by=LOCAL_CLI))
     except UserAuthError as e:
         parser.error(str(e))
+    except sqlite3.Error as e:
+        # 変更と記録は同じトランザクションなので、どちらも残っていない。
+        parser.error(f'{WRITE_FAILED}（{e}）')
     return 0
 

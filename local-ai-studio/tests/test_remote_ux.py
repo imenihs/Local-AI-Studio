@@ -140,7 +140,7 @@ class RemoteUXTest(unittest.TestCase):
         js = read_static("remote.js")
         for marker in ('AUDIT_EVENT_LABELS', 'AUDIT_STATUS_LABELS',
                        '開始', '成功', '条件に合う記録はありません',
-                       '保持期間内にSSH固定操作が実行されたか',
+                       '種類を「すべて」にしてください',
                        '検索中…', 'auditLoading',
                        'auditOffset = previousOffset',
                        '"audit-q", "audit-status", "audit-operation"'):

@@ -2,7 +2,8 @@
 """監査ログ検索の管理API（担当AN、2026-12-17）。
 
 AuditLog.search（担当AMで内部口のみ）を admin 向けに露出する入口だけを
-担う。検索対象は SSH 固定操作の監査ログ（runtime/remote-audit*.jsonl）で、
+担う。検索対象は、他PCの固定操作・設定の変更・ログインと利用者の変更・
+資源の割当の4種類で、読み出しは audit_sources.py が行う（§83）。
 SSH 方式が無効でも過去分を検索できるよう、executor 経由ではなく
 同じ基準パスから読み直す。検索は読み取り専用で、ログへは書かない。
 
@@ -19,19 +20,25 @@ operator/chat の中継申告は、送信元が localhost に見えても通さ�
 AuditLog.search の結果をそのまま明示し、黙って欠落させない。
 """
 import re
+import sqlite3
+import sys
+from contextlib import closing
 from pathlib import Path
 
+from .access_audit import configured_retention
+from .audit_sources import SOURCES, collect
 from .capability_registry import require_operation_switch
-from .remote_ops import AuditLog, mask_secrets
+from .remote_ops import mask_secrets
 from .remote_settings import SettingsError, require_allowed_client
 from .retention import DEFAULT_AUDIT_RETENTION_DAYS
 from .user_auth import is_admin_session
 
 # 応答へ出す項目の許可リスト。ファイルに余分なキーがあっても出さない。
 _ENTRY_FIELDS = ('ts', 'event', 'operation', 'job_id', 'target',
-                 'status', 'duration_ms', 'target_sha', 'detail')
+                 'status', 'duration_ms', 'target_sha', 'detail',
+                 'source', 'label', 'actor', 'client')
 _QUERY_KEYS = frozenset(
-    {'q', 'event', 'status', 'operation', 'limit', 'offset'})
+    {'q', 'event', 'status', 'operation', 'source', 'limit', 'offset'})
 _INT_TEXT = re.compile(r'-?\d+')
 
 
@@ -88,7 +95,11 @@ def parse_search_params(params):
             raise AuditSearchError(f'{name} は文字列で指定してください')
         return value
 
-    return {'q': text('q'), 'event': text('event'),
+    source = text('source')
+    if source is not None and source not in SOURCES:
+        raise AuditSearchError(
+            f'source は {", ".join(SOURCES)} のいずれかで指定してください')
+    return {'q': text('q'), 'source': source, 'event': text('event'),
             'status': text('status'), 'operation': text('operation'),
             'limit': _parse_int(params, 'limit', 100),
             'offset': _parse_int(params, 'offset', 0)}
@@ -102,12 +113,18 @@ def _public_entry(entry):
     return public
 
 
-def search_audit(base, config, params):
+def search_audit(base, config, params, store=None):
     """監査ログを検索し、画面・API 共通の応答 dict を返す。"""
     query = parse_search_params(params)
+    source = query.pop('source')
     try:
-        log = AuditLog(audit_log_path(base),
-                       retention_days=_retention_days(config))
+        log, corrupt, truncated = collect(
+            audit_log_path(base).parent, _retention_days(config), store,
+            source)
+    except sqlite3.Error as exc:
+        raise AuditSearchError(
+            'ログインと利用者の記録を読み取れませんでした: '
+            + type(exc).__name__, code='AUDIT_READ_FAILED', status=503)
     except ValueError as exc:
         raise AuditSearchError(
             f'監査ログ設定が不正です: {exc}',
@@ -118,8 +135,7 @@ def search_audit(base, config, params):
         raise AuditSearchError(str(exc))
     return {'entries': [_public_entry(e) for e in result['entries']],
             'total': result['total'],
-            'skipped_corrupt': result['skipped_corrupt'],
-            'truncated': result['truncated'],
+            'skipped_corrupt': corrupt, 'truncated': truncated,
             'limit': query['limit'], 'offset': query['offset']}
 
 
@@ -147,10 +163,25 @@ def require_audit_admin(request, config):
         raise HTTPException(403, str(exc))
 
 
-def install_audit(app, base, config):
-    """GET /api/v1/admin/audit/search を登録し、検索関数を返す。"""
+def install_audit(app, base, config, store=None):
+    """GET /api/v1/admin/audit/search を登録し、検索関数を返す。
+
+    store（UserStore）があれば、ログインと利用者変更の記録も検索できる。
+    期限切れの削除は Studio 本体だけが行い、起動時にも1回行う。
+    """
     from fastapi import Request
     from fastapi.responses import JSONResponse
+
+    if store is not None:
+        store.audit.retention_days = configured_retention(base)
+        try:
+            with closing(store.db_factory()) as c:
+                store.audit.prune(c)
+                c.commit()
+        except sqlite3.Error as exc:
+            # 消せなくても起動は止めない。次の記録のときに、また消す。
+            print('access audit prune failed: ' + type(exc).__name__,
+                  file=sys.stderr, flush=True)
 
     @app.get('/api/v1/admin/audit/search')
     def audit_search(request: Request):
@@ -158,7 +189,8 @@ def install_audit(app, base, config):
         # §59共通判定: 監査検索はadmin.audit_readのスイッチで止まる。
         require_operation_switch(config, 'admin.audit_read')
         try:
-            return search_audit(base, config, dict(request.query_params))
+            return search_audit(base, config, dict(request.query_params),
+                                store)
         except AuditSearchError as exc:
             return JSONResponse(
                 {'error': str(exc), 'code': exc.code}, exc.status)

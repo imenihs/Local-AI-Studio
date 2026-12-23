@@ -133,8 +133,8 @@ class AuditLog:
         """監査ログ検索。新しい順に返し、件数・壊れ行・切捨てを明示する。
 
         q は空白（全角含む）区切りの複数語 AND で、記録済みメタデータ
-        （ts/event/operation/job_id/target/status/detail）だけを対象に
-        する。event/status/operation は完全一致の絞り込み。
+        （ts/event/operation/job_id/target/status/detail と、ほかの記録を
+        まとめたときの label/actor/client）だけを対象にする。event/status/operation は完全一致の絞り込み。
         """
         if type(limit) is not int or not 1 <= limit <= 500:
             raise ValueError('limit must be an int in 1..500')
@@ -150,7 +150,7 @@ class AuditLog:
             raise ValueError('Invalid audit search q')
         entries, corrupt, truncated = self._search_source()
         fields = ('ts', 'event', 'operation', 'job_id', 'target',
-                  'status', 'detail')
+                  'status', 'detail', 'label', 'actor', 'client')
 
         def matches(entry):
             for name, value in (('event', event), ('status', status),

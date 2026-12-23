@@ -7,6 +7,7 @@ import hmac
 import json
 import re
 import secrets
+import sqlite3
 import sys
 import time
 from contextlib import asynccontextmanager
@@ -24,6 +25,7 @@ import local_config
 import login_code
 from ide_relay import add_ide_routes
 from oauth_server import add_oauth_routes
+from studio.access_audit import SHARED_KEY, WRITE_FAILED
 
 # 役割: 信頼済みLANのリバースプロキシ経由で届く外部リクエストの玄関。MCP・Web UI・IDEを
 # 受け、用途ごとに別の接続キーで認証してから、ローカルのStudio(127.0.0.1:8765)へ中継する。
@@ -113,6 +115,33 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
     codes = login_code.CodeBook()  # random one-time codes issued by /session/code
     code_failures = failure_limit.FailureLimit()  # wrong login codes, counted per sender
     password_failures = failure_limit.FailureLimit(per_sender=5)  # wrong user passwords
+    # ログインの記録（マルチユーザー設計 §83）。Studio 本体と同じDBへ書く。
+    audit = user_store.audit if user_store is not None else None
+
+    def audit_by(request, name=None):
+        return {'actor': name or SHARED_KEY, 'via': '公開URL',
+                'client': failure_limit.client_key(request)}
+
+    def audit_ok(request, event, name=None, **kw):
+        """成功を記録する。書けなければ False を返し、呼び出し側が中止する。"""
+        if audit is None:
+            return True
+        try:
+            audit.record(event, by=audit_by(request, name), **kw)
+            return True
+        except sqlite3.Error as e:
+            print('access audit write failed: ' + type(e).__name__, file=sys.stderr, flush=True)
+            return False
+
+    def audit_refused(request, event, detail, name=None, target=None, once=False):
+        # name は登録済みの名前か「登録の無い名前」だけを受け取る。
+        if audit is not None:
+            audit.refused(event, target, detail,
+                          {**audit_by(request), 'actor': name},
+                          once_seconds=failure_limit.WINDOW if once else 0)
+
+    def not_recorded():
+        return JSONResponse({'detail': WRITE_FAILED}, status_code=503, headers={'Cache-Control': 'no-store'})
 
     # ログインコード認証。長いWeb UIキーをスマホへ打たせず、ログイン済み画面が出す8桁・短命・
     # 使い切りコードで代用する。誤りは送信元ごとに数え、総当たりを一時停止する。
@@ -241,7 +270,8 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
                                  # 個別ユーザのadminセッションでは共有MCP資格を
                                  # 発行しない（第1段階）。キーセッションのみ。
                                  lambda request: not session_user(request)
-                                 and session_role(request) == 'admin')
+                                 and session_role(request) == 'admin',
+                                 audit_ok, audit_refused)
 
     # OpenAI-compatible IDE API (not MCP); must precede the Web UI catch-all route.
     add_ide_routes(app, PREFIX, ide_key, studio_web_key, relay, authorized, unauthorized)
@@ -258,9 +288,13 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
             return Response(status_code=400)
         cookie_scope = dict(path=cookie_path, secure=True, httponly=True, samesite='strict')
         if request.method == 'DELETE':
+            # 記録できなくても、ログアウトは止めない。
+            if session_valid(request):
+                name = session_user(request)
+                audit_ok(request, 'logout', name, target=name or SHARED_KEY)
             response.delete_cookie(WEB_SESSION, **cookie_scope)
             return response
-        username = ''
+        username, method = '', 'Web UI 接続用キー'
         if not authorized(request, web_key):
             # ユーザ名/パスワードログイン（JSON本文）。ユーザ名をセッションに
             # 束縛し、以降の中継でロール判定を効かせる。失敗は送信元単位で制限。
@@ -272,7 +306,9 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
                     credential = None
             if isinstance(credential, dict) and credential.get('username'):
                 sender = failure_limit.client_key(request)
+                name = audit.known(credential['username'])
                 if password_failures.locked(sender):
+                    audit_refused(request, 'login', '失敗が続いたため受付を停止中', name, name, once=True)
                     return JSONResponse({'detail': 'ログイン失敗が続いたため、10分ほど受け付けを停止しています。'},
                                         status_code=429, headers={'Cache-Control': 'no-store'})
                 user = user_store.verify_credentials(
@@ -280,20 +316,27 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
                 if user is None:
                     password_failures.record(sender)
                     print(f'user login rejected; sender={sender}', file=sys.stderr, flush=True)
+                    audit_refused(request, 'login', '利用者名かパスワードの違い、または無効化中', name, name)
                     return JSONResponse({'detail': 'ユーザ名かパスワードが違います。'},
                                         status_code=401, headers={'Cache-Control': 'no-store'})
-                username = user['username']
+                username, method = user['username'], '利用者名とパスワード'
             else:
-                result = login_code_ok(request)
+                result, method = login_code_ok(request), 'ログインコード'
                 if result == 'locked':
+                    audit_refused(request, 'login', 'コードの誤りが続いたため受付を停止中', once=True)
                     return JSONResponse({'detail': 'ログインコードの誤りが続いたため、10分ほど受け付けを停止しています。'},
                                         status_code=429, headers={'Cache-Control': 'no-store'})
                 if result == 'bad':
+                    audit_refused(request, 'login', 'ログインコードの違い、期限切れ、または使用済み')
                     return JSONResponse({'detail': 'ログインコードが違うか、期限切れか、使用済みです。自宅PCで新しいコードを表示してください。'},
                                         status_code=401, headers={'Cache-Control': 'no-store'})
                 if result != 'ok':
+                    audit_refused(request, 'login', 'Web UI 接続用キーの違い')
                     return JSONResponse({'detail': 'Web UI 接続用キーが一致しません。MCP 用のキーとは別です。'},
                                         status_code=401, headers={'Cache-Control': 'no-store'})
+        # 記録できないログインは成立させない（§6.3 と同じ扱い）。
+        if not audit_ok(request, 'login', username, target=username or SHARED_KEY, detail=method):
+            return not_recorded()
         stamp = f'{int(time.time()) + SESSION_AGE}-{secrets.token_urlsafe(16)}'
         if username:
             stamp += '.' + username
@@ -313,6 +356,8 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
                     and session_role(request) == 'admin')):
             return JSONResponse({'detail': 'Web UI にログインしてから表示してください。'},
                                 status_code=401, headers={'Cache-Control': 'no-store'})
+        if not audit_ok(request, 'login_code_issued', target=SHARED_KEY):
+            return not_recorded()
         code, until = codes.issue()
         return JSONResponse({'code': code, 'expires': until, 'url': web_origin + PREFIX + '/'},
                             headers={'Cache-Control': 'no-store'})

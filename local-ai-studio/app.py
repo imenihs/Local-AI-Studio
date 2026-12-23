@@ -310,7 +310,7 @@ S.backup_service = install_backup(
     app, BASE, lambda: local_config.load(BASE), config=CONFIG)
 
 # 監査ログ検索の管理API（担当AN）。AuditLog.search を admin 向けに露出する。
-S.audit_search = install_audit(app, BASE, CONFIG)
+S.audit_search = install_audit(app, BASE, CONFIG, S.user_store)
 
 # イベントループ停止の監視（MCP無応答の原因調査）。停止したら全スレッドの
 # スタックを runtime/logs/loop-stall-YYYY-MM-DD.log へ記録する。
