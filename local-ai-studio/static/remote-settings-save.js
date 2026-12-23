@@ -42,6 +42,7 @@ async function saveSettings() {
     worktreeDays = requireIntField(
       "set-worktree-retention", "worktree保持日数", 1, 3650, 7);
   } catch (e) { showError("settings-result", e); return; }
+  currentRemote.allow_isolated_exec = $("set-allow-isolated").checked;
   currentRemote.allow_ssh = $("set-allow-ssh").checked;
   currentRemote.agent = {
     ...(currentRemote.agent || {}),
@@ -53,6 +54,7 @@ async function saveSettings() {
   currentRemote.worktree_retention_days = worktreeDays;
   // 変更前確認: 保存内容の要約を見せてから送る。
   const summary =
+    `隔離した調査コマンド: ${currentRemote.allow_isolated_exec ? "許可" : "禁止"}\n` +
     `SSH: ${currentRemote.allow_ssh ? "有効" : "無効"} / ターゲット ${Object.keys(currentRemote.ssh_targets).join(", ") || "なし"}\n` +
     `エージェント: ${currentRemote.agent.enabled ? "有効" : "無効"}\n` +
     `GitHub: ${currentRemote.allow_github_source ? "有効" : "無効"} / ソース ${Object.keys(currentRemote.github_sources).join(", ") || "なし"}\n` +

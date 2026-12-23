@@ -262,7 +262,13 @@
 </section>
       <section id="settings" class="remote-panel" aria-labelledby="settings-heading">
         <a class="panel-back" href="#status">← 概要へ戻る</a>
-  <h2 id="settings-heading">共通設定</h2><p class="sub">監査ログと検証用worktreeの保持期間</p><div class="step" data-config-only>
+  <h2 id="settings-heading">共通設定</h2><p class="sub">隔離した調査コマンドの許可と、監査ログ・検証用worktreeの保持期間</p><div class="step" data-config-only>
+  <h3>隔離した調査コマンド</h3>
+  <label class="check"><input type="checkbox" id="set-allow-isolated"> AIが選んだ調査コマンドの実行を許可する</label>
+  <p class="note">WSL2の中に毎回作る使い捨ての環境で動きます。渡すのはソースの写しだけで、元のファイルの変更・通信・秘密ファイルの参照はできません。隔離を確認できない場合は実行しません。</p>
+  <p id="isolated-state" class="note" role="status" aria-live="polite">状態を取得中…</p>
+  <button type="button" id="isolated-check">隔離を確認</button>
+  <h3>保持期間</h3>
   <label>監査ログ保持日数（日次分割、既定14日）
     <input id="set-audit-retention" type="number" inputmode="numeric" value="14" min="1" max="3650"></label>
   <label>worktree保持日数（全体設定。SSH／GitHub共通、既定7日。期限切れで変更の残っていないものだけ自動削除。SSHターゲット・GitHubソースの個別指定があればそちらが優先）

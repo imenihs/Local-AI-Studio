@@ -11,6 +11,7 @@ from fastapi import HTTPException,Request
 from fastapi.responses import JSONResponse,Response
 from .jobs import Jobs
 from .version import APP_VERSION
+from .isolated_exec import IsolatedExec
 from .tool_lanes import EXTERNAL_SECONDS, LANES, install as install_lanes, off_loop, refusal
 from .workflows import Workflows
 from .vram import measure,load_probe,model_identity
@@ -53,6 +54,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     install_lanes(app)
     remote=RemoteService(base,config)
     jobs=Jobs(db,base,config,ask,remote_service=remote)
+    # 隔離した調査コマンド（AK）。MCP・チャット・状態表示が同じ1つを使う。
+    isolated=IsolatedExec(jobs,config);jobs.isolated=isolated;remote.isolated=isolated
     # 秘密鍵ファイルの所在だけを列挙する（中身はここでは読まない）。
     # GitTools 側がこの一覧でコミット混入検査と出力の秘匿を行う。
     def secret_files():
@@ -581,6 +584,13 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         remote_settings.audit('settings_saved',settings_summary(saved['remote']),client=_audit_client(request))
         return {'saved_to':saved['saved_to'],'backup':saved['backup'],
                 'remote':saved['remote'],'status':status}
+    @app.post('/api/v1/remote/isolated-exec/check')
+    # 隔離の確認（AK）。使い捨ての見本だけで試し、対象ソースは使わない。
+    # 有効にする前に成立を確かめられるよう、設定が無効でも実行できる。
+    async def isolated_exec_check(request:Request):
+        _require_local_settings(request)
+        await LANES.run('work','isolated_exec_check',isolated.check,limit=EXTERNAL_SECONDS)
+        return isolated.status()
     @app.post('/api/v1/remote/agents',status_code=201)
     # エージェント登録も確認必須。トークン平文はこの応答で一度だけ返し、
     # 監査ログにはIDと名前だけを残して秘密を記録しない。
@@ -757,6 +767,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='get_development_diff':result=jobs.diff(args['id'],args.get('offset',0),args.get('limit',12000))
         elif name=='list_workspace_files':result=jobs.workspace_files(args.get('workspace','self'),args.get('cursor'),args.get('limit',500))
         elif name=='search_workspace_text':result=jobs.search_workspace(args.get('workspace','self'),args.get('terms'),args.get('directory'),args.get('max_hits',50),args.get('cursor'))
+        elif name=='run_isolated_command':result=isolated.run(args.get('workspace','self'),args.get('command'),args.get('paths'),args.get('timeout_seconds'))
         elif name=='read_workspace_source':result=jobs.read_source(args.get('workspace','self'),args.get('file'),args.get('start',1),args.get('end',120))
         elif name=='cancel_development_job':result=jobs.cancel(args['id'])
         elif name=='list_development_jobs':result=jobs.list(args.get('limit',30),args.get('offset',0),args.get('status'),args.get('q'))
@@ -881,6 +892,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     from .retention import DEFAULT_AUDIT_RETENTION_DAYS
     _remote_cfg=((config.get('development') or {}).get('remote') or {})
     chat_audit=AuditLog(audit_log_path(base),retention_days=_remote_cfg.get('audit_retention_days',DEFAULT_AUDIT_RETENTION_DAYS))
+    isolated.audit=chat_audit
     # 承認窓口（§72）。チャットとMCPが同じ保管庫を使い、決定は1か所で行う。
     approvals=ApprovalService(db,config,clean=jobs.events_store.clean,audit=chat_audit,grants=grants.list_for)
     jobs.approvals=approvals

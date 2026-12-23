@@ -481,6 +481,15 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             return jobs.search_workspace(
                 workspace, args.get('terms'), args.get('directory'),
                 args.get('max_hits', 50), args.get('cursor'))
+        if name == 'run_isolated_command':
+            workspace = self._workspace(args)
+            self._require_workspace(scope, level, workspace)
+            # チャットのツールには時間の上限がある。準備と隔離の確認の分を
+            # 残し、結果を返せる長さに収める。
+            limit = chat_agent_config(self.config)['tool_timeout_seconds']
+            return jobs.isolated.run(
+                workspace, args.get('command'), args.get('paths'),
+                args.get('timeout_seconds'), max_seconds=max(1, limit - 10))
         if name == 'read_workspace_source':
             workspace = self._workspace(args)
             self._require_workspace(scope, level, workspace)

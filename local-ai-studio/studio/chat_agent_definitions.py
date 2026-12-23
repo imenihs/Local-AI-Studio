@@ -7,9 +7,12 @@ chat_agent.py から機能分割した定義層。ツール名・スキーマ・
 """
 import json
 
+from .permission_status import effective_permission
+
 # operator に開くツール（割当・本人判定は実行時に行う）。
 OPERATOR_TOOLS = (
     'list_workspace_files', 'read_workspace_source', 'search_workspace_text',
+    'run_isolated_command',
     'list_development_jobs', 'get_development_job', 'get_development_diff',
     'get_development_health', 'submit_development_job',
     'read_candidate_source', 'submit_candidate_patch',
@@ -52,6 +55,10 @@ SYSTEM_GUIDANCE = (
     '投入前に必要なファイルは読み取りツールで確認すること。'
     'ファイル一覧は list_workspace_files の cursor/limit で続きを取得し、'
     '全文検索は search_workspace_text（terms、続きは next_cursor）を使うこと。'
+    'run_isolated_command が渡されている場合は、集計・複数ファイルの突き合わせ・'
+    '小さな検証を、自分で選んだコマンドで行える。動くのはソースの写しの上で、'
+    '元のファイルは変わらず、通信もできない。終了コードと出力を確認して答え、'
+    '時間切れや出力の打ち切りを成功と言い換えないこと。'
     '結果が confirmation_required の場合、その操作はまだ実行されていない。'
     '画面に承認カードが出るので、内容要約をユーザーへ伝え、カードの'
     '「承認して実行」か「拒否」で決めてもらうこと。会話での同意や同じ操作の'
@@ -115,6 +122,15 @@ TOOL_DEFINITIONS = {
                                        'terms': {'type': 'array', 'items': _S},
                                        'directory': _S, 'max_hits': _I,
                                        'cursor': _S}, ('terms',))),
+    'run_isolated_command': (
+        '調査のための bash コマンドを、隔離した使い捨ての環境で実行する。'
+        '/work にソースの写し（読み取り専用）があり、grep・awk・sed・git・'
+        'python3（標準ライブラリのみ）が使える。通信・元ファイルの変更・'
+        '秘密ファイルと .git の参照はできない。長い出力は先頭だけ返るので、'
+        'コマンド側で絞り込む。paths で写す範囲を絞れる。',
+        _schema({'workspace': _S, 'command': _S,
+                 'paths': {'type': 'array', 'items': _S},
+                 'timeout_seconds': _I}, ('command',))),
     'read_workspace_source': ('ワークスペース内ファイルの指定行範囲を読む（最大400行、読み取り専用）。',
                               _schema({'workspace': _S, 'file': _S,
                                        'start': _I, 'end': _I}, ('file',))),
@@ -326,11 +342,16 @@ def allowed_tool_names(scope, config):
     if not chat_agent_config(config)['enabled']:
         return []
     level = access_level(scope)
-    if level == 'admin':
-        return list(ALL_TOOLS)
-    if level == 'operator':
-        return list(OPERATOR_TOOLS)
-    return []
+    names = {'admin': ALL_TOOLS, 'operator': OPERATOR_TOOLS}.get(level, ())
+    # 隔離した調査コマンドは、有効にしたときだけモデルへ渡す。使えない
+    # ツールを見せると、断られるだけの往復が増える。
+    dev = config.get('development') or {}
+    remote = dev.get('remote')
+    if not effective_permission(dev, 'allow_isolated_exec', (
+            remote if isinstance(remote, dict) else {}).get(
+                'allow_isolated_exec', False)):
+        names = [n for n in names if n != 'run_isolated_command']
+    return list(names)
 
 
 def tool_definitions(names):

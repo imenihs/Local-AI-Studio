@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 # 変更しない読取。結果の観測だけに使い、実行の可否には関係しない。
 READ_TOOLS = frozenset({
     'list_workspace_files', 'read_workspace_source', 'search_workspace_text',
+    'run_isolated_command',
     'list_development_jobs', 'get_development_job', 'get_development_diff',
     'get_development_health', 'git_status', 'git_log', 'git_diff',
     'remote_status', 'read_candidate_source', 'get_candidate_test_result',

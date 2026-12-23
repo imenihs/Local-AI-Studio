@@ -47,6 +47,7 @@ def build_mcp_tools():
     tools.append({'name':'get_development_diff','description':'Read a page of the explicitly submitted job diff','inputSchema':schema({'id':s,'offset':{'type':'integer'},'limit':{'type':'integer'}},['id'])})
     tools.extend([{'name':'list_workspace_files','description':'List approved local source files with cursor paging (total/next_cursor); requires source-read opt-in','inputSchema':schema({'workspace':s,'cursor':s,'limit':{'type':'integer'}},[])},{'name':'read_workspace_source','description':'Read a bounded source range; truncation is explicit with next_start; requires explicit source-read opt-in','inputSchema':schema({'workspace':s,'file':s,'start':{'type':'integer'},'end':{'type':'integer'}},['file'])},{'name':'search_workspace_text','description':'Literal full-text search in an approved workspace; returns match path/line/excerpt and next_cursor; requires source-read opt-in','inputSchema':schema({'workspace':s,'terms':{'type':'array','items':s},'directory':s,'max_hits':{'type':'integer'},'cursor':s},['terms'])}])
     integer={'type':'integer'}
+    tools.append({'name':'run_isolated_command','description':'Run a bash command chosen by you to investigate a registered local workspace. It runs in a throwaway Linux environment (WSL2 namespaces) on a read-only COPY of the readable source files in /work: no network, no access to the PC, home, drives, .git or secret files, and nothing written there survives. bash, coreutils, grep, sed, awk, git and python3 (standard library) are available; Windows-only programs and the project virtualenv are not. status is completed, time_limit or unknown; a non-zero exit_code is reported as is. Long output is cut (see *_truncated): narrow it in the command. Requires allow_isolated_exec, and is refused unless isolation is verified. Use paths to copy only some files/folders; timeout_seconds 1-120 (default 20).','inputSchema':schema({'workspace':s,'command':s,'paths':{'type':'array','items':s},'timeout_seconds':integer},['command'])})
     for name,description,props,required in [
         ('list_development_jobs','List recent jobs with status and errors; page with limit/offset. status also accepts awaiting_review, outdated (source changed; cannot be promoted), rejected, integrated',{'limit':integer,'offset':integer,'status':s,'q':s},[]),
         ('get_development_events','Read persistent incremental development events',{'id':s,'after':integer,'limit':integer},['id']),
@@ -102,5 +103,6 @@ def mcp_lane(name):
 
 def mcp_limit(name):
     """応答なしと判断するまでの秒数。外部コマンドを動かすものだけ長い。"""
-    external = name.startswith(('git_', 'github_')) or name == 'ssh_operation'
+    external = name.startswith(('git_', 'github_')) \
+        or name in ('ssh_operation', 'run_isolated_command')
     return EXTERNAL_SECONDS if external else LOCAL_SECONDS

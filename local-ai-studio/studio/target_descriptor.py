@@ -16,6 +16,14 @@ def _cap(operation_id, available, reason=None):
             'unavailable_reason': None if available else reason}
 
 
+def _isolated_cap(isolated):
+    """隔離した調査コマンドの可否。理由は設定と確認結果から出す（AK）。"""
+    if not isinstance(isolated, dict):
+        return _cap('exec.inspect', False, _EXEC_UNVERIFIED)
+    return _cap('exec.inspect', isolated.get('state') == 'ready',
+                isolated.get('reason') or _EXEC_UNVERIFIED)
+
+
 def _environments(inspect_available, candidate_available):
     # 環境は副作用境界の区別。enforcement_version は実証済み方式が
     # 記録されるまで None とし、未実証を実証済みと偽らない。
@@ -47,11 +55,12 @@ def _target(resource_id, adapter_id, enabled, online, capabilities,
     }
 
 
-def build_target_descriptors(status, workspaces=()):
+def build_target_descriptors(status, workspaces=(), isolated=None):
     """remote_status 相当の dict から対象一覧を組み立てる。
 
     status は RemoteService.status() の戻り値（秘密を含まない）。
     workspaces は登録済みローカルワークスペース名の列。
+    isolated は隔離した実行の状態（IsolatedExec.status）。
     """
     status = status or {}
     targets = []
@@ -60,7 +69,7 @@ def build_target_descriptors(status, workspaces=()):
             'workspace:' + str(name), 'local_workspace', True, True,
             [_cap('source.list', True), _cap('source.search', True),
              _cap('source.read', True), _cap('candidate.edit', True),
-             _cap('exec.inspect', False, _EXEC_UNVERIFIED),
+             _isolated_cap(isolated),
              _cap('exec.test', False, _EXEC_UNVERIFIED)],
             True, True))
     ssh_enabled = bool(status.get('ssh_enabled'))

@@ -180,7 +180,7 @@ def resource_block_reasons(config, operation_id, resource_ids,
 _WORKSPACE_DEFAULT = frozenset({
     'submit_development_job', 'submit_supervisor_patch',
     'list_workspace_files', 'read_workspace_source',
-    'search_workspace_text'})
+    'search_workspace_text', 'run_isolated_command'})
 # MCP/RESTのgit操作は、workspace省略時に self ではなく Studio の
 # リポジトリ全体（本体の親フォルダ）へ作用する（§71）。
 _GIT_DEFAULT = frozenset({

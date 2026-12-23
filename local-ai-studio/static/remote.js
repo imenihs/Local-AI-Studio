@@ -430,6 +430,7 @@ async function loadStatus() {
   }
   renderTargetCapabilities(s.targets);
   renderPermissionStatus(s.permissions);
+  renderIsolatedState(s.isolated_exec);
   updateStepBadges();
 }
 // 対象・環境の能力表示（委任と調査の設計 §27）。remote_statusのtargetsを
@@ -460,6 +461,35 @@ function renderTargetCapabilities(targets) {
       "</td><td>" + capText(t) + "</td><td>" + envText(t) +
       "</td></tr>").join("") + "</table>";
 }
+// 隔離した調査コマンドの状態（実行能力設計 §3.5）。成立しない条件は、
+// 何が足りないかが分かるように名前で出す。
+function renderIsolatedState(state) {
+  const box = $("isolated-state");
+  if (!box) return;
+  if (!isPlainObject(state)) {
+    box.textContent = "状態を取得できませんでした。「状態を更新」を押してください。";
+    return;
+  }
+  const labels = { ready: "使えます", disabled: "許可していません",
+    unchecked: "隔離を確認していません", unavailable: "使えません" };
+  const check = state.last_check;
+  box.textContent = "状態: " + (labels[state.state] || "不明") +
+    (state.state === "unavailable" ? "（" + (state.reason || "理由不明") + "）" : "") +
+    (check ? " / 最後の確認: " + (check.ok ? "成立" : "不成立。" + (check.reason || "")) +
+      "（" + check.checked_at + "）" : "");
+}
+async function checkIsolation() {
+  const button = $("isolated-check");
+  button.disabled = true;
+  $("isolated-state").textContent = "隔離を確認しています…";
+  try {
+    renderIsolatedState(await api("/api/v1/remote/isolated-exec/check", { method: "POST" }));
+  } catch (e) {
+    $("isolated-state").textContent = "確認できませんでした: " + e.message +
+      "。接続と権限を確かめて、もう一度押してください。";
+  } finally { button.disabled = false; }
+}
+if ($("isolated-check")) $("isolated-check").onclick = checkIsolation;
 // 許可の実効状態（確定設計 §51）。表示専用で変更入口は増やさない。
 // 設定値と実効状態が食い違うものは理由を併記し、実効判定不明は
 // 不明と明示する。値は必ずエスケープする。

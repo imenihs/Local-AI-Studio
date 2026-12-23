@@ -334,6 +334,7 @@ renderProfileRows("set-agent-profile-rows", {});
 function renderSettings(syncFields = true) {
   const r = currentRemote;
   if (syncFields) {
+  $("set-allow-isolated").checked = !!r.allow_isolated_exec;
   $("set-allow-ssh").checked = !!r.allow_ssh;
   $("set-agent-enabled").checked = !!(r.agent && r.agent.enabled);
   $("set-agent-lease").value = (r.agent && r.agent.lease_seconds) || 120;

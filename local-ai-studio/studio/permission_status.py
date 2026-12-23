@@ -134,6 +134,17 @@ def permission_status(config):
                          'configured': bool(dev.get(key)),
                          'effective': None, 'until': until,
                          'reason': deadline_reason or '実効判定が未登録のため不明'})
+    # 隔離した調査コマンド（AK）。隔離の成立は対象の状態なので、ここでは
+    # 許可だけを示し、成立の有無は対象ごとの能力に出す。
+    isolated = bool(remote.get('allow_isolated_exec', False))
+    iso_until, iso_blocked, iso_reason = permission_deadline(
+        dev, 'allow_isolated_exec')
+    source_read = effective_permission(dev, 'allow_source_read')
+    rows.append(_row(
+        'development.remote', 'allow_isolated_exec', '隔離した調査コマンド',
+        isolated, isolated and not iso_blocked and source_read,
+        iso_reason or 'ソース読み取りが無効のため実効は無効',
+        until=iso_until))
     allow_ssh = bool(remote.get('allow_ssh', False))
     allow_github = bool(remote.get('allow_github_source', False))
     ssh_until, ssh_blocked, ssh_reason = permission_deadline(dev, 'allow_ssh')

@@ -39,6 +39,8 @@ class RemoteService:
         self._ssh = {}
         self._github = {}
         self._agent_server = None
+        # 隔離した調査コマンド（AK）。integration が組み立てて束縛する。
+        self.isolated = None
 
     # --- 状態確認（秘密情報は出さない） ---
     def status(self):
@@ -66,10 +68,13 @@ class RemoteService:
         dev = self.config.get('development', {}) if isinstance(
             self.config, dict) else {}
         workspaces = dev.get('workspaces', {}) if isinstance(dev, dict) else {}
+        result['isolated_exec'] = self.isolated.status() \
+            if self.isolated is not None else None
         result['descriptor_version'] = DESCRIPTOR_VERSION
         result['targets'] = build_target_descriptors(
             result, workspaces=sorted(workspaces)
-            if isinstance(workspaces, dict) else ())
+            if isinstance(workspaces, dict) else (),
+            isolated=result['isolated_exec'])
         return result
 
     def _agents(self):

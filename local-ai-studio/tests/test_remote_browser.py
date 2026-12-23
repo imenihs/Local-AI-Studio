@@ -40,6 +40,9 @@ let fixtureGrants = {
  available:['self','project'],
  diagnostics:[{workspace:'self',state:'active'}],
  execution_available:true};
+let isolatedCheck=null;
+const isolatedState=()=>({state:!fixtureRemote.allow_isolated_exec?'disabled':!isolatedCheck?'unchecked':isolatedCheck.ok?'ready':'unavailable',
+ reason:isolatedCheck&&isolatedCheck.reason,last_check:isolatedCheck});
 let calls=[], approvals=true, confirmMessages=[], jobs=[{job_id:'p1',agent_id:'a1',operation:'probe',status:'done',result:{ok:true}}];
 window.confirm = message => {confirmMessages.push(String(message)); return approvals;};
 window.fetch = async (url, opts={}) => {
@@ -51,7 +54,7 @@ window.fetch = async (url, opts={}) => {
  ssh_enabled:fixtureRemote.allow_ssh,ssh_targets:Object.keys(fixtureRemote.ssh_targets),
  agent_enabled:fixtureRemote.agent.enabled,agents:fixtureAgents,github_enabled:fixtureRemote.allow_github_source,
  github_sources:Object.keys(fixtureRemote.github_sources),host_test_execution_enabled:true,
- descriptor_version:1,targets:[{resource_id:'workspace:self',adapter_id:'local_workspace',
+ isolated_exec:isolatedState(),descriptor_version:1,targets:[{resource_id:'workspace:self',adapter_id:'local_workspace',
  enabled:true,online:true,capabilities:[{operation_id:'source.read',available:true,unavailable_reason:null},
  {operation_id:'exec.inspect',available:false,unavailable_reason:'対象環境の実証が未完了'}],
  environments:[{mode:'inspect',available:true},{mode:'operational',available:false,unavailable_reason:'目的別の操作・承認・復旧契約で扱う'}]}]});
@@ -63,6 +66,10 @@ window.fetch = async (url, opts={}) => {
      return respond({remote:fixtureRemote,saved_to:'fixture'});
    }
    return respond({remote:fixtureRemote,agents:fixtureAgents});
+ }
+ if(path.endsWith('/remote/isolated-exec/check')&&method==='POST'){
+   if(fixtureRole==='reader')return respond({detail:'Forbidden'},403);
+   return respond(isolatedState());
  }
  if(path.endsWith('/remote/ssh/operation'))return respond({status:'succeeded'});
  if(path.endsWith('/remote/agent/jobs'))return respond({jobs});
@@ -146,6 +153,21 @@ CHECK = r"""
    input('set-ssh-host','not-saved'); el('settings-discard').click();await tick();
    assert(fixtureRemote.ssh_targets.alpha.host==='192.168.1.9','discard no write');
    assert(el('dirty-banner').hidden,'discard clears dirty');
+   // 隔離した調査コマンド: 既定は無効。許可の保存・確認・不成立の表示。
+   await nav('settings');
+   const iso=()=>el('isolated-state').textContent;
+   assert(!el('set-allow-isolated').checked&&iso().includes('許可していません'),'isolated default off '+iso());
+   el('set-allow-isolated').click();await tick();
+   assert(!el('dirty-banner').hidden,'isolated toggle is unsaved');
+   confirmMessages.length=0;el('settings-save').click();await tick();await tick();
+   assert(confirmMessages[0].includes('隔離した調査コマンド: 許可'),'isolated in confirm');
+   assert(fixtureRemote.allow_isolated_exec===true,'isolated saved');
+   isolatedCheck={ok:true,reason:null,checked_at:'2026-01-01T00:00:00+09:00'};
+   el('isolated-check').click();await tick();
+   assert(iso().includes('使えます')&&!el('isolated-check').disabled,'isolated ready '+iso());
+   isolatedCheck={ok:false,reason:'<b>外部への通信</b>',checked_at:'2026-01-01T00:00:00+09:00'};
+   el('isolated-check').click();await tick();
+   assert(iso().includes('使えません')&&iso().includes('<b>外部への通信</b>'),'isolated reason as text '+iso());
   }
   // 家族限定解禁の画面導線: 資源割当パネル・実行前確認・割当なし不可表示。
   await nav('resource-grants');

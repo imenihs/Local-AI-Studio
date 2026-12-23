@@ -18,7 +18,7 @@ _NAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 # プロキシ経由を示すヘッダー。付いていたら localhost 直接とはみなさない。
 _FORWARDED_HEADERS = ('x-forwarded-for', 'x-forwarded-host', 'forwarded',
                       'x-real-ip')
-_TOP_KEYS = {'allow_ssh', 'ssh_targets', 'agent', 'allow_github_source',
+_TOP_KEYS = {'allow_isolated_exec', 'allow_ssh', 'ssh_targets', 'agent', 'allow_github_source',
              'github_sources', 'config_allowed_networks',
              'audit_retention_days', 'worktree_retention_days'}
 # 設定変更を許可する送信元の初期値。このPC自身だけ。設置先のLAN・VPNは
@@ -312,6 +312,8 @@ def validate_remote_settings(payload):
             DEFAULT_WORKTREE_RETENTION_DAYS),
         'config_allowed_networks': validate_allowed_networks(
             payload.get('config_allowed_networks')),
+        'allow_isolated_exec': _check_bool(
+            payload.get('allow_isolated_exec', False), 'allow_isolated_exec'),
         'allow_ssh': _check_bool(payload.get('allow_ssh', False), 'allow_ssh'),
         'ssh_targets': {
             _check_name(name, 'SSHターゲット'): _validate_ssh_target(name, data)
@@ -329,6 +331,7 @@ def settings_summary(remote):
     """監査ログ用の要約。鍵パス・トークン等の秘密情報は含めない。"""
     agent = remote.get('agent') or {}
     return {
+        'allow_isolated_exec': bool(remote.get('allow_isolated_exec')),
         'allow_ssh': bool(remote.get('allow_ssh')),
         'ssh_targets': sorted(remote.get('ssh_targets') or {}),
         'agent_enabled': bool(agent.get('enabled')),
