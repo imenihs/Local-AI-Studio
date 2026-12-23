@@ -109,8 +109,35 @@ def touches_app(base,root):
     base=base.resolve();root=root.resolve()
     return root.is_relative_to(base) or base.is_relative_to(root)
 
+# 反映の記録。書きかけの記録が残ると復旧の手がかりを失うので、一時ファイルに書き、
+# ディスクへ届いてから置き換える。
+def write_journal(folder,journal):
+    target=folder/'promotion.json';temp=folder/('promotion.json.'+uuid.uuid4().hex+'.tmp')
+    try:
+        with open(temp,'w',encoding='utf-8') as f:f.write(json.dumps(journal,indent=2));f.flush();os.fsync(f.fileno())
+        temp.replace(target)
+    finally:
+        if temp.exists():temp.unlink()
+
+def read_journal(folder):
+    file=folder/'promotion.json'
+    if not file.is_file():return None
+    try:journal=json.loads(file.read_text(encoding='utf-8'))
+    except ValueError as e:raise RuntimeError('反映の記録を読めません。手で確認してください: '+str(file)) from e
+    if not isinstance(journal,dict) or not isinstance(journal.get('changed'),list):raise RuntimeError('反映の記録が壊れています。手で確認してください: '+str(file))
+    return journal
+
+# 置き換えの途中で落ちたとき、atomic_copy の一時ファイルだけが残ることがある。この
+# 道具が付けた名前のものだけを消す。
+def remove_leftovers(path):
+    if not path.parent.is_dir():return
+    for item in path.parent.iterdir():
+        if item.is_file() and item.name.startswith(path.name+'.localai-') and item.name.endswith('.tmp'):item.unlink()
+
 # 正式反映。承認済みハッシュと現行ファイル・候補の両方を照合し、想定外の変更があれば止める。
 # 自分自身への反映だけ本体停止を要求し、外部プロジェクトへの反映は稼働中でも許す。
+# 記録(promotion.json)の状態は applying → promoted。途中で失敗したら rolled_back(元へ
+# 戻した)か recovery_required(要復旧)にし、成功とも未反映とも書かない。
 def promote(base,id,require_stopped=True):
     folder,root,files,candidate=load(base,id)
     # Only self-promotion needs the app stopped; an external project's
@@ -118,6 +145,9 @@ def promote(base,id,require_stopped=True):
     # Web UI経由は本体稼働中でも反映できる (require_stopped=False)。
     # 稼働中プロセスは旧コードのまま動き続けるため、反映後は再起動が必要。
     if require_stopped and touches_app(base,root):stopped()
+    previous=read_journal(folder)
+    if previous and previous.get('status')=='promoted':raise RuntimeError('この候補は正式反映済みです')
+    if previous and previous.get('status')!='rolled_back':raise RuntimeError('前回の正式反映が途中で止まっています。先に「元に戻す」（rollback）を行ってください')
     completed(base,id);approval=json.loads((folder/'approved-result.json').read_text(encoding='utf-8'))
     if approval.get('job_id')!=id:raise RuntimeError('Approval mismatch')
     # 反映前に現行・候補・承認記録の三者照合を済ませ、途中まで書いてから気付く事態を避ける。
@@ -127,36 +157,59 @@ def promote(base,id,require_stopped=True):
         if digest(dst)!=old or (old is None and dst.exists()):raise RuntimeError('Source changed: '+name)
         if not new or approval['candidate_hashes'].get(name)!=new:raise RuntimeError('Candidate changed: '+name)
         if new!=old:changed.append(name)
-    backup=folder/'backup';backup.mkdir(exist_ok=False)
+    # 記録を書く前に落ちた残りのバックアップは、元のファイルに触れていないので作り直す。
+    backup=folder/'backup';backup.mkdir(exist_ok=True)
     for name in changed:
-        if files[name] is not None:atomic_copy(safe_path(root,name),safe_path(backup,name))
+        if files[name] is not None:
+            atomic_copy(safe_path(root,name),safe_path(backup,name))
+            if digest(safe_path(backup,name))!=files[name]:raise RuntimeError('Backup failed: '+name)
     # Journal precedes replacement, allowing rollback even after an interrupted promotion.
     journal={'root':str(root),'changed':changed,'original_hashes':files,'candidate_hashes':approval['candidate_hashes'],'status':'applying','started_at':time.time()}
-    jf=folder/'promotion.json';jf.write_text(json.dumps(journal,indent=2),encoding='utf-8')
+    write_journal(folder,journal)
     try:
         for name in changed:atomic_copy(safe_path(candidate,name),safe_path(root,name))
-    except Exception:
+        # 書けたつもりで終わらせず、置いた中身を読み直して確かめてから反映済みにする。
+        for name in changed:
+            if digest(safe_path(root,name))!=approval['candidate_hashes'][name]:raise RuntimeError('反映した中身が候補と一致しません: '+name)
+        write_journal(folder,{**journal,'status':'promoted'})
+    except Exception as error:
         # 稼働中反映 (require_stopped=False) の自動ロールバックで停止確認を
         # 要求すると、稼働中ゆえにロールバック自体が失敗してしまう。
-        rollback(base,id,require_stopped=require_stopped);raise
-    journal['status']='promoted';jf.write_text(json.dumps(journal,indent=2),encoding='utf-8');safe_print(f'Promoted. Backup: {backup}')
+        try:rollback(base,id,require_stopped=require_stopped)
+        except Exception as again:
+            raise RuntimeError('正式反映に失敗し、元に戻すこともできませんでした。要復旧です。原因を取り除いてから「元に戻す」を行ってください。反映: '+str(error)+' / 復旧: '+str(again)) from error
+        raise RuntimeError('正式反映に失敗したため、元に戻しました: '+str(error)) from error
+    safe_print(f'Promoted. Backup: {backup}')
 
 # 反映の取り消し。現行が「反映前」か「反映後」のどちらかである場合のみ戻し、第三の変更が
 # 入っていたら上書きせず止める。バックアップ自体のハッシュも戻す前に検証する。
+# 途中で落ちても、同じ操作をもう一度行えば続きから戻せる。
 def rollback(base,id,require_stopped=True):
     folder,root,files,candidate=load(base,id)
     if require_stopped and touches_app(base,root):stopped()
-    jf=folder/'promotion.json';journal=json.loads(jf.read_text(encoding='utf-8'));backup=folder/'backup'
-    for name in journal['changed']:
-        current=digest(safe_path(root,name));old=journal['original_hashes'][name];new=journal['candidate_hashes'][name]
-        if current not in (old,new):raise RuntimeError('Source changed since promotion: '+name)
-        if old is not None and digest(safe_path(backup,name))!=old:raise RuntimeError('Backup invalid: '+name)
-    for name in journal['changed']:
-        dest=safe_path(root,name);old=journal['original_hashes'][name]
-        if old is None:
-            if dest.exists():dest.unlink()
-        else:atomic_copy(safe_path(backup,name),dest)
-    journal['status']='rolled_back';jf.write_text(json.dumps(journal,indent=2),encoding='utf-8');safe_print('Restored sources; DB rollback is separate.')
+    journal=read_journal(folder);backup=folder/'backup'
+    if journal is None:raise RuntimeError('正式反映の記録がありません。元に戻すものはありません')
+    if journal.get('status')=='rolled_back':raise RuntimeError('この候補は、すでに元に戻しています')
+    try:
+        for name in journal['changed']:
+            current=digest(safe_path(root,name));old=journal['original_hashes'][name];new=journal['candidate_hashes'][name]
+            if current not in (old,new):raise RuntimeError('反映の後に変更されたファイルがあるため、元に戻せません。上書きはしていません: '+name+'。反映する前の内容は '+str(backup)+' にあります')
+            if old is not None and digest(safe_path(backup,name))!=old:raise RuntimeError('反映する前の控えが無いか壊れているため、元に戻せません: '+name)
+        # ここから書き換える。落ちたときに「反映済み」と読まれないよう、先に記録する。
+        write_journal(folder,{**journal,'status':'rolling_back'})
+        for name in journal['changed']:
+            dest=safe_path(root,name);old=journal['original_hashes'][name]
+            if old is None:
+                if dest.exists():dest.unlink()
+            else:atomic_copy(safe_path(backup,name),dest)
+            remove_leftovers(dest)
+            if digest(dest)!=old:raise RuntimeError('元に戻した中身が一致しません: '+name)
+    except Exception as error:
+        # 反映済みのまま何も変えていないときは、反映済みの記録を残す。
+        current=read_journal(folder) or journal
+        if current.get('status')!='promoted':write_journal(folder,{**journal,'status':'recovery_required','error':str(error)[:500]})
+        raise
+    write_journal(folder,{**{k:v for k,v in journal.items() if k!='error'},'status':'rolled_back','rolled_back_at':time.time()});safe_print('Restored sources; DB rollback is separate.')
 
 # 入口はローカルCLIのみ。approve/promote/rollbackのいずれも対話端末での実行を前提とする。
 def main():

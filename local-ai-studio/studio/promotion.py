@@ -14,7 +14,29 @@ import importlib.util
 import json
 import os
 import re
+import threading
+from contextlib import contextmanager
 from pathlib import Path
+
+# 反映と復旧は、アプリ全体で1つずつ行う。別の候補が同じファイルを同時に
+# 書くと、照合を通った後に互いの変更を消し合うため。
+_WRITE_LOCK = threading.Lock()
+_WRITE_WAIT_SECONDS = 60
+# この処理の中で、今まさに書いている候補。記録が「途中」でも、ここに
+# あれば進行中、無ければ前回落ちた残り（要復旧）と読む。
+_WRITING = set()
+
+
+@contextmanager
+def _writing(job_id):
+    if not _WRITE_LOCK.acquire(timeout=_WRITE_WAIT_SECONDS):
+        raise RuntimeError('別の候補の正式反映が続いています。終わってからもう一度行ってください')
+    _WRITING.add(job_id)
+    try:
+        yield
+    finally:
+        _WRITING.discard(job_id)
+        _WRITE_LOCK.release()
 
 
 def _load_guard(base):
@@ -28,15 +50,28 @@ def _load_guard(base):
 
 
 def promotion_status(base, job_id):
-    """反映済みかどうかを promotion.json から読む。無ければ None。"""
+    """反映の状態を promotion.json から読む。無ければ None。
+
+    applying / rolling_back は、この処理の中で書いている最中だけ進行中と
+    する。それ以外は途中で落ちた残りなので recovery_required で返す。
+    """
     journal = Path(base) / '.localai-work' / str(job_id) / 'promotion.json'
     if not journal.is_file():
         return None
     try:
         data = json.loads(journal.read_text(encoding='utf-8'))
     except (OSError, ValueError):
-        return {'status': 'unknown'}
-    return {'status': data.get('status'), 'changed': data.get('changed', [])}
+        return {'status': 'unknown', 'changed': []}
+    if not isinstance(data, dict):
+        return {'status': 'unknown', 'changed': []}
+    status = data.get('status')
+    if status in ('applying', 'rolling_back') and job_id not in _WRITING:
+        status = 'recovery_required'
+    changed = data.get('changed')
+    return {'status': status,
+            'changed': changed if isinstance(changed, list) else [],
+            **({'error': str(data['error'])} if data.get('error') else {}),
+            **({'commit': data['commit']} if data.get('commit') else {})}
 
 
 def promote_candidate(base, job_id, diff_hash):
@@ -58,16 +93,37 @@ def promote_candidate(base, job_id, diff_hash):
     result = guard.completed(base, job_id)
     if result.get('diff_hash') != diff_hash:
         raise RuntimeError('差分が確認時点から変わっています。差分を再確認してください')
-    guard.approve(base, job_id, confirmed=True)
     # 本体稼働中の反映を許すため停止確認は行わない。稼働中プロセスは
     # 旧コードで動き続けるので、反映後の再起動が必要な旨を返す。
-    guard.promote(base, job_id, require_stopped=False)
+    with _writing(job_id):
+        guard.approve(base, job_id, confirmed=True)
+        guard.promote(base, job_id, require_stopped=False)
     status = promotion_status(base, job_id) or {}
     return {'promoted': True, 'already_promoted': False,
             'changed': status.get('changed', []),
             'restart_required': True,
             'detail': '正式反映しました。稼働中プロセスは旧コードのままなので、'
                       '反映を有効にするには再起動してください'}
+
+
+def rollback_candidate(base, job_id):
+    """正式反映を元に戻す。途中で止まった反映の復旧にも同じ操作を使う。
+
+    反映の後に別の変更が入ったファイルがあれば、何も書かずに止める。
+    git のコミットは取り消さない（履歴を書き換える操作をここに持たない）。
+    """
+    base = Path(base).resolve()
+    guard = _load_guard(base)
+    before = promotion_status(base, job_id) or {}
+    with _writing(job_id):
+        guard.rollback(base, job_id, require_stopped=False)
+    detail = ('元のファイルに戻しました。稼働中のStudioへ効かせるには、'
+              '再起動してください')
+    if before.get('commit'):
+        detail += ('。コミット ' + str(before['commit'])[:12]
+                   + ' は残っています。戻した内容は、未コミットの変更になります')
+    return {'rolled_back': True, 'changed': before.get('changed', []),
+            'restart_required': True, 'detail': detail}
 
 
 def _git_bytes(root, *args, timeout=60, input_bytes=None):
@@ -398,7 +454,8 @@ def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level=
         # 失敗で他方を諦めず、失敗は握り潰さず全て明示する。
         restore_errors = []
         try:
-            guard.rollback(base, job_id, require_stopped=False)
+            with _writing(job_id):
+                guard.rollback(base, job_id, require_stopped=False)
         except Exception as rollback_error:
             restore_errors.append('rollback: ' + str(rollback_error))
         if saved_index is not None:
@@ -424,7 +481,7 @@ def auto_promote_candidate(base, job_id, diff_hash, goal='', verification_level=
         journal['auto_promoted'] = True
         journal['commit'] = head
         journal['verification_level'] = verification_level
-        journal_path.write_text(json.dumps(journal, indent=2), encoding='utf-8')
+        guard.write_journal(folder, journal)
     except (OSError, ValueError):
         pass
     # §53: 最終合格以降の自動適用回数を数える。記録失敗でコミット済みの

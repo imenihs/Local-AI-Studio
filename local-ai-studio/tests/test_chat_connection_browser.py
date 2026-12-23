@@ -1,7 +1,6 @@
 """実ブラウザで接続選択・権限切替を確認。APIはfixture、外部通信なし。"""
 import os
 import functools
-import http.server
 import re
 import shutil
 import subprocess
@@ -11,7 +10,7 @@ import unittest
 from pathlib import Path
 
 from tests.test_account_browser import BOOT, Handler
-from tests.test_remote_browser import browser_path
+from tests.test_remote_browser import PageServer, browser_path
 
 ROOT = Path(__file__).resolve().parents[1] / 'static'
 EXTRA = r"""
@@ -85,7 +84,7 @@ class ChatConnectionBrowserTest(unittest.TestCase):
             html=re.sub(r'<script\b[^>]*>[\s\S]*?</script>','',html)
             html=html.replace('</body>','<script>'+BOOT+EXTRA+'</script><script src="assets/index-ui.js"></script><script>'+CHECK+'</script></body>')
             (root/'index.html').write_text(html,encoding='utf-8')
-            server=http.server.ThreadingHTTPServer(('127.0.0.1',0),functools.partial(Handler,directory=tmp))
+            server=PageServer(('127.0.0.1',0),functools.partial(Handler,directory=tmp))
             thread=threading.Thread(target=server.serve_forever,daemon=True)
             thread.start()
             try:

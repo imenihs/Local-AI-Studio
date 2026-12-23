@@ -119,6 +119,10 @@ class CandidateDecisionMixin:
             return {'id': args['id'], 'status': 'already_promoted',
                     'summary': summary,
                     'note': 'この候補は既に正式反映済みです。'}
+        if (row.get('promotion') or {}).get('status') == 'recovery_required':
+            raise ValueError(
+                '前回の正式反映が途中で止まっています。開発画面（/dev）の'
+                '「反映を元に戻す」を先に行ってください')
         if self._is_rejected(args['id']):
             raise ValueError(
                 'この候補は却下記録があります。修正指示で再候補を'

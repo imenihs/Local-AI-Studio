@@ -31,7 +31,7 @@ from .agent_server import AgentError
 from .full_regression import health_summary as full_regression_summary
 from .permission_status import effective_permission, permission_status
 from .capability_registry import JOB_ID_ALIASES, authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
-from .promotion import promote_candidate
+from .promotion import promote_candidate, rollback_candidate
 from .studio_control import StudioControl
 from .chat_agent import ChatAgentTools
 from .ownership import SHARED, request_scope
@@ -512,6 +512,20 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except KeyError:raise HTTPException(404,'Unknown job')
         except (ValueError,RuntimeError,OSError) as e:raise refusal(e)
         jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False))
+        return result
+    @app.post('/api/v1/dev/jobs/{id}/rollback')
+    # 正式反映を元に戻す（A-02）。途中で止まった反映の復旧も同じ操作で行う。
+    # 稼働版を書き換えるので、正式反映と同じ相手にだけ許す。
+    async def rollback_job(id:str,p:dict,request:Request):
+        _require_allowed_network(request);_require_operation('release.rollback');_require_operation_resource('release.rollback',_job_resource_ids(id))
+        if p.get('confirm') is not True:
+            raise HTTPException(400,'元に戻すには、確認（confirm=true）が必要です')
+        try:
+            await asyncio.to_thread(jobs.get,id)
+            result=await LANES.run('work','release.rollback',rollback_candidate,base,id,limit=None)
+        except KeyError:raise HTTPException(404,'Unknown job')
+        except (ValueError,RuntimeError,OSError) as e:raise refusal(e)
+        jobs.events_store.add(id,'promotion_rolled_back',changed=result.get('changed',[]))
         return result
     @app.post('/api/v1/dev/jobs/{id}/reject')
     # 候補の却下（§77）。候補は残し、理由だけを記録する。稼働版は変わらない

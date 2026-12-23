@@ -9,6 +9,7 @@ import asyncio, json, re, threading, time
 from pathlib import Path
 from contextlib import closing
 from ..inference import MODEL_IDLE_TIMEOUT_SECONDS
+from ..promotion import promotion_status as read_promotion
 from ..telemetry import Events
 
 
@@ -41,21 +42,25 @@ def _num(value):
 # 含むため、破棄可とは表示しない。
 CATEGORY_LABELS={'awaiting_review':'承認待ち（真）','integrated':'統合済み',
                  'outdated':'古い候補（反映不可）','rejected':'却下済み',
+                 'recovery_required':'要復旧（反映が途中）',
                  'active':'実行中・待機','failed':'失敗','closed':'中止・中断'}
 # 対応不要・破棄可として表示してよい分類。削除機能は作らず表示のみ。
 DISPOSABLE_CATEGORIES=('integrated','rejected','failed','closed')
 # needs_review の内訳を示す疑似状態。状態の絞り込みにも使う。
-REVIEW_CATEGORIES=('awaiting_review','integrated','outdated','rejected')
+REVIEW_CATEGORIES=('awaiting_review','integrated','outdated','rejected','recovery_required')
 # 検索語から分類への対応。日本語の分類名で一覧を絞れるようにする。
 CATEGORY_SEARCH={'統合済み':'integrated','承認待ち':'awaiting_review',
                  '承認待ち（真）':'awaiting_review','古い候補':'outdated',
-                 '却下済み':'rejected','破棄可':'disposable'}
+                 '却下済み':'rejected','要復旧':'recovery_required','破棄可':'disposable'}
 
 def _job_category(status,stage,promotion_status=None,rejected=False,outdated=False):
     if status in ('queued','running'):return 'active'
     if status=='needs_review':
         stage=stage if isinstance(stage,str) else ''
-        if promotion_status=='promoted' or stage=='auto-promoted' or stage.startswith('auto-promoted '):
+        # 途中で止まった反映は、ほかの分類より先に知らせる（A-02）。
+        if promotion_status=='recovery_required':return 'recovery_required'
+        # 自動適用の stage は戻した後も残るので、戻した記録を優先する。
+        if promotion_status=='promoted' or (promotion_status!='rolled_back' and (stage=='auto-promoted' or stage.startswith('auto-promoted '))):
             return 'integrated'
         if rejected:return 'rejected'
         return 'outdated' if outdated else 'awaiting_review'
@@ -65,14 +70,8 @@ def _job_category(status,stage,promotion_status=None,rejected=False,outdated=Fal
 
 def promotion_status(base,id):
     # 一覧分類とバックアップの対象選びで使う軽量判定。壊れた journal は
-    # 'unknown' とし、統合済みにしない。
-    journal=Path(base)/'.localai-work'/id/'promotion.json'
-    if not journal.is_file():return None
-    try:
-        data=json.loads(journal.read_text(encoding='utf-8'))
-    except (OSError,ValueError):
-        return 'unknown'
-    return data.get('status') if isinstance(data,dict) else 'unknown'
+    # 'unknown' とし、統合済みにしない。読み方は promotion.py の1か所にする。
+    return (read_promotion(base,id) or {}).get('status')
 
 def _category_fields(status,stage,promotion_status=None,rejected=False,outdated=False):
     category=_job_category(status,stage,promotion_status,rejected,outdated)
@@ -198,14 +197,7 @@ class JobStoreMixin:
                         if idle_seconds>=MODEL_IDLE_TIMEOUT_SECONDS:result['current_model_state']='model_idle_timeout'
             if result['status']=='queued':result['queue_ahead']=c.execute("SELECT count(*) FROM dev_jobs WHERE status IN ('queued','running') AND created<?",(result['created'],)).fetchone()[0]
             # 正式反映済みかは promotion.json で判定し、画面のボタン状態に使う。
-            result['promotion']=None
-            journal=Path(self.base)/'.localai-work'/id/'promotion.json'
-            if journal.is_file():
-                try:
-                    data=json.loads(journal.read_text(encoding='utf-8'))
-                    if not isinstance(data,dict):raise ValueError('promotion journal is not an object')
-                    result['promotion']={'status':data.get('status'),'changed':data.get('changed',[]) if isinstance(data.get('changed',[]),list) else []}
-                except (OSError,ValueError):result['promotion']={'status':'unknown','changed':[]}
+            result['promotion']=read_promotion(self.base,id)
             promotion_status=(result.get('promotion') or {}).get('status')
             result['rejection']=self.rejection(id) if result['status']=='needs_review' else None
             result['outdated']=self._is_outdated(id,result['status'],result.get('stage'),promotion_status)
@@ -222,6 +214,7 @@ class JobStoreMixin:
     def next_action(result):
         status=result['status'];error=result.get('error') if isinstance(result.get('error'),str) else '';stage=result.get('stage') if isinstance(result.get('stage'),str) else ''
         if result.get('category')=='integrated':return '統合済みのため対応不要です。候補は破棄可の表示のみで、削除機能はありません。差分と検証結果は履歴として確認できます。'
+        if result.get('category')=='recovery_required':return '正式反映が途中で止まっています。今のファイルは、反映の前と後が混ざっている可能性があります。「反映を元に戻す」を押すと、反映する前の内容へ戻します。'
         if result.get('category')=='rejected':return '却下済みの候補です。理由: '+((result.get('rejection') or {}).get('reason') or '記録なし')+('。元のファイルも変わっているため、直す場合は新しいジョブで作り直してください。' if result.get('outdated') else '。直す場合は「候補を継承」で新しいジョブを作ると、この理由がモデルへ渡ります。')
         if result.get('category')=='outdated':return '候補の作成後に元のファイルが変わったため、このままでは正式反映も継承もできません。必要な変更なら、差分を参考に今のファイルに対して新しいジョブを作ってください。不要なら「却下」で理由を残せます。'
         if status=='queued':return 'GPU/development queue: inspect current job or cancel queued job.'

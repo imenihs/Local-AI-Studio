@@ -8,11 +8,10 @@ import shutil
 import subprocess
 import tempfile
 import threading
-import http.server
 import unittest
 from pathlib import Path
 
-from tests.test_remote_browser import QuietHandler, browser_path
+from tests.test_remote_browser import PageServer, QuietHandler, browser_path
 
 ROOT = Path(__file__).resolve().parents[1] / 'static'
 BOOT = r"""
@@ -100,7 +99,7 @@ class ApprovalBrowserTest(unittest.TestCase):
                 '<script>%s</script><script src="static/approvals.js">'
                 '</script><script>%s</script></body>') % (BOOT, CHECK))
             (root / 'index.html').write_text(text, encoding='utf-8')
-            server = http.server.ThreadingHTTPServer(
+            server = PageServer(
                 ('127.0.0.1', 0),
                 functools.partial(QuietHandler, directory=tmp))
             thread = threading.Thread(target=server.serve_forever,

@@ -130,7 +130,7 @@ class RuleEditTest(unittest.TestCase):
     def test_rules_that_would_not_work_are_refused(self):
         refused = (
             change('operation', None, 'service.status'),
-            change('operation', None, 'release.rollback'),
+            change('operation', None, 'exec.cancel'),
             change('operation', None, 'no.such'),
             change('feature', 'no_such'),
             change('resource', 'github:repo', 'data.chat_delete'),

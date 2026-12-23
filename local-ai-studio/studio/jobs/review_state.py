@@ -66,9 +66,10 @@ class JobReviewStateMixin:
         if row['status'] != 'needs_review':
             raise ValueError('却下できるのは承認待ちの候補だけです')
         if row['category'] == 'integrated' or (
-                row.get('promotion') or {}).get('status') == 'applying' \
+                row.get('promotion') or {}).get('status') in (
+                    'applying', 'rolling_back', 'recovery_required') \
                 or row.get('stage') == 'auto-promoting':
-            raise ValueError('正式反映済み・反映中の候補は却下できません')
+            raise ValueError('正式反映済み・反映中・要復旧の候補は却下できません')
         diff_hash = (row.get('result') or {}).get('diff_hash')
         if not diff_hash:
             raise ValueError('候補の差分ハッシュが記録されていません')

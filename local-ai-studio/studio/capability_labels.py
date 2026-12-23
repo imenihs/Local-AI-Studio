@@ -82,7 +82,7 @@ RESOURCE_KINDS = {'workspace': '作業フォルダー', 'ssh': 'SSH接続先',
 ALWAYS_ON = frozenset({'service.status'})
 # 操作IDは決まっているが、呼び出す入口がまだ無い。止めても何も変わらない。
 NO_ENTRY = frozenset({'candidate.delete_path', 'candidate.discard',
-                      'exec.cancel', 'release.rollback'})
+                      'exec.cancel'})
 # MCPの入口は無いが、チャットから承認を求められる操作（§72）。
 APPROVABLE_WITHOUT_ALIAS = frozenset({'release.apply'})
 
@@ -90,7 +90,7 @@ APPROVABLE_WITHOUT_ALIAS = frozenset({'release.apply'})
 # 判定する（§63・§71）。
 _JOB_OPERATIONS = frozenset({
     'candidate.create', 'candidate.edit', 'candidate.read', 'candidate.diff',
-    'exec.test', 'release.apply', 'task.read', 'task.cancel', 'task.retry',
+    'exec.test', 'release.apply', 'release.rollback', 'task.read', 'task.cancel', 'task.retry',
     'task.reject', 'task.workflow'})
 # 対象の種類ごとに、対象別の判定が届く操作。ここに無い組み合わせは、設定
 # しても効かないので画面で選ばせない。

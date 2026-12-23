@@ -13,7 +13,7 @@ function showJobsLoadError(e,paging=false){error(new Error('ジョブ一覧を�
 // よう、解除は世代番号が一致したときだけ行う。
 let jobsListBlocking=false,jobsBlockingTicket=0;
 // 古い取得の失敗で新しい一覧表示へエラーを上書きしない（タスクAF）。
-async function loadJobs(blockPaging=false){const ticket=++jobsTicket,pageOffset=offset,filterValue=$('filter').value,searchValue=$('search').value.trim();if(blockPaging){jobsListBlocking=true;jobsBlockingTicket=ticket;$('jobs').setAttribute('aria-busy','true');syncPageButtons()}let q=new URLSearchParams({limit:String(pageSize),offset:String(pageOffset)});if(filterValue)q.set('status',filterValue);if(searchValue)q.set('q',searchValue);let rows;try{rows=await api(apiBase+'/jobs?'+q)}catch(e){if(ticket!==jobsTicket)return;throw e}finally{if(blockPaging&&ticket===jobsBlockingTicket){jobsListBlocking=false;$('jobs').removeAttribute('aria-busy');syncPageButtons()}}if(ticket!==jobsTicket)return;if(!Array.isArray(rows)||rows.some(r=>!r||typeof r!=='object'||typeof r.id!=='string'||typeof r.goal!=='string'||typeof r.status!=='string'||typeof r.category!=='string'||typeof r.category_label!=='string'||typeof r.disposable!=='boolean'||!(r.stage==null||typeof r.stage==='string')||!(r.updated==null||Number.isFinite(r.updated))))throw Error('ジョブ一覧の応答を読み取れませんでした');jobsLoaded=true;detectJobTransitions(rows);let items=rows.map(r=>{let b=node('button',null,'job'+(selected===r.id?' selected':''));b.type='button';if(selected===r.id)b.setAttribute('aria-current','true');b.append(node('span',(r.goal||r.id).slice(0,110)),badge(r.category||r.status,r.category_label||r.status),...(unreadJobs.has(r.id)?[badge('unread','新着')]:[]),node('span',jobStageLabel(r.stage)+' / '+r.id.slice(0,8)+(r.disposable?' / 対応不要・破棄可':''),'muted subtle'),node('small',fmtDate(r.updated)));b.onclick=()=>selectJob(r.id).catch(error);return b});$('jobs').replaceChildren(...(items.length?items:[node('p',(filterValue||searchValue)?'条件に合うジョブはありません。検索語を消すか、状態を「すべて」に戻してください。':'ジョブはまだありません。「＋ ジョブ」から投入できます。','muted')]));const awaiting=rows.filter(r=>r.category==='awaiting_review').length,outdated=rows.filter(r=>r.category==='outdated').length,integrated=rows.filter(r=>r.category==='integrated').length;text('page',(rows.length?String(pageOffset+1)+'–'+String(pageOffset+rows.length):'0 件')+'（表示中: 承認待ち '+awaiting+' / 古い候補 '+outdated+' / 統合済み '+integrated+'）');jobsNextAvailable=rows.length>=pageSize;syncPageButtons(pageOffset)}
+async function loadJobs(blockPaging=false){const ticket=++jobsTicket,pageOffset=offset,filterValue=$('filter').value,searchValue=$('search').value.trim();if(blockPaging){jobsListBlocking=true;jobsBlockingTicket=ticket;$('jobs').setAttribute('aria-busy','true');syncPageButtons()}let q=new URLSearchParams({limit:String(pageSize),offset:String(pageOffset)});if(filterValue)q.set('status',filterValue);if(searchValue)q.set('q',searchValue);let rows;try{rows=await api(apiBase+'/jobs?'+q)}catch(e){if(ticket!==jobsTicket)return;throw e}finally{if(blockPaging&&ticket===jobsBlockingTicket){jobsListBlocking=false;$('jobs').removeAttribute('aria-busy');syncPageButtons()}}if(ticket!==jobsTicket)return;if(!Array.isArray(rows)||rows.some(r=>!r||typeof r!=='object'||typeof r.id!=='string'||typeof r.goal!=='string'||typeof r.status!=='string'||typeof r.category!=='string'||typeof r.category_label!=='string'||typeof r.disposable!=='boolean'||!(r.stage==null||typeof r.stage==='string')||!(r.updated==null||Number.isFinite(r.updated))))throw Error('ジョブ一覧の応答を読み取れませんでした');jobsLoaded=true;detectJobTransitions(rows);let items=rows.map(r=>{let b=node('button',null,'job'+(selected===r.id?' selected':''));b.type='button';if(selected===r.id)b.setAttribute('aria-current','true');b.append(node('span',(r.goal||r.id).slice(0,110)),badge(r.category||r.status,r.category_label||r.status),...(unreadJobs.has(r.id)?[badge('unread','新着')]:[]),node('span',jobStageLabel(r.stage)+' / '+r.id.slice(0,8)+(r.disposable?' / 対応不要・破棄可':''),'muted subtle'),node('small',fmtDate(r.updated)));b.onclick=()=>selectJob(r.id).catch(error);return b});$('jobs').replaceChildren(...(items.length?items:[node('p',(filterValue||searchValue)?'条件に合うジョブはありません。検索語を消すか、状態を「すべて」に戻してください。':'ジョブはまだありません。「＋ ジョブ」から投入できます。','muted')]));const awaiting=rows.filter(r=>r.category==='awaiting_review').length,outdated=rows.filter(r=>r.category==='outdated').length,integrated=rows.filter(r=>r.category==='integrated').length,recovering=rows.filter(r=>r.category==='recovery_required').length;text('page',(rows.length?String(pageOffset+1)+'–'+String(pageOffset+rows.length):'0 件')+'（表示中: 承認待ち '+awaiting+' / 古い候補 '+outdated+' / 統合済み '+integrated+(recovering?' / 要復旧 '+recovering:'')+'）');jobsNextAvailable=rows.length>=pageSize;syncPageButtons(pageOffset)}
 // ジョブ詳細の描画。失敗原因・モデル状態は日本語ラベル化し、現在の呼び出しの期限をバーで示す。
 // 中止／再試行／継承ボタンの有効化はジョブ状態で決まる。中止・正式反映の
 // 実行中は自動更新の再描画でも再有効化せず、対象候補への継承投入や
@@ -27,6 +27,11 @@ async function loadJobs(blockPaging=false){const ticket=++jobsTicket,pageOffset=
 function syncDetailButtons(){
     const r=detail||{status:'',promotion:null};
     const promoted=r.promotion?.status==='promoted';
+    // 反映済みと、途中で止まった反映だけ元に戻せる（A-02）。後者は、戻す
+    // まで正式反映も却下もできない。
+    const recovery=r.promotion?.status==='recovery_required';
+    $('rollbackJob').hidden=!promoted&&!recovery;
+    $('rollbackJob').disabled=cancelling||promoting||rejecting||!detail;
     // 却下の記録中も、同じ候補への反映・継承を始めさせない。却下済み・古い
     // 候補はサーバーでも断られるので、押す前に理由を示す（§77）。
     const rejected=!!r.rejection,outdated=r.outdated===true;
@@ -34,17 +39,19 @@ function syncDetailButtons(){
     $('cancelJob').disabled=cancelling||promoting||!detail||!activeStates.includes(r.status);
     $('retryJob').disabled=cancelling||promoting||!detail||!['failed','cancelled','interrupted'].includes(r.status);
     $('extendJob').disabled=cancelling||promoting||!detail||r.status!=='needs_review'||rejecting||outdated;
-    $('promoteJob').disabled=cancelling||promoting||!detail||r.status!=='needs_review'||promoted||rejecting||rejected||outdated;
-    $('rejectJob').disabled=cancelling||promoting||rejecting||!detail||r.status!=='needs_review'||promoted||rejected;
+    if(recovery)$('extendJob').disabled=true;
+    $('promoteJob').disabled=cancelling||promoting||!detail||r.status!=='needs_review'||promoted||recovery||rejecting||rejected||outdated;
+    $('rejectJob').disabled=cancelling||promoting||rejecting||!detail||r.status!=='needs_review'||promoted||recovery||rejected;
     $('rejectJob').textContent=rejected?'却下済み':'却下';
     $('rejectSubmit').disabled=rejecting;$('rejectCancel').disabled=rejecting;
     $('promoteJob').textContent=promoted?'正式反映済み':'正式反映';
     $('cancelJob').title=detailReason||(activeStates.includes(r.status)?'候補ジョブを中止':'実行中・待機中のジョブのみ中止できます');
     $('retryJob').title=detailReason||(['failed','cancelled','interrupted'].includes(r.status)?'再試行設定を開く':'失敗・中止・中断したジョブのみ再試行できます');
+    const recoveryNote='正式反映が途中で止まっています。先に「反映を元に戻す」を押してください';
     const outdatedNote='候補の作成後に元のファイルが変わっています';
-    $('extendJob').title=detailReason||(outdated?outdatedNote+'。新しいジョブで作り直してください':r.status==='needs_review'?'この候補を継承して新しいジョブを作る':'承認待ちの候補のみ継承できます');
-    $('rejectJob').title=detailReason||(promoted?'正式反映済みです':rejected?'却下済みです':r.status==='needs_review'?'理由を残して、この候補を採用しないと決める':'承認待ちの候補のみ却下できます');
-    $('promoteJob').title=detailReason||(promoted?'正式反映済みです。再起動で有効になります':rejected?'却下済みの候補は正式反映できません':outdated?outdatedNote+'。このままでは正式反映できません':r.status==='needs_review'?'差分を確認して正式反映':'承認待ちの候補のみ正式反映できます');
+    $('extendJob').title=detailReason||(recovery?recoveryNote:outdated?outdatedNote+'。新しいジョブで作り直してください':r.status==='needs_review'?'この候補を継承して新しいジョブを作る':'承認待ちの候補のみ継承できます');
+    $('rejectJob').title=detailReason||(recovery?recoveryNote:promoted?'正式反映済みです':rejected?'却下済みです':r.status==='needs_review'?'理由を残して、この候補を採用しないと決める':'承認待ちの候補のみ却下できます');
+    $('promoteJob').title=detailReason||(recovery?recoveryNote:promoted?'正式反映済みです。再起動で有効になります':rejected?'却下済みの候補は正式反映できません':outdated?outdatedNote+'。このままでは正式反映できません':r.status==='needs_review'?'差分を確認して正式反映':'承認待ちの候補のみ正式反映できます');
 }
 // 詳細の入れ子（工程・正式反映・結果等）が壊れていると描画途中で
 // 生の英語エラーになり、detail だけ壊れた値へ置き換わった。描画前に
@@ -244,6 +251,30 @@ $('cancelJob').onclick=async()=>{if(!selected||$('cancelJob').disabled)return;le
 // 反映成功後の再読込失敗を反映失敗と混同させない（押し直しで再反映になる）。
 let promoting=false;
 $('promoteJob').onclick=async()=>{if(!selected||!detail||promoting||cancelling)return;const id=selected;promoting=true;syncDetailButtons();let promoted=false;try{if(diffLoadedFor!==id){switchTab('diff');await $('loadDiff').onclick();if(selected!==id)return;$('promoteStatus').hidden=false;if(diffLoadedFor!==id){text('promoteStatus','差分を取得できなかったため、正式反映は実行していません。「差分を取得」で再試行し、差分を確認してから「正式反映」を押してください。');$('promoteStatus').className='notice error'}else{text('promoteStatus','差分を確認して、問題なければもう一度「正式反映」を押してください。');$('promoteStatus').className='notice'}return}const files=detail.result?.files||[];const reg=detail.result?.verification?.regressions;if(!confirm('この候補を正式反映しますか？\n対象: '+files.join(', ')+'\n回帰テスト: '+(reg?.test_scope||'—')+' / '+(reg?.status||'—')+'\n反映後は再起動が必要です。'))return;let r;try{r=await post(apiBase+'/jobs/'+id+'/promote',{confirm:true,diff_hash:detail.result?.diff_hash});if(!r||typeof r!=='object'||!Array.isArray(r.changed)||r.changed.some(x=>typeof x!=='string')||(r.detail!=null&&typeof r.detail!=='string'))throw Error('正式反映の応答を読み取れませんでした。反映だけ完了している可能性があります')}catch(e){$('promoteStatus').hidden=false;text('promoteStatus','正式反映に失敗: '+e.message+'。状態を更新して、反映済みでないか確認してから再実行してください。');$('promoteStatus').className='notice error';return}promoted=true;$('promoteStatus').hidden=false;text('promoteStatus',(r.detail||'正式反映しました')+'\n対象: '+(r.changed||[]).join(', '));$('promoteStatus').className='notice ok';try{await refresh()}catch(e){text('promoteStatus',$('promoteStatus').textContent+'\n正式反映は完了しましたが、一覧を更新できませんでした: '+e.message+'。「更新」を押して確認してください。再反映は不要です。')}}finally{promoting=false;if(selected===id&&detail?.id===id&&!cancelling){if(promoted)detail.promotion={...(detail.promotion||{}),status:'promoted'};syncDetailButtons()}else if(detail&&!cancelling)renderDetail(detail)}};
+// 反映を元に戻す（A-02）。途中で止まった反映の復旧にも使う。結果が読めない
+// ときは、戻ったとは書かず、状態の確認を促す。
+$('rollbackJob').onclick=async()=>{
+    if(!selected||!detail||promoting||cancelling||$('rollbackJob').disabled)return;
+    const id=selected,files=detail.promotion?.changed||[];
+    if(!confirm('反映する前の内容へ戻しますか？\n対象: '+files.join(', ')+'\n戻した後は再起動が必要です。'))return;
+    promoting=true;syncDetailButtons();
+    const report=(message,kind)=>{$('promoteStatus').hidden=false;text('promoteStatus',message);$('promoteStatus').className='notice '+kind};
+    let done=false;
+    try{
+        const r=await post(apiBase+'/jobs/'+id+'/rollback',{confirm:true});
+        if(!r||r.rolled_back!==true)throw Error('応答を読み取れませんでした。戻っている可能性があります');
+        done=true;report((r.detail||'元に戻しました')+'\n対象: '+files.join(', '),'ok');
+        await refresh();
+    }catch(e){
+        report(done?$('promoteStatus').textContent+'\n一覧を更新できませんでした: '+e.message+'。「更新」を押してください。'
+            :e.status>=400&&e.status<500?'元に戻していません: '+e.message
+            :'元に戻せたか確認できませんでした: '+e.message+'\n「更新」を押して、今の状態を確かめてください。',done?'ok':'error');
+    }finally{
+        promoting=false;
+        if(selected===id&&detail?.id===id&&!cancelling){if(done)detail.promotion={...(detail.promotion||{}),status:'rolled_back'};syncDetailButtons()}
+        else if(detail&&!cancelling)renderDetail(detail);
+    }
+};
 // 却下（§77）。理由を必須にし、記録後は候補を残したまま承認待ちから外す。
 // 入力中に別のジョブへ移ったら閉じ、理由を別の候補へ付けない。
 let rejecting=false;

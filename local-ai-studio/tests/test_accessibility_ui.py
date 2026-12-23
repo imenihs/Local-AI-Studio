@@ -239,7 +239,7 @@ class AccessibilityUiTest(unittest.TestCase):
         for marker in ("let cancelling=false;",
                        "cancelling=true;syncDetailButtons();",
                        "$('cancelJob').disabled=cancelling||promoting||!detail||!activeStates.includes(r.status);",
-                       "$('promoteJob').disabled=cancelling||promoting||!detail||r.status!=='needs_review'||promoted||rejecting||rejected||outdated;",
+                       "$('promoteJob').disabled=cancelling||promoting||!detail||r.status!=='needs_review'||promoted||recovery||rejecting||rejected||outdated;",
                        "finally{cancelling=false;if(selected===id&&detail?.id===id&&!promoting){",
                        "if(cancelled)detail.status='cancelled';syncDetailButtons()",
                        "if(promoted)detail.promotion={...(detail.promotion||{}),status:'promoted'};syncDetailButtons()"):

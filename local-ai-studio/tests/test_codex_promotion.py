@@ -156,7 +156,9 @@ class LivePromotionRollbackTest(GuardFixture):
                           side_effect=RuntimeError('still running')), \
                 patch.object(release_guard, 'atomic_copy', flaky_copy), \
                 patch('builtins.print'):
-            with self.assertRaisesRegex(OSError, 'copy failed'):
+            # A-02: 元へ戻せたことも、エラーで伝える。
+            with self.assertRaisesRegex(RuntimeError,
+                                        '元に戻しました.*copy failed'):
                 release_guard.promote(self.base, self.job_id,
                                       require_stopped=False)
         # 先に反映された sample.py は戻り、extra.py は残らない。

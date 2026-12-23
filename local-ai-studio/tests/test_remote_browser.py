@@ -342,6 +342,12 @@ class QuietHandler(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+class PageServer(http.server.ThreadingHTTPServer):
+    """画面のファイルを配る。標準の待ち行列（5）では、混雑時にスクリプトの
+    要求が断られ、画面が欠けたまま検査が始まる（98回中15回、128で0回）。"""
+    request_queue_size = 128
+
+
 class RemoteBrowserTest(unittest.TestCase):
     def test_browser_admin_and_readonly(self):
         browser = browser_path()
@@ -368,7 +374,7 @@ class RemoteBrowserTest(unittest.TestCase):
             # 拡張子でtext/htmlを返し、本物のHTMLとして読み込ませる。
             (root/'remote.html').write_text(html,encoding='utf-8')
             handler=functools.partial(QuietHandler,directory=str(root))
-            server=http.server.ThreadingHTTPServer(('127.0.0.1',0),handler)
+            server=PageServer(('127.0.0.1',0),handler)
             thread=threading.Thread(target=server.serve_forever,daemon=True)
             thread.start()
             try:

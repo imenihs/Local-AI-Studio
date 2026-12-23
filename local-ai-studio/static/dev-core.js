@@ -281,7 +281,7 @@ async function loadHealth(){let h=await api(apiBase+'/health');if(!h||typeof h!=
 // ジョブ状態遷移の通知。初回取得と表示集合の変化（検索・フィルタ・ページ移動）では
 // 既存ジョブを新規遷移と誤認しないよう、前回表示にあったジョブの遷移だけを通知する。
 // ブラウザ通知の許可は勝手に要求せず、画面内バナー（aria-live）とタブタイトルで知らせる。
-const notifyLabels={awaiting_review:'承認待ちになりました',integrated:'完了し統合済みになりました',failed:'失敗しました',cancelled:'中止されました',interrupted:'中断しました',completed:'完了しました'};
+const notifyLabels={recovery_required:'正式反映が途中で止まりました（要復旧）',awaiting_review:'承認待ちになりました',integrated:'完了し統合済みになりました',failed:'失敗しました',cancelled:'中止されました',interrupted:'中断しました',completed:'完了しました'};
 function updateNotifyTitle(){document.title=(unreadJobs.size?'('+unreadJobs.size+') ':'')+'Local AI Studio | 開発管理'}
 function renderJobNotify(){$('jobNotify').hidden=!notifyMessages.length;text('jobNotifyText',notifyMessages.join('\n'));updateNotifyTitle()}
 function detectJobTransitions(rows){
