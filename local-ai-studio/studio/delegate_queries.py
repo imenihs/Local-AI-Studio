@@ -38,19 +38,49 @@ class DelegateQueriesMixin:
             raise ValueError('Unknown work session: ' + str(work_session_id))
         return self._work_sessions.get_aggregated(work_session_id)
 
-    def list_delegation_sessions(self, limit=20, status=None):
+    def list_delegation_sessions(self, limit=20, status=None, hidden=None):
         if status is not None and (not isinstance(status, str)
                                    or len(status) > 40):
             raise ValueError('status must be a string of at most 40 characters')
-        return self._sessions.list(limit=limit, status=status,
-                                   visible=self._owned)
+        return self._sessions.list(
+            limit=limit, status=status, visible=self._visible(
+                hidden, lambda s: (s.get('manifest') or {}).get('workspace')))
 
-    def list_work_sessions(self, limit=20, status=None):
+    def list_work_sessions(self, limit=20, status=None, hidden=None):
         if status is not None and (not isinstance(status, str)
                                    or len(status) > 40):
             raise ValueError('status must be a string of at most 40 characters')
-        return self._work_sessions.list(limit=limit, status=status,
-                                        visible=self._owned)
+        return self._work_sessions.list(
+            limit=limit, status=status, visible=self._visible(
+                hidden, lambda s: s.get('workspace')))
+
+    def _visible(self, hidden, workspace_of):
+        """一覧に出す記録だけを通す。止めた作業フォルダーは除く（§86）。"""
+        def visible(record):
+            name = workspace_of(record)
+            if hidden and name and hidden(['workspace:' + str(name)]):
+                return None
+            return self._owned(record)
+        return visible
+
+    def recorded_workspaces(self, session_id=None, work_session_id=None):
+        """番号で指した記録が扱う作業フォルダーの一覧（§86）。
+
+        作業の記録は、続きの作業の内容もまとめて返すので、子孫の分も
+        含める。無い記録と他人の記録は空にし、「無い」と返す今の経路に
+        任せる。
+        """
+        names = []
+        if session_id is not None:
+            found = self._owned(self._sessions.get(session_id))
+            names.append(((found or {}).get('manifest') or {}).get(
+                'workspace'))
+        if work_session_id is not None:
+            found = self._owned(self._work_sessions.get(work_session_id))
+            if found is not None:
+                names += [record.get('workspace') for record in [
+                    found, *self._work_sessions.descendants(work_session_id)]]
+        return sorted({str(name) for name in names if name})
 
     def get_work_session(self, work_session_id):
         # 対象と子孫の実取得証拠を重複なく統合して返す（第二スライス）。

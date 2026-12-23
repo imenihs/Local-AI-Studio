@@ -350,6 +350,14 @@ WORKFLOW_ID_ALIASES = frozenset({
     'cancel_development_workflow'})
 
 
+# 委任・作業の番号を受け、対象が記録側にある入口（§86）。delegate_* の
+# session_id も、前の委任の内容を引き継ぐので同じ扱いにする。
+SESSION_ID_ALIASES = frozenset({
+    'get_delegation_session', 'cancel_delegation_session',
+    'reject_delegation_session', 'record_delegation_outcome',
+    'get_work_session', 'continue_work_session'})
+
+
 def resource_ids_for_workflow_request(request):
     """ワークフローの各段階が作用する資源IDを導出する（§71）。
 

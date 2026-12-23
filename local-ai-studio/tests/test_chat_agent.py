@@ -46,7 +46,7 @@ class FakeJobs:
         return {'workspace': workspace, 'file': name, 'start': start,
                 'end': end, 'total_lines': end, 'text': 'body\n'}
 
-    def list(self, limit, offset, status, q, owner_id=None):
+    def list(self, limit, offset, status, q, owner_id=None, hidden=None):
         return [{'id': 'own-job', 'status': 'queued', 'owner_id': owner_id}]
 
     def rejection(self, job_id):

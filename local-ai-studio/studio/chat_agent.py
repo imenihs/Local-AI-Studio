@@ -58,6 +58,7 @@ from .chat_agent_execution import ExecutionMixin
 from .chat_agent_jobs import JobSubmitMixin
 from .chat_agent_tests import CandidateTestsMixin
 from .git_targets import judge_git
+from .hidden_rows import hidden_check
 from .capability_registry import (authorize_alias, authorize_operation,
                                   lookup_alias,
                                   resource_ids_for_alias,
@@ -526,7 +527,9 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                 raise ValueError('limit must be an integer')
             return {'jobs': jobs.list(
                 max(1, min(50, limit)), 0, args.get('status'), None,
-                owner_id=scope.owner_id if level == 'operator' else None)}
+                owner_id=scope.owner_id if level == 'operator' else None,
+                hidden=hidden_check(self.config, 'task.read',
+                                    *self._agent_known()))}
         if name == 'get_development_job':
             self._require_own_job(scope, level, args['id'])
             self._require_job_resource('task.read', args['id'])

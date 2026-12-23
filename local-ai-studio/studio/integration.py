@@ -29,7 +29,8 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
 from .agent_server import AgentError
 from .full_regression import health_summary as full_regression_summary
 from .permission_status import effective_permission, permission_status
-from .capability_registry import JOB_ID_ALIASES, NO_APPROVAL_HERE, authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
+from .capability_registry import JOB_ID_ALIASES, NO_APPROVAL_HERE, SESSION_ID_ALIASES, authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
+from .hidden_rows import hidden_check
 from .promotion import promote_candidate, rollback_candidate
 from .studio_control import StudioControl
 from .chat_agent import ChatAgentTools
@@ -145,7 +146,15 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             # 未知・壊れた記録では導出しない（ジョブIDの§63と同じ）。
             try:return resource_ids_for_workflow_request(workflows.recorded_request(args.get('id')))
             except Exception:return []
-        return resource_ids_for_alias(alias,args,git_default=_git_default())
+        ids=resource_ids_for_alias(alias,args,git_default=_git_default())
+        # §86: 委任・作業の番号だけの入口は、記録にある対象でも判定する。
+        if alias in SESSION_ID_ALIASES or (alias.startswith('delegate_') and args.get('session_id')):
+            ids+=['workspace:'+name for name in delegate_service.recorded_workspaces(args.get('session_id'),args.get('work_session_id'))]
+        return list(dict.fromkeys(ids))
+    def _hidden():
+        # §86: 一覧から、止めた対象の行を除く。
+        known,error=remote.agent_resource_ids()
+        return hidden_check(config,known=known,error=error)
     def _require_resource(alias,args):
         known,error=remote.agent_resource_ids()
         decision=authorize_alias(config,alias,_agent_resources(alias,args,known,error),extra_known_resources=known,known_error=error)
@@ -357,7 +366,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             _require_capability('delegate_'+p['role']);_require_resource('delegate_'+p['role'],p)
         elif p.get('role')=='general':
             _require_operation('model.delegate')
-            if p.get('workspace'):_require_operation_resource('model.delegate',['workspace:'+str(p['workspace'])])
+            # 前の委任を引き継ぐときは、その対象でも判定する（§86）。
+            ids=_agent_resources('delegate_general',p,(),None)
+            if ids:_require_operation_resource('model.delegate',ids)
         if p.get('workspace') is not None:_require_grant(request,p.get('workspace'))
         elif _individual(request) is not None and p.get('files'):_require_grant(request,'self')
         try:return await specialist(p.get('role'),p.get('prompt'),workspace=p.get('workspace'),files=p.get('files'),model=p.get('model'),thinking=p.get('thinking'),budget_class=p.get('budget_class'),budget_seconds=p.get('budget_seconds'),purpose=p.get('purpose'),acceptance=p.get('acceptance'),output_format=p.get('output_format','prose'),session_id=p.get('session_id'),async_mode=p.get('async_mode',False))
@@ -403,7 +414,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         try:
             # 本人フィルタは取得層（SQL）でLIMIT前に効かせる。
             return jobs.list(limit,offset,status,q,
-                             owner_id=p['user_id'] if p else None)
+                             owner_id=p['user_id'] if p else None,hidden=_hidden())
         except ValueError as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/jobs/{id}/events')
     @off_loop('control','get_development_events')
@@ -450,7 +461,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     @off_loop('control','list_development_workflows')
     def list_workflows(limit:int=30,offset:int=0):
         _require_capability('list_development_workflows')
-        try:return workflows.list(limit,offset)
+        try:return workflows.list(limit,offset,hidden=_hidden())
         except ValueError as e:raise HTTPException(400,str(e))
     @app.get('/api/v1/dev/workflows/{id}')
     @off_loop('control','get_development_workflow')
@@ -788,9 +799,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # MCPツールの実処理（§73）。判定を済ませてから呼ぶこと。
     # 同期ツールは実行枠のスレッドで動かし、戻らなくても他の要求を止めない。
     def _mcp_sync(name,args):
-        if name=='list_delegation_sessions':result=list_delegation_sessions(args.get('limit',20),args.get('status'))
+        if name=='list_delegation_sessions':result=list_delegation_sessions(args.get('limit',20),args.get('status'),hidden=_hidden())
         elif name=='get_delegation_session':result=get_delegation_session(args.get('session_id'))
-        elif name=='list_work_sessions':result=list_work_sessions(args.get('limit',20),args.get('status'))
+        elif name=='list_work_sessions':result=list_work_sessions(args.get('limit',20),args.get('status'),hidden=_hidden())
         elif name=='get_work_session':result=get_work_session(args.get('work_session_id'))
         elif name=='reject_delegation_session':result=reject_delegation_session(args.get('session_id'),args.get('category'),args.get('text'))
         elif name=='record_delegation_outcome':result=record_delegation_outcome(args.get('session_id'),args.get('outcome'),args.get('reason'))
@@ -803,7 +814,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='run_isolated_command':result=isolated.run(args.get('workspace','self'),args.get('command'),args.get('paths'),args.get('timeout_seconds'))
         elif name=='read_workspace_source':result=jobs.read_source(args.get('workspace','self'),args.get('file'),args.get('start',1),args.get('end',120))
         elif name=='cancel_development_job':result=jobs.cancel(args['id'])
-        elif name=='list_development_jobs':result=jobs.list(args.get('limit',30),args.get('offset',0),args.get('status'),args.get('q'))
+        elif name=='list_development_jobs':result=jobs.list(args.get('limit',30),args.get('offset',0),args.get('status'),args.get('q'),hidden=_hidden())
         elif name=='get_development_events':result=jobs.events(args['id'],args.get('after',0),args.get('limit',100))
         elif name=='read_candidate_source':result=jobs.candidate_source(args['id'],args['file'],args.get('start',1),args.get('end',120))
         elif name=='retry_development_job':result=jobs.retry(args['id'],args.get('overrides'))
@@ -819,7 +830,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='git_pull':result=git_for(args.get('workspace')).pull()
         elif name=='git_push':result=git_for(args.get('workspace')).push(args.get('confirm',False),args.get('expected_head'))
         elif name=='submit_development_workflow':result=workflows.submit(args)
-        elif name=='list_development_workflows':result=workflows.list(args.get('limit',30),args.get('offset',0))
+        elif name=='list_development_workflows':result=workflows.list(args.get('limit',30),args.get('offset',0),hidden=_hidden())
         elif name=='get_development_workflow':result=workflows.get(args['id'])
         elif name=='resume_development_workflow':result=workflows.resume(args['id'])
         elif name=='cancel_development_workflow':result=workflows.cancel(args['id'])

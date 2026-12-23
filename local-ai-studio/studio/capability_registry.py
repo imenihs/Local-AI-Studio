@@ -28,7 +28,8 @@ from .capability_principals import (current_principal_ids,
                                      principal_block_reasons,
                                      principal_confirm_reasons,
                                      principal_state)
-from .capability_resources import (JOB_ID_ALIASES, confirm_reason,
+from .capability_resources import (JOB_ID_ALIASES, SESSION_ID_ALIASES,
+                                   confirm_reason,
                                    confirm_value,
                                    WORKFLOW_ID_ALIASES, _until_state,
                                    resource_block_reasons,
@@ -40,7 +41,7 @@ from .capability_resources import (JOB_ID_ALIASES, confirm_reason,
                                    workspace_names_for_root)
 from .permission_status import permission_status
 
-__all__ = ['JOB_ID_ALIASES', 'WORKFLOW_ID_ALIASES', 'authorize_alias',
+__all__ = ['JOB_ID_ALIASES', 'SESSION_ID_ALIASES', 'WORKFLOW_ID_ALIASES', 'authorize_alias',
            'authorize_operation', 'coverage', 'descriptors',
            'lookup_alias', 'registry_summary',
            'require_operation_switch', 'resource_ids_for_alias',

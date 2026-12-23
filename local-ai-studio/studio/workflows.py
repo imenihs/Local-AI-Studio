@@ -16,6 +16,7 @@ import threading
 import time
 import uuid
 from contextlib import closing
+from .capability_resources import resource_ids_for_workflow_request
 from .jobs import safe_name
 from .jobs.remote_verify import normalize_remote_spec
 from .tool_lanes import admission, cancel_task, spawn
@@ -164,9 +165,15 @@ class Workflows:
         out['next_action']={'queued':'Waiting for workflow worker','running':'Inspect current stage and child job','completed':'Review final cumulative diff and required tests; approve locally','blocked':'Inspect failed child; resume explicitly or supply a corrected new workflow','interrupted':'Inspect recorded child jobs and resume explicitly','cancelled':'Inspect retained candidates; no live source changed'}.get(out['status'],'Unknown workflow status; inspect the stored record before resuming')
         return out
 
-    def list(self,limit=30,offset=0):
+    def list(self,limit=30,offset=0,hidden=None):
         if type(limit)!=int or type(offset)!=int or not 1<=limit<=100 or offset<0:raise ValueError('Invalid workflow page')
-        with closing(self.db()) as c:rows=c.execute('SELECT id FROM dev_workflows ORDER BY created DESC LIMIT ? OFFSET ?',(limit,offset)).fetchall()
+        with closing(self.db()) as c:
+            if hidden:
+                # 止めた対象を1段階でも含む計画は出さない（§86）。除いた後で
+                # ページに分ける。壊れた記録は対象が分からないので出す。
+                rows=[r for r in c.execute('SELECT id FROM dev_workflows ORDER BY created DESC').fetchall()
+                      if not hidden(resource_ids_for_workflow_request(self._raw_display(r[0])['request']))][offset:offset+limit]
+            else:rows=c.execute('SELECT id FROM dev_workflows ORDER BY created DESC LIMIT ? OFFSET ?',(limit,offset)).fetchall()
         return [{k:v for k,v in self.get(r[0]).items() if k in ('id','title','status','error','created','updated','completed_steps','total_steps','final_candidate_job_id','data_corrupt')} for r in rows]
 
     # 状態遷移のたびにDBへ保存する。再起動や異常終了の後でも、

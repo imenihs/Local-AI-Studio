@@ -8,6 +8,7 @@ SQLite への保存（dev_jobs 等のテーブル作成・更新）と、状態�
 import asyncio, json, re, threading, time
 from pathlib import Path
 from contextlib import closing
+from ..capability_resources import resource_ids_for_job_request
 from ..inference import MODEL_IDLE_TIMEOUT_SECONDS
 from ..promotion import promotion_status as read_promotion
 from ..telemetry import Events
@@ -242,7 +243,8 @@ class JobStoreMixin:
         # できないため対象外にする。取り消し済みは元へ戻っているので照合する。
         if _job_category(status,stage,promotion_status)!='awaiting_review' or stage=='auto-promoting' or promotion_status not in (None,'rolled_back'):return False
         return self._candidate_outdated(id,hashes)
-    def list(self,limit=30,offset=0,status=None,q=None,owner_id=None):
+    def list(self,limit=30,offset=0,status=None,q=None,owner_id=None,hidden=None):
+        # hidden は、対象の資源IDを受けて、一覧に出さない行を決める関数（§86）。
         if type(limit)!=int or type(offset)!=int or not 1<=limit<=100 or offset<0:raise ValueError('Invalid job page')
         if status is not None and status not in ('queued','running','needs_review','failed','cancelled','interrupted',*REVIEW_CATEGORIES):raise ValueError('Invalid job status')
         if owner_id is not None and (not isinstance(owner_id,str) or not owner_id):raise ValueError('Invalid job owner')
@@ -269,6 +271,7 @@ class JobStoreMixin:
                  "CASE WHEN json_valid(request) AND json_type(request)='object' THEN 0 ELSE 1 END AS _corrupt,"
                  "CASE WHEN json_valid(request) AND json_type(request,'$.goal')='text' THEN json_extract(request,'$.goal') ELSE '' END AS goal,"
                  "CASE WHEN json_valid(request) AND json_type(request,'$.mode')='text' THEN json_extract(request,'$.mode') ELSE 'auto' END AS mode"
+                 +(",CASE WHEN json_valid(request) AND json_type(request)='object' THEN json_object('workspace',json_extract(request,'$.workspace'),'remote',json_extract(request,'$.remote')) END AS _target" if hidden else "")+
                  " FROM dev_jobs");params=[];clauses=[]
             if owner_id is not None:
                 # json_extract は壊れたJSONで例外になるため json_valid で守る
@@ -284,23 +287,28 @@ class JobStoreMixin:
             if clauses:sql+=' WHERE '+' AND '.join(clauses)
             # 分類で絞る場合は LIMIT 前に分類する必要があるため全件取得してから切る。
             # 対象は needs_review 等に限られ、件数は運用規模(数百件)で問題ない。
-            if category_filter:
+            # 止めた対象を除くときも、除いた後でページに分ける。
+            if category_filter or hidden:
                 cursor=c.execute(sql+' ORDER BY created DESC',params)
             else:
                 cursor=c.execute(sql+' ORDER BY created DESC LIMIT ? OFFSET ?',(*params,limit,offset))
             rows=[];rejected=self._rejected_ids(c);hashes={}
             for r in cursor:
-                row=dict(r);row['data_corrupt']=['request'] if row.pop('_corrupt') else []
+                row=dict(r);target=row.pop('_target',None)
+                # 壊れた記録は対象が分からないので、今までどおり出す。
+                if hidden and target and hidden(resource_ids_for_job_request(json.loads(target))):continue
+                row['data_corrupt']=['request'] if row.pop('_corrupt') else []
                 promotion_status=self._promotion_status(row['id']) if row['status']=='needs_review' else None
                 row.update(_category_fields(row['status'],row.get('stage'),promotion_status,row['id'] in rejected,
                                             self._is_outdated(row['id'],row['status'],row.get('stage'),promotion_status,hashes)))
                 rows.append(row)
+                if hidden and not category_filter and len(rows)>=offset+limit:break
             for category in category_filters:
                 if category=='disposable':
                     rows=[row for row in rows if row['disposable']]
                 else:
                     rows=[row for row in rows if row['category']==category]
-            if category_filter:rows=rows[offset:offset+limit]
+            if category_filter or hidden:rows=rows[offset:offset+limit]
             return rows
     def events(self,id,after=0,limit=200):
         self.get(id);return self.events_store.page(id,after,limit)
