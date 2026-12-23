@@ -43,6 +43,9 @@ let fixtureGrants = {
 let isolatedCheck=null;
 const isolatedState=()=>({state:!fixtureRemote.allow_isolated_exec?'disabled':!isolatedCheck?'unchecked':isolatedCheck.ok?'ready':'unavailable',
  reason:isolatedCheck&&isolatedCheck.reason,last_check:isolatedCheck});
+let fixtureBackup={configured:true,destination:'D:/bk',retention_days:14,keep_min:3,max_total_gb:30,schedule_interval_hours:24,
+ schedule_enabled:true,next_run_at:null,running:false,last_run:null,incomplete:2,
+ backups:[{name:'b1',created_at:'2026-01-01T00:00:00',expires_at:'2026-01-15T00:00:00',protected_by_keep_min:true,files:1,size_bytes:2500000000,error:null}]};
 let calls=[], approvals=true, confirmMessages=[], jobs=[{job_id:'p1',agent_id:'a1',operation:'probe',status:'done',result:{ok:true}}];
 window.confirm = message => {confirmMessages.push(String(message)); return approvals;};
 window.fetch = async (url, opts={}) => {
@@ -70,6 +73,11 @@ window.fetch = async (url, opts={}) => {
  if(path.endsWith('/remote/isolated-exec/check')&&method==='POST'){
    if(fixtureRole==='reader')return respond({detail:'Forbidden'},403);
    return respond(isolatedState());
+ }
+ if(path.endsWith('/admin/backup/status'))return respond(fixtureBackup);
+ if(path.endsWith('/admin/backup/settings')&&method==='PUT'){
+   if(payload.confirm!==true)throw Error('missing confirm');
+   fixtureBackup={...fixtureBackup,...payload.settings};return respond(fixtureBackup);
  }
  if(path.endsWith('/remote/ssh/operation'))return respond({status:'succeeded'});
  if(path.endsWith('/remote/agent/jobs'))return respond({jobs});
@@ -159,14 +167,37 @@ CHECK = r"""
    assert(!el('set-allow-isolated').checked&&iso().includes('許可していません'),'isolated default off '+iso());
    el('set-allow-isolated').click();await tick();
    assert(!el('dirty-banner').hidden,'isolated toggle is unsaved');
+   assert(el('dirty-changes').textContent.includes('隔離した調査コマンド: 禁止 → 許可')&&el('dirty-changes').textContent.includes('できることが増えます'),'change shown before save '+el('dirty-changes').textContent);
+   // 元の値へ戻せば、未保存ではなくなる。
+   el('set-allow-isolated').click();await tick();
+   assert(el('dirty-banner').hidden,'reverting clears unsaved state');
+   el('set-allow-isolated').click();input('set-audit-retention','7');await tick();
+   assert(el('dirty-changes').children.length===2&&el('dirty-changes').textContent.includes('14日 → 7日')&&el('dirty-changes').textContent.includes('消えます'),'shorter retention warns');
+   input('set-audit-retention','14');
    confirmMessages.length=0;el('settings-save').click();await tick();await tick();
-   assert(confirmMessages[0].includes('隔離した調査コマンド: 許可'),'isolated in confirm');
+   assert(confirmMessages.length===0,'save asks nothing again');
+   assert(el('settings-result').textContent.includes('隔離した調査コマンド: 禁止 → 許可')&&!el('settings-result').textContent.includes('次にやること'),'result names the change '+el('settings-result').textContent);
    assert(fixtureRemote.allow_isolated_exec===true,'isolated saved');
    isolatedCheck={ok:true,reason:null,checked_at:'2026-01-01T00:00:00+09:00'};
    el('isolated-check').click();await tick();
    assert(iso().includes('使えます')&&!el('isolated-check').disabled,'isolated ready '+iso());
    isolatedCheck={ok:false,reason:'<b>外部への通信</b>',checked_at:'2026-01-01T00:00:00+09:00'};
    el('isolated-check').click();await tick();
+   // 登録の削除は、保存するまで戻せるので聞かない。変更点には消えると出す。
+   await nav('flow-ssh');confirmMessages.length=0;
+   document.querySelector('[data-ssh-del="beta"]').click();await tick();
+   assert(el('dirty-changes').textContent.includes('SSH接続先「beta」: 削除'),'deletion listed');
+   el('settings-discard').click();await tick();await tick();
+   assert(confirmMessages.length===0&&document.querySelector('[data-ssh-del="beta"]'),'delete and undo without dialogs');
+   // バックアップの設定: 使用量・残り・変更点・保存。
+   await nav('backup');await tick();
+   assert(el('backup-status').textContent.includes('2.5 GB（1件）/ 上限 30 GB')&&el('backup-status').textContent.includes('2件。途中で止まった'),'backup usage '+el('backup-status').textContent);
+   input('backup-max-gb','10');await tick();
+   assert(el('backup-changes').textContent.includes('30 GB → 10 GB')&&el('backup-changes').textContent.includes('消えます'),'smaller quota warns');
+   assert(el('dirty-banner').hidden,'backup is not in the common banner');
+   el('backup-save').click();await tick();await tick();
+   assert(confirmMessages.length===0&&fixtureBackup.max_total_gb===10&&el('backup-dirty').hidden,'backup saved');
+   await nav('settings');
    assert(iso().includes('使えません')&&iso().includes('<b>外部への通信</b>'),'isolated reason as text '+iso());
   }
   // 家族限定解禁の画面導線: 資源割当パネル・実行前確認・割当なし不可表示。
@@ -323,12 +354,15 @@ class RemoteBrowserTest(unittest.TestCase):
             for name in ('remote.css','remote-components.css',
                          'remote-accessibility.css','remote.js',
                          'remote-ops.js','remote-admin.js',
+                         'remote-settings-changes.js',
                          'remote-settings.js','remote-settings-save.js',
                          'remote-settings-grants.js'):
                 shutil.copyfile(ROOT / name, static / name)
             html = (ROOT / 'remote.html').read_text(encoding='utf-8')
             html = html.replace('<head>', '<head><meta http-equiv="Content-Security-Policy" content="default-src \'self\'; script-src \'self\' \'unsafe-inline\'; style-src \'self\'; connect-src \'none\'">',1)
             html = html.replace('<script src="static/remote.js">','<script>'+MOCK+'</script><script src="static/remote.js">',1)
+            # 画面を直接開いたとき用。操作の台本を入れない。
+            (root/'direct.html').write_text(html,encoding='utf-8')
             html = html.replace('</body>', '<script>'+CHECK+'</script></body>',1)
             (root/'remote').write_text(html,encoding='utf-8')
             # 拡張子でtext/htmlを返し、本物のHTMLとして読み込ませる。
@@ -338,7 +372,7 @@ class RemoteBrowserTest(unittest.TestCase):
             thread=threading.Thread(target=server.serve_forever,daemon=True)
             thread.start()
             try:
-                for role,width in (('admin',1280),('reader',430)):
+                for role,width in (('admin',1280),('reader',430),('direct',1280)):
                     with self.subTest(role=role):
                         profile=root/('profile-'+role)
                         args=[browser,'--headless','--disable-gpu','--no-first-run',
@@ -347,12 +381,19 @@ class RemoteBrowserTest(unittest.TestCase):
                               '--disable-extensions','--disable-crash-reporter',
                               '--user-data-dir='+str(profile),'--window-size='+str(width)+',900',
                               '--dump-dom','--virtual-time-budget=5000',
-                              'http://127.0.0.1:'+str(server.server_port)+'/remote.html?role='+role]
+                              'http://127.0.0.1:'+str(server.server_port)+
+                              ('/direct.html?role=admin#backup' if role=='direct'
+                               else '/remote.html?role='+role)]
                         if os.name != 'nt' and os.geteuid()==0:
                             args.insert(1,'--no-sandbox')
                         run=subprocess.run(args,stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=45)
                         out=run.stdout.decode('utf-8',errors='replace')
                         self.assertEqual(run.returncode,0,run.stderr.decode('utf-8',errors='replace')[-1500:])
+                        if role=='direct':
+                            # 読み込み順の誤りは、画面を移ってからでは出ない。
+                            self.assertIn('2.5 GB（1件）/ 上限 30 GB',out)
+                            self.assertNotIn('is not defined',out)
+                            continue
                         self.assertIn('data-browser-test="PASS"',out, out[-2500:])
             finally:
                 server.shutdown();server.server_close();thread.join(timeout=5)

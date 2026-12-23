@@ -545,14 +545,13 @@ $('accountSettings').onclick=async()=>{
         newPassword.oninput=checkNewPassword;again.oninput=checkNewPassword;
         show('アカウント設定',[...detail,a,b,c,accountText('保存すると他端末のセッションは失効します。')],async()=>{
             if(newPassword.value!==again.value){again.setAttribute('aria-invalid','true');throw Error('新しいパスワード（確認）が一致しません。確認欄を入力し直してください。')}again.removeAttribute('aria-invalid');
-            if(!confirm('パスワードを変更しますか？'))throw Error('変更を取り消しました。');
             updateSessionExpiry(await api('/api/auth/password',{method:'POST',body:JSON.stringify({current_password:currentPassword.value,new_password:newPassword.value})}));
             currentPassword.value=newPassword.value=again.value='';$('accountNotice').textContent='パスワードを変更しました。';
         },{trackUnsaved:true});
     }catch(e){if(modalOpenCurrent(ticket))$('accountNotice').textContent='アカウント設定を開けませんでした: '+e.message+'。もう一度押して再試行してください。'}finally{delete $('accountSettings').dataset.accountBusy;if(typeof updateSendButton==='function')updateSendButton();else $('accountSettings').disabled=false}
 };
 $('accountLogout').onclick=async()=>{
-    if(busy||uploading||$('accountLogout').disabled||!confirm('ログアウトしますか？未送信の下書きは消えます。'))return;
+    if(busy||uploading||$('accountLogout').disabled||(($('input').value.trim()||attached.length)&&!confirm('ログアウトしますか？未送信の下書きは消えます。')))return;
     $('accountLogout').dataset.accountBusy='1';$('accountLogout').disabled=true;if(typeof updateSendButton==='function')updateSendButton();
     try{
         if(remoteWeb){const r=await directFetch(appPath('/session'),{method:'DELETE'});if(!r.ok)throw await responseError(r)}
@@ -603,7 +602,8 @@ async function openAccountUsers(deletedName='',savedName=''){
             if(user){const label=document.createElement('label');disabled=document.createElement('input');disabled.type='checkbox';disabled.checked=!!user.disabled;label.append(disabled,document.createTextNode(' 無効化'));fields.push(label)}
             fields.push(accountText('ロール変更・無効化・パスワード変更は既存セッションを失効させます。最後の管理者を削除・無効化・降格することはできません。'));
             show(user?'ユーザー編集':'ユーザー登録',fields,async()=>{
-                if(!confirm((user?'変更':'登録')+'しますか？ '+name.value+' / '+accountRoleLabel(role.value)))throw Error('操作を取り消しました。');
+                // 使っている人の権限が変わるときだけ聞く。登録はボタンで足りる。
+                if(user&&(role.value!==user.role||disabled.checked!==!!user.disabled)&&!confirm(name.value+' を '+accountRoleLabel(role.value)+(disabled.checked?'・無効':'')+' に変更しますか？ログイン中の端末はログアウトされます。'))throw Error('操作を取り消しました。');
                 const body={role:role.value,confirm:true};if(password.value)body.password=password.value;
                 if(user)body.disabled=disabled.checked;else body.username=name.value;
                 await api('/api/auth/users'+(user?'/'+encodeURIComponent(user.username):''),{method:user?'PATCH':'POST',body:JSON.stringify(body)});

@@ -303,14 +303,14 @@ class RemoteUXTest(unittest.TestCase):
     def test_grant_reload_and_save_reload_split(self):
         # 資源割当は未保存変更を黙って捨てて再読込せず、保存・再読込中は
         # 対象ユーザーと選択も固定する。保存成功後の再読込失敗を保存
-        # 失敗と混同せず、失敗時は選択を復元する。帰属確認の中止でも
-        # 割当未保存を明示する（タスクW）。
+        # 失敗と混同せず、失敗時は選択を復元する。帰属確認は保存前の
+        # 1回の確認にまとめる（画面の配置「確認と保存の決め方」）。
         settings = read_static("remote-settings.js")
         for marker in ('let loadingGrants = false;',
                        '$("grant-user").disabled = busy;',
                        '未保存の割当変更があります。再読み込みすると変更は破棄されます。',
                        '資源割当を再読み込みできませんでした: ',
-                       '帰属確認を中止したため、割当は保存していません。',
+                       '資源の内容帰属を ${user.username} とし、',
                        'の帰属確認は完了しましたが、割当状態を',
                        '保存は完了しましたが、割当表示を再読み込みできませんでした: ',
                        '再保存は不要です。',
@@ -713,8 +713,7 @@ class RemoteUXTest(unittest.TestCase):
             self.assertIn(marker, html)
         js = read_static("remote.js")
         for marker in ('function syncBackupCreate() {',
-                       '"保存先が未指定です。下の「保存先・定期実行の'
-                       '設定方法」で指定してください"',
+                       '"保存先が未指定です。下の「バックアップの設定」で指定してください"',
                        'function syncAuditPaging() {',
                        '"これより新しい記録はありません"',
                        '"これより古い記録はありません"',
@@ -1002,9 +1001,9 @@ class RemoteUXTest(unittest.TestCase):
         # 旧の緩い作業名規則と Error: 前置きの表示を残さない。
         self.assertNotIn('/^[A-Za-z0-9_-]+$/.test(name)', js)
         self.assertNotIn('確認してください: " + String(e)', js)
-        # URL検証は登録確認ダイアログより前に行う。
+        # URL検証は登録の開始より前に行う（登録はボタンを押した時点で始まる）。
         self.assertLess(js.index('サーバーURLは https://'),
-                        js.index('エージェント「${name}」を登録し'))
+                        js.index('  registeringAgent = true;'))
 
     def test_agent_jobs_load_failure_explains_stale_and_retry(self):
         # 端末ジョブ一覧の取得失敗は生エラーだけにせず、表示中が

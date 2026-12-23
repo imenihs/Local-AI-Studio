@@ -40,7 +40,12 @@ h1{font-size:19px}h2{font-size:24px;line-height:1.35}h3{font-size:16px}
 .card strong{display:block;font-size:16px;margin-bottom:8px}
 .card .on,.pass{color:var(--good)}.card .off,.notrun{color:var(--warn)}.fail{color:var(--bad)}
 .card a{display:inline-block;margin-top:10px}
-.step{margin:16px 0}.step h3{margin-bottom:10px}
+.step{margin:16px 0}.step h3{margin-bottom:10px}.step>h3:not(:first-child){margin-top:26px}
+/* 未保存の変更点。許可が増える・消える変更だけ、短い注記を添える。 */
+.changes{margin:6px 0 0;padding-left:20px}.changes:empty{display:none}.changes li{margin:3px 0;overflow-wrap:anywhere}
+.change-note{display:inline-block;margin-left:4px;padding:0 7px;border:1px solid currentColor;border-radius:10px;font-size:12px}.change-note.danger{color:var(--bad,#ff9b9b)}
+/* 短い列が折り返して読めなくなるのを防ぐ（モデル名と説明の列だけ折り返す）。 */
+#models-list td:is(:nth-child(1),:nth-child(4),:nth-child(5),:nth-child(7),:nth-child(8)),#models-list button{white-space:nowrap;overflow-wrap:normal}
 .steps{list-style:none;display:flex;flex-wrap:wrap;gap:8px 22px;padding:0;margin:18px 0}
 .steps li{font-size:13px;color:var(--muted);display:flex;gap:7px;align-items:center}
 .badge{display:inline-flex;align-items:center;padding:3px 9px;border-radius:5px;background:#393c40;color:var(--muted);font-size:12px;white-space:nowrap}

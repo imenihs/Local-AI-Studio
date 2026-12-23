@@ -12,8 +12,14 @@ from urllib.parse import quote
 
 import httpx
 
-# レジストリは公式固定。config や画面入力で差し替えられる経路は持たない。
+# 問い合わせ先は、この表にある配布元だけに固定する。config や画面入力で
+# 差し替えられる経路は持たない。Ollama は「配布元/名前空間/モデル:タグ」の
+# 名前で Hugging Face のモデルも取得でき、同じ形式の manifest を返す。
 REGISTRY_BASE = 'https://registry.ollama.ai'
+# hf.co は huggingface.co へ転送（307）するだけ。転送を追うと、表に無い先へも
+# 通信できてしまうため、最初から転送先に問い合わせる。
+_HUGGING_FACE = 'https://huggingface.co'
+_REGISTRY_HOSTS = {'hf.co': _HUGGING_FACE, 'huggingface.co': _HUGGING_FACE}
 _MANIFEST_ACCEPT = ', '.join((
     'application/vnd.oci.image.manifest.v1+json',
     'application/vnd.docker.distribution.manifest.v2+json',
@@ -38,8 +44,9 @@ class ModelUpdateError(ValueError):
 def parse_model_ref(name):
     """config のモデル名を名前空間・モデル名・タグへ分解する。
 
-    ``qwen3.5:9b`` / ``user/model:tag`` / ``model``（タグ省略=latest）
-    の形だけを受ける。ホスト名付き・digest 指定・経路細工は拒否する。
+    ``qwen3.5:9b`` / ``user/model:tag`` / ``model``（タグ省略=latest）と、
+    ``hf.co/user/model:tag`` のように対応済みの配布元が付いた形を受ける。
+    それ以外のホスト名・digest 指定・経路細工は拒否する。
     """
     if not isinstance(name, str) or not name.strip() or name != name.strip():
         raise ModelUpdateError(f'モデル名が不正です: {name!r}',
@@ -50,6 +57,15 @@ def parse_model_ref(name):
             '（ホスト名・digest指定は使えません）',
             code='MODEL_NAME_INVALID', status=500)
     parts = name.split('/')
+    host = None
+    if len(parts) == 3 and '.' in parts[0]:
+        host = parts.pop(0).lower()
+        if host not in _REGISTRY_HOSTS:
+            raise ModelUpdateError(
+                f'配布元 {host} の更新確認には対応していません'
+                f'（対応: Ollama 公式、{"、".join(_REGISTRY_HOSTS)}）。'
+                '取得済みのモデルはそのまま使えます',
+                code='MODEL_SOURCE_UNSUPPORTED', status=400)
     if len(parts) > 2 or any(not part for part in parts):
         raise ModelUpdateError(f'モデル名が不正です: {name!r}',
                                code='MODEL_NAME_INVALID', status=500)
@@ -71,8 +87,10 @@ def parse_model_ref(name):
     # ローカル一覧（/api/tags）の表記に合わせ、library は省略する。
     canonical = (f'{model}:{tag}' if namespace == 'library'
                  else f'{namespace}/{model}:{tag}')
-    return {'namespace': namespace, 'model': model, 'tag': tag,
-            'canonical': canonical}
+    if host:
+        canonical = f'{host}/{namespace}/{model}:{tag}'
+    return {'host': host, 'namespace': namespace, 'model': model,
+            'tag': tag, 'canonical': canonical}
 
 
 def normalize_digest(value):
@@ -232,9 +250,10 @@ class ModelUpdateStatusMixin:
         return loaded
 
     async def _registry_digest(self, client, ref):
-        """公式レジストリの manifest digest を返す。"""
+        """配布元の manifest digest を返す。"""
         url = '{}/v2/{}/{}/manifests/{}'.format(
-            self.registry_base, quote(ref['namespace'], safe=''),
+            _REGISTRY_HOSTS.get(ref['host'], self.registry_base),
+            quote(ref['namespace'], safe=''),
             quote(ref['model'], safe=''), quote(ref['tag'], safe=''))
         try:
             response = await client.get(
@@ -252,7 +271,8 @@ class ModelUpdateStatusMixin:
         digest = normalize_digest(
             response.headers.get('docker-content-digest'))
         if digest is None and response.content:
-            # ヘッダが無いレジストリでは manifest 本文の sha256 が digest。
+            # ヘッダが無い配布元（Hugging Face など）では、manifest 本文の
+            # sha256 が digest。Ollama のローカル digest と同じ値になる。
             digest = hashlib.sha256(response.content).hexdigest()
         if digest is None:
             raise ModelUpdateError(

@@ -8,14 +8,21 @@ config.local.json は設置固有設定のため含めるが、バックアッ�
 
 - DB は sqlite3 の online backup API で複写し、複写側に
   PRAGMA integrity_check を通す。稼働中でも一貫した複写が取れる。
-- 候補は複写した DB の dev_jobs で status='needs_review' のものだけ、
-  manifest.json / promotion.json / candidate/ 配下を保全する。
-  統合済み・失敗候補は git 履歴と DB の記録で足りるため含めない。
+- 候補は、まだ判断が済んでいないもの（承認待ちと、元のファイルが変わって
+  反映できない古い候補）だけ、manifest.json / promotion.json / candidate/
+  配下を保全する。DB の status は反映・却下の後も needs_review のままなので、
+  画面と同じ分類（jobs/store.py）で見分ける。反映済み・却下済みは git 履歴と
+  DB の記録で足りる。反映済みは、復旧後に承認待ちへ戻って見えないよう
+  promotion.json だけを含める。
 - manifest.json に全ファイルの SHA-256 とサイズを記録し、verify で
   再計算する。検証に通らないバックアップからは復旧しない。
 - 作成は一時ディレクトリへ書いてから rename する（部分作成を
   完成品に見せない）。保持期限 prune は命名規則に一致する
   ディレクトリだけを対象にし、最新 keep_min 件は期限切れでも残す。
+- 容量の上限（max_total_gb）を超えたら、期限内でも古い順に消す。最新の1件は
+  必ず残す。際限なく増えないことを、世代数より優先する。
+- アプリの停止などで途中で終わった作りかけ（.tmp）は復旧に使えない。次の
+  作成時に、INCOMPLETE_HOURS を過ぎたものを消す。
 - 復旧は既定 dry-run。実行時は現行ファイルを .pre-restore-<時刻> へ
   退避してから置き換え、既存候補は上書きしない。アプリ停止中に
   実行すること（稼働中の DB 置換は行わない前提）。
@@ -34,12 +41,19 @@ from pathlib import Path
 
 BACKUP_PREFIX = "localai-backup-"
 _NAME_RE = re.compile(r"^localai-backup-(\d{8}-\d{6})(-\d+)?$")
+_INCOMPLETE_RE = re.compile(r"^localai-backup-(\d{8}-\d{6})(-\d+)?\.tmp$")
 _JOB_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 # 候補保全の上限。超えたら黙って切り捨てず、skipped として記録する。
 MAX_CANDIDATE_FILES = 5000
 MAX_CANDIDATE_BYTES = 200 * 1024 * 1024
 DEFAULT_RETENTION_DAYS = 14
 DEFAULT_KEEP_MIN = 3
+DEFAULT_MAX_TOTAL_GB = 30
+GB = 1000 ** 3
+# 別のプロセス（CLI）が作成中のものを消さないための待ち時間。
+INCOMPLETE_HOURS = 6
+# DB の複写に加えて残しておく空き容量。
+FREE_MARGIN_BYTES = 1 * GB
 _CONFIG_FILES = ("config.json", "config.local.json")
 _DB_NAME = "chats.sqlite3"
 
@@ -60,32 +74,58 @@ def _check_db(path):
         raise ValueError(f"integrity_check failed for {path.name}: {rows[:3]}")
 
 
-def _needs_review_ids(db_copy):
-    """複写済み DB から承認待ちジョブ ID を読む。テーブル無しは空。"""
+def _review_ids(db_copy, base):
+    """複写済み DB から (保全する候補, 反映済み候補) の ID を読む。"""
+    from .jobs.store import _job_category, promotion_status
     with closing(sqlite3.connect(f"file:{db_copy}?mode=ro", uri=True)) as conn:
         tables = {r[0] for r in conn.execute(
             "SELECT name FROM sqlite_master WHERE type='table'")}
         if "dev_jobs" not in tables:
-            return []
-        return [r[0] for r in conn.execute(
-            "SELECT id FROM dev_jobs WHERE status='needs_review' ORDER BY id")]
+            return [], []
+        columns = {r[1] for r in conn.execute("PRAGMA table_info(dev_jobs)")}
+        rows = conn.execute(
+            "SELECT id,%s FROM dev_jobs WHERE status='needs_review' "
+            "ORDER BY id" % ("stage" if "stage" in columns else "NULL")
+        ).fetchall()
+        rejected = {r[0] for r in conn.execute(
+            "SELECT job_id FROM dev_job_rejections")} \
+            if "dev_job_rejections" in tables else set()
+    pending, integrated = [], []
+    for job_id, stage in rows:
+        valid = _JOB_ID_RE.match(job_id or "")
+        category = _job_category(
+            "needs_review", stage,
+            promotion_status(base, job_id) if valid else None,
+            job_id in rejected)
+        if category == "integrated":
+            integrated.append(job_id)
+        elif category != "rejected":
+            pending.append(job_id)
+    return pending, integrated
 
 
-def _copy_candidate(base, job_id, dest_root, entries, skipped):
-    """承認待ち候補1件を dest_root/candidates/<id>/ へ複写する。"""
+def _copy_candidate(base, job_id, dest_root, entries, skipped,
+                    record_only=False):
+    """候補1件を dest_root/candidates/<id>/ へ複写する。
+
+    record_only は反映済み候補用で、反映の記録（promotion.json）だけを写す。
+    """
     if not _JOB_ID_RE.match(job_id or ""):
         skipped.append({"candidate": str(job_id), "reason": "invalid job id"})
         return
     src = base / ".localai-work" / job_id
+    if record_only and not (src / "promotion.json").is_file():
+        return  # stage で反映済みと分かるため、記録が無くても困らない
     if src.is_symlink() or not src.is_dir():
         skipped.append({"candidate": job_id, "reason": "candidate dir missing"})
         return
     targets = []
-    for name in ("manifest.json", "promotion.json"):
+    for name in ("promotion.json",) if record_only else (
+            "manifest.json", "promotion.json"):
         if (src / name).is_file() and not (src / name).is_symlink():
             targets.append(src / name)
     cand = src / "candidate"
-    if cand.is_dir() and not cand.is_symlink():
+    if not record_only and cand.is_dir() and not cand.is_symlink():
         for path in sorted(cand.rglob("*")):
             if path.is_symlink():
                 skipped.append({"candidate": job_id,
@@ -107,10 +147,11 @@ def _copy_candidate(base, job_id, dest_root, entries, skipped):
 
 
 def create_backup(base, dest_root, retention_days=DEFAULT_RETENTION_DAYS,
-                  keep_min=DEFAULT_KEEP_MIN, now=None):
+                  keep_min=DEFAULT_KEEP_MIN, now=None,
+                  max_total_gb=DEFAULT_MAX_TOTAL_GB):
     """バックアップを作成し、検証してから確定する。結果 dict を返す。
 
-    retention_days が None なら prune しない。検証失敗時は作成物を
+    retention_days が None なら何も削除しない。検証失敗時は作成物を
     残さず例外を上げる（壊れたバックアップを完成品にしない）。
     """
     base, dest_root = Path(base), Path(dest_root)
@@ -122,6 +163,10 @@ def create_backup(base, dest_root, retention_days=DEFAULT_RETENTION_DAYS,
         raise ValueError("backup destination must be outside the app directory")
     now = now or datetime.now()
     dest_root.mkdir(parents=True, exist_ok=True)
+    # 途中で終わった残りを先に片付けて、その分の空きも使えるようにする。
+    incomplete = remove_incomplete(dest_root, now=now) \
+        if retention_days is not None else []
+    _require_free_space(base, dest_root)
     name = BACKUP_PREFIX + now.strftime("%Y%m%d-%H%M%S")
     final = dest_root / name
     suffix = 2
@@ -135,7 +180,7 @@ def create_backup(base, dest_root, retention_days=DEFAULT_RETENTION_DAYS,
     entries, skipped = [], []
     try:
         db_src = base / _DB_NAME
-        job_ids = []
+        job_ids, integrated = [], []
         if db_src.is_file():
             db_out = tmp / _DB_NAME
             with closing(sqlite3.connect(f"file:{db_src}?mode=ro",
@@ -145,7 +190,7 @@ def create_backup(base, dest_root, retention_days=DEFAULT_RETENTION_DAYS,
             _check_db(db_out)
             entries.append({"path": _DB_NAME, "size": db_out.stat().st_size,
                             "sha256": _sha256(db_out)})
-            job_ids = _needs_review_ids(db_out)
+            job_ids, integrated = _review_ids(db_out, base)
         else:
             skipped.append({"candidate": None, "reason": "chats.sqlite3 missing"})
         for cfg in _CONFIG_FILES:
@@ -160,6 +205,9 @@ def create_backup(base, dest_root, retention_days=DEFAULT_RETENTION_DAYS,
                 skipped.append({"candidate": None, "reason": f"{cfg} missing"})
         for job_id in job_ids:
             _copy_candidate(base, job_id, tmp, entries, skipped)
+        for job_id in integrated:
+            _copy_candidate(base, job_id, tmp, entries, skipped,
+                            record_only=True)
         manifest = {
             "format": 1,
             "created_at": now.isoformat(timespec="seconds"),
@@ -178,11 +226,80 @@ def create_backup(base, dest_root, retention_days=DEFAULT_RETENTION_DAYS,
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
-    pruned = []
+    pruned, over_quota = [], []
     if retention_days is not None:
         pruned = prune_backups(dest_root, retention_days, keep_min, now=now)
+        over_quota = prune_to_quota(dest_root, max_total_gb)
     return {"backup": str(final), "files": len(entries),
-            "candidates": job_ids, "skipped": skipped, "pruned": pruned}
+            "candidates": job_ids, "skipped": skipped, "pruned": pruned,
+            "pruned_by_quota": over_quota, "removed_incomplete": incomplete}
+
+
+def _require_free_space(base, dest_root):
+    """保存先に空きが無いまま書き始めて、ドライブを埋めないようにする。"""
+    db = base / _DB_NAME
+    needed = (db.stat().st_size if db.is_file() else 0) + FREE_MARGIN_BYTES
+    free = shutil.disk_usage(dest_root).free
+    if free < needed:
+        raise ValueError(
+            "保存先の空き容量が足りません（空き %.1f GB、必要 %.1f GB）。"
+            "不要なファイルを片付けるか、保存先を変えてください"
+            % (free / GB, needed / GB))
+
+
+def list_incomplete(dest_root):
+    """途中で終わった作りかけを古い順に (時刻, パス) で返す。"""
+    dest_root = Path(dest_root)
+    found = []
+    for path in dest_root.iterdir() if dest_root.is_dir() else ():
+        match = _INCOMPLETE_RE.match(path.name)
+        if match and path.is_dir() and not path.is_symlink():
+            try:
+                found.append((datetime.strptime(
+                    match.group(1), "%Y%m%d-%H%M%S"), path))
+            except ValueError:
+                continue
+    return sorted(found)
+
+
+def remove_incomplete(dest_root, now=None):
+    """INCOMPLETE_HOURS を過ぎた作りかけを消し、消せた名前を返す。
+
+    消せないもの（使用中など）があっても、バックアップの作成は続ける。
+    残りは list_incomplete に出続けるので、画面で分かる。
+    """
+    cutoff = (now or datetime.now()) - timedelta(hours=INCOMPLETE_HOURS)
+    removed = []
+    for stamp, path in list_incomplete(dest_root):
+        if stamp < cutoff:
+            shutil.rmtree(path, ignore_errors=True)
+            if not path.exists():
+                removed.append(path.name)
+    return removed
+
+
+def backup_size(path):
+    """バックアップ1件の大きさ。manifest が読めなければ実測する。"""
+    try:
+        files = json.loads((path / "manifest.json").read_text(
+            encoding="utf-8"))["files"]
+        return sum(int(f["size"]) for f in files)
+    except (OSError, ValueError, KeyError, TypeError):
+        return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+
+
+def prune_to_quota(dest_root, max_total_gb=DEFAULT_MAX_TOTAL_GB):
+    """合計が上限を超えた分だけ、古い順に消す。最新の1件は必ず残す。"""
+    if type(max_total_gb) is not int or not 1 <= max_total_gb <= 100000:
+        raise ValueError("max_total_gb must be an integer in 1..100000")
+    kept, removed = 0, []
+    for index, path in enumerate(list_backups(dest_root)):
+        kept += backup_size(path)
+        if index and kept > max_total_gb * GB:
+            # 1件でも超えたら、それより古いものも残さない（歯抜けにしない）。
+            shutil.rmtree(path)
+            removed.append(path.name)
+    return removed
 
 
 def list_backups(dest_root):
@@ -324,6 +441,8 @@ def main(argv=None):
     create.add_argument("--retention-days", type=int,
                         default=DEFAULT_RETENTION_DAYS)
     create.add_argument("--keep-min", type=int, default=DEFAULT_KEEP_MIN)
+    create.add_argument("--max-total-gb", type=int,
+                        default=DEFAULT_MAX_TOTAL_GB)
     create.add_argument("--no-prune", action="store_true")
     sub.add_parser("list")
     verify = sub.add_parser("verify")
@@ -343,7 +462,7 @@ def main(argv=None):
             result = create_backup(
                 args.base, args.dest,
                 retention_days=None if args.no_prune else args.retention_days,
-                keep_min=args.keep_min)
+                keep_min=args.keep_min, max_total_gb=args.max_total_gb)
         elif args.action == "list":
             result = {"backups": [str(p) for p in list_backups(args.dest)]}
         elif args.action == "verify":

@@ -4,7 +4,8 @@
 作成・検証・保持期限 prune の実体は studio/backup.py（担当V）。
 ここではその入口だけを担う:
 
-- 保存先は config.local.json の backup.destination で指定する。
+- 保存先・保持・間隔・容量の上限は config.local.json の backup に持ち、
+  画面（PUT /api/v1/admin/backup/settings）から変えられる。
   未指定・不正なら明示エラーにし、既定の場所へ勝手に書かない。
   設定は状態取得・実行のたびに読み直すため、保存先の変更に
   再起動は不要（定期実行は最大60秒で新しい設定を拾う）。
@@ -25,17 +26,19 @@ from pathlib import Path
 
 from . import backup as backup_core
 from .capability_registry import require_operation_switch
-from .remote_settings import SettingsError, require_allowed_client
+from .remote_settings import (RemoteSettingsStore, SettingsError,
+                              require_allowed_client)
 from .user_auth import is_admin_session
 
 DEFAULT_INTERVAL_HOURS = 24
 _POLL_SECONDS = 60.0
 _KNOWN_KEYS = {'destination', 'retention_days', 'keep_min',
-               'schedule_interval_hours'}
+               'schedule_interval_hours', 'max_total_gb'}
 _NOT_CONFIGURED = (
-    'バックアップ保存先が未指定です。config.local.json に '
-    '"backup": {"destination": "D:/backups/local-ai-studio"} のように'
-    'アプリ外の絶対パスを指定してください（未指定のままでは作成しません）')
+    'バックアップ保存先が未指定です。システム設定の「バックアップ」で、'
+    'アプリの外のフォルダを D:/backups/local-ai-studio のような絶対パスで'
+    '指定してください（config.local.json の backup に保存されます。'
+    '未指定のままでは作成しません）')
 
 
 class BackupConfigError(ValueError):
@@ -106,7 +109,37 @@ def parse_backup_config(config, base):
         'schedule_interval_hours': _int_setting(
             raw, 'schedule_interval_hours', DEFAULT_INTERVAL_HOURS,
             0, 8760),
+        'max_total_gb': _int_setting(
+            raw, 'max_total_gb', backup_core.DEFAULT_MAX_TOTAL_GB,
+            1, 100000),
     }
+
+
+def save_backup_settings(base, payload):
+    """画面からの設定を検証して config.local.json へ保存する。
+
+    バックアップは設定とチャットの中身を含む。画面から外部の共有フォルダへ
+    出力先を変えられると持ち出しの経路になるため、新しい保存先はこのPCの
+    ドライブ（D:/... など）だけを受ける。共有フォルダは手元の設定ファイルで
+    指定し、画面ではその値を保ったまま他の項目だけを変えられる。
+    """
+    if not isinstance(payload, dict):
+        raise BackupConfigError('設定はオブジェクトで指定してください')
+    store = RemoteSettingsStore(base)
+    current = store.load_merged_config().get('backup')
+    current = current if isinstance(current, dict) else {}
+    merged = {**current, **payload}
+    parse_backup_config({'backup': merged}, base)
+    destination = Path(merged['destination']).resolve()
+    # 画面へは区切り文字などをそろえた形で返しているので、文字列では比べない。
+    before = current.get('destination')
+    same = isinstance(before, str) and before.strip() and \
+        Path(before).resolve() == destination
+    if not same and destination.drive.startswith('\\\\'):
+        raise BackupConfigError(
+            '共有フォルダは画面から指定できません。このPCのドライブを'
+            '指定するか、config.local.json で指定してください')
+    return store.save_section('backup', merged)
 
 
 def _backup_entry(path, index, settings):
@@ -182,6 +215,8 @@ class BackupService:
                     'schedule_enabled': False, 'running': False}
         try:
             paths = backup_core.list_backups(settings['destination'])
+            incomplete = backup_core.list_incomplete(
+                settings['destination'])
         except OSError as exc:
             # 保存先が読めない（接続切れ・権限）場合に 500 の汎用
             # エラーで落とさず、保存先と次アクションを示す（タスクAW）。
@@ -204,6 +239,7 @@ class BackupService:
             'destination': str(settings['destination']),
             'retention_days': settings['retention_days'],
             'keep_min': settings['keep_min'],
+            'max_total_gb': settings['max_total_gb'],
             'schedule_interval_hours': interval,
             'schedule_enabled': interval > 0,
             'next_run_at': (next_run.isoformat(timespec='seconds')
@@ -212,6 +248,9 @@ class BackupService:
             'last_run': last_run,
             'backups': [_backup_entry(p, i, settings)
                         for i, p in enumerate(paths)],
+            # 作成中のものは、作りかけの残りとして数えない。
+            'incomplete': len(incomplete) - (
+                1 if incomplete and self._run_lock.locked() else 0),
         }
 
     def run_once(self, trigger):
@@ -225,7 +264,8 @@ class BackupService:
             result = backup_core.create_backup(
                 self.base, settings['destination'],
                 retention_days=settings['retention_days'],
-                keep_min=settings['keep_min'], now=started)
+                keep_min=settings['keep_min'], now=started,
+                max_total_gb=settings['max_total_gb'])
         except BaseException as exc:
             self._record(trigger, started, ok=False, error=str(exc),
                          settings=settings)
@@ -234,7 +274,8 @@ class BackupService:
             self._run_lock.release()
         record = self._record(trigger, started, ok=True, settings=settings,
                               backup_name=Path(result['backup']).name,
-                              pruned=result['pruned'])
+                              pruned=result['pruned']
+                              + result['pruned_by_quota'])
         return {**result, 'trigger': trigger, 'last_run': record}
 
     def _record(self, trigger, started, ok, settings, error=None,
@@ -381,6 +422,29 @@ def install_backup(app, base, config_provider, config=None,
             return JSONResponse(
                 {'error': f'バックアップ作成に失敗しました: {exc}',
                  'code': 'BACKUP_FAILED'}, 500)
+
+    @app.put('/api/v1/admin/backup/settings')
+    def backup_settings(request: Request, payload: dict):
+        require_admin(request)
+        require_operation_switch(config, 'service.backup')
+        if payload.get('confirm') is not True:
+            return JSONResponse(
+                {'error': '設定の保存には確認が必要です（confirm=true）',
+                 'code': 'BACKUP_CONFIRM_REQUIRED'}, 400)
+        try:
+            save_backup_settings(base, payload.get('settings'))
+        except (BackupConfigError, SettingsError) as exc:
+            return JSONResponse(
+                {'error': str(exc), 'code': getattr(
+                    exc, 'code', 'BACKUP_CONFIG_INVALID')}, 400)
+        principal = getattr(request.state, 'principal', None) or {}
+        state = service.status()
+        RemoteSettingsStore(base).audit(
+            'backup_settings_saved',
+            {key: state.get(key) for key in sorted(_KNOWN_KEYS)},
+            client='admin:' + principal['username']
+            if principal.get('username') else 'allowed_network')
+        return state
 
     if start_scheduler:
         service.start()

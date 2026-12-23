@@ -7,6 +7,7 @@
 一切行わない。
 """
 import asyncio
+import hashlib
 import json
 import unittest
 from pathlib import Path
@@ -142,6 +143,23 @@ class ParseRefTests(unittest.TestCase):
         self.assertEqual((ref['namespace'], ref['canonical']),
                          ('user', 'user/model:v1'))
 
+    def test_hugging_face_names_are_supported(self):
+        # 配布 config の mellum は、最初からこの形の名前になっている。
+        ref = parse_model_ref('hf.co/Org/Some-Model-GGUF:Q4_K_M')
+        self.assertEqual(
+            (ref['host'], ref['namespace'], ref['model'], ref['tag']),
+            ('hf.co', 'Org', 'Some-Model-GGUF', 'Q4_K_M'))
+        self.assertEqual(ref['canonical'], 'hf.co/Org/Some-Model-GGUF:Q4_K_M')
+        config = json.loads((Path(__file__).parents[1] / 'config.json')
+                            .read_text(encoding='utf-8-sig'))
+        for name in config['models'].values():
+            parse_model_ref(name)
+
+    def test_unknown_source_says_what_is_unsupported(self):
+        with self.assertRaisesRegex(ModelUpdateError,
+                                    'registry.example.com の更新確認には対応'):
+            parse_model_ref('registry.example.com/org/model:v1')
+
     def test_invalid_forms_rejected(self):
         for name in ('', 'a/b/c', 'host:11434/model', 'model@sha256:abc',
                      'https://example.com/model', '../model', 'mo del',
@@ -183,6 +201,37 @@ class StatusTests(unittest.TestCase):
         qwen = result['models'][0]
         self.assertFalse(qwen['installed'])
         self.assertTrue(qwen['update_available'])
+
+    def test_status_of_hugging_face_model_uses_manifest_hash(self):
+        # Hugging Face は digest のヘッダを返さない。本文の sha256 が
+        # Ollama のローカル digest と同じ値になる（実機で確認）。
+        body = b'{"schemaVersion":2}'
+        name = 'hf.co/Org/M-GGUF:Q4_K_M'
+        mock = MockOllama()
+        mock.local[name] = hashlib.sha256(body).hexdigest()
+        original = mock.handler
+
+        def handler(request):
+            if request.url.host == 'hf.co':
+                # 本物は転送だけを返す。ここへ問い合わせると確認失敗になる。
+                return httpx.Response(307, headers={
+                    'Location': 'https://huggingface.co' + request.url.path})
+            if request.url.host == 'huggingface.co':
+                self.assertEqual(request.url.path,
+                                 '/v2/Org/M-GGUF/manifests/Q4_K_M')
+                return httpx.Response(200, content=body)
+            return original(request)
+        mock.handler = handler
+        service = mock.service()
+        service.config = {**CONFIG, 'models': {'mellum': name}}
+        entry = run(service.status(check=True))['models'][0]
+        self.assertIsNone(entry['error'])
+        self.assertIsNone(entry['check_error'])
+        self.assertTrue(entry['installed'])
+        self.assertIs(entry['update_available'], False)
+        body = b'{"schemaVersion":2,"new":1}'
+        entry = run(service.status(check=True))['models'][0]
+        self.assertIs(entry['update_available'], True)
 
     def test_status_ollama_down_is_per_model_error_not_crash(self):
         mock = MockOllama()

@@ -481,6 +481,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             ('remote-ops.js','application/javascript'),
             ('remote-admin.js','application/javascript'),
             ('remote-settings.js','application/javascript'),
+            ('remote-settings-changes.js','application/javascript'),
             ('remote-settings-save.js','application/javascript'),
             ('remote-settings-grants.js','application/javascript')):
         def _serve_static(_name=_name,_media=_media):

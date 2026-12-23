@@ -7,7 +7,7 @@
 
 - ローカル状態: 対象サーバ（ollama_servers の振り分け先）の
   ``GET /api/tags``（digest・サイズ）と ``GET /api/ps``（読込中か）。
-- 更新有無: Ollama 公式レジストリ（registry.ollama.ai 固定）の
+- 更新有無: モデル名が示す配布元（Ollama 公式か Hugging Face に固定）の
   manifest digest と、ローカル digest の比較。レジストリに無い
   ローカル作成モデルは「確認失敗」として理由を明示し、最新とも
   更新ありとも言わない。

@@ -11,6 +11,8 @@ import unittest
 from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
 
 from studio import backup
 
@@ -86,6 +88,93 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(len(removed), 2)
         self.assertTrue(foreign.is_dir())
         self.assertEqual(len(backup.list_backups(self.dest)), 2)
+
+    def _add_jobs(self):
+        """反映済み（記録あり・段階だけ）・却下済み・古い候補を足す。"""
+        rows = [("done-file", "awaiting local review"),
+                ("done-stage", "auto-promoted"),
+                ("denied", "awaiting local review"),
+                ("waiting", "awaiting local review")]
+        with closing(sqlite3.connect(self.base / "chats.sqlite3")) as conn:
+            conn.execute("ALTER TABLE dev_jobs ADD COLUMN stage TEXT")
+            conn.execute("CREATE TABLE dev_job_rejections(job_id TEXT)")
+            conn.execute("INSERT INTO dev_job_rejections VALUES('denied')")
+            conn.executemany(
+                "INSERT INTO dev_jobs(id,stage,status) "
+                "VALUES(?,?,'needs_review')", rows)
+            conn.commit()
+        for job, _ in rows:
+            folder = self.base / ".localai-work" / job / "candidate"
+            folder.mkdir(parents=True)
+            (folder / "x.py").write_text("x", encoding="utf-8")
+        (self.base / ".localai-work/done-file/promotion.json").write_text(
+            '{"status": "promoted"}', encoding="utf-8")
+
+    def test_only_undecided_candidates_are_copied(self):
+        # 反映・却下の後も DB の status は needs_review のまま残る。
+        self._add_jobs()
+        folder = Path(backup.create_backup(self.base, self.dest)["backup"])
+        manifest = backup.verify_backup(folder)
+        self.assertEqual(manifest["needs_review_candidates"],
+                         ["job-review", "waiting"])
+        copied = [e["path"] for e in manifest["files"]
+                  if e["path"].startswith("candidates/")
+                  and "job-review" not in e["path"]]
+        # 反映の記録だけは写す。無いと復旧後に承認待ちへ戻って見える。
+        self.assertEqual(copied, ["candidates/done-file/promotion.json",
+                                  "candidates/waiting/candidate/x.py"])
+
+    def _fake(self, name, size=0):
+        folder = self.dest / name
+        folder.mkdir(parents=True)
+        (folder / "manifest.json").write_text(json.dumps(
+            {"files": [{"path": "x", "size": size}]}), encoding="utf-8")
+        return folder
+
+    def test_quota_removes_oldest_first_and_keeps_the_newest(self):
+        for day in range(1, 5):
+            self._fake(f"localai-backup-2026120{day}-000000",
+                       400_000_000)
+        self.assertEqual(backup.prune_to_quota(self.dest, 1), [
+            "localai-backup-20261202-000000",
+            "localai-backup-20261201-000000"])
+        # 1件だけで上限を超えていても、最後の1件は消さない。
+        self._fake("localai-backup-20261205-000000", 9_000_000_000)
+        backup.prune_to_quota(self.dest, 1)
+        self.assertEqual([p.name for p in backup.list_backups(self.dest)],
+                         ["localai-backup-20261205-000000"])
+        for value in (0, -1, True, 1.5, None):
+            with self.assertRaises(ValueError):
+                backup.prune_to_quota(self.dest, value)
+
+    def test_quota_applies_when_a_backup_is_created(self):
+        now = datetime(2026, 12, 10)
+        self._fake("localai-backup-20261209-000000", 2_000_000_000)
+        result = backup.create_backup(self.base, self.dest, now=now,
+                                      max_total_gb=1)
+        self.assertEqual(result["pruned"], [])
+        self.assertEqual(result["pruned_by_quota"],
+                         ["localai-backup-20261209-000000"])
+        self.assertTrue(Path(result["backup"]).is_dir())
+
+    def test_interrupted_leftovers_are_removed_but_not_a_running_one(self):
+        now = datetime(2026, 12, 10, 12)
+        old = self._fake("localai-backup-20261210-050000.tmp")
+        running = self._fake("localai-backup-20261210-110000.tmp")
+        other = self._fake("something.tmp")
+        result = backup.create_backup(self.base, self.dest, now=now)
+        self.assertEqual(result["removed_incomplete"], [old.name])
+        self.assertFalse(old.exists())
+        self.assertTrue(running.exists() and other.exists())
+        self.assertEqual([p.name for _, p in
+                          backup.list_incomplete(self.dest)], [running.name])
+
+    def test_full_disk_is_refused_before_writing(self):
+        usage = SimpleNamespace(free=10)
+        with patch.object(backup.shutil, "disk_usage", return_value=usage):
+            with self.assertRaisesRegex(ValueError, "空き容量が足りません"):
+                backup.create_backup(self.base, self.dest)
+        self.assertEqual(list(self.dest.iterdir()), [])
 
     def test_restore_dry_run_then_execute_with_safety_copy(self):
         folder = Path(backup.create_backup(self.base, self.dest)["backup"])

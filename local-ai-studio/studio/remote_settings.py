@@ -52,6 +52,13 @@ from .remote_settings_validation import (  # noqa: F401 互換再輸出
     settings_summary, validate_allowed_networks,
     validate_remote_settings)
 
+# 設定ファイルへ書くのは、外部開発の設定とバックアップの設定の2か所。別々の
+# インスタンスから同時に保存しても、片方の変更が消えないよう1つにそろえる。
+_FILE_LOCK = threading.Lock()
+# 保存のたびに残す、変更前の設定ファイルの数。
+CONFIG_BACKUPS_KEPT = 10
+
+
 class RemoteSettingsStore:
     """remote設定の読み書き。保存先は config.local.json のみ。
 
@@ -65,7 +72,7 @@ class RemoteSettingsStore:
 
     def __init__(self, base, audit_retention_days=None):
         self.base = Path(base)
-        self._lock = threading.Lock()
+        self._lock = _FILE_LOCK
         # 明示指定が無ければ監査記録時に config から読む。
         self._audit_retention_days = (
             validate_retention_days(audit_retention_days,
@@ -134,7 +141,11 @@ class RemoteSettingsStore:
         backup = None
         if path.is_file():
             stamp = time.strftime('%Y%m%d%H%M%S')
-            suffix = 0
+            # 同じ秒に続けて保存したら、一番大きい番号の次から付ける。掃除で
+            # 空いた小さい番号を使うと、新しい控えが古い扱いで消えるため。
+            suffix = max((number for made, number, _
+                          in self._config_backups() if made == stamp),
+                         default=-1) + 1
             while True:
                 name = (f'{path.name}.bak-{stamp}' if suffix == 0
                         else f'{path.name}.bak-{stamp}-{suffix}')
@@ -162,7 +173,38 @@ class RemoteSettingsStore:
             except OSError:
                 pass
             raise
+        self._prune_config_backups()
         return backup.name if backup else None
+
+    def _config_backups(self):
+        """変更前の設定ファイルを (日時, 番号, パス) の一覧で返す。"""
+        pattern = re.compile(re.escape(self.LOCAL_CONFIG_NAME)
+                             + r'\.bak-(\d{14})(?:-(\d+))?')
+        found = []
+        for path in self.base.iterdir():
+            match = pattern.fullmatch(path.name)
+            if match and path.is_file() and not path.is_symlink():
+                found.append((match.group(1), int(match.group(2) or 0), path))
+        return found
+
+    def _prune_config_backups(self):
+        """変更前の設定ファイルを、新しい順に CONFIG_BACKUPS_KEPT 件だけ残す。"""
+        found = sorted(self._config_backups(), reverse=True)
+        for _, _, path in found[CONFIG_BACKUPS_KEPT:]:
+            try:
+                path.unlink()
+            except OSError:
+                pass  # 保存は済んでいる。残っても次の保存でまた試す
+
+    def save_section(self, key, value):
+        """config.local.json の最上位の1項目だけを差し替える。
+
+        検証は呼び出し側で済ませる。ほかの項目は触らない。
+        """
+        with self._lock:
+            data = self._read_json(self._local_path)
+            data[key] = value
+            return self._write_local_json(data)
 
     def _distributed_remote(self):
         """配布 config.json の development.remote を読むだけ（書き込まない）。

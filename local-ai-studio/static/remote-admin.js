@@ -1,6 +1,6 @@
 // 外部開発画面: バックアップ・監査・モデル更新（設計ID Rで分割）。
-// バックアップ（担当Y）。状態表示と確認付き手動作成だけを行い、
-// 保存先の指定は config.local.json 側（画面からパスを受け取らない）。
+// バックアップ（担当Y）。状態表示・手動作成・設定の変更を行う。
+// 保存先に共有フォルダを指定できないのは backup_api.py の判定による。
 let backupConfigured = false;
 let backupRunning = false;
 let backupCreating = false;
@@ -17,7 +17,7 @@ function syncBackupCreate() {
   button.title = backupCreating ? "バックアップを作成中です"
     : backupRunning ? "バックアップを作成中です（定期実行を含む）"
     : !backupConfigured
-      ? "保存先が未指定です。下の「保存先・定期実行の設定方法」で指定してください"
+      ? "保存先が未指定です。下の「バックアップの設定」で指定してください"
       : "今すぐバックアップを作成";
 }
 function backupWhen(value) {
@@ -27,8 +27,82 @@ function backupSize(bytes) {
   if (bytes == null) return "—";
   if (bytes < 1024) return bytes + " B";
   if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + " KB";
+  // 上限はGB（10億バイト）で指定するので、合計も同じ単位で見せる。
+  if (bytes >= 1e9) return (bytes / 1e9).toFixed(1) + " GB";
   return (bytes / 1024 / 1024).toFixed(1) + " MB";
 }
+
+// --- バックアップの設定。上部の「設定を保存」とは別に、ここで保存する。 ---
+const BACKUP_FIELDS = [
+  ["destination", "backup-destination", "保存先", ""],
+  ["max_total_gb", "backup-max-gb", "容量の上限", " GB", 30],
+  ["retention_days", "backup-retention", "保持日数", "日", 14],
+  ["keep_min", "backup-keep-min", "日数を過ぎても残す数", "件", 3],
+  ["schedule_interval_hours", "backup-interval", "自動で作る間隔", "時間", 24],
+];
+let backupSaved = null;
+let backupDirty = false;
+let backupSaving = false;
+function backupValue([key, id, , , fallback]) {
+  return key === "destination" ? $(id).value.trim() : numberField(id, fallback);
+}
+function backupChanges() {
+  if (!backupSaved) return [];
+  return BACKUP_FIELDS.flatMap((field) => {
+    const [key, , label, unit] = field;
+    const before = backupSaved[key], after = backupValue(field);
+    if (before === after) return [];
+    // 減らすと、次の作成時に今あるバックアップが消えることがある。
+    const fewer = key !== "destination" && key !== "schedule_interval_hours" &&
+      after < before;
+    const stops = key === "schedule_interval_hours" && after === 0;
+    return [{ label, text: `${before === "" ? "未指定" : before + unit} → ${after === "" ? "未指定" : after + unit}`,
+      level: fewer || stops ? "danger" : "",
+      note: fewer ? "収まらない古いものは、次の作成時に消えます"
+        : stops ? "自動では作られなくなります" : "" }];
+  });
+}
+function refreshBackupForm() {
+  const rows = backupChanges();
+  backupDirty = rows.length > 0;
+  $("backup-dirty").hidden = !backupDirty;
+  renderChanges("backup-changes", rows);
+  for (const id of ["backup-save", "backup-discard"]) $(id).disabled = backupSaving;
+  BACKUP_FIELDS.forEach(([, id]) => { $(id).disabled = backupSaving || !backupSaved; });
+}
+function fillBackupForm(s, force = false) {
+  const keep = backupDirty && !force;  // 入力中の値を再読み込みで消さない
+  backupSaved = Object.fromEntries(BACKUP_FIELDS.map(
+    ([key, , , , fallback]) => [key, s[key] ?? fallback ?? ""]));
+  if (!keep) BACKUP_FIELDS.forEach(([key, id]) => { $(id).value = backupSaved[key]; });
+  refreshBackupForm();
+}
+$("backup-form").addEventListener("input", refreshBackupForm);
+$("backup-discard").onclick = () => fillBackupForm(backupSaved, true);
+$("backup-save").onclick = async () => {
+  if (backupSaving || !backupDirty) return;
+  const rows = backupChanges();
+  backupSaving = true; refreshBackupForm();
+  $("backup-result").setAttribute("aria-busy", "true");
+  show("backup-result", "バックアップ設定を保存中です…");
+  try {
+    const r = await api("/api/v1/admin/backup/settings", {
+      method: "PUT", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ confirm: true, settings: Object.fromEntries(
+        BACKUP_FIELDS.map((field) => [field[0], backupValue(field)])) }),
+    });
+    fillBackupForm(r, true);
+    show("backup-result", "保存しました。\n" +
+      rows.map((row) => "・" + changeText(row)).join("\n"));
+    await loadBackup().catch(showBackupLoadError);
+  } catch (e) {
+    showError("backup-result", new Error("バックアップ設定を保存できませんでした: " +
+      e.message + "。入力は残っています。直してから、もう一度保存してください。"));
+  } finally {
+    backupSaving = false; refreshBackupForm();
+    $("backup-result").removeAttribute("aria-busy");
+  }
+};
 async function loadBackup() {
   const ticket = ++backupLoadTicket;
   let s;
@@ -55,6 +129,8 @@ async function loadBackup() {
        (typeof s.destination !== "string" ||
         !Number.isFinite(s.retention_days) ||
         !Number.isFinite(s.keep_min) ||
+        !Number.isFinite(s.max_total_gb) ||
+        !Number.isFinite(s.incomplete) ||
         typeof s.schedule_enabled !== "boolean" ||
         !Number.isFinite(s.schedule_interval_hours) ||
         !optText(s.next_run_at) ||
@@ -72,6 +148,7 @@ async function loadBackup() {
   backupConfigured = !!s.configured;
   backupRunning = !!s.running;
   backupDestination = s.destination || "";
+  fillBackupForm(s);
   // 作成中に状態を再読み込みしても、サーバー側 running がまだ
   // 立っていない瞬間の応答で作成ボタンを再有効化しない（タスクAB）。
   syncBackupCreate();
@@ -81,7 +158,7 @@ async function loadBackup() {
       "<p class='fail'>" + htmlText(s.error || "保存先が未指定です") + "</p>" +
       (s.destination
         ? "<p class='note'>保存先は指定済みです。接続と読み取り権限を直してから、状態を再読み込みしてください。</p>"
-        : "<p class='note'>下の「保存先・定期実行の設定方法」で config.local.json に保存先を指定してから、状態を再読み込みしてください。</p>");
+        : "<p class='note'>下の「バックアップの設定」で保存先を指定してください。</p>");
     return;
   }
   const last = s.last_run
@@ -97,6 +174,7 @@ async function loadBackup() {
       "確認し、直してから「今すぐバックアップを作成」で再試行して" +
       "ください。</p>"
     : "";
+  const total = s.backups.reduce((sum, b) => sum + (b.size_bytes || 0), 0);
   const rows = (s.backups || []).map((b) =>
     "<tr><td>" + htmlText(b.name) + "</td><td>" + backupWhen(b.created_at) +
     "</td><td>" + backupWhen(b.expires_at) +
@@ -106,11 +184,16 @@ async function loadBackup() {
   $("backup-status").innerHTML =
     "<dl>" +
     "<dt>保存先</dt><dd>" + htmlText(s.destination) + "</dd>" +
+    "<dt>使用量</dt><dd>" + backupSize(total) + "（" + s.backups.length +
+      "件）/ 上限 " + s.max_total_gb + " GB</dd>" +
+    (s.incomplete ? "<dt>作りかけの残り</dt><dd class='fail'>" + s.incomplete +
+      "件。途中で止まったもので、復元には使えません。使用量に含まず、" +
+      "次にバックアップを作るときに消します</dd>" : "") +
     "<dt>保持</dt><dd>" + s.retention_days + "日（最新" + s.keep_min +
-      "件は期限切れでも保持）</dd>" +
+      "件は日数を過ぎても残す。容量の上限が優先）</dd>" +
     "<dt>定期実行</dt><dd>" + (s.schedule_enabled
       ? s.schedule_interval_hours + "時間ごと。次回: " + backupWhen(s.next_run_at)
-      : "無効（schedule_interval_hours=0）") + "</dd>" +
+      : "無効") + "</dd>" +
     "<dt>直近の実行</dt><dd>" + htmlText(last) + "</dd>" +
     (s.running ? "<dt>状態</dt><dd>作成中…</dd>" : "") +
     "</dl>" + lastFailureNote +
@@ -152,7 +235,6 @@ $("backup-reload").onclick = async () => {
 };
 $("backup-create").onclick = async () => {
   if (!backupConfigured || backupCreating) return;
-  if (!confirm("今すぐバックアップを作成しますか？\n保持期限を過ぎた古いバックアップ（最新分を除く）は作成時に削除されます。")) return;
   backupCreating = true;
   syncBackupCreate();
   $("backup-result").setAttribute("aria-busy", "true");
@@ -172,7 +254,9 @@ $("backup-create").onclick = async () => {
         "今の時刻のバックアップがあるか確認してください。");
     else
       show("backup-result", "作成しました: " + r.backup +
-        ((r.pruned || []).length ? "\n期限切れを削除: " + r.pruned.join("、") : ""));
+        ((r.pruned || []).length ? "\n期限切れを削除: " + r.pruned.join("、") : "") +
+        ((r.pruned_by_quota || []).length ? "\n容量の上限を超えたため削除: " + r.pruned_by_quota.join("、") : "") +
+        ((r.removed_incomplete || []).length ? "\n作りかけの残りを削除: " + r.removed_incomplete.length + "件" : ""));
     await loadBackup();
   } catch (e) {
     // 作成成功後の一覧再読込失敗は、作成の成否不明として扱わない。
@@ -476,6 +560,7 @@ async function loadModels(check) {
     let update;
     if (m.check_error)
       update = "<span class='fail'>確認失敗: " + htmlText(m.check_error) + "</span>";
+    else if (m.error) update = "確認できません";
     else if (m.update_available === true)
       update = m.installed ? "<strong>更新あり</strong>" : "<strong>取得可能</strong>";
     else if (m.update_available === false) update = "最新です";

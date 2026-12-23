@@ -63,6 +63,17 @@ def _job_category(status,stage,promotion_status=None,rejected=False,outdated=Fal
     if status in ('cancelled','interrupted'):return 'closed'
     return 'active'
 
+def promotion_status(base,id):
+    # 一覧分類とバックアップの対象選びで使う軽量判定。壊れた journal は
+    # 'unknown' とし、統合済みにしない。
+    journal=Path(base)/'.localai-work'/id/'promotion.json'
+    if not journal.is_file():return None
+    try:
+        data=json.loads(journal.read_text(encoding='utf-8'))
+    except (OSError,ValueError):
+        return 'unknown'
+    return data.get('status') if isinstance(data,dict) else 'unknown'
+
 def _category_fields(status,stage,promotion_status=None,rejected=False,outdated=False):
     category=_job_category(status,stage,promotion_status,rejected,outdated)
     return {'category':category,'category_label':CATEGORY_LABELS[category],
@@ -231,14 +242,7 @@ class JobStoreMixin:
     # 効かせる。直近N件を取ってから絞ると、他人の新しいジョブで
     # 本人の古いジョブが一覧から押し出されてしまうため。
     def _promotion_status(self,id):
-        # 一覧分類用の軽量判定。壊れた journal は 'unknown' とし、統合済みにしない。
-        journal=Path(self.base)/'.localai-work'/id/'promotion.json'
-        if not journal.is_file():return None
-        try:
-            data=json.loads(journal.read_text(encoding='utf-8'))
-        except (OSError,ValueError):
-            return 'unknown'
-        return data.get('status') if isinstance(data,dict) else 'unknown'
+        return promotion_status(self.base,id)
     def _is_outdated(self,id,status,stage,promotion_status,hashes=None):
         # 反映の途中・記録が壊れた候補は、ファイルが変わっていて当然か判断
         # できないため対象外にする。取り消し済みは元へ戻っているので照合する。

@@ -710,10 +710,10 @@ class AccessibilityUiContinuedTest(unittest.TestCase):
         integration = (ROOT / "studio" / "integration.py").read_text(
             encoding="utf-8")
         # 配信は列挙した静的ファイル名だけ（設計ID Rの分割分を含む）。
-        for asset in ("dev.css", "dev-components.css",
-                      "dev-accessibility.css", "dev-core.js",
-                      "dev-jobs.js", "dev-workflows.js",
-                      "remote-ops.js", "remote-admin.js",
+        for asset in ("dev.css", "dev-components.css", "dev-core.js",
+                      "dev-accessibility.css", "dev-jobs.js",
+                      "dev-workflows.js", "remote-ops.js", "remote-admin.js",
+                      "remote-settings-changes.js",
                       "remote-settings-save.js",
                       "remote-settings-grants.js"):
             self.assertIn(f"('{asset}'", integration, asset)

@@ -1,7 +1,7 @@
 // 外部開発設定: 表示・登録編集（設計ID Rで分割）。保存入口は上部バナーのみ。
 // remote設定（SSH/エージェント/GitHub）の管理画面。
 // 設定変更APIはサーバー側で許可ネットワーク直接アクセス、または admin ログイン時のみ許可される。
-// 保存前には内容確認ダイアログを出し、confirm=true の場合だけ送る。
+// 変更点を保存ボタンの横に出し、押したときだけ confirm=true で送る。
 "use strict";
 
 let currentRemote = null;
@@ -26,9 +26,11 @@ function editorScrollBehavior() {
 const busyAgents = new Set();
 function refreshDirty() {
   $("dirty-banner").hidden = !settingsDirty && !pendingEditors.size;
+  const changes = settingsDirty ? settingsChanges() : [];
   $("dirty-message").textContent = pendingEditors.size
     ? "登録・編集フォームに未反映の入力があります。先に一覧へ反映するか、入力を取り消してください。"
-    : "未保存の設定変更があります。「設定を保存」でSSH・エージェント・GitHub・共通設定をまとめて保存します（資源割当・バックアップ設定は対象外）。";
+    : `未保存の変更が${changes.length}件あります。`;
+  renderChanges("dirty-changes", changes);
   $("settings-save").disabled = !configEditable || savingSettings || discardingSettings || registeringAgent || busyAgents.size > 0 || !settingsDirty || pendingEditors.size > 0;
   $("settings-discard").disabled = savingSettings || discardingSettings || registeringAgent || busyAgents.size > 0 || (!settingsDirty && !pendingEditors.size);
   // 押せない理由を title で示す。従来は未反映の編集入力や操作中で
@@ -42,7 +44,7 @@ function refreshDirty() {
       : pendingEditors.size > 0
         ? "登録・編集フォームの入力を先に一覧へ反映するか、入力を取り消してください"
         : !settingsDirty ? "未保存の設定変更はありません"
-        : "SSH・エージェント・GitHub・共通設定をまとめて保存します。資源割当・バックアップ設定は対象外です");
+        : "SSH・エージェント・GitHub・共通設定をまとめて保存します（資源割当・バックアップ設定は対象外）");
   $("settings-discard").title = busyReason
     || ((!settingsDirty && !pendingEditors.size)
       ? "破棄する未保存の変更はありません"
@@ -73,7 +75,8 @@ function refreshDirty() {
   });
 }
 function setDirty(dirty) {
-  settingsDirty = dirty; refreshDirty();
+  // 元の値へ戻したときは、未保存として残さない。
+  settingsDirty = dirty && settingsChanges().length > 0; refreshDirty();
 }
 function setConfigEditable(value) {
   configEditable = value;
@@ -105,7 +108,7 @@ function editorChanged(e) {
 document.addEventListener("input", editorChanged);
 document.addEventListener("change", editorChanged);
 window.addEventListener("beforeunload", e => {
-  if (settingsDirty || pendingEditors.size || grantDirty) { e.preventDefault(); e.returnValue = ""; }
+  if (settingsDirty || pendingEditors.size || backupDirty || grantDirty) { e.preventDefault(); e.returnValue = ""; }
 });
 function resetEditor(kind) {
   const editor = $(kind + "-editor");
@@ -184,9 +187,6 @@ function requireIntField(id, label, min, max, fallback) {
 // 設定応答が壊れていると currentRemote を壊れた値で置き換え、
 // renderSettings の生の英語エラーや「登録なし」誤表示になった。
 // 代入・描画前に形を検証する（タスクBV）。
-function isPlainObject(v) {
-  return !!v && typeof v === "object" && !Array.isArray(v);
-}
 function validRemoteConfig(r) {
   const groupOk = (g) => isPlainObject(g) &&
     Object.values(g).every((v) => isPlainObject(v));
@@ -334,6 +334,7 @@ renderProfileRows("set-agent-profile-rows", {});
 function renderSettings(syncFields = true) {
   const r = currentRemote;
   if (syncFields) {
+  savedRemote = structuredClone(r);
   $("set-allow-isolated").checked = !!r.allow_isolated_exec;
   $("set-allow-ssh").checked = !!r.allow_ssh;
   $("set-agent-enabled").checked = !!(r.agent && r.agent.enabled);
@@ -375,7 +376,6 @@ function renderSettings(syncFields = true) {
   document.querySelectorAll("[data-ssh-del]").forEach((b) => {
     b.onclick = () => {
       if (b.disabled || savingSettings || discardingSettings || registeringAgent || busyAgents.size) return;
-      if (!confirm(`SSH接続先「${b.dataset.sshDel}」を削除対象にしますか？まだ保存されていません。「設定を保存」で反映され、保存前なら「変更を破棄」で戻せます。`)) return;
       delete currentRemote.ssh_targets[b.dataset.sshDel];
       setDirty(true);
       renderSettings(false);
@@ -389,7 +389,6 @@ function renderSettings(syncFields = true) {
   document.querySelectorAll("[data-gh-del]").forEach((b) => {
     b.onclick = () => {
       if (b.disabled || savingSettings || discardingSettings || registeringAgent || busyAgents.size) return;
-      if (!confirm(`GitHubソース「${b.dataset.ghDel}」を削除対象にしますか？まだ保存されていません。「設定を保存」で反映され、保存前なら「変更を破棄」で戻せます。`)) return;
       delete currentRemote.github_sources[b.dataset.ghDel];
       setDirty(true);
       renderSettings(false);
@@ -829,8 +828,6 @@ $("set-agent-register").onclick = async () => {
       return;
     }
   }
-  if (!confirm(`エージェント「${name}」を登録し、トークンを発行しますか？` +
-      (wantBundle ? "\n配置バンドルも同時に生成してダウンロードします。" : ""))) return;
   registeringAgent = true;
   refreshDirty();
   // 登録中は設定入力・編集・名前変更・失効も固定し、登録完了後の

@@ -55,6 +55,7 @@ PUBLIC_PAGES = {'/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/static/remote-accessibility.css',
                 '/static/remote-ops.js',
                 '/static/remote-admin.js',
+                '/static/remote-settings-changes.js',
                 '/static/remote-settings-save.js',
                 '/static/remote-settings-grants.js'}
 # auth はユーザログインの me/password 用。ユーザ管理(/api/auth/users)は中継を

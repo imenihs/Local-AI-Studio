@@ -42,6 +42,7 @@ async function saveSettings() {
     worktreeDays = requireIntField(
       "set-worktree-retention", "worktree保持日数", 1, 3650, 7);
   } catch (e) { showError("settings-result", e); return; }
+  const changes = settingsChanges();
   currentRemote.allow_isolated_exec = $("set-allow-isolated").checked;
   currentRemote.allow_ssh = $("set-allow-ssh").checked;
   currentRemote.agent = {
@@ -52,14 +53,9 @@ async function saveSettings() {
   currentRemote.allow_github_source = $("set-allow-github").checked;
   currentRemote.audit_retention_days = auditDays;
   currentRemote.worktree_retention_days = worktreeDays;
-  // 変更前確認: 保存内容の要約を見せてから送る。
-  const summary =
-    `隔離した調査コマンド: ${currentRemote.allow_isolated_exec ? "許可" : "禁止"}\n` +
-    `SSH: ${currentRemote.allow_ssh ? "有効" : "無効"} / ターゲット ${Object.keys(currentRemote.ssh_targets).join(", ") || "なし"}\n` +
-    `エージェント: ${currentRemote.agent.enabled ? "有効" : "無効"}\n` +
-    `GitHub: ${currentRemote.allow_github_source ? "有効" : "無効"} / ソース ${Object.keys(currentRemote.github_sources).join(", ") || "なし"}\n` +
-    `保持期間: 監査ログ ${currentRemote.audit_retention_days}日 / worktree ${currentRemote.worktree_retention_days}日`;
-  if (!confirm("以下の設定で保存しますか？\n\n" + summary)) return;
+  // 変更点は保存ボタンの横に出している。押したことを確認とみなし、
+  // 同じことをダイアログで聞き直さない（画面の配置「確認と保存の決め方」）。
+  const connectionChanged = changes.some((row) => row.connection);
   savingSettings = true;
   // 保存開始前に始まった設定再取得の古い応答が、保存結果を上書き
   // しないよう無効化する。
@@ -82,12 +78,15 @@ async function saveSettings() {
         typeof r.saved_to !== "string")
       throw new Error("設定保存の応答を読み取れませんでした");
     const savedText =
-      `保存しました（${r.saved_to}、バックアップ: ${r.backup || "なし"}）。` +
-      "次にやること: 各方式の手順3で接続確認を実行してください。";
+      "保存しました。\n" + changes.map((row) => "・" + changeText(row)).join("\n") +
+      (connectionChanged
+        ? "\n次にやること: 接続に関わる変更をしたので、変更した方式の「接続を確認」で確かめてください。" : "") +
+      (r.backup ? `\n変更前の設定は ${r.backup} に残しました。` : "");
     show("settings-result", savedText);
     currentRemote = r.remote;
     renderSettings();
-    sshProbeTarget = agentProbeTarget = githubVerification = null;
+    if (connectionChanged)
+      sshProbeTarget = agentProbeTarget = githubVerification = null;
     setDirty(false);
     // 保存成功後の状態再読込失敗で保存成功表示を上書きしない。
     // 追記は保存結果の表示が残っている場合だけにする。別の操作の
@@ -117,8 +116,10 @@ async function saveSettings() {
   }
 }
 $("settings-discard").onclick = async () => {
-  if (savingSettings || discardingSettings || registeringAgent || busyAgents.size || $("settings-discard").disabled ||
-      !confirm("保存していない設定変更と編集入力を破棄しますか？")) return;
+  if (savingSettings || discardingSettings || registeringAgent || busyAgents.size || $("settings-discard").disabled) return;
+  // 聞くのは、打ち直しに手間がかかる登録内容が消えるときだけ。
+  if ((pendingEditors.size || settingsChanges().some((row) => row.typed)) &&
+      !confirm("登録・編集フォームに入力した内容も消えます。破棄しますか？")) return;
   discardingSettings = true;
   // 破棄開始前に始まった設定再取得の古い応答が、破棄結果を上書き
   // しないよう無効化する。

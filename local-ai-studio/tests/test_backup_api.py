@@ -5,6 +5,8 @@
 手動作成の二重実行防止、定期実行の起動・失敗時継続、認可分類を
 一時ディレクトリで確認する。実機の保存先には一切書かない。
 """
+import json
+import os
 import sqlite3
 import tempfile
 import threading
@@ -17,7 +19,9 @@ from pathlib import Path
 from studio import backup as backup_core
 from studio import backup_api, user_auth
 from studio.backup_api import (BackupConfigError, BackupRunningError,
-                               BackupService, parse_backup_config)
+                               BackupService, parse_backup_config,
+                               save_backup_settings)
+from studio.remote_settings import CONFIG_BACKUPS_KEPT
 
 
 def _make_base(root):
@@ -77,10 +81,68 @@ class BackupConfigTests(unittest.TestCase):
                         'schedule_interval_hours': 0}}, self.base)
         self.assertEqual(settings['schedule_interval_hours'], 0)
 
+    def test_settings_are_saved_without_touching_others(self):
+        local = self.base / 'config.local.json'
+        local.write_text(json.dumps({'keep': {'me': 1}}), encoding='utf-8')
+        save_backup_settings(self.base, {
+            'destination': str(self.dest), 'max_total_gb': 5})
+        data = json.loads(local.read_text(encoding='utf-8'))
+        self.assertEqual(data['keep'], {'me': 1})
+        settings = parse_backup_config(data, self.base)
+        self.assertEqual((settings['max_total_gb'], settings['keep_min']),
+                         (5, 3))
+        # 一部だけ送っても、ほかの設定は残る。
+        save_backup_settings(self.base, {'keep_min': 7})
+        data = json.loads(local.read_text(encoding='utf-8'))
+        self.assertEqual(data['backup'], {
+            'destination': str(self.dest), 'max_total_gb': 5, 'keep_min': 7})
+
+    def test_invalid_settings_are_not_saved(self):
+        local = self.base / 'config.local.json'
+        before = local.read_bytes() if local.exists() else None
+        for payload in (None, [], {'destination': 'relative'},
+                        {'destination': str(self.base / 'in')},
+                        {'destination': str(self.dest), 'max_total_gb': 0},
+                        {'destination': str(self.dest), 'unknown': 1}):
+            with self.subTest(payload), self.assertRaises(BackupConfigError):
+                save_backup_settings(self.base, payload)
+        self.assertEqual(local.read_bytes() if local.exists() else None,
+                         before)
+
+    @unittest.skipUnless(os.name == 'nt', 'Windowsの共有フォルダの判定')
+    def test_network_share_cannot_be_set_from_the_screen(self):
+        share = '\\\\server\\share\\backup'
+        with self.assertRaisesRegex(BackupConfigError, '共有フォルダ'):
+            save_backup_settings(self.base, {'destination': share})
+        # 手元の設定ファイルで指定済みなら、他の項目は画面から変えられる。
+        (self.base / 'config.local.json').write_text(json.dumps(
+            {'backup': {'destination': share}}), encoding='utf-8')
+        for same in (share, share.replace('\\', '/')):
+            save_backup_settings(self.base, {'destination': same,
+                                             'max_total_gb': 9})
+
+    def test_config_backups_are_limited(self):
+        (self.base / 'config.local.json').write_text('{}', encoding='utf-8')
+        other = self.base / 'config.local.json.bak-mine'
+        other.write_text('x', encoding='utf-8')
+        for keep in range(1, CONFIG_BACKUPS_KEPT + 4):
+            save_backup_settings(self.base, {
+                'destination': str(self.dest), 'keep_min': keep})
+        kept = [p for p in self.base.glob('config.local.json.bak-*')
+                if p != other]
+        self.assertEqual(len(kept), CONFIG_BACKUPS_KEPT)
+        # 残るのは新しい方。直前の値が必ず読める。
+        values = {json.loads(p.read_text(encoding='utf-8')).get(
+            'backup', {}).get('keep_min') for p in kept}
+        self.assertIn(CONFIG_BACKUPS_KEPT + 2, values)
+        self.assertNotIn(1, values)
+        self.assertTrue(other.exists())
+
     def test_backup_routes_are_settings_category(self):
         # admin ユーザセッションで到達でき、operator/chat には開かない。
         for path in ('/api/v1/admin/backup/status',
-                     '/api/v1/admin/backup/create'):
+                     '/api/v1/admin/backup/create',
+                     '/api/v1/admin/backup/settings'):
             self.assertEqual(user_auth.required_category(path), 'settings')
             self.assertTrue(user_auth.role_allows('admin', path))
             self.assertFalse(user_auth.role_allows('operator', path))

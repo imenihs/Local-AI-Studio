@@ -139,21 +139,18 @@ $("grant-save").onclick = async () => {
   }
   const wanted = [...document.querySelectorAll("[data-grant-resource]:checked")]
     .map(el => el.value);
-  if (!confirm(`${user.username} の割当を [${wanted.join(", ") || "なし"}] にしますか？\n付けた資源は本人が実行前確認のうえ資源上限の範囲で実行できるようになり、外した資源は実行できなくなります。`)) return;
+  // 他の人の権限を変えるので1回だけ確認する。資源ごとの帰属確認も
+  // ここにまとめ、同じ保存の中で何度も聞かない。
+  const added = wanted.filter((n) => !user.workspaces.includes(n));
+  const removed = user.workspaces.filter((n) => !wanted.includes(n));
+  if (!confirm(`${user.username} の割当を変更しますか？\n` +
+      (added.length ? `\n付ける: ${added.join("、")}\n資源の内容帰属を ${user.username} とし、本人が実行前確認のうえ資源上限の範囲で実行できるようになります。\n` : "") +
+      (removed.length ? `\n外す: ${removed.join("、")}\n本人は実行できなくなります。\n` : "") +
+      (!added.length && !removed.length ? "\n変更はありません。今の割当を保存し直します。\n" : ""))) return;
   savingGrants = true; refreshGrantDirty();
   try {
     // 新規付与分だけ初回帰属確認（発行→明示確定）を先に行う。
-    for (const name of wanted.filter(n => !user.workspaces.includes(n))) {
-      if (!confirm(`資源 ${name} の内容帰属を ${user.username} として確認しますか？`)) {
-        // 途中まで帰属確認済みでも割当自体は未保存であることを示し、
-        // 再読込で消えた選択を戻してから止める。
-        restoreGrantSelection(wanted);
-        show("grant-result",
-          "帰属確認を中止したため、割当は保存していません。" +
-          "確認済みの資源があっても割当には反映されていません。" +
-          "選択は復元しました。内容を確認して保存し直してください。");
-        return;
-      }
+    for (const name of added) {
       const issued = await post("/api/v1/admin/resource-grants/confirmations",
         { user_id: user.user_id, workspace: name });
       if (!issued || typeof issued.confirmation_id !== "string"

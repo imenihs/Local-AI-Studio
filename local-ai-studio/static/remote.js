@@ -5,6 +5,10 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
+// 状態の読み込みは設定画面のファイルより先に終わることがあるので、ここに置く。
+function isPlainObject(v) {
+  return !!v && typeof v === "object" && !Array.isArray(v);
+}
 // 方式ごとに表示を切り替える。URLのハッシュで戻る・進む・直リンクも機能する。
 function activateRemotePanel() {
   const panels = [...document.querySelectorAll(".remote-panel")];
