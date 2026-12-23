@@ -23,6 +23,7 @@ docs/利用説明/この環境の設置メモ.md
 
 # Backups and development job work folders
 backup/
+.pre-restore-*/
 /runtime/
 .localai-work/
 *.json.tmp

@@ -24,8 +24,12 @@ config.local.json は設置固有設定のため含めるが、バックアッ�
 - アプリの停止などで途中で終わった作りかけ（.tmp）は復旧に使えない。次の
   作成時に、INCOMPLETE_HOURS を過ぎたものを消す。
 - 復旧は既定 dry-run。実行時は現行ファイルを .pre-restore-<時刻> へ
-  退避してから置き換え、既存候補は上書きしない。アプリ停止中に
-  実行すること（稼働中の DB 置換は行わない前提）。
+  退避してから置き換え、既存候補は上書きしない。Studio か中継が動いて
+  いるときと、動いているか確かめられないときは実行しない。
+- 前回の停止が途中で切れると、DB の横に -wal・-journal が残る。残したまま
+  DB だけを置き換えると、SQLite が古い内容を新しい DB へ書き戻す。
+  integrity_check では見つからないため、一緒に退避して外し、置き換えた後に
+  バックアップとハッシュを照合する。途中で失敗したら全部を元へ戻す。
 """
 import argparse
 import hashlib
@@ -34,6 +38,7 @@ import os
 import re
 import shutil
 import sqlite3
+import subprocess
 import sys
 from contextlib import closing
 from datetime import datetime, timedelta
@@ -56,6 +61,8 @@ INCOMPLETE_HOURS = 6
 FREE_MARGIN_BYTES = 1 * GB
 _CONFIG_FILES = ("config.json", "config.local.json")
 _DB_NAME = "chats.sqlite3"
+# SQLite が DB の横に置く作業用ファイル。DB と必ず組で扱う。
+_DB_SIDECARS = tuple(_DB_NAME + end for end in ("-wal", "-shm", "-journal"))
 
 
 def _sha256(path):
@@ -373,56 +380,162 @@ def verify_backup(backup_dir):
     return manifest
 
 
-def restore_backup(backup_dir, base, confirm=False, now=None):
-    """バックアップから復旧する。confirm=False は計画表示のみ。
+def running_processes(base):
+    """この base を使っている Studio と中継の一覧。確かめられなければ例外。"""
+    if os.name != "nt":
+        raise ValueError(
+            "Studio が動いているかを、この OS では確かめられません。止めたことを"
+            "確認してから --assume-stopped を付けてください")
+    script = ("[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
+              "ConvertTo-Json -Compress @(Get-CimInstance Win32_Process "
+              "-Filter \"Name='python.exe' OR Name='pythonw.exe'\" | "
+              "Select-Object ProcessId,ExecutablePath,CommandLine)")
+    try:
+        done = subprocess.run(
+            ["powershell", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True, timeout=60, stdin=subprocess.DEVNULL,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if done.returncode:
+            raise ValueError("exit code %d" % done.returncode)
+        rows = json.loads(done.stdout.decode("utf-8", "replace"))
+    except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        raise ValueError(
+            "Studio が動いているかを確かめられませんでした（%s）。止めたことを"
+            "確認してから --assume-stopped を付けてください"
+            % type(exc).__name__) from exc
+    return _match_processes(rows, base)
 
-    実行時は現行 DB・設定を base/.pre-restore-<時刻>/ へ退避してから
-    置き換える。候補は既存ディレクトリがある場合上書きせず skipped に
-    記録する。アプリ停止中に実行すること。
+
+def _match_processes(rows, base):
+    """プロセスの一覧から、base の Studio と中継だけを選ぶ。
+
+    コマンドラインには鍵ファイルの場所などが入るため、結果には出さない。
     """
-    backup_dir, base = Path(backup_dir), Path(base)
-    manifest = verify_backup(backup_dir)  # 検証に通らないものは復旧しない
-    if not base.is_dir():
-        raise ValueError(f"base not found: {base}")
+    # 短い名前（8.3形式）で起動されていても見落とさないよう、両方で比べる。
+    prefixes = tuple({os.path.normcase(str(p)) + os.sep
+                      for p in (Path(base).absolute(), Path(base).resolve())})
+    found = []
+    for row in rows:
+        command = row.get("CommandLine") or ""
+        path = os.path.normcase(row.get("ExecutablePath") or "")
+        text = os.path.normcase(command)
+        if not path.startswith(prefixes) and not any(p in text for p in prefixes):
+            continue
+        name = "Studio" if "uvicorn" in command and "app:app" in command else \
+            "中継" if "mcp_gateway" in command else None
+        if name:
+            found.append({"pid": row.get("ProcessId"), "name": name})
+    return found
+
+
+def _restore_plan(backup_dir, base, manifest):
+    """何を戻し、何を戻さないかを決める。ファイルは変えない。"""
     plan = {"backup": str(backup_dir), "base": str(base),
             "created_at": manifest.get("created_at"),
             "restore": [], "skipped": [], "executed": False}
-    cand_ids = sorted({Path(e["path"]).parts[1] for e in manifest["files"]
-                       if e["path"].startswith("candidates/")
-                       and len(Path(e["path"]).parts) > 2})
-    for name in (_DB_NAME, *_CONFIG_FILES):
-        if any(e["path"] == name for e in manifest["files"]):
-            plan["restore"].append(name)
-    for job_id in cand_ids:
+    paths = {e["path"] for e in manifest["files"]}
+    plan["restore"] += [n for n in (_DB_NAME, *_CONFIG_FILES) if n in paths]
+    for job_id in sorted({Path(p).parts[1] for p in paths
+                          if p.startswith("candidates/")
+                          and len(Path(p).parts) > 2}):
         if (base / ".localai-work" / job_id).exists():
             plan["skipped"].append(
                 {"candidate": job_id, "reason": "already exists, not overwritten"})
         else:
             plan["restore"].append(f"candidates/{job_id}")
+    if _DB_NAME in plan["restore"]:
+        # 前回の停止が途中で切れた印。退避して外すことを計画にも出す。
+        plan["set_aside"] = [n for n in _DB_SIDECARS if (base / n).exists()]
+    return plan
+
+
+def _replace_from(source, target, work):
+    """source の内容を target へ一度に置き換える。
+
+    途中で落ちても、秘密の除外と読取禁止（どちらも名前で判定）が効くように、
+    作りかけは同じ名前のまま作業フォルダへ置く。
+    """
+    work.mkdir(exist_ok=True)
+    tmp = work / target.name
+    shutil.copy2(source, tmp)
+    os.replace(tmp, target)
+
+
+def _undo_restore(base, safety, names, added):
+    """途中で失敗した復旧を、退避した内容へ戻す。戻せなかった名前を返す。"""
+    failed = []
+    for folder in added:
+        try:
+            shutil.rmtree(folder)
+        except OSError:
+            failed.append(folder.name)
+    for name in names:
+        try:
+            if (safety / name).is_file():
+                _replace_from(safety / name, base / name, safety / "work")
+            else:
+                (base / name).unlink(missing_ok=True)
+        except OSError:
+            failed.append(name)
+    return failed
+
+
+def restore_backup(backup_dir, base, confirm=False, now=None):
+    """バックアップから復旧する。confirm=False は計画表示のみ。
+
+    実行時は現行の DB・設定を base/.pre-restore-<時刻>/ へ退避してから
+    置き換える。候補は既存ディレクトリがある場合上書きせず skipped に
+    記録する。途中で失敗したら退避した内容へ戻し、例外で知らせる。
+    動作中かどうかは呼び出す側（main）が先に確かめる。
+    """
+    backup_dir, base = Path(backup_dir), Path(base)
+    manifest = verify_backup(backup_dir)  # 検証に通らないものは復旧しない
+    if not base.is_dir():
+        raise ValueError(f"base not found: {base}")
+    plan = _restore_plan(backup_dir, base, manifest)
     if not confirm:
         return plan
+    digests = {e["path"]: e["sha256"] for e in manifest["files"]}
+    names = [n for n in plan["restore"] if not n.startswith("candidates/")]
+    # DB と組の作業用ファイルは、戻す DB があるときだけ外す。
+    sidecars = list(_DB_SIDECARS) if _DB_NAME in names else []
     now = now or datetime.now()
     safety = base / (".pre-restore-" + now.strftime("%Y%m%d-%H%M%S"))
     safety.mkdir(parents=True, exist_ok=False)
-    for name in plan["restore"]:
-        if name.startswith("candidates/"):
-            continue
-        current = base / name
-        if current.is_file():
-            shutil.copy2(current, safety / name)
-        tmp = base / (name + ".restore-tmp")
-        shutil.copy2(backup_dir / name, tmp)
-        os.replace(tmp, current)
-    for job_id in cand_ids:
-        src = backup_dir / "candidates" / job_id
-        dst = base / ".localai-work" / job_id
-        if dst.exists():
-            continue
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(src, dst)
-    # 置換後の DB が壊れていないことを最後に確認する。
-    if _DB_NAME in plan["restore"]:
-        _check_db(base / _DB_NAME)
+    # 先に全部を退避する。ここで失敗しても、現行のファイルは変わっていない。
+    for name in names + sidecars:
+        if (base / name).is_file():
+            shutil.copy2(base / name, safety / name)
+    added = []
+    try:
+        for name in plan["restore"]:
+            if name.startswith("candidates/"):
+                dst = base / ".localai-work" / Path(name).name
+                dst.parent.mkdir(parents=True, exist_ok=True)
+                added.append(dst)
+                shutil.copytree(backup_dir / name, dst)
+        for name in sidecars:
+            (base / name).unlink(missing_ok=True)
+        for name in names:
+            _replace_from(backup_dir / name, base / name, safety / "work")
+        # 壊れていないことに加え、バックアップと同じ内容であることを確かめる。
+        if _DB_NAME in names:
+            _check_db(base / _DB_NAME)
+        for name in names:
+            if _sha256(base / name) != digests[name]:
+                raise ValueError(f"restored file differs from the backup: {name}")
+    except BaseException as exc:
+        failed = _undo_restore(base, safety, sidecars + names,
+                               [d for d in added if d.exists()])
+        if not isinstance(exc, Exception):
+            raise
+        shutil.rmtree(safety / "work", ignore_errors=True)
+        state = "復旧前の状態に戻しました" if not failed else \
+            "元に戻せなかったものがあります（%s）。退避先から手で戻してください" \
+            % "、".join(failed)
+        raise ValueError(f"復旧に失敗しました: {exc}。{state}。"
+                         f"退避先: {safety}") from exc
+    shutil.rmtree(safety / "work", ignore_errors=True)
     plan["executed"] = True
     plan["safety_copy"] = str(safety)
     return plan
@@ -456,6 +569,9 @@ def main(argv=None):
     restore.add_argument("--confirm", action="store_true",
                          help="actually restore (stop the app first); "
                               "without it, only the plan is shown")
+    restore.add_argument("--assume-stopped", action="store_true",
+                         help="skip the check that Studio and the MCP gateway "
+                              "are stopped (only when the check itself fails)")
     args = parser.parse_args(argv)
     try:
         if args.action == "create":
@@ -473,6 +589,13 @@ def main(argv=None):
             result = {"pruned": prune_backups(args.dest, args.retention_days,
                                               args.keep_min)}
         else:
+            if args.confirm and not args.assume_stopped:
+                running = running_processes(args.base)
+                if running:
+                    raise ValueError(
+                        "動作中のため復旧しません: %s。止めてからやり直してください"
+                        % "、".join("%s（PID %s）" % (p["name"], p["pid"])
+                                   for p in running))
             result = restore_backup(args.backup, args.base,
                                     confirm=args.confirm)
     except (ValueError, OSError, sqlite3.Error) as exc:

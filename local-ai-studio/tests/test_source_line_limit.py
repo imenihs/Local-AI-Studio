@@ -1,6 +1,7 @@
 # 製品・テストソース行数上限の自動検査（確定設計 §51・§66、R-03）。
 # 1ファイル1000行の目安を人の照合だけに依存させない決定的検査。
-# テストの既存超過は増やせない天井付き例外として明示し、分割で解消する。
+# テストの超過も、増やせない天井付き例外として明示し、分割で解消する。
+# 最初にあった6件は 2026-12-24 に分割を終え、例外は無い。
 import unittest
 from pathlib import Path
 
@@ -8,15 +9,8 @@ LIMIT = 1000
 # 既存の超過分だけを明示する。分割したら一覧から外すこと。
 # 一覧にあるのに1000行以下になった残存も失敗にして陳腐化を防ぐ。
 EXCEPTIONS = {}
-# テスト既存超過の天井（現在の行数）。天井超過・新規超過・陳腐化を失敗にする。
-TEST_EXCEPTIONS = {
-    'tests/test_accessibility_ui.py': 3231,
-    'tests/test_accessibility_ui_continued.py': 1086,
-    'tests/test_agent.py': 1086,
-    'tests/test_chat_ux.py': 1523,
-    'tests/test_delegation_session.py': 1336,
-    'tests/test_remote_ssh.py': 1022,
-}
+# テストの例外と天井（行数）。天井超過・新規超過・陳腐化を失敗にする。
+TEST_EXCEPTIONS = {}
 _EXTS = {'.py', '.js', '.css', '.html'}
 
 
