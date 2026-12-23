@@ -23,6 +23,7 @@ from .textutil import fit_text
 from .git_tools import GitTools, make_git_tools
 from .project_instructions import collect_instructions, require_instructions
 from .remote_service import RemoteService
+from .capability_settings_api import install_capability_settings
 from .remote_settings import (RemoteSettingsStore, SettingsError,
                               require_allowed_client, settings_summary)
 from .agent_server import AgentError
@@ -483,7 +484,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             ('remote-settings.js','application/javascript'),
             ('remote-settings-changes.js','application/javascript'),
             ('remote-settings-save.js','application/javascript'),
-            ('remote-settings-grants.js','application/javascript')):
+            ('remote-settings-grants.js','application/javascript'),
+            ('remote-permissions.js','application/javascript')):
         def _serve_static(_name=_name,_media=_media):
             return FileResponse(base/'static'/_name,media_type=_media)
         app.get('/static/'+_name)(_serve_static)
@@ -559,6 +561,15 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # X-Forwarded-For は偽装可能なため信頼しない（詳細はremote_settings側）。
     def _require_local_settings(request):
         _require_allowed_network(request)
+    def _apply_saved_config():
+        # 先に入れてから余りを消す。空にしてから入れると、その間に来た
+        # 要求が「拒否の設定なし」と判定してしまう。
+        merged=remote_settings.load_merged_config()
+        config.update(merged)
+        for key in [k for k in config if k not in merged]:config.pop(key,None)
+        return remote.reload(config)
+    # 許可の設定画面（§79）。拒否の判定は通さず、必ず画面から戻せるようにする。
+    install_capability_settings(app,db,config,remote_settings,remote._agents,_apply_saved_config,_audit_client)
     @app.get('/api/v1/remote/settings')
     def remote_settings_get(request:Request):
         _require_local_settings(request)
@@ -579,9 +590,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except SettingsError as e:raise HTTPException(400,str(e))
         # 保存後は再起動なしで反映する。config dictは他モジュールと共有
         # しているため、中身を差し替えて全体へ伝える。
-        merged=remote_settings.load_merged_config()
-        config.clear();config.update(merged)
-        status=remote.reload(config)
+        status=_apply_saved_config()
         remote_settings.audit('settings_saved',settings_summary(saved['remote']),client=_audit_client(request))
         return {'saved_to':saved['saved_to'],'backup':saved['backup'],
                 'remote':saved['remote'],'status':status}

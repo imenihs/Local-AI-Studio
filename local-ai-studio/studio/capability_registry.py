@@ -22,13 +22,14 @@
 # §70で主体×操作の確認付き許可（confirm）を共通判定へ足す。
 # 明示拒否が最優先で、次にconfirmation_requiredを返す。共通判定は
 # 呼出し引数のconfirmフラグを読まない。
+# §79で機能/操作スイッチの値にも期限（{"until": ISO8601}）を使えるようにする。
 """Capability registry: canonical operation descriptors for MCP entry points."""
 from .capability_principals import (current_principal_ids,
                                      principal_block_reasons,
                                      principal_confirm_reasons,
                                      principal_state)
 from .capability_resources import (JOB_ID_ALIASES,
-                                   WORKFLOW_ID_ALIASES,
+                                   WORKFLOW_ID_ALIASES, _until_state,
                                    resource_block_reasons,
                                    resource_ids_for_alias,
                                    resource_ids_for_job_request,
@@ -273,6 +274,29 @@ def _switch_map(dev, key):
     return raw, ''
 
 
+def _switch_values(values, known):
+    """スイッチの値を、停止中・期限切れ・不正に分ける（§57・§79）。
+
+    期限の解釈は資源×操作の拒否（§64）と同じにする。期限後は停止なし
+    として既存実効へ戻り、新規付与はしない。
+    """
+    state = {'disabled': [], 'invalid': [], 'expired': [], 'until': {}}
+    for key in sorted(k for k in values if k in known):
+        value = values[key]
+        if value is False:
+            state['disabled'].append(key)
+        elif isinstance(value, dict):
+            kind, until = _until_state(value)
+            if kind == 'active':
+                state['disabled'].append(key)
+                state['until'][key] = until
+            else:
+                state[kind].append(key)
+        elif value is not True:
+            state['invalid'].append(key)
+    return state
+
+
 def _switch_state(config):
     """機能/操作スイッチの実効状態をまとめる（§57）。
 
@@ -289,27 +313,18 @@ def _switch_state(config):
                       | set(_EXTRA_OPERATIONS.values()))
     known_operations = ({row[1] for row in _DESCRIPTORS}
                         | set(_EXTRA_OPERATIONS))
-    disabled_features, invalid_features = [], []
-    for key in sorted(features):
-        if key not in known_features:
-            continue
-        if features[key] is False:
-            disabled_features.append(key)
-        elif features[key] is not True:
-            invalid_features.append(key)
-    disabled_operations, invalid_operations = [], []
-    for key in sorted(operations):
-        if key not in known_operations:
-            continue
-        if operations[key] is False:
-            disabled_operations.append(key)
-        elif operations[key] is not True:
-            invalid_operations.append(key)
+    feature_state = _switch_values(features, known_features)
+    operation_state = _switch_values(operations, known_operations)
     return {
-        'disabled_features': disabled_features,
-        'disabled_operations': disabled_operations,
-        'invalid_features': invalid_features,
-        'invalid_operations': invalid_operations,
+        'disabled_features': feature_state['disabled'],
+        'disabled_operations': operation_state['disabled'],
+        'invalid_features': feature_state['invalid'],
+        'invalid_operations': operation_state['invalid'],
+        # 期限付きの停止（§79）。期限内のものは disabled_* にも入る。
+        'feature_until': feature_state['until'],
+        'operation_until': operation_state['until'],
+        'expired_features': feature_state['expired'],
+        'expired_operations': operation_state['expired'],
         'unknown_features': sorted(
             k for k in features if k not in known_features),
         'unknown_operations': sorted(
@@ -323,6 +338,10 @@ def _known_operations():
     return ({row[1] for row in _DESCRIPTORS} | set(_EXTRA_OPERATIONS))
 
 
+def _until_text(until):
+    return '（期限 ' + until + '）' if until else ''
+
+
 def _switch_block_reasons(state, row):
     """この入口を止めるスイッチ理由の一覧。状態読取は対象外。"""
     if row['alias'] in _SWITCH_EXEMPT:
@@ -331,14 +350,18 @@ def _switch_block_reasons(state, row):
     reasons.extend(state['map_errors'])
     if row['feature_id'] in state['disabled_features']:
         reasons.append('機能 ' + row['feature_id']
-                       + ' がcapability_featuresで無効化されています')
+                       + ' がcapability_featuresで無効化されています'
+                       + _until_text(state['feature_until'].get(
+                           row['feature_id'])))
     if row['feature_id'] in state['invalid_features']:
         reasons.append('機能 ' + row['feature_id']
                        + ' のcapability_features値が真偽でないため'
                        '実効は無効')
     if row['operation_id'] in state['disabled_operations']:
         reasons.append('操作 ' + row['operation_id']
-                       + ' がcapability_operationsで無効化されています')
+                       + ' がcapability_operationsで無効化されています'
+                       + _until_text(state['operation_until'].get(
+                           row['operation_id'])))
     if row['operation_id'] in state['invalid_operations']:
         reasons.append('操作 ' + row['operation_id']
                        + ' のcapability_operations値が真偽でないため'

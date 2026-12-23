@@ -206,6 +206,31 @@ class RemoteSettingsStore:
             data[key] = value
             return self._write_local_json(data)
 
+    def update_development(self, change):
+        """development の一部の項目だけを差し替える（§79）。
+
+        change には今の development を渡し、書き換える項目の辞書を受け取る。
+        値が None の項目は消す。change が None を返したら何も書かない。
+        読み取り・照合・書き込みを同じロックの中で行い、間に入った別の
+        保存を消さない。戻り値はバックアップ名（元のファイルが無ければ
+        空文字）、書かなかったときは None。
+        """
+        with self._lock:
+            data = self._read_json(self._local_path)
+            development = data.get('development')
+            development = dict(development) \
+                if isinstance(development, dict) else {}
+            values = change(dict(development))
+            if values is None:
+                return None
+            for key, value in values.items():
+                if value is None:
+                    development.pop(key, None)
+                else:
+                    development[key] = value
+            data['development'] = development
+            return self._write_local_json(data) or ''
+
     def _distributed_remote(self):
         """配布 config.json の development.remote を読むだけ（書き込まない）。
 

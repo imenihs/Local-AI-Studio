@@ -175,6 +175,10 @@ def required_category(path):
     if path == '/api/v1/admin/audit' or path.startswith(
             '/api/v1/admin/audit/'):
         return 'settings'
+    # 操作の許可（§79）。実ゲートは capability_settings_api 側で、adminの
+    # 個人ログインだけを通す（共有キーでは見ることもできない）。
+    if path == '/api/v1/admin/capabilities':
+        return 'settings'
     # モデル更新確認・ワンクリック更新（担当F）。数GB取得と生成停止を
     # 伴う管理操作のため設定系とし、admin 以外へは開かない。実ゲートは
     # model_updates_api 側（adminセッション／許可ネットワーク直接）。

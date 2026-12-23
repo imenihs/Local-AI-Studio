@@ -25,6 +25,7 @@
       <a href="#flow-github" data-panel="flow-github">GitHub</a>
       <span class="nav-label">管理</span>
       <a href="#settings" data-panel="settings">共通設定</a>
+      <a href="#permissions" data-panel="permissions">操作の許可</a>
       <a href="#resource-grants" data-panel="resource-grants">資源割当</a>
       <a href="#backup" data-panel="backup">バックアップ</a>
       <a href="#models" data-panel="models">モデル更新</a>
@@ -278,6 +279,38 @@
   <p class="note">変更後は画面上部の「設定を保存」で、SSH・エージェント・GitHub設定とまとめて保存します。資源割当は対象外で、「割当を保存」で別に保存します。</p>
   </div><p id="common-readonly" class="note" hidden>現在の権限では共通設定を変更できません。</p>
 </section>
+      <section id="permissions" class="remote-panel" aria-labelledby="permissions-heading">
+        <a class="panel-back" href="#status">← 概要へ戻る</a>
+  <h2 id="permissions-heading">操作の許可</h2>
+  <p class="sub">操作を止めたり、利用者や入口ごとに毎回確認を付けたりします。止めたものは、いつでもこの画面で戻せます。新しい許可を増やす画面ではありません。使えるのは、adminロールの利用者がログインしたときだけです。</p>
+  <pre id="permission-result" class="result" tabindex="0" role="status" aria-live="polite"></pre>
+  <button type="button" id="permission-reload">再読み込み</button>
+  <div id="permission-body" hidden>
+  <p id="permission-notice" class="note" role="status" hidden></p>
+  <div id="permission-dirty" class="dirty" role="status" aria-live="polite" hidden><div><span>未保存の変更</span><ul id="permission-changes" class="changes"></ul></div><div class="dirty-actions"><button type="button" id="permission-discard">変更を破棄</button><button type="button" id="permission-save" class="primary">許可の設定を保存</button></div></div>
+  <div class="step">
+    <h3>今の設定</h3>
+    <div id="permission-rules" class="table-scroll" tabindex="0" role="region" aria-label="今の設定（横スクロール可能）"></div>
+    <h3>設定を追加</h3>
+    <div class="fields">
+      <label>範囲 <select id="permission-scope"><option value="operation">操作を1つ止める</option><option value="feature">機能をまとめて止める</option><option value="resource">対象を決めて止める</option><option value="principal">利用者・入口を決めて制限する</option></select></label>
+      <label id="permission-target-field">対象 <select id="permission-target"></select></label>
+      <label id="permission-operation-field">操作 <select id="permission-operation"></select></label>
+      <label>効き方 <select id="permission-effect"><option value="deny">止める</option><option value="confirm">毎回確認する</option></select></label>
+      <label>期限（空なら、外すまで続く） <input id="permission-until" type="datetime-local"></label>
+    </div>
+    <p id="permission-confirm-note" class="note" hidden>チャットとMCPから頼むと、承認待ちになります。画面のボタンやAPIからは、理由を出して止まります。</p>
+    <p id="permission-git-note" class="note" hidden>同じリポジトリを別の名前でも登録しているときは、その名前も止めてください。片方だけでは、もう片方から実行できます。</p>
+    <button type="button" id="permission-add">一覧へ反映（未保存）</button>
+  </div>
+  <div class="step">
+    <h3>操作ごとの今の効き方</h3>
+    <p class="note">「止めていません」でも、役割・資源割当・共通設定の許可が無ければ使えません。</p>
+    <label>表示 <select id="permission-filter"><option value="limited">制限しているものだけ</option></select></label>
+    <div id="permission-operations" class="table-scroll" tabindex="0" role="region" aria-label="操作ごとの効き方（横スクロール可能）"></div>
+  </div>
+  </div>
+</section>
       <section id="resource-grants" class="remote-panel" aria-labelledby="grants-heading">
         <a class="panel-back" href="#status">← 概要へ戻る</a>
   <h2 id="grants-heading">資源割当</h2>
@@ -357,5 +390,6 @@
 <script src="static/remote-settings.js"></script>
 <script src="static/remote-settings-save.js"></script>
 <script src="static/remote-settings-grants.js"></script>
+<script src="static/remote-permissions.js"></script>
 </body>
 </html>

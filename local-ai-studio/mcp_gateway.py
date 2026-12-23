@@ -57,7 +57,8 @@ PUBLIC_PAGES = {'/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/static/remote-admin.js',
                 '/static/remote-settings-changes.js',
                 '/static/remote-settings-save.js',
-                '/static/remote-settings-grants.js'}
+                '/static/remote-settings-grants.js',
+                '/static/remote-permissions.js'}
 # auth はユーザログインの me/password 用。ユーザ管理(/api/auth/users)は中継を
 # 通っても Studio 側のローカル管理ゲート（許可NW直接+Origin）で落ちる。
 # remote は /remote 画面用。ユーザセッションはロール判定（chat不可、
@@ -67,7 +68,8 @@ WEB_RESOURCES = {'auth', 'chat', 'chats', 'continue-config', 'projects', 'render
 WEB_V1_RESOURCES = {'dev', 'remote', 'vram', 'delegate', 'verify'}
 # admin配下は画面が使う資源だけ狭く通す（将来のadmin経路を自動で開けない）。
 # 最終認可はStudio側ゲート（adminセッション／許可ネットワーク直接）。
-WEB_V1_ADMIN_RESOURCES = {'backup', 'resource-grants', 'audit', 'models'}
+WEB_V1_ADMIN_RESOURCES = {'backup', 'resource-grants', 'audit', 'models',
+                          'capabilities'}
 REQUEST_HEADERS = ('accept', 'content-type', 'mcp-protocol-version', 'origin')
 RESPONSE_HEADERS = (
     'allow', 'cache-control', 'content-disposition', 'content-encoding', 'content-length',

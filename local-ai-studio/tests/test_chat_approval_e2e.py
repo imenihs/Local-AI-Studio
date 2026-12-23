@@ -5,19 +5,12 @@
 用意するため、画面側の宣言漏れなどを見逃す（12-16〜12-23にあった）。
 模擬するのはモデルの応答だけで、push は一時リポジトリへ実際に行う。
 """
-import subprocess
-import tempfile
-import threading
-import time
 import unittest
 
-import uvicorn
-
-from tests.test_remote_browser import browser_path
 from tests import test_approvals_api
+from tests.live_browser import run_in_browser
+from tests.test_remote_browser import browser_path
 
-LOGIN = """fetch('/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},
- body:JSON.stringify({username:'root',password:'root-password'})}).then(()=>location.href='/')"""
 DRIVE = r"""(async()=>{
 const lines=[],log=t=>lines.push(t),sleep=ms=>new Promise(r=>setTimeout(r,ms)),q=s=>document.querySelector(s);
 async function until(f,name){for(let i=0;i<150;i++){try{const v=f();if(v)return v}catch(e){}await sleep(100)}throw Error('timeout '+name)}
@@ -66,75 +59,14 @@ class ChatApprovalEndToEndTest(unittest.TestCase):
                        'done': False}
             yield {'done': True, 'done_reason': 'stop'}
         case.m.infer = infer
-        done, result = threading.Event(), {}
 
-        async def served(scope, receive, send):
-            """実アプリの前で、操作用scriptの配布と結果の回収だけを足す。"""
-            path = scope.get('path', '')
-            if scope['type'] != 'http' or not (
-                    path == '/' or path.startswith('/__')):
-                return await case.m.app(scope, receive, send)
-            if path == '/':
-                async def add(message):
-                    if message['type'] == 'http.response.start':
-                        message['headers'] = [
-                            h for h in message['headers']
-                            if h[0].lower() != b'content-length']
-                    elif not message.get('more_body'):
-                        message = {**message, 'body': message.get(
-                            'body', b'')
-                            + b'<script src="/__drive.js"></script>'}
-                    await send(message)
-                return await case.m.app(scope, receive, add)
-            body = {'/__login': '<script src="/__login.js"></script>',
-                    '/__login.js': LOGIN, '/__drive.js': DRIVE}.get(path, '')
-            if path == '/__head':
-                same = case.remote_head() == case.git('rev-parse', 'HEAD')
-                body = 'pushed' if same else 'waiting'
-            if path == '/__done':
-                data, more = b'', True
-                while more:
-                    part = await receive()
-                    data += part.get('body', b'')
-                    more = part.get('more_body')
-                result['log'] = data.decode('utf-8', 'replace')
-                done.set()
-            kind = b'text/javascript' if path.endswith('.js') \
-                else b'text/html'
-            await send({'type': 'http.response.start', 'status': 200,
-                        'headers': [(b'content-type',
-                                     kind + b'; charset=utf-8')]})
-            await send({'type': 'http.response.body',
-                        'body': body.encode('utf-8')})
-
-        server = uvicorn.Server(uvicorn.Config(
-            served, host='127.0.0.1', port=0, log_level='error'))
-        thread = threading.Thread(target=server.run, daemon=True)
-        thread.start()
-        self.addCleanup(thread.join, 10)
-        self.addCleanup(setattr, server, 'should_exit', True)
-        for _ in range(200):
-            if server.started:
-                break
-            time.sleep(0.05)
-        port = server.servers[0].sockets[0].getsockname()[1]
-        profile = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
-        self.addCleanup(profile.cleanup)
-        process = subprocess.Popen(
-            [browser, '--headless', '--disable-gpu', '--no-first-run',
-             '--disable-extensions', '--disable-background-networking',
-             '--user-data-dir=' + profile.name, '--window-size=1280,900',
-             '--remote-debugging-port=0',
-             'http://127.0.0.1:%d/__login' % port],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        try:
-            finished = done.wait(60)
-        finally:
-            process.terminate()
-            process.wait(10)
-        self.assertTrue(finished, 'ブラウザから結果が返らない')
-        self.assertIn('E2E PASS', result['log'], result['log'])
-        self.assertNotIn('ERR ', result['log'])
+        def head():
+            same = case.remote_head() == case.git('rev-parse', 'HEAD')
+            return 'pushed' if same else 'waiting'
+        log = run_in_browser(self, browser, case.m.app, '/', DRIVE,
+                             {'/__head': head})
+        self.assertIn('E2E PASS', log, log)
+        self.assertNotIn('ERR ', log)
 
 
 if __name__ == '__main__':

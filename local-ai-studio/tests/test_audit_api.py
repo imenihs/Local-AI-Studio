@@ -15,6 +15,7 @@ from types import SimpleNamespace
 
 from fastapi import HTTPException
 
+from mcp_gateway import web_api_allowed
 from studio import user_auth
 from tests.static_text import read_static
 from studio.audit_api import (AuditSearchError, install_audit,
@@ -194,11 +195,10 @@ class AuditApiTest(unittest.TestCase):
         self.assertIn('truncated', js)
         # 中継経由でも画面が使えるよう、ゲートウェイ許可リストへ
         # admin/audit だけ狭く通す（admin配下全体は開けない）。
-        gateway = (static.parent / 'mcp_gateway.py').read_text(
-            encoding='utf-8')
-        self.assertIn(
-            "WEB_V1_ADMIN_RESOURCES = {'backup', 'resource-grants', "
-            "'audit', 'models'}", gateway)
+        # 中継は、画面が使う管理資源だけを通す。載せていない経路は閉じたまま。
+        self.assertTrue(web_api_allowed('/api/v1/admin/audit'))
+        self.assertFalse(web_api_allowed('/api/v1/admin/unlisted'))
+        self.assertFalse(web_api_allowed('/api/v1/admin'))
 
 
 if __name__ == '__main__':

@@ -14,6 +14,7 @@ from pathlib import Path
 
 import httpx
 
+from mcp_gateway import web_api_allowed
 from studio import user_auth
 from tests.static_text import read_static
 from studio.model_updates import (ModelUpdateError, ModelUpdateService,
@@ -403,9 +404,8 @@ class ApiContractTests(unittest.TestCase):
         self.assertNotIn('finalEvent.verify.response', js)
         # 中継経由でも画面が使えるよう、ゲートウェイ許可リストへ
         # admin/models だけ狭く通す（admin配下全体は開けない）。
-        gateway = (root / 'mcp_gateway.py').read_text(encoding='utf-8')
-        self.assertIn("'models'}", gateway)
-        self.assertIn('WEB_V1_ADMIN_RESOURCES', gateway)
+        self.assertTrue(web_api_allowed('/api/v1/admin/models/status'))
+        self.assertFalse(web_api_allowed('/api/v1/admin/unlisted'))
 
 
 if __name__ == '__main__':

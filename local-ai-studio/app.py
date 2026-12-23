@@ -129,7 +129,8 @@ PUBLIC_PAGES = ('/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/static/remote-admin.js',
                 '/static/remote-settings-changes.js',
                 '/static/remote-settings-save.js',
-                '/static/remote-settings-grants.js')
+                '/static/remote-settings-grants.js',
+                '/static/remote-permissions.js')
 # クライアントエージェントの polling 面だけは Studio API キーを要求せず、
 # ハンドラ側のエージェント固有トークン認証（integration._agent_auth）に
 # 委ねる。免除は実在する4経路の POST だけに絞り、管理面

@@ -16,7 +16,6 @@ TEST_EXCEPTIONS = {
     'tests/test_chat_ux.py': 1523,
     'tests/test_delegation_session.py': 1336,
     'tests/test_remote_ssh.py': 1022,
-    'tests/test_remote_ux.py': 1495,
 }
 _EXTS = {'.py', '.js', '.css', '.html'}
 
