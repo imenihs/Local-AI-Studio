@@ -40,6 +40,7 @@ import time
 
 from ..instruction_conflicts import (detect_instruction_conflicts,
                                     format_conflicts)
+from ..project_instructions import conflict_id
 from ..remote_ops import is_secret_path, mask_secrets, validate_relative_path
 from ..remote_ops.protocol import MAX_FILES_PER_OP, RemoteOpError
 
@@ -364,6 +365,10 @@ async def run_remote_verification(service, job_id, spec, scope, candidate,
                        for f in (local_instructions or {}).get('files', [])
                        if 'sha256' in f}
         remote_files = {e['path']: e['sha256'] for e in entries}
+        # 監督が判断した矛盾は、対象PCの指示書も同じ中身のときだけ通す（§84）。
+        decided = set((local_instructions or {}).get('decided') or ())
+        open_conflicts = [c for c in conflicts
+                          if conflict_id(c, remote_files) not in decided]
         result['instructions'] = {
             'missing': missing,
             'files': [{'path': e['path'], 'sha256': e['sha256'],
@@ -377,11 +382,11 @@ async def run_remote_verification(service, job_id, spec, scope, candidate,
                 'remote instruction file truncated; full rules could '
                 'not be verified')
             return finish('refused', 'remote instructions truncated')
-        if conflicts:
+        if open_conflicts:
             summary['status'] = 'refused'
             summary['error_message'] = (
                 'instruction conflicts detected on target: '
-                + format_conflicts(conflicts))
+                + format_conflicts(open_conflicts))
             return finish('refused', 'remote instruction conflicts')
         if remote_files != local_files:
             summary['status'] = 'refused'

@@ -69,6 +69,19 @@ def load_deleted(folder,files):
     if not isinstance(names,list) or any(n not in files for n in names):raise ValueError('Invalid manifest')
     return set(names)
 
+# 候補を作った後に変わった指示書（自律作業設計 §84）。古い規約で書いた候補を、
+# 新しい規約の上へそのまま反映しないため。記録の無い旧版の候補では確かめられない。
+def changed_rules(folder):
+    manifest=json.loads((folder/'manifest.json').read_text(encoding='utf-8'));top=manifest.get('instruction_root');files=manifest.get('project_instructions')
+    if not top or not isinstance(files,list):return []
+    known={str(f.get('path')).casefold() for f in files}
+    changed=[f['path'] for f in files if f.get('sha256') and digest(Path(top)/f['path'])!=f['sha256']]
+    for directory in manifest.get('instruction_directories',[]):
+        for name in ('CLAUDE.md','AGENTS.md','Agents.md'):
+            added=(Path(directory)/name).as_posix()
+            if added.casefold() not in known and (Path(top)/added).is_file():known.add(added.casefold());changed.append(added)
+    return changed
+
 # 候補の中身。残すファイルはハッシュ、消すファイルは None。どちらでもなければ None を返す。
 def candidate_state(candidate,files,deleted):
     hashes={n:digest(safe_path(candidate,n)) for n in files}
@@ -170,6 +183,8 @@ def promote(base,id,require_stopped=True):
         if digest(dst)!=old or (old is None and dst.exists()):raise RuntimeError('Source changed: '+name)
         if (new is None)!=(name in deleted) or (name in deleted and src.exists()) or approval['candidate_hashes'].get(name,'')!=new:raise RuntimeError('Candidate changed: '+name)
         if new!=old:changed.append(name)
+    rules=changed_rules(folder)
+    if rules:raise RuntimeError('候補を作った後に指示書が変わったため、反映していません: '+', '.join(rules)+'。この候補を継承した修正ジョブで、新しい指示書に合わせて作り直してください')
     # 記録を書く前に落ちた残りのバックアップは、元のファイルに触れていないので作り直す。
     backup=folder/'backup';backup.mkdir(exist_ok=True)
     for name in changed:

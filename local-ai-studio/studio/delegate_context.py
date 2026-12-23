@@ -117,7 +117,8 @@ class DelegateContextMixin:
         if instructions is not None:
             head.append(instructions['text']
                         + '\n（指示同士、または指示と依頼が矛盾する場合は、勝手に'
-                          '解釈して回答せず、矛盾箇所を明示して停止すること）')
+                          '解釈せず、矛盾箇所を明示し、影響する変更の提案を'
+                          '保留すること。影響しない部分は続けて答えること）')
         if files_section:
             head.append('【供給ファイル本文】根拠引用は [根拠: path] 形式。'
                         '形式の外にパスと行範囲だけを書いた表記は未照合'

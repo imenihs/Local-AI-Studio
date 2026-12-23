@@ -20,8 +20,8 @@ class DelegateRuntimeMixin:
     # workspace を明示した場合は対象プロジェクトの指示ファイル
     # （CLAUDE.md / AGENTS.md / Agents.md、files の親ディレクトリ分も
     # 含む）を収集してプロンプトへ注入し、SHA-256 を結果に記録する。
-    # 取得できない・矛盾する場合はモデルを呼ばずに停止する
-    # （require_instructions）。workspace 省略時は従来どおり規約注入なし。
+    # 矛盾や読めない指示書があっても調査は止めず、未解決の点を本文と結果へ
+    # 添える（note_unresolved）。workspace 省略時は従来どおり規約注入なし。
     # delegate 失敗の構造化結果。部分回答は成功時の answer と同じ呼び出し側へ
     # 返すものだが、エラー経路の秘匿処理（鍵の伏せ字）と上限は必ず通す。
     # partial_answer_retained は「この結果に partial_answer が入っている」意。

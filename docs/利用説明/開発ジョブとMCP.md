@@ -283,7 +283,8 @@ VS Code / Codex などの stdio MCP サーバーとして、実際の絶対パ�
   `delegate_test_design`（依頼文中の公開 URL は取得して本文を渡し、`web_sources` に返す。
   `workspace` を指定すると対象プロジェクトの `CLAUDE.md` / `AGENTS.md` / `Agents.md`
   （`files` の親ディレクトリ分を含む）を注入し、SHA-256 を `project_instructions` に返す。
-  取得できない・矛盾する場合はモデルを呼ばずにエラーで停止する。省略時は注入なし）
+  矛盾や読めない指示書があっても調査は続き、`project_instruction_unresolved` に出る。
+  省略時は注入なし）
 - ジョブ: `submit_development_job`, `submit_supervisor_patch`（§10）,
   `list_development_jobs`, `get_development_job`, `get_development_events`,
   `get_development_diff`, `read_candidate_source`, `retry_development_job`,
@@ -428,10 +429,16 @@ Ollama の自動オフロードを維持し、実測を根拠としない GPU �
 - 対象プロジェクトの `CLAUDE.md` / `AGENTS.md` / `Agents.md`（ルートと編集対象の
   親ディレクトリ）を読み、計画・実装・レビューのプロンプトへ注入する。
   SHA-256 は manifest と結果に記録される。見つからない場合はその旨を明示する。
-  肯定/否定・必須/禁止・数値・形式の決定的な矛盾は機械検出し、ジョブと
-  delegateはモデル呼び出し前に停止する。同義語や文脈依存の意味的矛盾は
-  検出保証の対象外で、`none_detected` は矛盾なしを意味しない。
-  Local AI Studio 専用の文書を対象プロジェクトへ生成しない。指示ファイルは
+  肯定/否定・必須/禁止・数値・形式の矛盾は機械で見つける。言い換えや文脈による
+  矛盾は見つけられず、`none_detected` は矛盾なしを意味しない。
+- 指示書に矛盾や読めないものがあると、ジョブは変更を保留して失敗になる。進め方:
+  1. エラーに出た番号と場所を見て、対象の指示書を読む。
+  2. どちらに従うかを決め、`instruction_decisions` に
+     `[{"id": "番号", "decision": "判断と理由"}]` を付けて出し直す。
+     `/dev` では「再試行設定」の「指示書の判断」に `番号: 判断と理由` と書く。
+  3. 候補ができたら、判断と差分を見て承認する（自動反映はできない）。
+- 候補を作った後に指示書が変わると、正式反映は断られる。候補を継承して作り直す。
+- Local AI Studio 専用の文書を対象プロジェクトへ生成しない。指示ファイルは
   候補・承認・実行の安全境界（設計ID A/H/J/M）を上書きできない。
 - 編集対象は PHP・TypeScript・SQL・Makefile 等、一般的なテキストソースに対応。
   秘密ファイル等の除外は従来どおり。

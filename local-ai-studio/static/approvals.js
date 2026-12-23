@@ -5,7 +5,7 @@ const Approvals=(()=>{
     const TOOL_LABELS={git_push:'リモートへ送信（git push）',git_commit:'コミット（git commit）',git_fetch:'リモートから取得（git fetch）',git_pull:'リモートの変更を取り込み（git pull）',
         approve_candidate_job:'候補を正式反映',reject_candidate_job:'候補を却下',submit_development_job:'開発ジョブを投入',submit_candidate_patch:'候補パッチを投入',
         retry_development_job:'ジョブを再試行',run_candidate_tests:'候補のテストを実行',ssh_operation:'SSH対象での操作'};
-    const FIELD_LABELS={workspace:'プロジェクト',target:'SSH対象',operation:'操作',impact:'影響',goal:'目的',files:'対象ファイル',new_files:'新規ファイル',deleted_files:'消すファイル',paths:'対象ファイル',
+    const FIELD_LABELS={workspace:'プロジェクト',target:'SSH対象',operation:'操作',impact:'影響',goal:'目的',files:'対象ファイル',new_files:'新規ファイル',deleted_files:'消すファイル',instruction_decisions:'指示書の判断',paths:'対象ファイル',
         patch_files:'変更するファイル',message:'メッセージ',id:'ジョブID',job_id:'ジョブID',parent_job_id:'継承元ジョブ',test_profile:'テスト',scope:'範囲',reason:'理由',
         changed_files:'変更ファイル',diff_summary_text:'差分の規模',verification_status:'検証',regressions_status:'回帰試験',base_sha:'基準コミット',params:'指定',
         file_paths:'書き込むファイル',args:'引数',branch:'ブランチ',head:'現在のコミット',upstream:'送り先ブランチ',remote_url:'送り先',repository:'リポジトリ'};

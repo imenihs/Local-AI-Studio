@@ -10,8 +10,7 @@ import asyncio, difflib, json, re, subprocess, time
 from contextlib import closing
 from ..delegation import apply_edits, edit_prompt, parse_object
 from ..history import History
-from ..instruction_conflicts import format_conflicts
-from ..project_instructions import collect_instructions
+from ..project_instructions import collect_instructions, instruction_scope, require_decided
 from ..promotion import _git
 from ..telemetry import Trace, current
 from ..test_runner import (resolve_test_profile, run_test_profile,
@@ -224,13 +223,12 @@ class JobRunnerMixin:
             # 対象プロジェクトの指示ファイル（CLAUDE.md等）を収集し、ハッシュを
             # 記録する。どの規約で編集したかを後から検証できるようにするため。
             removing=req.get('deleted_files',[]);moved={}
-            instructions=collect_instructions(root,[*req['files'],*removing])
-            self.events_store.add(id,'project_instructions',workspace=req.get('workspace','self'),missing=instructions['missing'],conflict_check=instructions.get('conflict_check'),conflicts=instructions.get('conflicts',[]),files=[{k:f[k] for k in ('path','sha256','truncated') if k in f} for f in instructions['files']])
-            # 機械的に検出できる指示矛盾がある場合はモデルを呼ばず停止する。
-            # どちらを優先すべきか推測で決めない。missing は従来どおり
-            # 明示して続行し、意味的矛盾の未検出は結果に残す。
-            if instructions.get('conflicts'):
-                raise ValueError('指示ファイル間に矛盾を検出したため停止します: '+format_conflicts(instructions['conflicts'])+'。指示ファイルを整えてから再投入してください')
+            rules_root,rule_paths=instruction_scope(self.config,self.base,root,[*req['files'],*removing])
+            instructions=collect_instructions(rules_root,rule_paths)
+            self.events_store.add(id,'project_instructions',workspace=req.get('workspace','self'),missing=instructions['missing'],state=instructions['state'],conflict_check=instructions['conflict_check'],conflicts=instructions['conflicts'],unresolved=instructions['unresolved'],files=[{k:f[k] for k in ('path','sha256','scope','truncated','error') if k in f} for f in instructions['files']])
+            # 読めない指示書や、判断の無い矛盾があれば、モデルを呼ばずに変更を保留する。
+            # 規約が無いだけなら続ける。意味の矛盾は機械では見つけられない（§84）。
+            instructions=require_decided(instructions,req.get('instruction_decisions'))
             snapshot=None
             if self_job:snapshot_self(root,candidate,self.config)
             elif project_job:snapshot_self(self.base,test_candidate,self.config)
@@ -268,7 +266,7 @@ class JobRunnerMixin:
                 # 写しに入っている分も含めて候補から消す。改名の元になる中身は控える。
                 if name in deletes:moved[name]=raw;dest.unlink(missing_ok=True);continue
                 dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
-            (folder/'manifest.json').write_text(json.dumps({'root':str(root),'workspace':req.get('workspace','self'),'files':manifest,'deleted':sorted(deletes),'source_revision':await asyncio.to_thread(source_revision,root),'parent_job_id':req.get('parent_job_id'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instruction_conflicts':instructions.get('conflicts',[]),'snapshot':snapshot},indent=2),encoding='utf-8')
+            (folder/'manifest.json').write_text(json.dumps({'root':str(root),'workspace':req.get('workspace','self'),'files':manifest,'deleted':sorted(deletes),'source_revision':await asyncio.to_thread(source_revision,root),'parent_job_id':req.get('parent_job_id'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instruction_conflicts':instructions['conflicts'],'instruction_root':str(rules_root),'instruction_directories':instructions['searched'],'snapshot':snapshot},indent=2),encoding='utf-8')
             history=await asyncio.to_thread(History,folder,self.config.get('development',{}).get('candidate_git',True))
             await asyncio.to_thread(history.commit,root,[n for n in scope if manifest[n] is not None],'基準ソース')
             self.events_store.add(id,'git_checkpoint',**(await asyncio.to_thread(history.report)))
@@ -426,7 +424,7 @@ class JobRunnerMixin:
                 else:
                     self.update(id,stage='remote_verification')
                     # 比較対象は候補範囲全体（継承ファイルの親ディレクトリ分も含む）。
-                    remote_result=await run_remote_verification(self.remote_service,id,req['remote'],scope,candidate,manifest,collect_instructions(root,scope),lambda kind,**kw:self.events_store.add(id,kind,**kw))
+                    remote_result=await run_remote_verification(self.remote_service,id,req['remote'],scope,candidate,manifest,{**collect_instructions(root,scope),'decided':[a['id'] for a in instructions['applied']]},lambda kind,**kw:self.events_store.add(id,kind,**kw))
                 verification['remote']=remote_result
                 if remote_result['status']!='pass':
                     verification['status']='fail'
@@ -437,7 +435,7 @@ class JobRunnerMixin:
                     review=await self.call(id,'review','独立レビュー。要求:'+goal+'\n受入条件:'+test_plan+'\n'+rules+'\n変更差分（抜粋）:\n'+diff[:12000]+'\n検証:'+json.dumps(verification,ensure_ascii=False)[:3000]+'\n未確認事項と問題を明示。');review_status='completed'
                 except (ValueError,RuntimeError) as e:review=self.events_store.clean(str(e));review_status='failed_external_review_required'
             with closing(self.db()) as c:model_steps=c.execute('SELECT COUNT(*) FROM agent_steps WHERE job_id=?',(id,)).fetchone()[0]
-            result={'plan':plan,'test_plan':test_plan,'files':[x['file'] for x in changes],'diff_chars':len(diff),'verification':verification,'review':review,'review_status':review_status,'degraded_steps':degraded,'candidate':str(candidate),'diff_preview':diff[:12000],'candidate_hashes':{n:None if n in deletes else digest((candidate/n).read_bytes()) for n in scope},'deleted_files':sorted(deletes),'source_revision':json.loads((folder/'manifest.json').read_text(encoding='utf-8'))['source_revision'],'diff_hash':digest(diff.encode('utf-8')),'git':await asyncio.to_thread(history.report),'parent_job_id':req.get('parent_job_id'),'deterministic':deterministic,'model_used':model_steps>0,'parent_reconciliation':reconciliation,'workspace':req.get('workspace','self'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instructions_missing':instructions['missing'],'project_instruction_conflicts':instructions.get('conflicts',[]),'project_instruction_conflict_check':instructions.get('conflict_check'),'remote_verification':remote_result,'snapshot':snapshot}
+            result={'plan':plan,'test_plan':test_plan,'files':[x['file'] for x in changes],'diff_chars':len(diff),'verification':verification,'review':review,'review_status':review_status,'degraded_steps':degraded,'candidate':str(candidate),'diff_preview':diff[:12000],'candidate_hashes':{n:None if n in deletes else digest((candidate/n).read_bytes()) for n in scope},'deleted_files':sorted(deletes),'source_revision':json.loads((folder/'manifest.json').read_text(encoding='utf-8'))['source_revision'],'diff_hash':digest(diff.encode('utf-8')),'git':await asyncio.to_thread(history.report),'parent_job_id':req.get('parent_job_id'),'deterministic':deterministic,'model_used':model_steps>0,'parent_reconciliation':reconciliation,'workspace':req.get('workspace','self'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instructions_missing':instructions['missing'],'project_instruction_conflicts':instructions['conflicts'],'project_instruction_conflict_check':instructions['conflict_check'],'project_instruction_state':instructions['state'],'project_instruction_unresolved':instructions['unresolved'],'project_instruction_decisions':instructions['applied'],'remote_verification':remote_result,'snapshot':snapshot}
             # 終端は needs_review か failed のどちらか。ここで実ソースへの
             # 反映は決して行わず、最終判断は差分を見た人間側に残す。
             status='needs_review' if verification['status']!='fail' else 'failed'

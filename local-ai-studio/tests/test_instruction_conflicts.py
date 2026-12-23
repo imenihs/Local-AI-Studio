@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""指示ファイル矛盾の機械的検出と、ジョブ／delegate停止への組み込み。
+"""指示ファイル矛盾の機械的検出と、ジョブの保留への組み込み。
 
 検出できるのは対象が完全一致する明示的肯定・否定、必須・禁止、
 数値上限・下限・固定値、形式指定の相違だけ。同義語や文脈依存の
@@ -15,7 +15,7 @@ from pathlib import Path
 
 from studio.instruction_conflicts import detect_instruction_conflicts
 from studio.jobs import Jobs
-from studio.project_instructions import collect_instructions, require_instructions
+from studio.project_instructions import collect_instructions, require_decided
 
 
 def entries(*pairs):
@@ -119,8 +119,8 @@ class CollectAndRequireTest(unittest.TestCase):
             result = collect_instructions(root, ['src/a.py'])
             self.assertEqual(result['conflict_check'], 'detected')
             self.assertEqual(len(result['conflicts']), 1)
-            with self.assertRaisesRegex(ValueError, '矛盾を検出'):
-                require_instructions(result, 'project')
+            with self.assertRaisesRegex(ValueError, '変更を保留'):
+                require_decided(result)
 
     def test_missing_and_none_detected_status(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -132,7 +132,7 @@ class CollectAndRequireTest(unittest.TestCase):
             result = collect_instructions(root, ['a.py'])
             self.assertEqual(result['conflict_check'], 'none_detected')
             self.assertEqual(result['conflicts'], [])
-            require_instructions(result, 'project')
+            require_decided(result)
 
 
 class JobInstructionConflictTest(unittest.TestCase):
@@ -183,7 +183,7 @@ class JobInstructionConflictTest(unittest.TestCase):
 
         row = asyncio.run(scenario())
         self.assertEqual(row['status'], 'failed', row)
-        self.assertIn('矛盾', row['error'])
+        self.assertIn('変更を保留', row['error'])
         self.assertIn('CLAUDE.md:1', row['error'])
         self.assertIn('src/AGENTS.md:1', row['error'])
         self.assertEqual(self.prompts, [])

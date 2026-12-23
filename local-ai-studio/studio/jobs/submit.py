@@ -10,6 +10,7 @@ from contextlib import closing
 from ..delegation import apply_edits
 from ..full_regression import is_docs_only
 from ..permission_status import effective_permission
+from ..project_instructions import check_decisions
 from ..test_runner import resolve_test_profile
 from ..tool_lanes import admission, can_spawn, spawn
 from ..remote_ops.protocol import MAX_FILES_PER_OP
@@ -89,7 +90,7 @@ class JobSubmitMixin:
         cfg=self.config.get('development',{})
         if not cfg.get('enabled',False):raise ValueError('Development disabled; enable locally in config.json')
         if not isinstance(request,dict):raise ValueError('Expected object')
-        if set(request)-{'goal','files','new_files','deleted_files','workspace','mode','plan','acceptance','ranges','patches','local_review','parent_job_id','client_request_id','retry_of','test_profile','full_regression','verification_level','auto_promote','remote','model','thinking'}:raise ValueError('Unknown development request field')
+        if set(request)-{'goal','files','new_files','deleted_files','instruction_decisions','workspace','mode','plan','acceptance','ranges','patches','local_review','parent_job_id','client_request_id','retry_of','test_profile','full_regression','verification_level','auto_promote','remote','model','thinking'}:raise ValueError('Unknown development request field')
         if len(json.dumps(request,ensure_ascii=False).encode('utf-8'))>1_500_000:raise ValueError('Development request too large')
         # 冪等キー: 同一キー・同一内容の再送は既存ジョブを返し、二重実行を防ぐ。
         # 同一キーで内容が違う場合は、取り違えとして明示的に拒否する。
@@ -120,6 +121,7 @@ class JobSubmitMixin:
         if deterministic and not self.deterministic_patch_enabled():raise ValueError('Deterministic supervisor patch disabled locally; enable development.allow_deterministic_patch in local config')
         files=[safe_name(x) for x in files];new_files=[safe_name(x) for x in new_files];deleted=[safe_name(x) for x in deleted]
         if deleted:self._check_deletion(mode,workspace)
+        decisions=check_decisions(request.get('instruction_decisions',[]))
         # project ワークスペース (プロジェクトルート) は start.bat / CLAUDE.md /
         # docs 等のルート側ファイル用。本体配下は self 経由に限定し、回帰保護と
         # スナップショット検証を迂回する経路を作らない。
@@ -232,6 +234,10 @@ class JobSubmitMixin:
         request={'goal':goal,'files':files+new_files,'new_files':new_files,'workspace':workspace,'mode':mode,'plan':plan,'acceptance':acceptance,'ranges':ranges,'local_review':review,'base_hashes':base_hashes,'parent_job_id':parent_id,'test_profile':resolved_profile['name'] if resolved_profile else None,'full_regression':full_regression,'verification_level':verification_level,'auto_promote':auto_promote,'model':request.get('model'),'thinking':request.get('thinking')}
         if mode in PATCH_MODES:request['patches']=patches
         if deleted:request['deleted_files']=deleted
+        if decisions:
+            # 指示書の矛盾をAIが判断した候補は、人がその判断も見てから反映する（§84）。
+            if auto_promote:raise ValueError('instruction_decisions を付けた候補は auto_promote にできません。判断と差分を見て承認してください')
+            request['instruction_decisions']=decisions
         if remote_spec is not None:request['remote']=remote_spec
         if retry_of:request['retry_of']=retry_of
         if owner_id is not None:

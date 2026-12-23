@@ -16,6 +16,7 @@ from contextlib import ExitStack
 from pathlib import Path
 
 from studio.jobs import Jobs
+from studio.project_instructions import collect_instructions
 from studio.jobs.remote_verify import (normalize_remote_spec,
                                       run_remote_verification)
 from studio.remote_service import RemoteService
@@ -248,6 +249,31 @@ class RemoteJobTest(unittest.TestCase):
                     'refused')
                 self.assertNotIn('apply_files',
                                  [c['operation'] for c in self.fake.calls])
+
+    def test_decided_conflict_passes_only_for_the_same_rules(self):
+        # 監督が判断した矛盾（§84）は、対象PCの指示書も同じ中身なら通す。
+        def entry(path, text):
+            return {'path': path, 'content': text, 'sha256': sha(text),
+                    'truncated': False}
+        rules = [entry('CLAUDE.md', 'タブ文字を使うこと\n'),
+                 entry('src/AGENTS.md', 'タブ文字は禁止\n')]
+        for rule in rules:
+            (self.project / rule['path']).write_bytes(
+                rule['content'].encode('utf-8'))
+        ident = collect_instructions(
+            self.project, ['src/a.py'])['unresolved'][0]['id']
+        changed = [rules[0], entry('src/AGENTS.md', 'タブ文字は禁止\n追記\n')]
+        for remote, status in ((rules, 'pass'), (changed, 'refused')):
+            with self.subTest(status=status):
+                self.fake = FakeRemoteService(instructions=remote)
+                jobs = Jobs(self.db, self.base, self.config, self.ask,
+                            remote_service=self.fake)
+                row = self.run_job(self.request(instruction_decisions=[
+                    {'id': ident, 'decision': 'src/AGENTS.md に従う'}]),
+                    jobs=jobs)
+                self.assertEqual(
+                    row['result']['remote_verification']['status'], status,
+                    row)
 
     def test_local_failure_skips_remote_as_not_executed(self):
         req = self.request(patches={'src/a.py': {'edits': [

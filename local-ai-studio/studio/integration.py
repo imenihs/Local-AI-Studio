@@ -22,7 +22,6 @@ from . import web_sources
 from .textutil import fit_text
 from .git_targets import GitTargets, git_block_reasons, judge_git
 from .git_tools import GitTools, make_git_tools
-from .project_instructions import collect_instructions, require_instructions
 from .remote_service import RemoteService
 from .capability_settings_api import install_capability_settings
 from .remote_settings import (RemoteSettingsStore, SettingsError,

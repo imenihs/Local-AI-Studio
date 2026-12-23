@@ -24,7 +24,8 @@ from .delegation_session import (EXTENSION_RATIO, ResourceWaitTimeout,
                                  manifest_summary,
                                  parse_file_spec, resource_wait_limit,
                                  resolve_budget, validate_coverage)
-from .project_instructions import collect_instructions, require_instructions
+from .project_instructions import (collect_instructions, instruction_scope,
+                                   note_unresolved)
 from .budget_guidance import outcome_prompt
 from .capability_principals import current_owner_scope
 from .delegate_context import DelegateContextMixin
@@ -74,30 +75,9 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 'work_sessions': self._work_sessions.record_health()}
 
     def _instruction_scope(self, root, file_specs):
-        """指示書探索の起点を決める。入れ子ワークスペースは親の規約を継ぐ。
-
-        self（アプリ本体）は project（プロジェクトルート）の内側にあり、
-        CLAUDE.md は親側にある。登録済みワークスペースのうち対象ルートを
-        含む最も浅いものを起点にし、files はその相対パスへ直す。これで
-        self 指定でも project 指定でも同じ指示書が注入される。登録外の
-        親ディレクトリへは広げない（安全境界は登録範囲のまま）。
-        """
-        root = Path(root).resolve()
-        registered = self.config.get('development', {}).get('workspaces', {})
-        candidates = []
-        if isinstance(registered, dict):
-            for value in registered.values():
-                cand = Path(value)
-                if not cand.is_absolute():
-                    cand = Path(self.base) / cand
-                cand = cand.resolve()
-                if cand == root or cand in root.parents:
-                    candidates.append(cand)
-        scope = min(candidates, key=lambda c: len(c.parts)) if candidates else root
-        prefix = root.relative_to(scope).as_posix()
-        paths = [(f'{prefix}/{path}' if prefix != '.' else path)
-                 for path, _s, _e in file_specs]
-        return scope, paths
+        """指示書探索の起点を決める（実体は project_instructions）。"""
+        return instruction_scope(self.config, self.base, root,
+                                 [path for path, _s, _e in file_specs])
 
 
 
@@ -221,9 +201,9 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 raise ValueError(
                     'files must be workspace-relative paths (optionally path:start-end)')
             root = self.jobs.workspace_root(workspace)
-            instructions = require_instructions(
-                collect_instructions(*self._instruction_scope(root, file_specs)),
-                workspace=workspace)
+            # 調査は止めない。未解決の点は本文へ添え、結果でも返す（§84）。
+            instructions = note_unresolved(collect_instructions(
+                *self._instruction_scope(root, file_specs)))
         # 継続時は前回セッションの却下理由・部分回答を文脈へ含める（T-06）。
         previous = None
         claim_token = None
@@ -594,7 +574,9 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 'project_instructions': instructions['files'],
                 'project_instructions_missing': instructions['missing'],
                 'project_instruction_conflicts': instructions.get('conflicts', []),
-                'project_instruction_conflict_check': instructions.get('conflict_check')})
+                'project_instruction_conflict_check': instructions.get('conflict_check'),
+                'project_instruction_state': instructions['state'],
+                'project_instruction_unresolved': instructions['unresolved']})
         # 取消が先に確定していたら最終状態を上書きしない（§31）。
         saved = self._sessions.update_if_status(
             sid, 'running', status=final_status, phase=envelope['phase'],

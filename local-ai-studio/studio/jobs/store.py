@@ -224,6 +224,7 @@ class JobStoreMixin:
         if result.get('failure_kind')=='step_timeout':return '役割別の処理期限を超過。対象ステップと最終モデル活動を確認してから手動再試行。'
         if result.get('failure_kind')=='job_timeout':return 'ジョブ全体の実行時間上限を超過。最終候補とイベントを確認してから手動再試行。'
         if status=='needs_review':return '変更差分タブで差分を確認し、問題なければ「正式反映」ボタンで承認できます（許可ネットワーク直接アクセス、またはadminログイン時）。候補を継承する場合は parent_job_id を指定してください。'
+        if '指示書に未解決の点' in error:return '対象の指示書を読んで、どちらに従うかを決めてください。「再試行設定」の「指示書の判断」に、エラーに出ている番号と判断を書くと、続きから作り直せます。読めない指示書は、先に直してください。'
         if 'remote verification' in error.lower():return 'リモート検証が合格していないため候補は未承認。検証タブのリモート結果（段階・保持worktree）を確認し、原因を直してから再試行してください。'
         if status=='interrupted':return 'Inspect candidate/checkpoint; retry with explicit request after restart. No silent resume.'
         if status=='cancelled':return 'Inspect partial diff; submit a fresh bounded job if needed.'

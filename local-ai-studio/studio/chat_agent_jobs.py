@@ -20,7 +20,9 @@ class JobSubmitMixin:
         self._parent_workspace(scope, level, parent_id, workspace)
         summary = {'workspace': workspace, 'goal': goal, 'files': files,
                    'new_files': new_files, 'parent_job_id': parent_id,
-                   'test_profile': args.get('test_profile')}
+                   'test_profile': args.get('test_profile'),
+                   'instruction_decisions': args.get(
+                       'instruction_decisions', [])}
         pending = self._operator_confirmation(
             scope, level, args, turn, 'submit_development_job', summary)
         if pending is not None:
@@ -34,6 +36,8 @@ class JobSubmitMixin:
             payload['parent_job_id'] = parent_id
         if args.get('test_profile'):
             payload['test_profile'] = args['test_profile']
+        if args.get('instruction_decisions'):
+            payload['instruction_decisions'] = args['instruction_decisions']
         owner_id = scope.owner_id if level == 'operator' else None
         result = self.jobs.submit(payload, owner_id=owner_id)
         return {**result, 'workspace': workspace,
@@ -59,7 +63,9 @@ class JobSubmitMixin:
         summary = {'workspace': workspace, 'goal': goal, 'files': files,
                    'new_files': new_files, 'parent_job_id': parent_id,
                    'deleted_files': deleted,
-                   'patch_files': sorted(patches)}
+                   'patch_files': sorted(patches),
+                   'instruction_decisions': args.get(
+                       'instruction_decisions', [])}
         pending = self._operator_confirmation(
             scope, level, args, turn, 'submit_candidate_patch', summary)
         if pending is not None:
@@ -72,6 +78,8 @@ class JobSubmitMixin:
             payload['deleted_files'] = deleted
         if parent_id:
             payload['parent_job_id'] = parent_id
+        if args.get('instruction_decisions'):
+            payload['instruction_decisions'] = args['instruction_decisions']
         owner_id = scope.owner_id if level == 'operator' else None
         result = self.jobs.submit(payload, owner_id=owner_id)
         return {**result, 'workspace': workspace,

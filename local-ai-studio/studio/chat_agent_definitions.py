@@ -112,6 +112,10 @@ def _schema(properties, required=()):
 _S = {'type': 'string'}
 _I = {'type': 'integer'}
 _B = {'type': 'boolean'}
+# 指示書の未解決点で保留されたとき、どちらに従うかをAIが決めて渡す（§84）。
+_DECISIONS = {'type': 'array', 'items': {
+    'type': 'object', 'properties': {'id': _S, 'decision': _S},
+    'required': ['id', 'decision'], 'additionalProperties': False}}
 # Ollama ネイティブ形式のツール定義。説明はモデル向けに簡潔にし、
 # 権限・上限の実判定は実行側で行う（説明文は安全境界ではない）。
 TOOL_DEFINITIONS = {
@@ -153,11 +157,14 @@ TOOL_DEFINITIONS = {
         'goal は目的と受け入れ条件、files は編集対象の既存ファイル、'
         'new_files は新規作成ファイル。parent_job_id を付けると前候補を'
         '継承した修正指示ジョブになる。test_profile は登録済み固定'
-        'プロファイル名のみ。confirmation_required が返ったら未実行で、'
+        'プロファイル名のみ。指示書の未解決点で保留されたジョブは、指示書を'
+        '読んで判断し、instruction_decisions に番号と理由を付けて投入し直す。'
+        'confirmation_required が返ったら未実行で、'
         '承認カードでの本人の決定を待つ。',
         _schema({'goal': _S, 'files': {'type': 'array', 'items': _S},
                  'new_files': {'type': 'array', 'items': _S},
                  'workspace': _S, 'parent_job_id': _S,
+                 'instruction_decisions': _DECISIONS,
                  'test_profile': _S}, ('goal', 'files'))),
     'read_candidate_source': (
         '候補ジョブの候補内ファイルの指定行範囲を読む（最大400行、読み取り専用）。',
@@ -175,6 +182,7 @@ TOOL_DEFINITIONS = {
         _schema({'goal': _S, 'files': {'type': 'array', 'items': _S},
                  'new_files': {'type': 'array', 'items': _S},
                  'deleted_files': {'type': 'array', 'items': _S},
+                 'instruction_decisions': _DECISIONS,
                  'workspace': _S, 'parent_job_id': _S,
                  'patches': {'type': 'object', 'additionalProperties': {
                      'type': 'object',

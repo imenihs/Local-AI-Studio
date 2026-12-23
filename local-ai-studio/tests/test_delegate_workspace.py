@@ -2,8 +2,8 @@
 """delegate_* のワークスペース引数と対象プロジェクト指示書の注入。
 
 workspace 明示時は CLAUDE.md / AGENTS.md / Agents.md を収集して
-プロンプトへ注入し、SHA-256 を結果に記録する。取得失敗・矛盾時は
-モデルを呼ばずに停止する。省略時は従来どおり注入なし。
+プロンプトへ注入し、SHA-256 を結果に記録する。矛盾や読めない指示書が
+あっても調査は止めず、未解決の点を添える（§84）。省略時は従来どおり注入なし。
 """
 import asyncio
 import hashlib
@@ -17,41 +17,44 @@ from pathlib import Path
 from studio.delegation import (classify_delegate_failure,
                                delegate_failure_message,
                                record_partial_answer)
-from studio.project_instructions import collect_instructions, require_instructions
+from studio.project_instructions import collect_instructions, note_unresolved
 
 
-class RequireInstructionsTest(unittest.TestCase):
-    def test_missing_proceeds_error_truncated_and_conflict_stop(self):
+class NoteUnresolvedTest(unittest.TestCase):
+    def test_investigation_continues_with_the_open_points(self):
+        # 調査は止めない。何が未解決かを、本文と結果の両方へ残す。
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            # G/K: 探索完了で規約なしは停止せず、状態を明示して続行する。
-            result = require_instructions(
-                collect_instructions(root, []), 'empty')
-            self.assertEqual(result['instruction_state'], 'none')
+            result = note_unresolved(collect_instructions(root, []))
+            self.assertEqual(result['state'], 'complete_none')
             self.assertIn('対象規約なし', result['text'])
             (root / 'CLAUDE.md').write_text('規約A\n', encoding='utf-8')
             (root / 'AGENTS.md').write_text('規約B\n', encoding='utf-8')
-            with self.assertRaisesRegex(ValueError, '内容の異なる指示ファイル'):
-                require_instructions(collect_instructions(root, []), 'conflict')
-            # 内容が同一なら矛盾なし。
+            result = note_unresolved(collect_instructions(root, []))
+            self.assertEqual([u['kind'] for u in result['unresolved']],
+                             ['different'])
+            self.assertIn('内容の違う指示書', result['text'])
+            self.assertIn('影響しない調査や回答は続ける', result['text'])
+            # 内容が同一なら未解決の点は無い。
             (root / 'AGENTS.md').write_text('規約A\n', encoding='utf-8')
-            require_instructions(collect_instructions(root, []), 'same')
-            # 親子ディレクトリ間の相違は階層として許容する。
+            result = note_unresolved(collect_instructions(root, []))
+            self.assertEqual((result['state'], result['unresolved']),
+                             ('complete_present', []))
+            # 親子ディレクトリ間の相違は階層として許容し、近い順が分かる。
             (root / 'src').mkdir()
             (root / 'src' / 'AGENTS.md').write_text('src規約\n', encoding='utf-8')
-            result = require_instructions(
-                collect_instructions(root, ['src/a.py']), 'project')
-            self.assertEqual([f['path'] for f in result['files']],
-                             ['CLAUDE.md', 'AGENTS.md', 'src/AGENTS.md'])
-        # error / truncated は収集結果を直接渡して判定だけ確認する。
-        with self.assertRaisesRegex(ValueError, 'unreadable'):
-            require_instructions({'missing': False, 'files': [
-                {'path': 'CLAUDE.md', 'error': 'unreadable: x'}]}, 'w')
-        with self.assertRaisesRegex(ValueError, '全文を読めていない'):
-            require_instructions({'missing': False, 'files': [
-                {'path': 'CLAUDE.md', 'sha256': 'a' * 64,
-                 'truncated': True}]}, 'w')
-
+            result = collect_instructions(root, ['src/a.py'])
+            self.assertEqual([(f['path'], f['scope'], f['order'])
+                              for f in result['files']],
+                             [('CLAUDE.md', '.', 0), ('AGENTS.md', '.', 1),
+                              ('src/AGENTS.md', 'src', 2)])
+            self.assertEqual(result['unresolved'], [])
+            # 全文を渡せていないことも、規約が無いこととは区別する。
+            (root / 'CLAUDE.md').write_text('長' * 100, encoding='utf-8')
+            result = note_unresolved(collect_instructions(
+                root, [], max_total_chars=10))
+            self.assertEqual(result['state'], 'incomplete')
+            self.assertIn('先頭10文字だけ', result['text'])
 
 
 class NestedWorkspaceInstructionTest(unittest.TestCase):
@@ -71,8 +74,7 @@ class NestedWorkspaceInstructionTest(unittest.TestCase):
                 base, [('studio/a.py', 1, None)])
             self.assertEqual(scope, root.resolve())
             self.assertEqual(paths, ['local-ai-studio/studio/a.py'])
-            result = require_instructions(
-                collect_instructions(scope, paths), 'self')
+            result = collect_instructions(scope, paths)
             self.assertEqual([f['path'] for f in result['files']],
                              ['CLAUDE.md'])
 
@@ -175,7 +177,7 @@ class DelegateWorkspaceTest(unittest.TestCase):
         self.assertEqual(role, 'code')
         self.assertIn('日本語コメント必須', prompt)
         self.assertIn('strict_types', prompt)
-        self.assertIn('矛盾箇所を明示して停止', prompt)
+        self.assertIn('影響する変更の提案を保留', prompt)
         # 規約が依頼より前に来る。
         self.assertLess(prompt.index('日本語コメント必須'),
                         prompt.index('実装方針を考えて'))
@@ -187,17 +189,26 @@ class DelegateWorkspaceTest(unittest.TestCase):
         self.assertNotIn('project_instructions', result)
         self.assertEqual(self.seen[-1][1], '計画を立てて')
 
-    def test_conflicting_instructions_stop_before_model(self):
-        # G/K: 規約なし(empty)は続行し、矛盾・未登録だけが停止する。
+    def test_unresolved_instructions_do_not_stop_the_investigation(self):
+        # G/K: 規約なし(empty)も、未解決の点(conflict)も続行し、未登録だけが
+        # 停止する（§84）。
         result, error = self.call('delegate_review', {
             'prompt': 'レビューして', 'workspace': 'empty'})
         self.assertFalse(error, result)
+        self.assertEqual(result['project_instruction_state'], 'complete_none')
+        result, error = self.call('delegate_review', {
+            'prompt': 'レビューして', 'workspace': 'conflict'})
+        self.assertFalse(error, result)
+        self.assertEqual(result['project_instruction_state'],
+                         'conflict_candidate')
+        self.assertEqual(result['project_instruction_unresolved'][0]['kind'],
+                         'different')
+        self.assertIn('内容の違う指示書', self.seen[-1][1])
         self.seen.clear()
-        for workspace in ('conflict', 'unregistered'):
-            result, error = self.call('delegate_review', {
-                'prompt': 'レビューして', 'workspace': workspace})
-            self.assertTrue(error, (workspace, result))
-            self.assertIn('error', result)
+        result, error = self.call('delegate_review', {
+            'prompt': 'レビューして', 'workspace': 'unregistered'})
+        self.assertTrue(error, result)
+        self.assertIn('error', result)
         self.assertEqual(self.seen, [])
 
     def test_files_validation(self):
@@ -472,7 +483,7 @@ class DelegateWorkspaceTest(unittest.TestCase):
         # セッション作成前の検証失敗は受付にせずその場でエラーにする。
         result, error = self.call('delegate_planning', {
             'prompt': 'plan', 'async_mode': True,
-            'workspace': 'conflict'})
+            'workspace': 'unregistered'})
         self.assertTrue(error, result)
 
 class DelegateFailureMessageTest(unittest.TestCase):
