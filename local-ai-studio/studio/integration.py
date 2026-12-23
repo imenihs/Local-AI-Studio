@@ -43,6 +43,7 @@ from .resource_grants_api import install_resource_grants
 from .context import ceiling
 from .mcp_tools import build_mcp_tools, mcp_lane, mcp_limit
 from .loop_watchdog import WATCHDOG as LOOP_WATCHDOG
+from .delegate_api import install_delegations
 from .delegate_service import DelegateService
 from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure, ROLES as DELEGATION_ROLES, classify_delegate_failure, delegate_failure_message, model_for as delegation_model, new_partial_sink, partial_answer_of, validate_override)
 from .delegation_session import (CORRECTION_MAX, EXTENSION_RATIO, FETCH_MAX, SessionStore, build_file_context, evidence_refs, parse_fetch_requests, resolve_budget, sha256_text, validate_answer)
@@ -275,6 +276,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     web_page=delegate_service.web_page
     web_raw=delegate_service.web_raw
     _role_model_ok=delegate_service._role_model_ok
+    install_delegations(app,delegate_service,_screen,_require_capability,_require_resource,_hidden)
     # またはモデル/GPU/ドライバが一致しない場合は手動上限のままにし、
     # 未検証の上限を「検証済み」と表示しない。
     async def refresh_policy():
@@ -486,6 +488,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             ('dev-core.js','application/javascript'),
             ('dev-jobs.js','application/javascript'),
             ('dev-workflows.js','application/javascript'),
+            ('dev-delegations.js','application/javascript'),
             ('remote.css','text/css'),('remote-components.css','text/css'),
             ('remote-accessibility.css','text/css'),
             ('remote.js','application/javascript'),

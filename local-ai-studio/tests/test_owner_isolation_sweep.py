@@ -94,7 +94,8 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
                 if part in path:
                     return ident
         found = {'aid': self.attachment, 'run_id': self.run_id,
-                 'request_id': self.job, 'job_id': self.job}.get(name)
+                 'request_id': self.job, 'job_id': self.job,
+                 'session_id': self.session}.get(name)
         if found is None and not path.startswith(ADMIN_ONLY + AGENT_ONLY):
             self.fail(f'{path} の {name} に渡すIDを value() に足すこと')
         return found or 'someone-elses-id'
@@ -128,7 +129,8 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
                 base + '/summary', base + '/links', base + '/attachments',
                 f'{base}/attachments/{self.attachment}/download',
                 '/api/v1/tasks/' + self.task, '/api/v1/dev/jobs',
-                '/api/v1/dev/jobs/' + self.job]
+                '/api/v1/dev/jobs/' + self.job, '/api/v1/dev/delegations',
+                '/api/v1/dev/delegations/' + self.session]
         found = {}
         for url in urls:
             reply = c.get(url)

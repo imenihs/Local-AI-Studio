@@ -271,6 +271,17 @@ def spawn(factory, register=None):
     return box['task']
 
 
+def wait_on_loop(factory):
+    """実行枠のスレッドから、元のループでコルーチンを動かし、終わるまで待つ。
+
+    ループの上で呼ぶと、自分を待って止まるので断る。
+    """
+    here, home = _loops()
+    if here is not None or home is None or not home.is_running():
+        raise RuntimeError('wait_on_loop needs a lane thread')
+    return asyncio.run_coroutine_threadsafe(factory(), home).result()
+
+
 def cancel_task(task):
     """タスクの取消を通知する。asyncio のタスクは他スレッドから触れない。"""
     here, _ = _loops()

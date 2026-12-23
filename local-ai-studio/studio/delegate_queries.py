@@ -10,6 +10,7 @@ from .budget_guidance import outcome_prompt
 from .capability_principals import current_owner_scope
 from .delegation import ROLES as DELEGATION_ROLES
 from .delegation_session import evidence_ref_checks
+from .work_session import evidence_from_manifest
 
 
 class DelegateQueriesMixin:
@@ -62,6 +63,46 @@ class DelegateQueriesMixin:
                 return None
             return self._owned(record)
         return visible
+
+    def delegation_overview(self, limit=10, hidden=None):
+        """画面の一覧。目的を書かない依頼は、頼んだ文の先頭を題名にする。"""
+        found = self.list_delegation_sessions(limit=limit, hidden=hidden)
+        prompts = {s.get('session_id'): s.get('prompt')
+                   for s in self._sessions.snapshot()}
+        keys = ('session_id', 'status', 'phase', 'role', 'model', 'workspace',
+                'created_at', 'updated_at', 'elapsed_seconds',
+                'cancel_requested', 'stale', 'partial_answer_chars')
+        return {'total': found['total'], 'sessions': [
+            {**{key: row.get(key) for key in keys},
+             'title': str(row.get('purpose')
+                          or prompts.get(row['session_id']) or '')[:200]}
+            for row in found['sessions']]}
+
+    def delegation_detail(self, session_id):
+        """画面の詳細。終わり方の理由と未確認は、作業の記録にある。"""
+        found = self._own_delegation(session_id)
+        manifest = found.get('manifest') or {}
+        work = self._owned(self._work_sessions.get(
+            found.get('work_session_id'))) or {}
+        checkpoint = work.get('checkpoint') or {}
+        done = found.get('status') != 'running'
+        return {
+            **{key: found.get(key) for key in (
+                'session_id', 'status', 'phase', 'role', 'model',
+                'created_at', 'updated_at', 'elapsed_seconds', 'answer',
+                'partial_answer', 'error', 'work_session_id')},
+            'workspace': manifest.get('workspace'),
+            'goal': str(manifest.get('purpose') or found.get('prompt')
+                        or '')[:2000],
+            'acceptance': work.get('acceptance'),
+            'files': [{key: f.get(key) for key in (
+                'path', 'range', 'supplied', 'truncated')}
+                for f in evidence_from_manifest(manifest.get('files'))],
+            'failure_code': found.get('failure_code')
+            or checkpoint.get('failure_code'),
+            # 動いている間は、始めた時の見込みしか無いので出さない。
+            'unconfirmed': (checkpoint.get('unconfirmed') or [])
+            if done else []}
 
     def recorded_workspaces(self, session_id=None, work_session_id=None):
         """番号で指した記録が扱う作業フォルダーの一覧（§86）。

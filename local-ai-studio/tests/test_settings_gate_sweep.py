@@ -49,6 +49,7 @@ OPERATIONS = (
     r'/api/v1/agent/.*', r'/api/v1/(delegate|verify|vram/benchmark)',
     r'/api/v1/dev/(read-source|workflows(/.*)?)',
     r'/api/v1/dev/jobs(/\{id\}(/(retry|source|reject))?)?',
+    r'/api/v1/dev/delegations/\{session_id\}/cancel',
     r'/api/v1/remote/(ssh|github|agent)/.*',
     r'/ide/.*', r'/mcp', r'/v1/.*')
 

@@ -426,3 +426,13 @@ video:paused{outline:2px dashed var(--muted);outline-offset:2px}
 audio:muted,video:muted{opacity:.75}
 video:seeking,video:buffering{cursor:progress}
 }
+/* AIへの委任（AD-02）。長い回答や番号で、画面の幅を広げない。 */
+.delegations{display:grid;gap:8px;margin:8px 0}
+.delegation{border:1px solid var(--border);border-radius:8px;padding:8px 12px;min-width:0}
+.delegation summary{cursor:pointer;overflow-wrap:anywhere}
+.delegation dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:2px 12px;margin:8px 0}
+.delegation dt{color:var(--muted)}
+.delegation dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.delegation pre{max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.delegation p:empty{display:none}
+@media print{.delegation pre{max-height:none;overflow:visible}}

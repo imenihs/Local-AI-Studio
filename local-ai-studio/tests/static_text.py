@@ -9,7 +9,7 @@ _STATIC = pathlib.Path(__file__).resolve().parents[1] / "static"
 
 _GROUPS = {
     "dev.html": ("dev.html", "dev-core.js", "dev-jobs.js",
-                 "dev-workflows.js"),
+                 "dev-workflows.js", "dev-delegations.js"),
     "dev.css": ("dev.css", "dev-components.css", "dev-accessibility.css"),
     "remote.js": ("remote.js", "remote-ops.js", "remote-admin.js"),
     "remote-settings.js": ("remote-settings-changes.js", "remote-settings.js",
