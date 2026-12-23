@@ -266,7 +266,8 @@ class EntryTest(unittest.TestCase):
                 case.dev.update(rules)
                 r = case.key.post('/api/v1/dev/git/commit', json=body)
                 self.assertEqual(r.status_code, 403, r.text)
-                self.assertIn('チャットかMCPから', r.json()['detail'])
+                # 承認要求を作って止まる（§88）。実行はしない。
+                self.assertIn('まだ実行していません', r.json()['detail'])
                 self.assertEqual(case.git('rev-parse', 'HEAD'), head)
         # ジョブの記録の対象と、データの入口でも同じ理由で止まる。
         case.dev['capability_operations'] = {'model.diagnostics': 'confirm'}

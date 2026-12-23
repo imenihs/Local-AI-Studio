@@ -338,14 +338,14 @@ class RemoteSettingsStore:
                 remote.get('audit_retention_days'), 'audit_retention_days',
                 default=DEFAULT_AUDIT_RETENTION_DAYS)
         except Exception:
-            # 設定が壊れていても監査記録自体は止めない（既定14日）。
+            # 設定が壊れていても監査記録自体は止めない。
             return DEFAULT_AUDIT_RETENTION_DAYS
 
     def audit(self, action, summary, client='allowed_network'):
         """設定変更を監査ログへ記録する（秘密情報は summary に入れない）。
 
         日次ファイル（remote-settings-audit-YYYY-MM-DD.jsonl）へ追記し、
-        保持期間（既定14日）を過ぎた日次ファイルだけを削除する。
+        保持期間を過ぎた日次ファイルだけを削除する。
         日付なしの旧形式ファイルは消さず、追記もしない。
         """
         path = self.base.parent / 'runtime' / 'remote-settings-audit.jsonl'

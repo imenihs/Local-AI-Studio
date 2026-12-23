@@ -102,14 +102,17 @@ def target_state(tool, args, jobs, git_for):
     束縛する。戻り値は (状態dict, 表示用の本文)。
     """
     if tool in ('approve_candidate_job', 'reject_candidate_job',
-                'run_candidate_tests', 'retry_development_job'):
+                'run_candidate_tests', 'retry_development_job',
+                'rollback_candidate_job'):
         row = jobs.get(args['id'])
         result = row.get('result') or {}
         return {'job_status': row.get('status'),
                 'diff_hash': result.get('diff_hash')}, ''
-    if tool in ('git_commit', 'git_fetch', 'git_pull', 'git_push'):
+    if tool in ('git_commit', 'git_fetch', 'git_pull', 'git_push',
+                'git_revert'):
         return git_for(args.get('workspace')).approval_state(
-            tool, args.get('paths'))
+            tool, args.get('commit') if tool == 'git_revert'
+            else args.get('paths'))
     return {}, ''
 
 

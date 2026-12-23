@@ -20,7 +20,7 @@ from .verification import verify_text
 from .test_runner import host_execution_enabled,test_profile_names
 from . import web_sources
 from .textutil import fit_text
-from .git_targets import GitTargets, git_block_reasons, judge_git
+from .git_targets import GitTargets, git_block_reasons, git_confirmation, judge_git
 from .git_tools import GitTools, make_git_tools
 from .remote_service import RemoteService
 from .capability_settings_api import install_capability_settings
@@ -29,9 +29,10 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
 from .agent_server import AgentError
 from .full_regression import health_summary as full_regression_summary
 from .permission_status import effective_permission, permission_status
-from .capability_registry import JOB_ID_ALIASES, NO_APPROVAL_HERE, SESSION_ID_ALIASES, authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
+from .capability_registry import JOB_ID_ALIASES, SESSION_ID_ALIASES, authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
 from .hidden_rows import hidden_check
 from .promotion import promote_candidate, rollback_candidate
+from .rest_approvals import approvable, stop_unapproved
 from .studio_control import StudioControl
 from .chat_agent import ChatAgentTools
 from .ownership import SHARED, request_scope
@@ -99,11 +100,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 既存の所有者・割当・確認判定へのANDであり置き換えない。
     # 未設定時は実効不変。管理設定・正式反映承認面・エージェント
     # 内部配送は対象外（診断・復旧と実行中配送を締め出さない）。
-    # §70/§72: 確認付き許可の操作はRESTからは実行しない。承認要求は
-    # チャットとMCPから作れるので、その経路を理由と一緒に返す。
-    def _stop_unapproved(decision):
-        if decision.get('confirmation_required'):
-            raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons'])+NO_APPROVAL_HERE)
+    # §70/§72/§88: 確認付き許可の操作は、承認されるまで実行しない。状態を
+    # 変える操作は _screen で承認要求を作り、ほかは頼み方を返して止める。
+    _stop_unapproved=stop_unapproved
+    def _screen(tool,lane='work',**options):return approvable(lambda:approvals,jobs,git_for,tool,lane,**options)
     def _require_capability(alias):
         decision=authorize_alias(config,alias)
         _stop_unapproved(decision)
@@ -112,7 +112,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def _require_operation(operation_id):
         decision=authorize_operation(config,operation_id)
         _stop_unapproved(decision)
-        if not decision['allowed']:
+        if not decision['allowed'] and not decision.get('confirmation_required'):
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
     # §62資源判定: 引数から資源を導出できるREST入口で、資源×操作の
     # 明示拒否（不正値含む）だけを併せて止める。未設定時は実効不変で、
@@ -391,12 +391,11 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         try:return jobs.read_source(p.get('workspace','self'),p.get('file'),p.get('start',1),p.get('end',120))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs',status_code=202)
-    @off_loop('work','submit_development_job')
+    @_screen('submit_development_job',missing='Unknown job')
     def submit(p:dict,request:Request):
         _require_capability('submit_development_job');_require_resource('submit_development_job',p)
         payload,owner_id=_execution_payload(request,p)
-        try:return jobs.submit(payload,owner_id=owner_id)
-        except (ValueError,KeyError,OSError) as e:raise HTTPException(400,str(e))
+        return lambda:jobs.submit(payload,owner_id=owner_id)
     @app.get('/api/v1/dev/jobs/{id}')
     @off_loop('control','get_development_job')
     def status(id:str,request:Request):
@@ -424,16 +423,14 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         except KeyError:raise HTTPException(404,'Unknown job')
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/dev/jobs/{id}/retry',status_code=202)
-    @off_loop('work','retry_development_job')
+    @_screen('retry_development_job',missing='Unknown job')
     def retry(id:str,p:dict,request:Request):
         _require_own_job(request,id);_require_capability('retry_development_job');_require_job_resource('retry_development_job',id,p if isinstance(p,dict) else None)
         if _individual(request) is not None:
             if p.get('confirm') is not True:raise HTTPException(400,'実行前確認が必要です（confirm=true）')
             if p.get('auto_promote') or p.get('remote'):raise HTTPException(403,'個別ユーザーはauto_promote/remoteを使えません')
             p={k:v for k,v in p.items() if k!='confirm'}
-        try:return jobs.retry(id,p)
-        except KeyError:raise HTTPException(404,'Unknown job')
-        except (ValueError,OSError) as e:raise HTTPException(400,str(e))
+        return lambda:jobs.retry(id,p)
     @app.post('/api/v1/dev/jobs/{id}/source')
     def candidate_source(id:str,p:dict,request:Request):
         _require_own_job(request,id);_require_capability('read_candidate_source');_require_job_resource('read_candidate_source',id)
@@ -452,11 +449,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def health():
         return {'version':APP_VERSION,'tool_lanes':LANES.snapshot(),'development_enabled':config.get('development',{}).get('enabled',False),'source_read_enabled':effective_permission(config.get('development',{}),'allow_source_read'),'log_model_text':config.get('development',{}).get('log_model_text',False),'patch_enabled':effective_permission(config.get('development',{}),'allow_supervisor_patch'),'deterministic_patch_enabled':jobs.deterministic_patch_enabled(),'auto_promote_enabled':effective_permission(config.get('development',{}),'allow_auto_promote'),'mcp_restart_enabled':control.restart_enabled(),'supervisor_patch_max_files':jobs.supervisor_patch_max_files(),'active_jobs':len(jobs.active),'active_workflows':len(workflows.active),'gpu_locked':gpu_lock.locked() if gpu_lock is not None else None,'modes':['auto','direct','patch','deterministic_patch'],'host_test_execution_requires_opt_in':True,'host_test_execution_enabled':host_execution_enabled(config),'web_fetch_enabled':web_enabled(),'git_tools_enabled':git.settings()[0],'git_commit_enabled':all(git.settings()),'git_pull_enabled':git.settings()[0] and git.pull_enabled(),'git_push_enabled':git.settings()[0] and git.push_enabled(),'web_tools':['read_web_page','summarize_web_page','fetch_url_raw'],'workspaces':sorted(config.get('development',{}).get('workspaces',{'self':str(base)})) if isinstance(config.get('development',{}).get('workspaces',{}),dict) else [],'test_profiles':test_profile_names(config),'permissions':permission_status(config),'capability_registry':capability_registry_summary(config,[t['name'] for t in build_mcp_tools()],extra_known_resources=remote.agent_resource_ids()[0],known_error=remote.agent_resource_ids()[1],extra_known_principals=_known_principals()[0],principal_known_error=_known_principals()[1]),'full_regression':full_regression_summary(base),'work_branch_configured':bool(str(config.get('development',{}).get('work_branch') or '').strip()),'record_stores':delegate_service.record_health(),'delegation':{'models':[{'alias':a,'thinking_supported':a in config.get('thinking_models',['qwen','gemma'])} for a in sorted(config.get('models',{}))],'role_models':{r:delegation_model(r,config) for r in DELEGATION_ROLES if _role_model_ok(r,config)}},'remote':remote.status()}
     @app.post('/api/v1/dev/workflows',status_code=202)
-    @off_loop('work','submit_development_workflow')
-    def submit_workflow(p:dict):
+    @_screen('submit_development_workflow')
+    def submit_workflow(p:dict,request:Request):
         _require_capability('submit_development_workflow');_require_resource('submit_development_workflow',p)
-        try:return workflows.submit(p)
-        except (ValueError,OSError,KeyError) as e:raise HTTPException(400,str(e))
+        return lambda:workflows.submit(p)
     @app.get('/api/v1/dev/workflows')
     @off_loop('control','list_development_workflows')
     def list_workflows(limit:int=30,offset:int=0):
@@ -470,18 +466,15 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         try:return workflows.get(id)
         except KeyError:raise HTTPException(404,'Unknown workflow')
     @app.post('/api/v1/dev/workflows/{id}/resume',status_code=202)
-    @off_loop('work','resume_development_workflow')
-    def resume_workflow(id:str):
+    @_screen('resume_development_workflow',missing='Unknown workflow')
+    def resume_workflow(id:str,request:Request):
         _require_capability('resume_development_workflow');_require_resource('resume_development_workflow',{'id':id})
-        try:return workflows.resume(id)
-        except KeyError:raise HTTPException(404,'Unknown workflow')
-        except ValueError as e:raise HTTPException(400,str(e))
+        return lambda:workflows.resume(id)
     @app.delete('/api/v1/dev/workflows/{id}')
-    @off_loop('control','cancel_development_workflow')
-    def cancel_workflow(id:str):
+    @_screen('cancel_development_workflow','control',missing='Unknown workflow')
+    def cancel_workflow(id:str,request:Request):
         _require_capability('cancel_development_workflow');_require_resource('cancel_development_workflow',{'id':id})
-        try:return workflows.cancel(id)
-        except KeyError:raise HTTPException(404,'Unknown workflow')
+        return lambda:workflows.cancel(id)
     @app.get('/dev')
     def dashboard():return FileResponse(base/'static/dev.html')
     # 画面の殻の静的ファイルは列挙した名前だけを配信する（設計ID Rで
@@ -516,39 +509,36 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 候補の正式反映。許可ネットワーク直接アクセス、または admin
     # ユーザセッション (プロキシ経由含む) で、差分確認 (diff_hash一致) と確認 (confirm=true) を
     # 経た場合だけ release_guard 経由で反映する。MCPからは到達できない。
-    async def promote_job(id:str,p:dict,request:Request):
+    @_screen('approve_candidate_job',limit=None,missing='Unknown job')
+    def promote_job(id:str,p:dict,request:Request):
         _require_allowed_network(request);_require_operation('release.apply');_require_operation_resource('release.apply',_job_resource_ids(id))
         if p.get('confirm') is not True:
             raise HTTPException(400,'正式反映には差分確認後の確認（confirm=true）が必要です')
-        try:
-            result=await LANES.run('work','release.apply',promote_candidate,base,id,p.get('diff_hash'),limit=None)
-        except KeyError:raise HTTPException(404,'Unknown job')
-        except (ValueError,RuntimeError,OSError) as e:raise refusal(e)
-        jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False))
-        return result
+        def run():
+            result=promote_candidate(base,id,p.get('diff_hash'))
+            jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False))
+            return result
+        return run
     @app.post('/api/v1/dev/jobs/{id}/rollback')
     # 正式反映を元に戻す（A-02）。途中で止まった反映の復旧も同じ操作で行う。
     # 稼働版を書き換えるので、正式反映と同じ相手にだけ許す。
-    async def rollback_job(id:str,p:dict,request:Request):
+    @_screen('rollback_candidate_job',limit=None,missing='Unknown job')
+    def rollback_job(id:str,p:dict,request:Request):
         _require_allowed_network(request);_require_operation('release.rollback');_require_operation_resource('release.rollback',_job_resource_ids(id))
         if p.get('confirm') is not True:
             raise HTTPException(400,'元に戻すには、確認（confirm=true）が必要です')
-        try:
-            await asyncio.to_thread(jobs.get,id)
-            result=await LANES.run('work','release.rollback',rollback_candidate,base,id,limit=None)
-        except KeyError:raise HTTPException(404,'Unknown job')
-        except (ValueError,RuntimeError,OSError) as e:raise refusal(e)
-        jobs.events_store.add(id,'promotion_rolled_back',changed=result.get('changed',[]))
-        return result
+        def run():
+            jobs.get(id);result=rollback_candidate(base,id)
+            jobs.events_store.add(id,'promotion_rolled_back',changed=result.get('changed',[]))
+            return result
+        return run
     @app.post('/api/v1/dev/jobs/{id}/reject')
     # 候補の却下（§77）。候補は残し、理由だけを記録する。稼働版は変わらない
     # ので、個別ユーザーも自分のジョブなら行える。
-    @off_loop('work','task.reject')
+    @_screen('reject_candidate_job',missing='Unknown job')
     def reject_job(id:str,p:dict,request:Request):
         owner=_require_own_job(request,id);_require_operation('task.reject');_require_operation_resource('task.reject',_job_resource_ids(id))
-        try:return jobs.reject(id,p.get('reason'),actor='user:'+str(owner.get('username')) if owner else _audit_client(request))
-        except KeyError:raise HTTPException(404,'Unknown job')
-        except ValueError as e:raise HTTPException(400,str(e))
+        return lambda:jobs.reject(id,p.get('reason'),actor='user:'+str(owner.get('username')) if owner else _audit_client(request))
     # Web UI git操作。固定操作のみ (状態/差分/ログ/コミット/revert) で、
     # 許可ネットワーク直接アクセス、または admin ユーザセッションだけ許可する。任意コマンドは受けない。
     @app.get('/api/v1/dev/git/status')
@@ -562,25 +552,25 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         try:return git_for(p.get('workspace')).diff(p.get('paths'),bool(p.get('staged',False)),p.get('commit'),p.get('offset',0),p.get('limit',12000))
         except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
     @app.post('/api/v1/dev/git/commit')
+    @_screen('git_commit',limit=EXTERNAL_SECONDS)
     def git_ui_commit(p:dict,request:Request):
         _require_allowed_network(request);_require_capability('git_commit');_require_resource('git_commit',p)
         if p.get('confirm') is not True:raise HTTPException(400,'コミットには確認（confirm=true）が必要です')
-        try:return git_for(p.get('workspace')).commit(p.get('paths'),p.get('message'))
-        except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
+        return lambda:git_for(p.get('workspace')).commit(p.get('paths'),p.get('message'))
     @app.post('/api/v1/dev/git/revert')
+    @_screen('git_revert',limit=EXTERNAL_SECONDS)
     def git_ui_revert(p:dict,request:Request):
         _require_allowed_network(request);_require_operation('git.revert');_require_operation_resource('git.revert',['workspace:'+str(n) for n in ([p['workspace']] if p.get('workspace') else _git_default())])
         _git=git_block_reasons(config,git_for,'git.revert',p.get('workspace'))
         if _git:raise HTTPException(403,'共通判定で停止: '+'; '.join(_git))
+        _stop_unapproved(git_confirmation(config,git_for,'git.revert',p.get('workspace')))
         if p.get('confirm') is not True:raise HTTPException(400,'revertには確認（confirm=true）が必要です')
-        try:return git_for(p.get('workspace')).revert(p.get('commit'))
-        except (ValueError,OSError) as e:raise HTTPException(400,str(e)[:1000])
+        return lambda:git_for(p.get('workspace')).revert(p.get('commit'))
     @app.delete('/api/v1/dev/jobs/{id}')
-    @off_loop('control','cancel_development_job')
+    @_screen('cancel_development_job','control',missing='Unknown job')
     def cancel(id:str,request:Request):
         _require_own_job(request,id);_require_capability('cancel_development_job');_require_job_resource('cancel_development_job',id)
-        try:return jobs.cancel(id)
-        except KeyError:raise HTTPException(404,'Unknown job')
+        return lambda:jobs.cancel(id)
     # MCPツール定義は studio/mcp_tools.py（設計ID Rで分割）。
     tools=build_mcp_tools()
     # 許可する。送信元IPは直接接続で判定しX-Forwarded-Forは信頼しない。
@@ -678,25 +668,25 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         try:return remote.ssh_plan(p['target'],p['job_id'],p.get('files') or [],p.get('profile'),p.get('base_sha'))
         except Exception as e:raise refusal(e)
     @app.post('/api/v1/remote/ssh/operation')
-    async def remote_ssh_operation(p:dict):
+    @_screen('ssh_operation',limit=EXTERNAL_SECONDS,catch=Exception)
+    def remote_ssh_operation(p:dict,request:Request):
         _require_capability('ssh_operation');_require_resource('ssh_operation',p)
-        try:return await LANES.run('work','ssh_operation',remote.ssh_operation,p['target'],p['operation'],p.get('params'),p.get('job_id'),p.get('base_sha'),p.get('files'),limit=EXTERNAL_SECONDS)
-        except Exception as e:raise refusal(e)
+        return lambda:remote.ssh_operation(p['target'],p['operation'],p.get('params'),p.get('job_id'),p.get('base_sha'),p.get('files'))
     @app.get('/api/v1/remote/agent/jobs')
     def remote_agent_jobs(agent_id:str|None=None,status:str|None=None,limit:int=50):
         _require_capability('agent_list_jobs');_require_resource('agent_list_jobs',{'agent_id':agent_id})
         try:return {'jobs':remote.agent_jobs(agent_id,status,limit)}
         except Exception as e:raise refusal(e)
     @app.post('/api/v1/remote/agent/jobs')
-    def remote_agent_submit(p:dict):
+    @_screen('agent_submit_operation',limit=EXTERNAL_SECONDS,catch=Exception)
+    def remote_agent_submit(p:dict,request:Request):
         _require_capability('agent_submit_operation');_require_resource('agent_submit_operation',p)
-        try:return remote.agent_submit(p['agent_id'],p['operation'],p.get('args'),p.get('operation_id'))
-        except Exception as e:raise refusal(e)
+        return lambda:remote.agent_submit(p['agent_id'],p['operation'],p.get('args'),p.get('operation_id'))
     @app.delete('/api/v1/remote/agent/jobs/{job_id}')
-    def remote_agent_cancel(job_id:str):
+    @_screen('agent_cancel_job',limit=EXTERNAL_SECONDS,catch=Exception)
+    def remote_agent_cancel(job_id:str,request:Request):
         _require_capability('agent_cancel_job');_require_resource('agent_cancel_job',{'job_id':job_id})
-        try:return remote.agent_cancel(job_id)
-        except Exception as e:raise refusal(e)
+        return lambda:remote.agent_cancel(job_id)
     @app.post('/api/v1/remote/github/verify')
     async def remote_github_verify(p:dict):
         _require_capability('github_verify_sha');_require_resource('github_verify_sha',p)
@@ -711,25 +701,25 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         try:return await LANES.run('work','github_exit_status',remote.github_exit_status,p['source'],p.get('job_id'),p.get('profile','default'),limit=EXTERNAL_SECONDS)
         except Exception as e:raise refusal(e)
     @app.post('/api/v1/remote/github/branch/create')
-    async def remote_github_branch_create(p:dict):
+    @_screen('github_create_work_branch',limit=EXTERNAL_SECONDS,catch=Exception)
+    def remote_github_branch_create(p:dict,request:Request):
         _require_capability('github_create_work_branch');_require_resource('github_create_work_branch',p)
-        try:return await LANES.run('work','github_create_branch',remote.github_create_branch,p['source'],p['base_sha'],p['job_id'],p.get('confirm',False),p.get('dry_run',False),limit=EXTERNAL_SECONDS)
-        except Exception as e:raise refusal(e)
+        return lambda:remote.github_create_branch(p['source'],p['base_sha'],p['job_id'],p.get('confirm',False),p.get('dry_run',False))
     @app.post('/api/v1/remote/github/pull-request/create')
-    async def remote_github_pr_create(p:dict):
+    @_screen('github_create_pull_request',limit=EXTERNAL_SECONDS,catch=Exception)
+    def remote_github_pr_create(p:dict,request:Request):
         _require_capability('github_create_pull_request');_require_resource('github_create_pull_request',p)
-        try:return await LANES.run('work','github_create_pr',remote.github_create_pr,p['source'],p['sha'],p['job_id'],p['title'],p.get('body',''),p.get('profile','default'),p.get('confirm',False),p.get('dry_run',False),limit=EXTERNAL_SECONDS)
-        except Exception as e:raise refusal(e)
+        return lambda:remote.github_create_pr(p['source'],p['sha'],p['job_id'],p['title'],p.get('body',''),p.get('profile','default'),p.get('confirm',False),p.get('dry_run',False))
     @app.post('/api/v1/remote/github/pull-request/merge')
-    async def remote_github_pr_merge(p:dict):
+    @_screen('github_merge_pull_request',limit=EXTERNAL_SECONDS,catch=Exception)
+    def remote_github_pr_merge(p:dict,request:Request):
         _require_capability('github_merge_pull_request');_require_resource('github_merge_pull_request',p)
-        try:return await LANES.run('work','github_merge_pr',remote.github_merge_pr,p['source'],p['pr_number'],p['sha'],p['job_id'],p.get('profile','default'),p.get('method','merge'),p.get('confirm',False),p.get('dry_run',False),limit=EXTERNAL_SECONDS)
-        except Exception as e:raise refusal(e)
+        return lambda:remote.github_merge_pr(p['source'],p['pr_number'],p['sha'],p['job_id'],p.get('profile','default'),p.get('method','merge'),p.get('confirm',False),p.get('dry_run',False))
     @app.post('/api/v1/remote/github/branch/delete')
-    async def remote_github_branch_delete(p:dict):
+    @_screen('github_delete_work_branch',limit=EXTERNAL_SECONDS,catch=Exception)
+    def remote_github_branch_delete(p:dict,request:Request):
         _require_capability('github_delete_work_branch');_require_resource('github_delete_work_branch',p)
-        try:return await LANES.run('work','github_delete_branch',remote.github_delete_branch,p['source'],p.get('sha'),p.get('job_id'),p.get('confirm',False),p.get('dry_run',False),limit=EXTERNAL_SECONDS)
-        except Exception as e:raise refusal(e)
+        return lambda:remote.github_delete_branch(p['source'],p.get('sha'),p.get('job_id'),p.get('confirm',False),p.get('dry_run',False))
     # エージェント側からの外向きpolling用。認証はMCP共通キーと分離し、Agent単位トークンで検証する。
     # エージェント用polling面はMCP共通キーと分離し、エージェント単位の
     # トークンで認証する。結果報告はリース所有者確認付きの厳しい側を使う。

@@ -340,7 +340,7 @@ function renderSettings(syncFields = true) {
   $("set-agent-enabled").checked = !!(r.agent && r.agent.enabled);
   $("set-agent-lease").value = (r.agent && r.agent.lease_seconds) || 120;
   $("set-allow-github").checked = !!r.allow_github_source;
-  $("set-audit-retention").value = r.audit_retention_days || 14;
+  $("set-audit-retention").value = r.audit_retention_days || 90;
   $("set-worktree-retention").value = r.worktree_retention_days || 7;
   }
   const sshNames = Object.keys(r.ssh_targets || {});

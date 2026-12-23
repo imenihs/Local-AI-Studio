@@ -424,7 +424,8 @@ class GitTools(GitToolsSafetyMixin):
     # 承認要求に束縛する状態（§72）。承認後に別の内容をコミット・送信
     # しないよう、HEAD・送り先・コミット対象の中身を固定する。送り先URL
     # の資格情報は伏せる。戻り値は (状態, 承認者に見せる本文)。
-    def approval_state(self, operation, paths=None):
+    def approval_state(self, operation, detail=None):
+        # detail は、コミットするファイルの一覧か、打ち消すコミットの番号。
         self.require()
         with self.lock:
             # 承認を頼むための下調べなので、「毎回確認」では止めない。
@@ -456,10 +457,14 @@ class GitTools(GitToolsSafetyMixin):
             if operation == 'git_push' and upstream:
                 preview = '送信するコミット（手元の情報での比較）:\n' + self.run(
                     'log', '--format=%h %s', '@{upstream}..HEAD', check=False)
+            if operation == 'git_revert':
+                preview = '打ち消すコミット:\n' + self.run(
+                    'show', '--stat', '--format=%h %s',
+                    self.commit_id(detail), '--')
             if operation == 'git_commit':
-                if not isinstance(paths, list) or not paths:
+                if not isinstance(detail, list) or not detail:
                     raise ValueError('paths must list changed files')
-                wanted = sorted(set(self.check_paths(paths)))
+                wanted = sorted(set(self.check_paths(detail)))
                 state['files'] = {}
                 for rel in wanted:
                     file = self.workspace_root / rel
@@ -585,10 +590,15 @@ class GitTools(GitToolsSafetyMixin):
 
     # revert は単一コミット (16進ID) のみ。競合したら自動解決せず
     # revert を中止して明示エラーにする。作業ツリーが汚れている場合も拒否。
-    def revert(self, commit):
-        self.require(commit=True)
+    @staticmethod
+    def commit_id(commit):
         if not isinstance(commit, str) or not commit.isalnum() or not 4 <= len(commit) <= 40:
             raise ValueError('commit must be a hex commit id')
+        return commit
+
+    def revert(self, commit):
+        self.require(commit=True)
+        self.commit_id(commit)
         with self.lock:
             self._check_target('git.revert')
             # revert もリポジトリ全体の操作のため、クリーン判定は全体で行う。

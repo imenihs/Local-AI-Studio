@@ -3,7 +3,10 @@
 const $=id=>document.getElementById(id), apiBase='/api/v1/dev', activeStates=['queued','running'];
 const appBase=new URL('.',location.href).pathname;const appPath=path=>appBase+path.replace(/^\//,'');const remoteWeb=appBase!=='/';const keySlot='localai_key';if(remoteWeb)sessionStorage.removeItem('localai_key:'+appBase);let key=remoteWeb?'':sessionStorage.getItem(keySlot)||'', signedIn=true, selected=null, detail=null, diffLoadedFor=null, offset=0, pageSize=30, cursor=0, events=[], diff='', refreshing=false, selectedWorkflow=null, workflowData=null, formRetry=null, generation=0, prevJobStates=null, unreadJobs=new Set(), notifyMessages=[];
 $('key').value=key;
-const fmtDate=v=>v==null?'—':new Date(v*1000).toLocaleString('ja-JP'), sec=v=>v==null?'—':Number(v).toFixed(1)+' s', value=v=>v==null?'—':String(v), pretty=v=>JSON.stringify(v,null,2), text=(id,v)=>{$(id).textContent=v==null?'—':String(v);};
+const fmtDate=v=>v==null?'—':new Date(v*1000).toLocaleString('ja-JP'), sec=v=>v==null?'—':Number(v).toFixed(1)+' s', value=v=>v==null?'—':String(v), pretty=v=>JSON.stringify(v,null,2), text=(id,v)=>{$(id).textContent=v==null?'—':approvalNotice&&String(v).includes(approvalNotice)?approvalNotice:String(v);};
+// 「毎回確認」で承認待ちになったときの説明（§88）。各ボタンの「失敗しました。
+// もう一度実行してください」に包まれると誤解を招くので、説明だけを表示する。
+let approvalNotice='';
 function error(e){text('globalError',e?String(e.message||e):'')}
 // API 共通入口。no-store で取得し、204 は null、エラーはサーバの detail を優先して表示する。
 // 中継経由（remoteWeb）では Bearer キーを送らずセッションに任せる。
@@ -12,7 +15,9 @@ function detailText(detail){if(typeof detail==='string')return detail;if(Array.i
 // detailが無い応答でも権限不足・対象なし・競合を「HTTP 403」等の
 // 生表示にせず確認先を示す。通信断も生の英語で出さない（タスクBP）。
 function httpErrorText(status){return status===401?'認証が必要です。接続キーとログインを確認してください。（HTTP 401）':status===403?'この操作を行う権限がありません。ログイン中のアカウントと権限を確認してください。（HTTP 403）':status===404?'対象が見つかりませんでした。削除済みか、表示が古い可能性があります。「更新」で確認してください。（HTTP 404）':status===409?'ほかの操作と競合しました。「更新」で現在の状態を確認してからもう一度お試しください。（HTTP 409）':status===429?'混み合っています。時間をおいてもう一度お試しください。（HTTP 429）':status>=500?'サーバー側でエラーが発生しました。時間をおいてもう一度お試しください。（HTTP '+status+'）':'通信エラー（HTTP '+status+'）'}
-async function api(path,options={}){let r;try{r=await fetch(appPath(path),{...options,cache:'no-store',headers:{...(remoteWeb||!key?{}:{Authorization:'Bearer '+key}),'Content-Type':'application/json',...(options.headers||{})}})}catch(e){throw Error(navigator.onLine===false?'オフラインです。接続が戻ったらもう一度お試しください。':'サーバーに接続できませんでした。接続を確認してもう一度お試しください。')}if(r.status===204)return null;let data;try{data=await r.json()}catch{if(r.ok)throw Error('サーバー応答を読み取れませんでした。接続を確認してもう一度お試しください。');throw Error(httpErrorText(r.status))}if(!r.ok){const err=Error(detailText(data.detail)||data.error||httpErrorText(r.status));err.status=r.status;throw err}return data}
+async function api(path,options={}){let r;try{r=await fetch(appPath(path),{...options,cache:'no-store',headers:{...(remoteWeb||!key?{}:{Authorization:'Bearer '+key}),'Content-Type':'application/json',...(options.headers||{})}})}catch(e){throw Error(navigator.onLine===false?'オフラインです。接続が戻ったらもう一度お試しください。':'サーバーに接続できませんでした。接続を確認してもう一度お試しください。')}if(r.status===204)return null;let data;try{data=await r.json()}catch{if(r.ok)throw Error('サーバー応答を読み取れませんでした。接続を確認してもう一度お試しください。');throw Error(httpErrorText(r.status))}if(!r.ok){const err=Error(detailText(data.detail)||data.error||httpErrorText(r.status));err.status=r.status;if(r.headers?.get?.('X-Error-Code')==='APPROVAL_REQUIRED'){approvalNotice=err.message;showApprovals()}throw err}return data}
+// 作られた承認待ちのカードを、すぐに見える位置へ出す。
+async function showApprovals(){try{await Approvals.refresh();const panel=$('approvalPanel');if(!panel.hidden)panel.scrollIntoView({block:'start'})}catch{}}
 const post=(path,obj)=>api(path,{method:'POST',body:JSON.stringify(obj)});
 // アカウント共通表示（担当AO）。メイン画面（担当AL/AK）と同じ主体・
 // role・期限の文言契約で /api/auth/me を表示する。新規共有JSは公開

@@ -270,7 +270,7 @@
   <p id="isolated-state" class="note" role="status" aria-live="polite">状態を取得中…</p>
   <button type="button" id="isolated-check">隔離を確認</button>
   <h3>保持期間</h3>
-  <label>監査ログ保持日数（日次分割、既定14日）
+  <label>監査ログ保持日数（日次分割、既定90日）
     <input id="set-audit-retention" type="number" inputmode="numeric" value="14" min="1" max="3650"></label>
   <label>worktree保持日数（全体設定。SSH／GitHub共通、既定7日。期限切れで変更の残っていないものだけ自動削除。SSHターゲット・GitHubソースの個別指定があればそちらが優先）
     <input id="set-worktree-retention" type="number" inputmode="numeric" value="7" min="1" max="3650"></label>
@@ -300,7 +300,7 @@
       <label>効き方 <select id="permission-effect"><option value="deny">止める</option><option value="confirm">毎回確認する</option></select></label>
       <label>期限（空なら、外すまで続く） <input id="permission-until" type="datetime-local"></label>
     </div>
-    <p id="permission-confirm-note" class="note" hidden>チャットとMCPから頼むと、承認待ちになります。画面のボタンやAPIからは使えなくなり、理由が出ます。</p>
+    <p id="permission-confirm-note" class="note" hidden>チャット・MCP・画面のボタンから頼むと、承認待ちになります。ログインした本人が /dev の「承認待ち」で内容を見て決めます。閲覧とモデルへの委任は、画面やAPIからは使えなくなり、理由が出ます。</p>
     <datalist id="permission-names"></datalist>
     <p id="permission-git-note" class="note" hidden></p>
     <button type="button" id="permission-add">一覧へ反映（未保存）</button>

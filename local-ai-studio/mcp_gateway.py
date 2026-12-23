@@ -76,6 +76,8 @@ REQUEST_HEADERS = ('accept', 'content-type', 'mcp-protocol-version', 'origin')
 RESPONSE_HEADERS = (
     'allow', 'cache-control', 'content-disposition', 'content-encoding', 'content-length',
     'content-type', 'mcp-session-id', 'www-authenticate', 'x-content-type-options', 'x-frame-options',
+    # 承認待ちになったことを、画面が文面ではなく符号で見分けるため（§88）。
+    'x-error-code', 'x-approval-request-id',
 )
 
 

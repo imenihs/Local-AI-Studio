@@ -176,6 +176,18 @@ def git_block_reasons(config, git_for, operation_id, workspace):
         return []
 
 
+def git_confirmation(config, git_for, operation_id, workspace):
+    """MCPに無いGit操作（revert）の「毎回確認」を、共通判定と同じ形で返す。"""
+    reasons = []
+    if _has_rules(config):
+        try:
+            reasons = git_for(workspace).confirm_reasons(operation_id)
+        except Exception:
+            pass  # ここで分からなくても、GitTools が実行の直前に止める。
+    return {'operation_id': operation_id, 'reasons': reasons,
+            'confirmation_required': bool(reasons)}
+
+
 def judge_git(decision, config, git_for, alias, workspace):
     """実体での拒否と「毎回確認」を、共通判定の結果へ重ねる。
 
