@@ -90,14 +90,16 @@ class JobWorkspaceMixin:
         if not cfg.get('enabled',False):raise ValueError('Development disabled; enable locally')
         roots=cfg.get('workspaces',{'self':str(self.base)})
         if not isinstance(roots,dict):raise ValueError('development.workspaces must be an object')
-        if not isinstance(workspace,str) or workspace not in roots:raise ValueError('Workspace not registered locally')
+        if not isinstance(workspace,str) or workspace not in roots:raise ValueError('Workspace not registered locally: workspace は登録名で指定する（フォルダ名ではない）。省略すると Local AI Studio 自身（self）が対象になる')
         registered=Path(roots[workspace])
         root=(registered if registered.is_absolute() else self.base/registered).resolve()
         if not root.is_dir():raise ValueError('Workspace unavailable')
         return root
     # 一覧・読み取りは allow_source_read の明示許可が前提。隠しディレクトリ、
     # 拒否名、リンク先が外へ出るディレクトリは辿らず、件数にも上限を置く。
-    def _all_workspace_files(self,root):
+    # excluded に list を渡すと、許可範囲のフォルダにあるのに読ませない
+    # ファイル（名前・種類・大きさによる）も集める。名前は外へ出さないこと。
+    def _all_workspace_files(self,root,excluded=None):
         # 許可範囲の全ファイル名を決定的順序で集める。走査自体は資源
         # 予算（20000件）で有界化し、超過は truncated として明示する。
         names=[];truncated=False
@@ -106,8 +108,12 @@ class JobWorkspaceMixin:
             for name in sorted(files):
                 path=Path(dirname)/name;relative=path.relative_to(root).as_posix()
                 try:
-                    if source_path(root,relative).is_file() and path.stat().st_size<=MAX_FILE:names.append(relative)
-                except (ValueError,OSError):continue
+                    allowed=source_path(root,relative).is_file() and path.stat().st_size<=MAX_FILE
+                except (ValueError,OSError):allowed=False
+                if not allowed:
+                    if excluded is not None:excluded.append(relative)
+                    continue
+                names.append(relative)
                 if len(names)>=20000:truncated=True;break
             if truncated:break
         return sorted(names),truncated

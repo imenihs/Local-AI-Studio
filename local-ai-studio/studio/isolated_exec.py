@@ -13,14 +13,15 @@ import hashlib
 import io
 import json
 import os
+import re
 import subprocess
 import tarfile
 import threading
 import time
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
-from .jobs.paths import safe_name, source_path
+from .jobs.paths import EXTS, safe_name, source_path
 from .permission_status import effective_permission
 from .remote_ops.masking import mask_secrets
 
@@ -33,6 +34,7 @@ MAX_COMMAND_CHARS = 8000
 # モデルの文脈に載る量。既存のソース読取（24000字）に合わせる。
 OUTPUT_LIMIT = 24000
 MAX_SOURCE_BYTES = 64 * 1024 * 1024
+_PATHS_HINT = '全体を写すなら paths を省略する。コマンドは /work で始まる'
 MAX_PARALLEL = 2
 STARTUP_SECONDS = 40  # 停止していたWSLの起動を含む
 LIMITS = {'RLIMIT_AS': 1024 ** 3, 'RLIMIT_NPROC': 128, 'RLIMIT_CORE': 0}
@@ -168,6 +170,16 @@ class WslRunner:
         return done.returncode == 0
 
 
+def _count_by_type(names):
+    """写さなかったファイルを種類ごとに数える。名前そのものは返さない。"""
+    counts = {}
+    for name in names:
+        suffix = PurePosixPath(name).suffix.lower()
+        key = suffix if suffix in EXTS else 'その他'
+        counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(counts.items()))
+
+
 def _archive(entries):
     """(名前, 内容) の列を tar にする。所有者や時刻は入れない。"""
     buffer = io.BytesIO()
@@ -282,21 +294,28 @@ class IsolatedExec:
         if not effective_permission(self.config.get('development', {}),
                                     'allow_source_read'):
             raise ValueError('Source reading disabled; enable locally')
-        names, incomplete = self.jobs._all_workspace_files(root)
+        hidden = []
+        names, incomplete = self.jobs._all_workspace_files(root, hidden)
         if paths is not None:
             if not isinstance(paths, list) or not 1 <= len(paths) <= 100 \
                     or any(not isinstance(p, str) or not p.strip('/')
                            for p in paths):
                 raise ValueError('paths はファイルかフォルダの相対パス'
-                                 '（1〜100件）で指定してください')
-            wanted = [p.strip('/') for p in paths]
-            missing = [p for p in wanted if not any(
+                                 '（1〜100件、例: "studio"）で指定してください。'
+                                 + _PATHS_HINT)
+            # モデルには写しが /work にあると伝えているので、その書き方も
+            # 同じ場所として読む。読める範囲の判定は names のまま変わらない。
+            wanted = [re.sub(r'^/work(?:/|$)', '', p).strip('/')
+                      for p in paths]
+            missing = [p for p in wanted if p and not any(
                 n == p or n.startswith(p + '/') for n in names)]
             if missing:
                 raise ValueError('読み取れる対象に見つかりません: '
-                                 + ', '.join(missing[:5]))
+                                 + ', '.join(missing[:5]) + '。' + _PATHS_HINT)
             names = [n for n in names if any(
-                n == p or n.startswith(p + '/') for p in wanted)]
+                not p or n == p or n.startswith(p + '/') for p in wanted)]
+            hidden = [n for n in hidden if any(
+                not p or n.startswith(p + '/') for p in wanted)]
         entries, total, skipped = [], 0, 0
         digest = hashlib.sha256()
         for name in names:
@@ -318,7 +337,8 @@ class IsolatedExec:
         return entries, {
             'workspace': workspace, 'files': len(entries), 'bytes': total,
             'sha256': digest.hexdigest(), 'skipped': skipped,
-            'complete': not incomplete and not skipped}
+            'complete': not incomplete and not skipped,
+            'not_copied': _count_by_type(hidden)}
 
     # --- 実行 ---
     def run(self, workspace, command, paths=None, timeout_seconds=None,
@@ -380,15 +400,28 @@ class IsolatedExec:
             value[name + '_bytes'] = result.get(name + '_bytes', 0)
             value[name + '_truncated'] = bool(
                 result.get(name + '_truncated'))
+        if not value['stdout_truncated']:
+            # 長い一覧の件数を、モデルが目で数えて間違えるため（実モデルで確認）。
+            value['stdout_lines'] = len(value['stdout'].splitlines())
         value['source'] = source
+        notes = []
+        if source['not_copied']:
+            notes.append(
+                '読ませない決まりのファイルは写していない（%s）。件数や集計に'
+                '関わるときは、足りないことを回答に書く' % '、'.join(
+                    '%s %d件' % item
+                    for item in source['not_copied'].items()))
         # 起動部の返事が無いときは、止まったことを確かめられていない。
         value['cleanup'] = 'unknown' if status == 'unknown' else 'terminated'
         if status == 'time_limit':
-            value['note'] = '時間の上限で止めた。出力は途中まで'
+            notes.append('時間の上限で止めた。出力は途中まで')
         elif status == 'unknown':
-            value['note'] = '応答が無いため打ち切った。結果は分からない'
+            notes.append('応答が無いため打ち切った。結果は分からない')
         elif value['stdout_truncated'] or value['stderr_truncated']:
-            value['note'] = '出力が長いため先頭だけを返した。命令側で絞り込む'
+            notes.append('出力が長いため先頭だけを返した。命令側で絞り込む')
+        if notes:
+            # 長い出力の後ろでは見落とされるため、先頭に置く。
+            value = {'note': '。'.join(notes), **value}
         self._record('isolated_exec', workspace, status, command,
                      seconds=result.get('seconds'),
                      detail='exit=%s' % result.get('exit_code'))

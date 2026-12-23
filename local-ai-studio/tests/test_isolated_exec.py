@@ -205,6 +205,43 @@ class RequestTest(Base):
                 self.exec.run('self', 'ls', paths)
         self.assertEqual(len(self.runner.runs), 1)
 
+    def test_files_not_copied_are_reported_by_type_only(self):
+        # 黙って落とすと、モデルが足りない件数を正しい総数として答える。
+        (self.root / 'lib' / 'config.py').write_text('X = 1\n', encoding='utf-8')
+        (self.root / 'lib' / 'password_note.txt').write_text(
+            'x', encoding='utf-8')
+        value = self.exec.run('self', 'ls', ['lib'])
+        self.assertEqual(value['source']['not_copied'],
+                         {'.py': 1, '.txt': 1})
+        self.assertIn('.py 1件', value['note'])
+        self.assertEqual(value['stdout_lines'],
+                         len(value['stdout'].splitlines()))
+        self.assertNotIn('password', json.dumps(value))
+        self.assertEqual(self.runner.runs[-1][1], ['lib/util.py'])
+        # 範囲の外の分は数えない。全部写せたときは注記を出さない。
+        value = self.exec.run('self', 'ls', ['docs'])
+        self.assertEqual(value['source']['not_copied'], {})
+        self.assertTrue(value['source']['complete'])
+        self.assertNotIn('note', value)
+
+    def test_paths_written_from_the_mount_point_mean_the_same_place(self):
+        # 実モデルは、写しの置き場所として伝えた /work をそのまま書いてくる。
+        whole = self.exec.run('self', 'ls')['source']
+        for same in (['/work'], ['/work/']):
+            self.assertEqual(self.exec.run('self', 'ls', same)['source'],
+                             whole)
+        name = self.exec._source('self', None)[0][0][0]
+        entries, _ = self.exec._source('self', ['/work/' + name])
+        self.assertEqual([entry[0] for entry in entries], [name])
+        # 読めないものは、この書き方でも読めない。間違いには直し方を返す。
+        for paths in (['/work/.env'], ['/work/../x'], ['/'], ['/etc'],
+                      ['work']):
+            with self.subTest(paths), \
+                    self.assertRaisesRegex(ValueError, 'paths を省略'):
+                self.exec.run('self', 'ls', paths)
+        with self.assertRaisesRegex(ValueError, '登録名'):
+            self.exec.run('studio', 'ls')
+
     def test_invalid_input_is_refused_before_start(self):
         for command in ('', '  ', None, 3, 'a\0b', 'x' * 8001):
             with self.subTest(str(command)[:5]), self.assertRaises(ValueError):

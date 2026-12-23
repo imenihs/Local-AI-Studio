@@ -124,12 +124,18 @@ TOOL_DEFINITIONS = {
                                        'cursor': _S}, ('terms',))),
     'run_isolated_command': (
         '調査のための bash コマンドを、隔離した使い捨ての環境で実行する。'
-        '/work にソースの写し（読み取り専用）があり、grep・awk・sed・git・'
+        'コマンドはソースの写し（読み取り専用）の一番上のフォルダ /work で始まる'
+        '（例: find studio -name "*.py" | wc -l）。grep・awk・sed・git・'
         'python3（標準ライブラリのみ）が使える。通信・元ファイルの変更・'
-        '秘密ファイルと .git の参照はできない。長い出力は先頭だけ返るので、'
-        'コマンド側で絞り込む。paths で写す範囲を絞れる。',
-        _schema({'workspace': _S, 'command': _S,
-                 'paths': {'type': 'array', 'items': _S},
+        '秘密ファイルと .git の参照はできない。件数や合計は一覧を見て数えず、'
+        'wc -l などの命令に計算させる。長い出力は先頭だけ返るので、'
+        'コマンド側で絞り込む。workspace は登録名で、省略すると Local AI Studio '
+        '自身。paths はふつう省略する（全体を写す）。絞るときだけ相対パスで書く。',
+        _schema({'command': _S,
+                 'workspace': {'type': 'string', 'description':
+                               '登録名（フォルダ名ではない）。ふつうは書かない'},
+                 'paths': {'type': 'array', 'items': _S, 'description':
+                           '写す範囲。ふつうは書かない'},
                  'timeout_seconds': _I}, ('command',))),
     'read_workspace_source': ('ワークスペース内ファイルの指定行範囲を読む（最大400行、読み取り専用）。',
                               _schema({'workspace': _S, 'file': _S,
