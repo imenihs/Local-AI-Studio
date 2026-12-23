@@ -194,7 +194,7 @@ let accountExpiresAt = null, accountTimer = null;
 let accountLabel = "主体を確認中…";
 let accountBadgeTicket = 0;
 const accountRoleLabel = (role) =>
-  ({ admin: "管理者", operator: "開発者", chat: "チャット利用者" })[role] || "不明";
+  ({ admin: "管理者", operator: "開発者", developer: "開発専用", chat: "チャット利用者" })[role] || "不明";
 // 主体情報の応答が壊れていると username 等が [object Object] や
 // undefined で表示された。表示前に検証し、既存の取得失敗案内へ
 // 回す（タスクBZ）。

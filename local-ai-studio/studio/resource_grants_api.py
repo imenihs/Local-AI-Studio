@@ -15,6 +15,7 @@ from fastapi.responses import JSONResponse
 from .capability_registry import require_operation_switch
 from .remote_settings import SettingsError, require_allowed_client
 from .resource_grants import ResourceGrantError, WorkspaceGrants
+from .user_auth import DEV_ROLES
 
 
 def _error(status, code, message):
@@ -85,7 +86,7 @@ def install_resource_grants(app, db, base, config):
         user = target(p.get('user_id'))
         if user is None:
             return _error(404, 'RESOURCE_NOT_AVAILABLE', '対象ユーザーがいません')
-        if user['disabled'] or user['role'] not in ('operator', 'admin'):
+        if user['disabled'] or user['role'] not in DEV_ROLES:
             return _error(403, 'PERMISSION_DENIED',
                           '対象ユーザーに開発権限がありません')
         try:
@@ -118,7 +119,7 @@ def install_resource_grants(app, db, base, config):
         names = p.get('local_workspace_ids')
         if p.get('confirm') is not True:
             return _error(400, 'GRANT_CONFLICT', 'confirm=trueが必要です')
-        if (user['disabled'] or user['role'] not in ('operator', 'admin')) \
+        if (user['disabled'] or user['role'] not in DEV_ROLES) \
                 and names != []:
             return _error(403, 'PERMISSION_DENIED',
                           '対象ユーザーに開発権限がありません。解除のみ可能です')
@@ -137,7 +138,7 @@ def install_resource_grants(app, db, base, config):
         if p.get('kind') not in ('user', 'gateway_user') \
                 or not p.get('user_id'):
             return _error(403, 'PERMISSION_DENIED', '個別ログインが必要です')
-        if p.get('role') not in ('operator', 'admin'):
+        if p.get('role') not in DEV_ROLES:
             return _error(403, 'PERMISSION_DENIED', '開発権限がありません')
         try:
             names = grants.list_for(p['user_id'])

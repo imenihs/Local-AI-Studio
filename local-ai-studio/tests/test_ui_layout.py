@@ -7,6 +7,8 @@
 import unittest
 from pathlib import Path
 
+from studio.user_auth import ROLE_CATEGORIES
+
 ROOT = Path(__file__).resolve().parents[1]
 STATIC = ROOT / 'static'
 
@@ -39,8 +41,12 @@ class UiLayoutTest(unittest.TestCase):
 
     def test_operator_keeps_remote_entry(self):
         # 旧サイドバー入口は管理者・開発者の両方に出ていた。統合後も
-        # 開発者が入口を失わないよう表示条件を引き継ぐ。
-        self.assertIn("me.role==='admin'||me.role==='operator'", self.ui_js)
+        # 開発者が入口を失わないよう、他PC操作の権限があるかで決める。
+        # 4つのロールでの実際の表示は test_role_matrix.py で確かめる。
+        self.assertIn("individual&&categories.includes('remote')", self.ui_js)
+        for role in ('admin', 'operator'):
+            self.assertIn('remote', ROLE_CATEGORIES[role])
+        self.assertNotIn('remote', ROLE_CATEGORIES['chat'])
         self.assertIn("$('accountSystem').hidden=!canRemote", self.ui_js)
 
     def test_low_frequency_settings_live_in_account_menu(self):

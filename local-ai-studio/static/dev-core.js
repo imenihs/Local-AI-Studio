@@ -26,7 +26,7 @@ const post=(path,obj)=>api(path,{method:'POST',body:JSON.stringify(obj)});
 // 取得失敗で画面本体を止めず、前主体の表示を残さない。username は
 // textContent 経由でのみ表示する（innerHTML を使わない）。
 let accountExpiresAt=null,accountTimer=null,accountLabel='主体を確認中…',accountBadgeTicket=0;
-const accountRoleLabel=role=>({admin:'管理者',operator:'開発者',chat:'チャット利用者'})[role]||'不明';
+const accountRoleLabel=role=>({admin:'管理者',operator:'開発者',developer:'開発専用',chat:'チャット利用者'})[role]||'不明';
 // 主体情報の応答が壊れていると username 等が [object Object] や
 // undefined で表示された。表示前に検証し、既存の取得失敗案内へ
 // 回す（タスクBZ）。

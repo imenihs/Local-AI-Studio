@@ -183,13 +183,13 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
         # 検査が空振りしていないこと。本人の一覧には出る。
         self.assertIn(self.chat, self.owner.get('/api/chats').text)
         self.assertIn(self.job, self.owner.get('/api/v1/dev/jobs').text)
-        for role in ('operator', 'chat', 'admin'):
+        for role in ('operator', 'developer', 'chat', 'admin'):
             with self.subTest(role=role):
                 self.assertGreater(self.lists(
                     self.user('l-' + role, role), role == 'admin'), 20)
 
     def test_operator_and_chat_users_reach_nothing(self):
-        for role in ('operator', 'chat'):
+        for role in ('operator', 'developer', 'chat'):
             with self.subTest(role=role):
                 self.assertGreater(self.sweep(self.user('u-' + role, role)), 40)
 

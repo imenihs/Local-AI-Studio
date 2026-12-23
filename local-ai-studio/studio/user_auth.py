@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Web UI ユーザ別ログインとロール権限（admin / operator / chat）。
+"""Web UI ユーザ別ログインとロール権限（admin / operator / developer / chat）。
 
 従来は単一の API キー（api-key.txt）保有者が全権限を持っていた。本モジュールは
 ユーザ単位のログインを追加し、機能カテゴリ単位でアクセスを絞る。
@@ -8,6 +8,8 @@
   chat     … AI チャットのみ（チャット／プロジェクト／添付／OpenAI互換／タスク）
   operator … chat + 開発系（dev ジョブ／delegate／VRAM／IDE）+ 他PC制御の「操作」
              （SSH 固定操作・エージェントジョブ投入・GitHub検証）
+  developer… 開発系と他PC制御の「操作」だけ。チャットは使えない（M-01）。
+             開発の中での推論（委任・ジョブ）は使える
   admin    … operator + 設定系（remote設定・エージェント登録/失効・全体ルール・
              ユーザ管理・ログインコード/Continue設定の配布）+ MCP・未知経路
 
@@ -70,13 +72,19 @@ from .access_audit import AccessAudit, WRITE_FAILED, request_by
 from .capability_registry import require_operation_switch
 from .login_limiter import LoginLimiter
 
-# ロール定義。カテゴリ集合の包含関係がそのまま権限の強弱になる。
+# ロール定義。使える機能の集合で、上下関係ではない。chat と developer は
+# どちらも相手の機能を使えない（マルチユーザー設計 §1）。
 ROLE_CATEGORIES = {
     'chat': frozenset({'chat'}),
+    'developer': frozenset({'dev', 'remote'}),
     'operator': frozenset({'chat', 'dev', 'remote'}),
     'admin': frozenset({'chat', 'dev', 'remote', 'settings', 'admin'}),
 }
 ROLES = tuple(ROLE_CATEGORIES)
+# 開発の資源を割り当てられるロール。
+DEV_ROLES = frozenset(r for r, c in ROLE_CATEGORIES.items() if 'dev' in c)
+# 自分の情報とパスワード変更。どの機能を使う人にも要る。
+SELF_PATHS = ('/api/auth/me', '/api/auth/password')
 # ユーザ名は識別子として安全な文字だけに限る（登録名の既存規則と同じ）。
 _USERNAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 SESSION_COOKIE = 'localai_user_session'
@@ -154,7 +162,7 @@ def required_category(path):
         # ただし末尾スラッシュだけの通常経路もここに落ちる（admin必須で安全側）。
         return 'admin'
     # 認証系: 自分の情報・パスワード変更は全ロール可、ユーザ管理は設定系。
-    if path in ('/api/auth/me', '/api/auth/password'):
+    if path in SELF_PATHS:
         return 'chat'
     if path == '/api/auth/users' or path.startswith('/api/auth/users/'):
         return 'settings'
@@ -219,6 +227,8 @@ def required_category(path):
 
 def role_allows(role, path):
     """ロールがその経路へアクセスできるかどうか。"""
+    if path in SELF_PATHS:
+        return role in ROLE_CATEGORIES
     return required_category(path) in ROLE_CATEGORIES.get(role, frozenset())
 
 

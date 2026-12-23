@@ -51,15 +51,15 @@ class WebUiVersionTest(unittest.TestCase):
     def test_remote_settings_link_gated_by_role(self):
         # /remote への入口はアカウントメニューの「システム設定（他PC設定）」
         # 1つだけ（旧サイドバー「他PC設定」は重複のため削除。分類は
-        # docs/設計/確定設計/画面の配置.md）。初期状態で非表示で、admin/operator の
-        # ユーザーログイン時のみ表示されること（URL直接入力を強いない）。
+        # docs/設計/確定設計/画面の配置.md）。初期状態で非表示で、他PC操作の
+        # 権限があるユーザーログイン時のみ表示されること（URL直接入力を強いない）。
         self.assertNotIn('remoteSettings', self.html)
         self.assertIn(
             '<button id="accountSystem" type="button" hidden>'
             'システム設定（他PC設定）</button>', self.html)
         self.assertIn("api('/api/auth/me')", self.js)
         self.assertIn("me.kind==='user'||me.kind==='gateway_user'", self.js)
-        self.assertIn("me.role==='admin'||me.role==='operator'", self.js)
+        self.assertIn("individual&&categories.includes('remote')", self.js)
         self.assertIn("$('accountSystem').hidden=!canRemote", self.js)
         self.assertIn("$('accountSystem').onclick=()=>{if(busy||uploading||$('accountSystem').disabled)return;location.href=appPath('/remote')}",
                       self.js)

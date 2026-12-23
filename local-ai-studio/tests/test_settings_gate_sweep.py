@@ -109,7 +109,8 @@ class SettingsGateSweepTest(AppCopyCase):
                          {'rules': 'CHANGED'})
 
     def test_rules_follow_the_login_role(self):
-        for role, status in (('chat', 403), ('operator', 403), ('admin', 200)):
+        for role, status in (('chat', 403), ('developer', 403),
+                             ('operator', 403), ('admin', 200)):
             with self.subTest(role=role):
                 self.m.S.user_store.create_user(
                     'u-' + role, 'password-1-' + role, role)

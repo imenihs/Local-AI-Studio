@@ -278,8 +278,10 @@ const accountIndividual=me=>!!me&&(me.kind==='user'||me.kind==='gateway_user')&&
 // 主体情報の応答が壊れていると username 等が [object Object] や
 // undefined で表示され、権限表示も当てにならなかった。表示・
 // 呼び出し側へ渡す前に検証する（タスクBZ）。
+// 開発専用のアカウント。チャットのAPIは全部403になるため、呼ばずに案内する。
+const accountWithoutChat=me=>accountIndividual(me)&&Array.isArray(me.categories)&&!me.categories.includes('chat');
 const validAccountMe=me=>!!me&&typeof me==='object'&&!Array.isArray(me)&&typeof me.kind==='string'&&!!me.kind&&typeof me.role==='string'&&!!me.role&&(me.username==null||typeof me.username==='string')&&(!['user','gateway_user'].includes(me.kind)||!!me.username)&&(me.categories==null||(Array.isArray(me.categories)&&me.categories.every(k=>typeof k==='string')));
-const accountRoleLabel=role=>({admin:'管理者',operator:'開発者',chat:'チャット利用者'})[role]||'不明';
+const accountRoleLabel=role=>({admin:'管理者',operator:'開発者',developer:'開発専用',chat:'チャット利用者'})[role]||'不明';
 const accountPermissionLabels={chat:'チャット',dev:'開発',remote:'他PC操作',settings:'設定',admin:'管理'};
 function accountButton(label,action,ariaLabel){const b=document.createElement('button');b.type='button';b.textContent=label;if(ariaLabel){b.setAttribute('aria-label',ariaLabel);b.title=ariaLabel}b.onclick=action;return b}
 function accountText(text){const p=document.createElement('p');p.textContent=text;return p}
@@ -433,7 +435,7 @@ async function refreshDevelopmentConnections(me){
     const identity=me?JSON.stringify([me.kind,me.username,me.role]):null;
     if(identity!==connectionIdentity){connectionByChat.clear();connectionKey=null;connectionIdentity=identity}
     const area=$('developmentConnection');
-    if(!Array.isArray(me?.categories)||!me.categories.includes('dev')){
+    if(!Array.isArray(me?.categories)||!me.categories.includes('dev')||accountWithoutChat(me)){
         area.hidden=true;connectionLoading=false;connectionByChat.clear();connectionOptions={local:[],ssh:[]};connectionKey=null;return;
     }
     area.hidden=false;connectionLoading=true;
@@ -485,7 +487,7 @@ function renderAccount(me,notice=''){
     // /remote への入口はこのアカウントメニュー内ボタン1つだけ（分類は
     // docs/設計/確定設計/画面の配置.md）。旧サイドバー「他PC設定」は管理者・開発者の
     // 両方に出ていたため、統合後も開発者が入口を失わない条件にする。
-    const canRemote=individual&&(me.role==='admin'||me.role==='operator');
+    const canRemote=individual&&categories.includes('remote');
     $('accountSystem').hidden=!canRemote;
     $('accountLogout').hidden=!(individual||knownShared);
     $('login').textContent=me?'ログイン方式・アカウント切替':'ログイン';
@@ -494,6 +496,7 @@ function renderAccount(me,notice=''){
     // （タスクCC）。
     const permissionNotice=individual&&me.role==='chat'
         ?'チャット利用者のため、開発接続・システム設定・ユーザー管理は表示されません。必要な場合は管理者にロール変更を依頼してください。'
+        :accountWithoutChat(me)?'開発専用のアカウントです。チャットは使えません。必要な場合は管理者にロール変更を依頼してください。'
         :knownShared?'共有キー接続のため、システム設定・ユーザー管理は表示されません。個別アカウント（開発者／管理者）でログインすると表示されます。':'';
     $('accountNotice').textContent=notice||(admin&&kind==='gateway_user'?'ユーザー管理は直接接続で操作できます。':permissionNotice);
     updateSessionExpiry(me);
@@ -507,12 +510,23 @@ async function refreshRemoteLink(){
     try{const me=await api('/api/auth/me');if(!validAccountMe(me))throw Error('アカウント情報の応答を読み取れませんでした');if(ticket===accountRefreshTicket)renderAccount(me);return me}
     catch(e){if(ticket===accountRefreshTicket)renderAccount(null,e.status===401?'認証が必要です':'アカウント情報を取得できません: '+e.message+'。接続とログインを確認して、ページを再読み込みしてください。');throw e}
 }
+// 開発専用のアカウントで開いたとき。使えない入力欄を並べず、行き先を示す。
+function showChatClosed(){
+    $('status').textContent='開発専用のアカウント';
+    const note=document.createElement('p'),open=document.createElement('button');
+    note.textContent='このアカウントではチャットを使えません。ジョブの実行と確認は「開発ジョブ」で行えます。';
+    open.type='button';open.textContent='開発ジョブを開く';open.onclick=()=>$('devJobs').click();
+    $('messages').replaceChildren(note,open);
+    document.querySelector('.composer').style.display='none';
+    for(const id of ['project','addProject','new','importChat','chatSearch'])$(id).disabled=true;
+}
 async function init(){
     // 主体表示の取得失敗（401以外）でチャット自体を開けなくしない。
     try{await refreshRemoteLink()}
     catch(e){
         if(e.status===401){signedIn=false;$('status').textContent='認証が必要';$('login').click();return}
     }
+    if(accountWithoutChat(accountMe)){signedIn=true;showChatClosed();return}
     // check() は失敗を内部で表示して投げないため、ここへ来るのは
     // プロジェクト・チャット一覧の取得失敗。生エラーだけを状態欄へ
     // 出すと何が表示できていないか分からない（タスクBN）。
@@ -581,7 +595,7 @@ async function openAccountUsers(deletedName='',savedName=''){
         // 誤表示し、ロール無しのまま登録へ進めた。描画前に検証する
         // （タスクBV）。
         if(!data||typeof data!=='object'||!Array.isArray(data.users)||data.users.some(u=>!u||typeof u.username!=='string'||typeof u.role!=='string')||!Array.isArray(data.roles))throw Error('ユーザー一覧の応答を読み取れませんでした');
-        const roles=data.roles.filter(r=>['admin','operator','chat'].includes(r));
+        const roles=data.roles.filter(r=>['admin','operator','developer','chat'].includes(r));
         if(!roles.length)throw Error('ユーザー一覧の応答を読み取れませんでした');
         const list=document.createElement('div');list.className='accountUserList';
         // 削除中は全行の編集・削除と登録を止める。openEdit は先に

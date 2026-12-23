@@ -430,4 +430,4 @@ Approvals.mount($('approvals'),{chatId:()=>current,keyHeaders:bearer,onExecuted:
     if(r.test_run_id)watchChatTest(r.test_run_id,r.status);
     else if(typeof r.id==='string'&&['queued','running'].includes(r.status))watchChatJob(r.id,r.status);
 }});
-init();setInterval(()=>{if(signedIn)check()},15000);
+init();setInterval(()=>{if(signedIn&&!accountWithoutChat(accountMe))check()},15000);

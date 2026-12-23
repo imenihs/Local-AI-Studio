@@ -38,7 +38,7 @@ from .chat_agent import ChatAgentTools
 from .ownership import SHARED, request_scope
 from .approvals import ApprovalService, readable, target_state
 from .approvals_api import install_approvals
-from .user_auth import is_admin_session
+from .user_auth import DEV_ROLES, is_admin_session
 from .resource_grants_api import install_resource_grants
 from .context import ceiling
 from .mcp_tools import build_mcp_tools, mcp_lane, mcp_limit
@@ -195,7 +195,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def _require_grant(request,workspace):
         p=_individual(request)
         if p is None:return None
-        if p.get('role') not in ('operator','admin') or not p.get('user_id'):
+        if p.get('role') not in DEV_ROLES or not p.get('user_id'):
             raise HTTPException(403,'開発権限がありません')
         if workspace not in grants.list_for(p['user_id']):
             raise HTTPException(404,'RESOURCE_NOT_AVAILABLE')
