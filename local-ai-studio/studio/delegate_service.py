@@ -86,13 +86,20 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                          budget_class=None, budget_seconds=None, purpose=None,
                          acceptance=None, output_format='prose',
                          session_id=None, parent_work_session_id=None,
-                         continuation_context=None, async_mode=False):
+                         continuation_context=None, async_mode=False,
+                         _work_claim=None):
         if not isinstance(async_mode, bool):
             raise ValueError('async_mode must be a boolean')
         holder = {}
         ready = asyncio.Event()
         def _on_session_created(sid, wid):
             holder.update(session_id=sid, work_session_id=wid)
+            # 作業の継続claimは、続きの記録ができた時点で結び付ける。
+            # 生成の完了まで待つと、長い生成の間に期限が切れて二重に
+            # 始められる（T-24）。
+            if _work_claim is not None:
+                self._work_sessions.bind_continuation_claim(
+                    _work_claim[0], 'work_session_id', _work_claim[1], wid)
             # 取消入口（§31）から実行タスクへ届くよう登録する。
             if holder.get('task') is not None:
                 self._active[sid] = {'task': holder['task'],
@@ -109,7 +116,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             continuation_context=continuation_context,
             _on_session_created=_on_session_created))
         holder['task'] = task
-        self._track_background(task, holder)
+        self._track_background(task, holder, _work_claim)
         if async_mode:
             # セッション作成前（検証・文脈構築）の失敗はその場で返し、
             # 作成後は生成完了を待たず受付だけを返す。
@@ -152,6 +159,36 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             # 呼び出し側切断では生成を取消さない。タスクは背景で継続し、
             # 結果はセッション記録から回収できる（§30）。
             raise
+
+    def _create_work(self, sid, owner_id, goal, acceptance, workspace, role,
+                     model, budget, budget_name, parent_sid, parent_wid,
+                     manifest_files):
+        """作業セッションを作り、継続元があれば親子リンクを記録する。
+
+        証拠は実取得ファイルの参照だけ（生成文は証拠にしない）。
+        """
+        wid = self._work_sessions.create({
+            'owner_id': owner_id, 'goal': goal[:500],
+            'acceptance': acceptance, 'status': 'running',
+            'workspace': workspace, 'role': role, 'model': model,
+            'parent_work_session_id': parent_wid,
+            'parent_delegation_id': parent_sid,
+            # 委任リンク（B/T、委任と調査の設計 §26）: 子は親の主体を
+            # 継承し、予算・モデル・目的・状態を親子で追える形に残す。
+            'delegation_link': {
+                'parent_work_session_id': parent_wid,
+                'parent_delegation_id': parent_sid,
+                'delegation_id': sid, 'role': role, 'model': model,
+                'purpose': goal[:500], 'budget_class': budget_name,
+                'budget_seconds': budget, 'state': 'running'},
+            'delegation_ids': [sid], 'job_ids': [],
+            'evidence_refs': evidence_from_manifest(manifest_files),
+            'checkpoint': {'unconfirmed': [
+                f['path'] for f in manifest_files
+                if f.get('truncated') or not f.get('supplied')]}
+        })['work_session_id']
+        self._sessions.update(sid, work_session_id=wid)
+        return wid
 
     async def _specialist_impl(self, role, prompt, fetch_urls=True, workspace=None, files=None,
                          model=None, thinking=None, budget_class=None,
@@ -230,6 +267,10 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                     self._sessions.release_continuation_claim(
                         session_id, 'session_id', claim_token)
                 raise
+        # 続きの記録は元の所有者を引き継ぐ。共有資格が本人の作業を続けても、
+        # 本人から見えなくならないようにする（§76）。
+        owner_id = (previous.get('owner_id') if previous is not None
+                    else current_owner_scope().new_owner_id)
         try:
             ctx = self._build_delegate_context(
                 role=role, base_prompt=base_prompt, status=status,
@@ -241,8 +282,14 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 session_id=session_id,
                 continuation_context=continuation_context,
                 instructions=instructions)
+            session = self._sessions.create({
+                'owner_id': owner_id, 'role': role, 'model': resolved_model,
+                'thinking': thinking, 'status': 'running',
+                'phase': 'waiting_resource', 'manifest': ctx['manifest'],
+                'partial_answer': '', 'prompt': prompt,
+                'parent_session_id': session_id})
         except BaseException:
-            # 継続claim後の文脈構築失敗で次回継続を塞がない（§33）。
+            # 文脈構築や記録の失敗で次回継続を塞がない（§33）。
             # 束縛済みならトークン不一致で解放は無効になる。
             if claim_token is not None:
                 self._sessions.release_continuation_claim(
@@ -255,49 +302,23 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
         truncated_paths = ctx['truncated_paths']
         partial_entries = ctx['partial_entries']
         partial_paths = ctx['partial_paths']
-        # 続きの記録は元の所有者を引き継ぐ。共有資格が本人の作業を続けても、
-        # 本人から見えなくならないようにする（§76）。
-        owner_id = (previous.get('owner_id') if previous is not None
-                    else current_owner_scope().new_owner_id)
-        session = self._sessions.create({
-            'owner_id': owner_id, 'role': role, 'model': resolved_model, 'thinking': thinking,
-            'status': 'running', 'phase': 'waiting_resource',
-            'manifest': manifest, 'partial_answer': '', 'prompt': prompt,
-            'parent_session_id': session_id})
         sid = session['session_id']
-        if claim_token is not None:
-            self._sessions.bind_continuation_claim(
-                session_id, 'session_id', claim_token, sid)
-        # 作業セッションを作成し、継続元があれば親子リンクを記録する。
-        # 証拠は実取得ファイルの参照だけ（生成文は証拠にしない）。
-        work = self._work_sessions.create({
-            'owner_id': owner_id, 'goal': (purpose or prompt)[:500], 'acceptance': acceptance,
-            'status': 'running', 'workspace': workspace,
-            'role': role, 'model': resolved_model,
-            'parent_work_session_id': (parent_work_session_id
-                                       or (previous or {}).get('work_session_id')),
-            'parent_delegation_id': session_id,
-            # 委任リンク（B/T、委任と調査の設計 §26）: 子は親の主体を
-            # 継承し、予算・モデル・目的・状態を親子で追える形に残す。
-            'delegation_link': {
-                'parent_work_session_id': (parent_work_session_id
-                                           or (previous or {}).get(
-                                               'work_session_id')),
-                'parent_delegation_id': session_id,
-                'delegation_id': sid,
-                'role': role, 'model': resolved_model,
-                'purpose': (purpose or prompt)[:500],
-                'budget_class': budget_name, 'budget_seconds': budget,
-                'state': 'running'},
-            'delegation_ids': [sid], 'job_ids': [],
-            'evidence_refs': evidence_from_manifest(manifest_files),
-            'checkpoint': {'unconfirmed': [
-                f['path'] for f in manifest_files
-                if f.get('truncated') or not f.get('supplied')]}})
-        wid = work['work_session_id']
-        self._sessions.update(sid, work_session_id=wid)
-        if _on_session_created is not None:
-            _on_session_created(sid, wid)
+        try:
+            if claim_token is not None:
+                self._sessions.bind_continuation_claim(
+                    session_id, 'session_id', claim_token, sid)
+            wid = self._create_work(
+                sid, owner_id, purpose or prompt, acceptance, workspace, role,
+                resolved_model, budget, budget_name, session_id,
+                parent_work_session_id
+                or (previous or {}).get('work_session_id'), manifest_files)
+            if _on_session_created is not None:
+                _on_session_created(sid, wid)
+        except BaseException as e:
+            # 生成に入れなかった記録を running のまま残さない。残すと、
+            # 続きが実行中と見なされ、次の継続を塞ぐ（T-24）。
+            self._record_start_failure(sid, e)
+            raise
         # 入力内訳は完了前から記録へ残す。再起動・取消でも予約判定の
         # 実測記録として数えられるようにする（§31）。
         self._sessions.update(sid, manifest=manifest)
@@ -603,7 +624,8 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             return envelope
         # 作業セッションへ到達点・未達条件・継続入口を残す（checkpoint）。
         # 追加取得分の証拠参照も実取得分だけを足す。
-        link = dict(work.get('delegation_link') or {})
+        link = dict((self._work_sessions.get(wid) or {}).get(
+            'delegation_link') or {})
         link['state'] = STATUS_MAP.get(final_status, final_status)
         self._work_sessions.update(
             wid, status=STATUS_MAP.get(final_status, final_status),

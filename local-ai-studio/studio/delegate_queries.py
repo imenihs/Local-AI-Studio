@@ -152,12 +152,16 @@ class DelegateQueriesMixin:
             claim_token = None
         delegation_ids = work.get('delegation_ids') or []
         previous_recorded = None
-        if previous_outcome is not None:
-            # 到達状態は変えず採否だけを残す（§41・§42）。
-            previous_recorded = self.record_delegation_outcome(
-                delegation_ids[-1], previous_outcome,
-                previous_outcome_reason)
+        # claimの結び付けと、実行が始まった後の解放は specialist 側が行う。
+        # 呼び出し側が切れても実行は背景で続くため、ここでは外せない（T-24）。
+        extra = ({} if claim_token is None
+                 else {'_work_claim': (work_session_id, claim_token)})
         try:
+            if previous_outcome is not None:
+                # 到達状態は変えず採否だけを残す（§41・§42）。
+                previous_recorded = self.record_delegation_outcome(
+                    delegation_ids[-1], previous_outcome,
+                    previous_outcome_reason)
             result = await self.specialist(
                 role, prompt, workspace=workspace, files=files, model=model,
                 thinking=thinking, budget_class=budget_class,
@@ -166,7 +170,7 @@ class DelegateQueriesMixin:
                 output_format=output_format,
                 session_id=delegation_ids[-1] if delegation_ids else None,
                 parent_work_session_id=work_session_id,
-                continuation_context=context)
+                continuation_context=context, **extra)
         except Exception:
             if claim_token is not None:
                 self._work_sessions.release_continuation_claim(
@@ -174,11 +178,6 @@ class DelegateQueriesMixin:
             raise
         if previous_recorded is not None and isinstance(result, dict):
             result['previous_outcome_recorded'] = previous_recorded
-        if claim_token is not None and isinstance(result, dict) and \
-                result.get('work_session_id'):
-            self._work_sessions.bind_continuation_claim(
-                work_session_id, 'work_session_id', claim_token,
-                result['work_session_id'])
         return result
 
     def get_delegation_session(self, session_id):
@@ -222,6 +221,13 @@ class DelegateQueriesMixin:
         task = active.get('task')
         if task is not None and not task.done():
             task.cancel()
+            # 取消が届く前に生成が終わることがある。要求した事実は、結果に
+            # かかわらず先に残す（§33）。残せなくても取消は続ける。
+            try:
+                self._sessions.update_if_status(
+                    session_id, 'running', cancel_requested_at=time.time())
+            except OSError:
+                pass
             timed_out = False
             try:
                 await asyncio.wait_for(asyncio.shield(task),
@@ -236,7 +242,8 @@ class DelegateQueriesMixin:
                 # 返す。最終状態が後から確定しても要求の記録は残る。
                 saved = self._sessions.update_if_status(
                     session_id, 'running', phase='cancel_requested',
-                    cancel_requested_at=time.time())
+                    cancel_requested_at=(current.get('cancel_requested_at')
+                                         or time.time()))
                 current = saved or current
             return {'session_id': session_id,
                     'status': current.get('status'),
@@ -251,6 +258,7 @@ class DelegateQueriesMixin:
         saved = self._sessions.update_if_status(
             session_id, 'running', status='cancelled', phase='done',
             failure_code='cancelled_by_caller',
+            cancel_requested_at=time.time(),
             continuation={'session_id': session_id,
                           'work_session_id': wid,
                           'how': 'delegate_* に session_id を指定して継続'})

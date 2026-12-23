@@ -156,7 +156,7 @@ class DelegateRuntimeMixin:
     # 生成より先に切れても、結果を失わないことがあるべき姿。非同期投入
     # ではセッション作成直後に受付を返し、同期経路も切断で生成を取消さ
     # ない。どちらも結果はセッション記録から回収する。
-    def _track_background(self, task, holder):
+    def _track_background(self, task, holder, work_claim=None):
         self._background_tasks.add(task)
         def _done(done):
             self._background_tasks.discard(done)
@@ -164,6 +164,11 @@ class DelegateRuntimeMixin:
             if sid_done and (self._active.get(sid_done) or {}).get(
                     'task') is done:
                 self._active.pop(sid_done, None)
+            if work_claim is not None:
+                # 続きの記録ができる前に終わったら、作業の継続claimを外す。
+                # 結び付け済みなら札が違うので何もしない（T-24）。
+                self._work_sessions.release_continuation_claim(
+                    work_claim[0], 'work_session_id', work_claim[1])
             if done.cancelled():
                 return
             error = done.exception()
@@ -171,11 +176,28 @@ class DelegateRuntimeMixin:
             if error is not None and sid:
                 # 予期しない例外で running のまま残さない。既に最終状態が
                 # 記録済みなら上書きしない。
-                current = self._sessions.get(sid) or {}
-                if current.get('status') == 'running':
-                    self._sessions.update(
-                        sid, status='failed', phase='done',
-                        error=str(error)[:500],
-                        failure_code='background_error')
+                self._record_failure(sid, error, 'background_error')
         task.add_done_callback(_done)
+
+    def _record_failure(self, sid, error, code):
+        """実行中のまま終わった委任と作業を、失敗として記録する。"""
+        saved = self._sessions.update_if_status(
+            sid, 'running', status='failed', phase='done',
+            error=str(error)[:500], failure_code=code)
+        wid = (saved or {}).get('work_session_id')
+        if wid:
+            self._work_sessions.update(
+                wid, status='failed',
+                checkpoint={'unconfirmed': [], 'failure_code': code,
+                            'continuation': {
+                                'work_session_id': wid,
+                                'how': 'continue_work_session で継続'}})
+
+    def _record_start_failure(self, sid, error):
+        """生成に入る前の失敗を記録する。元の例外を隠さない。"""
+        try:
+            self._record_failure(sid, error, 'start_failed')
+        except OSError:
+            # 記録ファイル自体に書けない。次の起動で中断として片付く。
+            pass
 
