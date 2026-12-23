@@ -32,8 +32,9 @@ class JsonRecordStore:
     リストでない・要素が記録でない）を検出したら、破損ファイルを
     時刻付き隔離ファイルへ退避してから空で再開し、破損の事実を
     record_health で読める形にする（§32）。ファイル不在は正常な
-    空である。権限等で読めないときは、隔離も空扱いもせずエラーに
-    する。空として続けると、次の保存で既存の記録を全て失う。
+    空である。権限等で読めないときと、壊れた記録を退避できない
+    ときは、空扱いにせずエラーにする。空として続けると、次の保存で
+    既存の記録を全て失う。
     """
 
     _locks = {}
@@ -43,6 +44,8 @@ class JsonRecordStore:
         self.path = Path(path)
         self._keep = keep
         self._corruptions = []
+        # 起動時に読めなかったときの後始末待ち（mark_interrupted_at_start）。
+        self._start_error = None
         key = str(self.path.resolve()) if self.path.parent.exists() \
             else str(self.path)
         with JsonRecordStore._locks_guard:
@@ -55,9 +58,21 @@ class JsonRecordStore:
             '%s.corrupt-%s-%s.json' % (self.path.stem, stamp,
                                        uuid.uuid4().hex[:8]))
         try:
-            os.replace(self.path, target)
-        except OSError:
+            _wait_sharing(lambda: os.replace(self.path, target))
+        except FileNotFoundError:
             return None
+        except OSError as error:
+            # 空で続けると、次の保存で原文が消える。退避できるまで止める。
+            raise OSError(
+                '壊れた記録を退避できません（%s）。このファイルを使っている'
+                'プログラムを閉じてから、やり直してください: %s'
+                % (type(error).__name__, self.path.name)) from error
+        try:
+            # 経過日数は退避した日から数える。最後に書いた日のままだと、
+            # 長く使っていない記録が、退避した直後に整理の候補になる。
+            os.utime(target)
+        except OSError:
+            pass
         info = {'file': self.path.name, 'quarantined_to': target.name,
                 'reason': reason, 'at': time.time()}
         self._corruptions.append(info)
@@ -65,9 +80,13 @@ class JsonRecordStore:
 
     def _load(self):
         try:
+            # 手で直したファイルの先頭に付く印（BOM）は、壊れたと扱わない。
             text = _wait_sharing(
-                lambda: self.path.read_text(encoding='utf-8'))
+                lambda: self.path.read_text(encoding='utf-8-sig'))
         except FileNotFoundError:
+            return []
+        except UnicodeDecodeError:
+            self._quarantine('invalid_encoding')
             return []
         try:
             data = json.loads(text)
@@ -78,7 +97,33 @@ class JsonRecordStore:
                 isinstance(item, dict) for item in data):
             self._quarantine('invalid_shape')
             return []
+        if self._start_error is not None:
+            # 起動時に済ませられなかった後始末を、読めた時点で先に行う。
+            pending, self._start_error = self._start_error, None
+            try:
+                self.mark_interrupted()
+            except OSError:
+                self._start_error = pending
+                raise
+            return self._load()
         return data
+
+    def mark_interrupted_at_start(self):
+        """起動時の mark_interrupted。読めなくても、起動は止めない。
+
+        記録ファイルを他のプログラムが掴んでいるだけで Studio 全体が
+        起動しないと、直す画面も開けない。後始末は次に読めたときへ延ばし、
+        延ばしている事実は record_health に出す。
+        """
+        try:
+            return self.mark_interrupted()
+        except OSError as error:
+            # health は外部のAIからも読める。PC内のフォルダ名を出さない。
+            self._start_error = '%s: %s' % (
+                type(error).__name__, error.strerror or error)
+            print('[record_store] %s を起動時に読めません。読めた時点で処理します: %s'
+                  % (self.path.name, self._start_error))
+            return []
 
     def _save(self, sessions):
         self.path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,6 +142,21 @@ class JsonRecordStore:
             except OSError:
                 pass
 
+    def _finish_start(self):
+        """起動時に延ばした後始末を、開けるようになっていれば済ませる。
+
+        状態の表示を遅らせないよう、開けるかを一度だけ見て、待たない。
+        """
+        if self._start_error is None:
+            return
+        try:
+            with open(self.path, 'rb'):
+                pass
+            with self._lock:
+                self._load()
+        except OSError:
+            pass
+
     # 隔離ファイルの保持目安（日）。監査保持90日と揃える（§33）。
     QUARANTINE_RETENTION_DAYS = 90
 
@@ -106,6 +166,7 @@ class JsonRecordStore:
         隔離ファイルは破損時点の原文であり自動削除しない。保持目安を
         過ぎたものの整理と、必要な記録の手作業復旧は人が判断する。
         """
+        self._finish_start()
         details = []
         try:
             paths = sorted(self.path.parent.glob(
@@ -143,6 +204,7 @@ class JsonRecordStore:
                     '隔離ファイルは破損時点の原文。内容を確認し必要な'
                     '記録だけ手作業で戻す。自動削除はせず、保持目安を'
                     '過ぎたものの整理は人が判断する'),
+                'start_error': self._start_error,
                 'corruptions': list(self._corruptions)}
 
     def claim_continuation(self, record_id, id_field, running_statuses):

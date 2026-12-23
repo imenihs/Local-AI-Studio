@@ -299,7 +299,20 @@ document.querySelectorAll('[data-tab]').forEach(b=>b.onclick=()=>switchTab(b.dat
 // タブは矢印キー・Home・Endでも移動できる（roving tabindex）。
 document.querySelector('.tabs').addEventListener('keydown',e=>{const tabs=[...document.querySelectorAll('[data-tab]')];const i=tabs.indexOf(document.activeElement);if(i<0)return;let j=null;if(e.key==='ArrowRight')j=(i+1)%tabs.length;else if(e.key==='ArrowLeft')j=(i-1+tabs.length)%tabs.length;else if(e.key==='Home')j=0;else if(e.key==='End')j=tabs.length-1;if(j===null)return;e.preventDefault();switchTab(tabs[j].dataset.tab);tabs[j].focus()});
 // 稼働状況の取得。開発機能・本文ログ・直接パッチの有効／無効と、無効時の対処をそのまま表示する。
-async function loadHealth(){let h=await api(apiBase+'/health');if(!h||typeof h!=='object'||typeof h.version!=='string'||!Number.isFinite(h.active_jobs)||!Number.isFinite(h.active_workflows)||!(h.gpu_locked===null||typeof h.gpu_locked==='boolean')||typeof h.log_model_text!=='boolean'||typeof h.patch_enabled!=='boolean'||typeof h.development_enabled!=='boolean')throw Error('稼働状況の応答を読み取れませんでした');text('healthText','接続済み / '+h.version);if(h.version)text('appVersion','v'+h.version);metrics('serverInfo',[['実行・待機ジョブ',value(h.active_jobs)],['実行中の開発計画',value(h.active_workflows)],['GPU排他',h.gpu_locked===null?'不明':h.gpu_locked?'使用中':'空き'],['本文ログ',h.log_model_text?'ON':'OFF'],['直接パッチ',h.patch_enabled?'許可':'無効']]);text('serverNote',h.development_enabled?'開発機能ON。認証された端末から候補を操作できる。':'開発機能OFF。config.json の development.enabled を true にして再起動。');text('captureNote',h.log_model_text?'本文ログON。ローカルモデルの出力を抜粋・マスクして表示。機密情報の検出は完全ではない。':'本文ログOFF。config.json の development.log_model_text を true にして再起動すると入力・思考（thinking）・回答が記録される。')}
+// 記録ファイルが壊れた・読めないことを画面に出す。止まった理由が health の応答にしか
+// 無いと、記録が減ったことに気づけない。中身は出さず、場所と次の操作だけを伝える。
+const recordStoreLabels={delegation_sessions:'委任の記録',work_sessions:'作業の記録'};
+function renderRecordNote(stores){
+  const lines=[];
+  for(const [name,store] of Object.entries(stores&&typeof stores==='object'?stores:{})){
+    if(!store||typeof store!=='object')continue;
+    const label=recordStoreLabels[name]||name,moved=Array.isArray(store.corrupt_quarantined)?store.corrupt_quarantined:[];
+    if(store.start_error)lines.push(label+'（runtime/'+store.file+'）を起動時に読めませんでした。このファイルを使っているプログラムを閉じてください。次に読めたときに、自動で続きを処理します。');
+    if(moved.length)lines.push(label+'が壊れていたため、'+moved.length+'件を退避しました: '+moved.map(x=>'runtime/'+x).join('、')+'。新しい記録は使えます。必要な内容だけ手で戻し、確認が済んだファイルを消すと、この表示は消えます。');
+  }
+  $('recordNote').hidden=!lines.length;text('recordNote',lines.join('\n'));
+}
+async function loadHealth(){let h=await api(apiBase+'/health');if(!h||typeof h!=='object'||typeof h.version!=='string'||!Number.isFinite(h.active_jobs)||!Number.isFinite(h.active_workflows)||!(h.gpu_locked===null||typeof h.gpu_locked==='boolean')||typeof h.log_model_text!=='boolean'||typeof h.patch_enabled!=='boolean'||typeof h.development_enabled!=='boolean')throw Error('稼働状況の応答を読み取れませんでした');text('healthText','接続済み / '+h.version);renderRecordNote(h.record_stores);if(h.version)text('appVersion','v'+h.version);metrics('serverInfo',[['実行・待機ジョブ',value(h.active_jobs)],['実行中の開発計画',value(h.active_workflows)],['GPU排他',h.gpu_locked===null?'不明':h.gpu_locked?'使用中':'空き'],['本文ログ',h.log_model_text?'ON':'OFF'],['直接パッチ',h.patch_enabled?'許可':'無効']]);text('serverNote',h.development_enabled?'開発機能ON。認証された端末から候補を操作できる。':'開発機能OFF。config.json の development.enabled を true にして再起動。');text('captureNote',h.log_model_text?'本文ログON。ローカルモデルの出力を抜粋・マスクして表示。機密情報の検出は完全ではない。':'本文ログOFF。config.json の development.log_model_text を true にして再起動すると入力・思考（thinking）・回答が記録される。')}
 // ジョブ状態遷移の通知。初回取得と表示集合の変化（検索・フィルタ・ページ移動）では
 // 既存ジョブを新規遷移と誤認しないよう、前回表示にあったジョブの遷移だけを通知する。
 // ブラウザ通知の許可は勝手に要求せず、画面内バナー（aria-live）とタブタイトルで知らせる。

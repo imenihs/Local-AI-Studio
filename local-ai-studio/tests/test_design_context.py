@@ -160,6 +160,18 @@ class DesignContextTest(unittest.TestCase):
         if not (REAL_DOCS / dc.STATUS_FILE).is_file():
             self.skipTest('docs が無い写しで実行している')
         self.assertEqual(dc.check(REAL_DOCS), [])
+        app = Path(dc.__file__).resolve().parents[1]
+        self.assertEqual(dc.check_files(REAL_DOCS, app), [])
+
+    def test_missing_product_file_is_named(self):
+        app = self.docs / 'app'
+        (app / 'studio').mkdir(parents=True)
+        (app / 'studio/now.py').write_text('', encoding='utf-8')
+        self.write('利用説明/使い方.md',
+                   '`studio/now.py` と `local-ai-studio/studio/now.py`\n'
+                   '`studio/old.py`（分割前）と `studio/jobs/`、studio/x.py\n')
+        self.assertEqual(dc.check_files(self.docs, app),
+                         ['利用説明/使い方.md:2: studio/old.py が無い'])
 
 
 if __name__ == '__main__':

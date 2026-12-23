@@ -136,6 +136,7 @@ dialog:modal,[popover]:popover-open{max-height:calc(env(viewport-segment-height 
 @page:left{margin-left:12mm;margin-right:20mm}
 @page:right{margin-left:20mm;margin-right:12mm}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}
+#recordNote{white-space:pre-line;overflow-wrap:anywhere}
 img,video{max-width:100%;height:auto}
 }
 @media screen{

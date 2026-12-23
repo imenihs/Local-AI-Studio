@@ -3,7 +3,8 @@
 使い方（リポジトリのどこからでも実行できる）:
     python design_context.py T-15            # 1部目
     python design_context.py T-15 --part 2   # 続き
-    python design_context.py --check         # 実装管理.md の参照と書式の検査
+    python design_context.py --check         # 実装管理.md の参照と書式、文書にある
+                                             # ファイル名が実在するかの検査
 
 設計理由:
 - 経緯が別の文書や長い行の後ろにあると、読まずに実装して、却下済みの案や
@@ -31,6 +32,9 @@ LIMITS = {'対象': 50, '守る判断': 160, '残り': 120}
 PART_CHARS = 20000
 
 ID_RE = re.compile(r'^([A-Z]{1,2})(?:-(\d{2}))?$')
+# 文書に書いた製品ファイルの名前。分割や改名の後に、古い名前が残るのを見つける。
+FILE_RE = re.compile(r'`((?:local-ai-studio/)?(?:agent|static|studio|tests|tools)/'
+                     r'[\w./-]+\.(?:bat|css|html|js|ps1|py|sh))`')
 LINK_RE = re.compile(r'\[([^\]]+)\]\(([^)]+)\)([^\[]*)')
 
 
@@ -279,6 +283,19 @@ def check(docs):
     return problems
 
 
+def check_files(docs, app):
+    """文書にある製品ファイルの名前のうち、実在しないものを返す。"""
+    problems = []
+    for path in sorted(docs.rglob('*.md')):
+        text = path.read_text(encoding='utf-8')
+        for number, line in enumerate(text.splitlines(), 1):
+            for name in FILE_RE.findall(line):
+                if not (app / name.removeprefix('local-ai-studio/')).is_file():
+                    problems.append(f'{path.relative_to(docs).as_posix()}:'
+                                    f'{number}: {name} が無い')
+    return problems
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='設計IDの経緯をまとめて出す')
     parser.add_argument('ident', nargs='?', help='設計ID（例: T-15、AK）')
@@ -292,7 +309,8 @@ def main(argv=None):
     docs = args.docs or Path(__file__).resolve().parents[2] / 'docs'
     try:
         if args.check:
-            problems = check(docs)
+            problems = check(docs) + check_files(
+                docs, Path(__file__).resolve().parents[1])
             print('\n'.join(problems) or '問題なし')
             return 1 if problems else 0
         if not args.ident:

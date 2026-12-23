@@ -60,8 +60,8 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
         # 起動時interrupted化（§31）。背景実行はメモリ内のみで
         # 再起動を跨げないため、前回プロセスの running 記録を
         # 到達点保持のまま interrupted にし継続入口を付ける。
-        self._sessions.mark_interrupted()
-        self._work_sessions.mark_interrupted()
+        self._sessions.mark_interrupted_at_start()
+        self._work_sessions.mark_interrupted_at_start()
 
     # 委任セッション（設計ID T第1段階）。予算・文脈manifest・訂正/追加取得
     # ループ・却下理由・結果エンベロープを一つのセッションとして扱う。
