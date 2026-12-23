@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from studio.git_tools import GitTools
 from studio.jobs import Jobs, safe_name
+from studio.jobs.paths import TEST_EDIT_RULE
 from studio.project_instructions import collect_instructions
 from studio.test_runner import (resolve_test_profile, run_test_profile,
                                   snapshot_workspace)
@@ -120,6 +121,26 @@ class ExternalWorkspaceTest(unittest.TestCase):
         regressions = row['result']['verification']['regressions']
         self.assertEqual(regressions['status'], 'skipped')
         self.assertIn('no test profile configured', regressions['detail'])
+
+    def test_test_edit_purpose_reaches_every_prompt(self):
+        """テストを対象に含むジョブでは、編集の目的を全工程へ渡す。"""
+        (self.project / 'tests').mkdir()
+        (self.project / 'tests' / 'test_foo.py').write_text(
+            'def value():\n    return 1\n', encoding='utf-8')
+        row = self.run_job({'goal': 'valueを2に', 'workspace': 'project',
+                            'files': ['tests/test_foo.py']})
+        self.assertEqual(row['status'], 'needs_review', row)
+        self.assertEqual({'planning', 'test_design', 'code', 'review'},
+                         {role for role, _ in self.prompts})
+        for role, prompt in self.prompts:
+            self.assertIn(TEST_EDIT_RULE, prompt, role)
+        # テストを含まないジョブには足さない。
+        self.prompts.clear()
+        self.run_job({'goal': 'valueを2に', 'files': ['src/Foo.php'],
+                      'workspace': 'project'})
+        self.assertTrue(self.prompts)
+        for role, prompt in self.prompts:
+            self.assertNotIn(TEST_EDIT_RULE, prompt, role)
 
     def test_unknown_test_profile_rejected_at_submit(self):
         with self.assertRaisesRegex(ValueError, 'not configured'):

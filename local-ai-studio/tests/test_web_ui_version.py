@@ -51,7 +51,7 @@ class WebUiVersionTest(unittest.TestCase):
     def test_remote_settings_link_gated_by_role(self):
         # /remote への入口はアカウントメニューの「システム設定（他PC設定）」
         # 1つだけ（旧サイドバー「他PC設定」は重複のため削除。分類は
-        # docs/UI_LAYOUT.md）。初期状態で非表示で、admin/operator の
+        # docs/画面の配置.md）。初期状態で非表示で、admin/operator の
         # ユーザーログイン時のみ表示されること（URL直接入力を強いない）。
         self.assertNotIn('remoteSettings', self.html)
         self.assertIn(

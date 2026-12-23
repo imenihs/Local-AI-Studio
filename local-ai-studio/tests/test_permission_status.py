@@ -1,4 +1,4 @@
-# 許可可視化（DESIGN_RECORD §51、D-03）の回帰テスト。
+# 許可可視化（確定設計 §51、D-03）の回帰テスト。
 import os
 import unittest
 from unittest.mock import patch

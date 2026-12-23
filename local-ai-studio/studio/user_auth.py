@@ -268,7 +268,7 @@ def is_admin_session(principal):
             and principal.get('role') == 'admin')
 
 
-# 第1段階（docs/MULTIUSER_DESIGN.md 第6.1節）+ 家族限定解禁（6.3節）:
+# 第1段階（docs/マルチユーザー設計.md 第6.1節）+ 家族限定解禁（6.3節）:
 # 共有資格の発行は閉じたまま、割当済み資源の実行経路だけを事故防止付きで開く。
 # 共有保守資格（api_key / mcp_key / gateway_key）は従来経路を維持し、
 # 主体を区別できない場合は fail closed（拒否）に倒す。

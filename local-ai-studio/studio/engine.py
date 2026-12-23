@@ -139,7 +139,7 @@ def install(S):
                                       for name,entry in ssh_files.items())
             # T-12: 調査質問の意味分類・固定資料選択・直接回答は行わない。
             # SSH接続時は指示書取得後、モデルが通常のツール経路で
-            # 調査方法・対象・追加取得を自ら選ぶ（DESIGN_RECORD §22）。
+            # 調査方法・対象・追加取得を自ら選ぶ（確定設計 §22）。
             # Fetched before taking the inference lock so a slow site does not block other requests.
             web=[]
             if external is None and p.mode!='cloud' and S.CONFIG.get('web_fetch',{}).get('enabled',True):
@@ -260,7 +260,7 @@ def install(S):
                             yield S.event('stage',model=final_model,text='回答生成')
                             final_policy=policy.model_copy(deep=True)
                             if generation_cap is not None and final_policy.answer_budget is None:final_policy.answer_budget=generation_cap
-                            # チャットエージェント段階1+2（docs/CHAT_AGENT_DESIGN.md）:
+                            # チャットエージェント段階1+2（docs/チャットエージェント設計.md）:
                             # Web UI チャットの最終回答だけに読み取り系ツール＋
                             # 候補編集・テスト・承認を渡し、結果をモデルへ戻すループ。
                             # 権限判定は chat_agent 側（chat ロールはツールなし）。

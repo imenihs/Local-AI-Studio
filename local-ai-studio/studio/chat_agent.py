@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """チャットエージェント段階1〜3: 読み取り・候補編集・テスト・承認・実行系。
 
-設計は docs/CHAT_AGENT_DESIGN.md。ここはツール定義・権限判定・実行の
+設計は docs/チャットエージェント設計.md。ここはツール定義・権限判定・実行の
 薄い層で、実処理は既存の jobs / git / grants / remote / promotion /
 test_runner へ委譲する。新しい実行経路・権限体系は作らない:
 

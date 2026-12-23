@@ -1,4 +1,4 @@
-# ジョブ経由の資源解決（DESIGN_RECORD §63、設計ID D-01）の回帰テスト。
+# ジョブ経由の資源解決（確定設計 §63、設計ID D-01）の回帰テスト。
 import unittest
 from pathlib import Path
 from unittest.mock import Mock

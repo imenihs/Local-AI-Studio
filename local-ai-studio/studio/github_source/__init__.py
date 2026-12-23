@@ -1,6 +1,6 @@
 """B方式（GitHub直接編集）の検証・出口実行連携基盤。
 
-前提と責務の境界（docs/REMOTE_DEVELOPMENT_DESIGN.md §3.5）:
+前提と責務の境界（docs/外部プロジェクト開発方式.md §3.5）:
 - GitHub上の編集主体は監督AIのGitHub連携であり、本モジュールは
   PAT等のGitHub認証情報を保存も受け取りもしない。gitの認証は
   SSH鍵やOSの資格情報ヘルパー、PR・マージは gh CLI 自身のログイン

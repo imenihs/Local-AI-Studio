@@ -1,4 +1,4 @@
-# IDE入口・推論入口・Web UI管理面の共通判定（DESIGN_RECORD §59、
+# IDE入口・推論入口・Web UI管理面の共通判定（確定設計 §59、
 # 設計ID D-01）の回帰テスト。
 import unittest
 from pathlib import Path

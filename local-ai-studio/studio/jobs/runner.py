@@ -18,7 +18,7 @@ from ..test_runner import (resolve_test_profile, run_test_profile,
 from ..tool_lanes import cancel_task
 from ..verification import verify_candidate
 from .paths import (DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
-                    is_regression_test, source_path)
+                    TEST_EDIT_RULE, is_regression_test, source_path)
 from .remote_verify import run_remote_verification
 
 
@@ -249,6 +249,7 @@ class JobRunnerMixin:
                 await asyncio.to_thread(history.commit,candidate,[n for n in scope if n in inherit_set],inherit_message)
             self.checkpoint(id,folder,candidate,originals,root)
             goal=req['goal'];mode=req.get('mode','auto');degraded=[];rules=instructions['text']
+            if any(is_regression_test(n) for n in req['files']):rules+='\n'+TEST_EDIT_RULE
             # 却下された候補を継承した場合は、理由を要求に続けて全工程へ渡す（§77）。
             rejections=await asyncio.to_thread(self.rejection_notes,req.get('parent_job_id'))
             if rejections:

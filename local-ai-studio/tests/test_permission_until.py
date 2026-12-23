@@ -1,4 +1,4 @@
-# 一時的許可の期限（DESIGN_RECORD §54）の回帰テスト。
+# 一時的許可の期限（確定設計 §54）の回帰テスト。
 import unittest
 from datetime import datetime, timedelta, timezone
 

@@ -4,13 +4,13 @@
 
 稼働バージョン・ブランチ・権限・ジョブ状態はその時点の状態取得で確認する。
 
-2026-12-19: 本書は現行操作仕様。固定工程・操作・件数上限の改訂は [DESIGN_RECORD.md](DESIGN_RECORD.md) §23で確定した。改訂の実装・検証後に本書を同期する。
+2026-12-19: 本書は現行操作仕様。固定工程・操作・件数上限の改訂は [確定設計.md](確定設計.md) §23で確定した。改訂の実装・検証後に本書を同期する。
 
 ## 1. 設計方針と実装モード
 
 Local AI Studio は自己改修専用ではない。登録した他プロジェクトも同じ候補方式で
 コーディング・テスト・実行の対象になる（§9）。推論 API、IDE の Tool Calling、DB、
-ファイル添付、長期記憶、クラウド明示許可は維持する（[STUDIO.md](STUDIO.md)）。
+ファイル添付、長期記憶、クラウド明示許可は維持する（[本体仕様.md](本体仕様.md)）。
 
 - 外部監督 AI（ChatGPT / Codex / Muse など）は要件・設計・監査・難問を担当する。
 - Qwen は計画、編集対象・修正範囲の選択、原因候補の整理と、コードの生成・正確な文字列置換を担当する。コード実行は担当しない。
@@ -37,7 +37,7 @@ Local AI Studio は自己改修専用ではない。登録した他プロジェ�
 
 ## 2. 設定と起動（Windows）
 
-導入・起動停止は [INSTALLATION.md](INSTALLATION.md)、保全・復旧は [BACKUP_RESTORE.md](BACKUP_RESTORE.md) を参照。開発機能まわりでは:
+導入・起動停止は [導入と起動.md](導入と起動.md)、保全・復旧は [バックアップと復旧.md](バックアップと復旧.md) を参照。開発機能まわりでは:
 
 1. 停止して既存フォルダ全体をバックアップする。特に `chats.sqlite3`、
    `config.json`、`config.local.json`、`api-key.txt`、`.venv`、モデルフォルダを維持する。
@@ -159,7 +159,7 @@ Web/IDE の従来推論も同じロックを使う。
 無効にした設定を別途生成する。候補を動かしても本番サーバーは別のソースを使い続ける。
 候補のコードが検証に失敗しても、その場で稼働版を壊さない。
 
-正式反映・承認の条件（決定的パッチの例外を含む）は [DESIGN_RECORD.md](DESIGN_RECORD.md) §1、個別ユーザーの認可は [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md) を参照する。以下は独立ガードを使う操作手順。
+正式反映・承認の条件（決定的パッチの例外を含む）は [確定設計.md](確定設計.md) §1、個別ユーザーの認可は [マルチユーザー設計.md](マルチユーザー設計.md) を参照する。以下は独立ガードを使う操作手順。
 
 PowerShell（プロジェクトフォルダ内、JOB_ID を置換）:
 
@@ -223,6 +223,9 @@ set "LOCALAI_ENABLE_UNSANDBOXED_TESTS=1"
 ベストエフォート）。固定コマンドでもテスト自体が任意コードを実行できるので、
 設定を安易に ON にしないこと。通常の自動検証は構文検査のみ。
 
+既存テストの編集許可（`development.allow_existing_test_edits`）の目的は `CLAUDE.md` の安全原則に従う。
+テストを対象に含むジョブでは、同じ内容を全工程のモデルへ渡す（`studio/jobs/paths.py` の `TEST_EDIT_RULE`）。
+
 ## 6. REST API
 
 既存 API と OpenAI 互換 API は変更しない。追加 API はいずれも Bearer 認証を使用する。
@@ -254,7 +257,7 @@ set "LOCALAI_ENABLE_UNSANDBOXED_TESTS=1"
 `/mcp` は `initialize`、`ping`、`tools/list`、`tools/call` を実装した簡易アダプタ。
 ローカル MCP クライアント用に標準入出力ブリッジ `mcp_bridge.py` も同梱する。
 REST API のクライアントは直接呼んでもよい。外部接続の OAuth は中継側で提供する
-（[MCP_REMOTE.md](MCP_REMOTE.md) 参照）。
+（[外部接続.md](外部接続.md) 参照）。
 
 VS Code / Codex などの stdio MCP サーバーとして、実際の絶対パスで Python と
 ブリッジを指定する。クライアント設定書式は利用中のバージョンの説明を参照する。
@@ -283,8 +286,8 @@ VS Code / Codex などの stdio MCP サーバーとして、実際の絶対パ�
 - ソース・検査: `list_workspace_files`, `read_workspace_source`
   （ローカルで明示許可した場合のみ）, `verify_code`
 - git: `git_status`, `git_log`, `git_diff`, `git_commit`, `git_fetch`, `git_pull`
-  （§9。[MCP_REMOTE.md](MCP_REMOTE.md) の「MCP の git ツール」も参照）
-- Web: `read_web_page`, `summarize_web_page`（[STUDIO.md](STUDIO.md) 参照）
+  （§9。[外部接続.md](外部接続.md) の「MCP の git ツール」も参照）
+- Web: `read_web_page`, `summarize_web_page`（[本体仕様.md](本体仕様.md) 参照）
 - VRAM・診断: `get_vram_status`, `get_vram_history`, `get_vram_policy`,
   `benchmark_vram`, `get_ide_diagnostics`
 - リモート開発（§12）: `remote_status`, `ssh_operation`, `ssh_plan`,
@@ -305,17 +308,16 @@ MCP から本番反映や任意シェル実行はできない。推奨監督フ�
 使用し、生の Ollama/API を公開しない。既存 API キーも同等のアクセスを持つので管理すること。
 
 ChatGPT Web からのカスタム MCP の利用可否はアカウント・プラン・機能に依存する。
-自宅 PC の localhost はクラウドから直接到達できないため、[MCP_REMOTE.md](MCP_REMOTE.md)
+自宅 PC の localhost はクラウドから直接到達できないため、[外部接続.md](外部接続.md)
 の中継＋OAuth 構成を使う。Continue でコマンドの承認が毎回出る問題は原因未特定で、
-無条件の承認回避は行わない（[VSCODE.md](VSCODE.md)、[RELEASE_073.md](archive/RELEASE_073.md)
-の旧互換アダプタ参照）。開発ジョブは Continue を通らず候補ソースの変更・検証をするため、
+無条件の承認回避は行わない（[VSCode連携.md](VSCode連携.md) の旧互換アダプタを参照）。開発ジョブは Continue を通らず候補ソースの変更・検証をするため、
 同問題に依存しない。
 
 ## 8. VRAM の実測と推論条件
 
 Web UI「GPU 計測」または REST/MCP で `nvidia-smi` の GPU 全体使用量・空き容量と
 Ollama `/api/ps` のロード済みモデルサイズ・GPU 割当量・コンテキスト長を取得する
-（Ollama 2 台構成では両方の分を表示する。[STUDIO.md](STUDIO.md) 参照）。
+（Ollama 2 台構成では両方の分を表示する。[本体仕様.md](本体仕様.md) 参照）。
 取得不能な項目は null またはエラー表示。GPU 割当との差分は CPU 割当の目安であって
 層数の実測ではない。
 
@@ -449,7 +451,7 @@ v0.7.3 の `patch` モード（§1）とは別の経路である。
   完全一致で 1 回だけ現れなければ明示エラーで停止）。編集対象でない
   継承ファイルは継承を落とし、古い候補で新しい実ソースを巻き戻さない。
   結果の `parent_reconciliation`（`superseded` / `dropped`）に記録される。
-- 候補・正式反映の例外条件は設計ID A/H（DESIGN_RECORD.md）、認可はマルチユーザー詳細設計を参照。現行の秘密保護・編集境界は維持する。
+- 候補・正式反映の例外条件は設計ID A/H（確定設計.md）、認可はマルチユーザー詳細設計を参照。現行の秘密保護・編集境界は維持する。
 - `get_development_health` の `deterministic_patch_enabled` と
   `supervisor_patch_max_files` で有効状態を確認できる。
 - ワークフローのステージとしては未対応（単発ジョブのみ）。
@@ -472,7 +474,7 @@ v0.7.3 の `patch` モード（§1）とは別の経路である。
 
 ## 12. リモート開発方式 A / C / B
 
-接続方式・隔離・固定操作・構築順は設計ID J（[REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md)）、出口は設計ID O、認可条件はマルチユーザー設計を参照する。実装状態・実機確認は所管管理文書で確認する。
+接続方式・隔離・固定操作・構築順は設計ID J（[外部プロジェクト開発方式.md](外部プロジェクト開発方式.md)）、出口は設計ID O、認可条件はマルチユーザー設計を参照する。実装状態・実機確認は所管管理文書で確認する。
 
 ### 使い方（実装済み）
 
@@ -606,7 +608,6 @@ SSH（A）側も固定操作 `cleanup_expired_worktrees` とworktree作成時の
 実行は開発ジョブの検証と同じく `local-ai-studio/` から `python -m unittest tests.test_x` とし、
 テスト同士の参照は `from tests.<名前> import` と書く。`tests/` を起点に実行すると、
 ジョブの検証だけで起きる失敗を見逃す。
-v0.7.3 時点の結果は [verification/](archive/verification/README.md)（旧版記録）を参照。
 作業ツリーの候補（汎用化・決定的パッチ・リモート方式・タイムアウト分類等）には
 対応するテストファイルが追加されている。実機確認の項目・手順・結果は
-[VERIFICATION.md](VERIFICATION.md) で管理する。
+[動作確認.md](動作確認.md) で管理する。

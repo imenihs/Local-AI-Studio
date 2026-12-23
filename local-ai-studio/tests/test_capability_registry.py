@@ -1,4 +1,4 @@
-# 正規操作レジストリ第一スライス（DESIGN_RECORD §55、D-01）の回帰テスト。
+# 正規操作レジストリ第一スライス（確定設計 §55、D-01）の回帰テスト。
 import unittest
 
 from studio.capability_registry import (coverage, descriptors, lookup_alias,

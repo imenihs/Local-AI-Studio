@@ -1,4 +1,4 @@
-# 他入口の共通判定への寄せ（DESIGN_RECORD §58、設計ID D-01）の回帰テスト。
+# 他入口の共通判定への寄せ（確定設計 §58、設計ID D-01）の回帰テスト。
 import unittest
 from pathlib import Path
 from unittest.mock import Mock

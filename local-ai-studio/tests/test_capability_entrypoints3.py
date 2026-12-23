@@ -1,4 +1,4 @@
-# データ操作の共通判定（DESIGN_RECORD §60、設計ID D-01）の回帰テスト。
+# データ操作の共通判定（確定設計 §60、設計ID D-01）の回帰テスト。
 import unittest
 from pathlib import Path
 

@@ -14,6 +14,7 @@ config.local.json.bak-*
 config.json.bak-*
 start.local.bat
 docs/LOCAL.md
+docs/この環境の設置メモ.md
 *.sqlite3
 *.sqlite3-journal
 *.sqlite3-wal

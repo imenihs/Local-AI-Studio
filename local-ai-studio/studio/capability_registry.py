@@ -1,4 +1,4 @@
-# 正規操作レジストリ（DESIGN_RECORD §55・§56・§57、設計ID D-01）。
+# 正規操作レジストリ（確定設計 §55・§56・§57、設計ID D-01）。
 # 全MCP入口を一意のoperation_idへ対応づけるコード正本。
 # §56で共通判定authorize_aliasを追加し、無条件に必要なゲート
 # （gate_mode=all）だけを入口共通判定で強制する。これはhandler内
@@ -120,7 +120,7 @@ _DESCRIPTORS = (
     ('git_status', 'git.status', 'git', 'read', (_D + 'git_tools',)),
     ('git_log', 'git.log', 'git', 'read', (_D + 'git_tools',)),
     ('git_diff', 'git.diff', 'git', 'read', (_D + 'git_tools',)),
-    # fetchとpullは現行設定を共有する（CAPABILITY_AUTH_DESIGN §1）。
+    # fetchとpullは現行設定を共有する（機能別認可設計 §1）。
     # 操作IDは分けて登録し、共有はshadow比較で見える形にする。
     ('git_fetch', 'git.fetch', 'git', 'external', (_D + 'allow_git_pull',)),
     ('git_pull', 'git.pull', 'git', 'write', (_D + 'allow_git_pull',)),

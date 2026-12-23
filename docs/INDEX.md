@@ -8,47 +8,45 @@
 
 | 文書 | 責務 |
 | --- | --- |
-| [PRODUCT_PRINCIPLES.md](PRODUCT_PRINCIPLES.md) | 製品の目的・価値・設計原則 |
-| [USAGE_SCENARIOS.md](USAGE_SCENARIOS.md) | 利用目的・ワークフロー・達成条件 |
-| [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) | 開発規約・コーディング・Git・工程管理 |
-| [DESIGN_IN_PROGRESS.md](DESIGN_IN_PROGRESS.md) | ドラフト設計・未決事項 |
-| [DESIGN_RECORD.md](DESIGN_RECORD.md) | 確定設計・採用理由・受入条件（個別詳細設計への参照を含む） |
-| [IMPLEMENTATION_STATUS.md](IMPLEMENTATION_STATUS.md) | 実装チェックリスト・根拠・残作業 |
-| [VERIFICATION.md](VERIFICATION.md) | 動作確認チェックリスト・検証証跡 |
-| [REJECTED_DESIGNS.md](REJECTED_DESIGNS.md) | 却下案・理由・再検討条件 |
+| [製品原則.md](製品原則.md) | 製品の目的・価値・設計原則 |
+| [利用シナリオ.md](利用シナリオ.md) | 利用目的・ワークフロー・達成条件 |
+| [開発の進め方.md](開発の進め方.md) | 開発規約・コーディング・Git・工程管理 |
+| [ドラフト設計.md](ドラフト設計.md) | ドラフト設計・未決事項 |
+| [確定設計.md](確定設計.md) | 確定設計・採用理由・受入条件（個別詳細設計への参照を含む） |
+| [実装管理.md](実装管理.md) | 実装チェックリスト・根拠・残作業 |
+| [動作確認.md](動作確認.md) | 動作確認チェックリスト・検証証跡 |
+| [却下設計.md](却下設計.md) | 却下案・理由・再検討条件 |
 
-初回起票から確定・実装・動作確認・却下まで不変IDを使う。規約は DEVELOPMENT_PROCESS.md を参照する。
-README.md は本INDEXへの案内のみ。リポジトリ直下の CLAUDE.md はGit管理する開発者・AI向けの導入概要（製品・仕組み・環境・作業の全体像）とし、詳細の参照先は本INDEXに一本化する。具体的な規約・条件・仕様値・現在の工程状態を概要に複製しない。
+初回起票から確定・実装・動作確認・却下まで不変IDを使う。規約は 開発の進め方.md を参照する。
+リポジトリ直下の CLAUDE.md はGit管理する開発者・AI向けの導入概要（製品・仕組み・環境・作業の全体像）とし、詳細の参照先は本INDEXに一本化する。具体的な規約・条件・仕様値・現在の工程状態を概要に複製しない。
 
 ## 個別設計・操作仕様
 
 | 文書 | 所管 |
 | --- | --- |
-| [INSTALLATION.md](INSTALLATION.md) | 導入・起動停止・フォルダ配置 |
-| [DEVELOPMENT.md](DEVELOPMENT.md) | 開発ジョブ・候補・MCP/REST・検証・VRAMの個別操作仕様 |
-| [STUDIO.md](STUDIO.md) | チャット・資料・長期記憶/RAG・推論・クラウド連携の個別仕様 |
-| [CHAT_AGENT_DESIGN.md](../local-ai-studio/docs/CHAT_AGENT_DESIGN.md) | チャット内ツール・承認・実行・継続文脈の詳細設計 |
-| [UI_LAYOUT.md](../local-ai-studio/docs/UI_LAYOUT.md) | UIの入口・配置・分類の詳細設計 |
-| [MCP_REMOTE.md](MCP_REMOTE.md) | 外部接続・MCP構成 |
-| [VSCODE.md](VSCODE.md) | IDE連携 |
-| [REMOTE_DEVELOPMENT_DESIGN.md](REMOTE_DEVELOPMENT_DESIGN.md) | A/C/B接続方式の詳細設計 |
-| [REMOTE_UX_DESIGN.md](REMOTE_UX_DESIGN.md) | 外部開発画面UX詳細設計 |
-| [MULTIUSER_DESIGN.md](MULTIUSER_DESIGN.md) | 独立権限・情報空間・開発資源割当の詳細設計（設計済みと未決範囲を区別） |
-| [CAPABILITY_AUTH_DESIGN.md](CAPABILITY_AUTH_DESIGN.md) | D/M/N/ADの機能別公開・主体/対象/操作認可・承認・移行の確定設計 |
-| [EXECUTION_CAPABILITIES_DESIGN.md](EXECUTION_CAPABILITIES_DESIGN.md) | A/C/E/H/J/O/V/Y/AKの対象・実行契約・取得・候補・Git・検証の確定設計 |
-| [AUTONOMOUS_WORK_DESIGN.md](AUTONOMOUS_WORK_DESIGN.md) | B/C/G/K/I/T/ADの可変作業セッション・専門委任・文脈/予算の確定設計 |
-| [BACKUP_RESTORE.md](BACKUP_RESTORE.md) | バックアップ・復元 |
-| [LOCAL.md](LOCAL.md) | 設置固有情報（ローカル専用・Git管理外） |
+| [導入と起動.md](導入と起動.md) | 導入・起動停止・フォルダ配置 |
+| [開発ジョブとMCP.md](開発ジョブとMCP.md) | 開発ジョブ・候補・MCP/REST・検証・VRAMの個別操作仕様 |
+| [本体仕様.md](本体仕様.md) | チャット・資料・長期記憶/RAG・推論・クラウド連携の個別仕様 |
+| [チャットエージェント設計.md](../local-ai-studio/docs/チャットエージェント設計.md) | チャット内ツール・承認・実行・継続文脈の詳細設計 |
+| [画面の配置.md](../local-ai-studio/docs/画面の配置.md) | UIの入口・配置・分類の詳細設計 |
+| [外部接続.md](外部接続.md) | 外部接続・MCP構成 |
+| [VSCode連携.md](VSCode連携.md) | IDE連携 |
+| [外部プロジェクト開発方式.md](外部プロジェクト開発方式.md) | A/C/B接続方式の詳細設計 |
+| [外部開発画面.md](外部開発画面.md) | 外部開発画面UX詳細設計 |
+| [マルチユーザー設計.md](マルチユーザー設計.md) | 独立権限・情報空間・開発資源割当の詳細設計（設計済みと未決範囲を区別） |
+| [機能別認可設計.md](機能別認可設計.md) | D/M/N/ADの機能別公開・主体/対象/操作認可・承認・移行の確定設計 |
+| [実行能力設計.md](実行能力設計.md) | A/C/E/H/J/O/V/Y/AKの対象・実行契約・取得・候補・Git・検証の確定設計 |
+| [自律作業設計.md](自律作業設計.md) | B/C/G/K/I/T/ADの可変作業セッション・専門委任・文脈/予算の確定設計 |
+| [バックアップと復旧.md](バックアップと復旧.md) | バックアップ・復元 |
+| [この環境の設置メモ.md](この環境の設置メモ.md) | 設置固有情報（ローカル専用・Git管理外） |
 | [../local-ai-studio/CHANGELOG.md](../local-ai-studio/CHANGELOG.md) | リリース変更履歴（設計や実装状態の正本ではない） |
-| [AGENT_HANDOFF.md](AGENT_HANDOFF.md) | 引継ぎ情報（過去の記録。最新状態は所管の管理文書で確認） |
 
 稼働バージョン、権限・接続可否、実行状態はその時点のステータスと設定を取得して確認する。旧版や候補記録の版番号を現在値とみなさない。
-2026-12-18の [棚卸し記録](INVENTORY_20261218.md) は当時の証跡。課題はドラフト／実装／確認管理へ移管済みであり、棚卸し記録を現在の状態管理には用いない。
-旧版・過去の証跡は [archive/](archive/) とGit履歴を参照する。旧リリース・旧試験は [archive/RELEASE_073.md](archive/RELEASE_073.md)・[archive/verification/](archive/verification/) に集約する。旧文書が現行仕様と矛盾する場合は所管の現行正本を優先し、不一致を調査する。
+過去の作業記録・旧版の写しは文書に残さず、Git 履歴で読む（2026-12-23 に整理。経緯は 確定設計.md「旧文書の扱い」）。
 
 ## 不変設計ID台帳
 
-採番・並べ替え・不変IDの規約は [DEVELOPMENT_PROCESS.md](DEVELOPMENT_PROCESS.md) §2 を正とする。本台帳は採番済みIDの正本。
+採番・並べ替え・不変IDの規約は [開発の進め方.md](開発の進め方.md) §2 を正とする。本台帳は採番済みIDの正本。
 ここにはIDと識別用名称だけを持ち、採否・実装・確認状態は所管文書に置く。移管時に既存設計・課題に対し一度だけ採番した。次回の起票は末尾の次の未使用IDから行う。
 
 | 設計ID | 識別用名称 |
@@ -95,4 +93,4 @@ README.md は本INDEXへの案内のみ。リポジトリ直下の CLAUDE.md は
 
 ## 移管時の注意
 
-旧記録を現行の実装完了・検証合格に読み替えない。旧状態の再照合は IMPLEMENTATION_STATUS.md、未確認項目は VERIFICATION.md で管理する。移管前の原文は直前Git履歴に残る。新規の採番・工程状態更新は関係文書と同じ変更に含める。
+旧記録を現行の実装完了・検証合格に読み替えない。旧状態の再照合は 実装管理.md、未確認項目は 動作確認.md で管理する。移管前の原文は直前Git履歴に残る。新規の採番・工程状態更新は関係文書と同じ変更に含める。

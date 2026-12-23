@@ -129,7 +129,7 @@ if ($SkipModels) {
 Step 'Connection keys for external access'
 $public = (& $venvPython -B (Join-Path $studio 'local_config.py') remote.public_url) | ConvertFrom-Json
 if (-not $public) {
-    Write-Host 'Skipped: remote.public_url is not set (local use only). See docs/MCP_REMOTE.md.'
+    Write-Host 'Skipped: remote.public_url is not set (local use only). See docs/INDEX.md.'
 } else {
     $files = @(
         (Join-Path $root 'runtime\keys\web-ui-connection-key.txt'),
@@ -147,7 +147,7 @@ if (-not $public) {
         [IO.File]::WriteAllText($file, $key, [Text.Encoding]::ASCII)
         Write-Host "Created: $file"
     }
-    Write-Host 'The relay also needs a TLS certificate in runtime\mcp-gateway\tls\ (see docs/MCP_REMOTE.md).'
+    Write-Host 'The relay also needs a TLS certificate in runtime\mcp-gateway\tls\ (see docs/INDEX.md).'
 }
 
 Write-Host ''

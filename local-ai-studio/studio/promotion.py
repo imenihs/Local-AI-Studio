@@ -163,7 +163,7 @@ def _is_protected_regression_test(name):
 
 
 def _test_profile(source):
-    """保護テストの構造要約（弱体化検出用、DESIGN_RECORD §52）。"""
+    """保護テストの構造要約（弱体化検出用、確定設計 §52）。"""
     import ast
     tree = ast.parse(source)
     functions, classes = set(), set()
@@ -273,7 +273,7 @@ def _is_product_file(name):
 
 def _check_auto_promote_exit(top, root, files, candidate,
                              verification_level='', work_branch=None):
-    """自動適用の出口条件（DESIGN_RECORD §50・§52・§53）を反映前に確かめる。
+    """自動適用の出口条件（確定設計 §50・§52・§53）を反映前に確かめる。
 
     main・master・detached HEAD への直接コミット、既存保護テストの
     弱体化、既存保護テスト変更と製品変更の混在は事故防止の具体根拠が

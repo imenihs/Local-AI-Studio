@@ -2,7 +2,7 @@
 """DB・設定・承認待ち候補のバックアップ／検証／復旧（担当V, 2026-12-16）。
 
 対象は allowlist 方式で固定する。秘密鍵（api-key.txt、runtime/keys 等）は
-複写しない。復旧時は鍵を再発行する（docs/BACKUP_RESTORE.md 参照）。
+複写しない。復旧時は鍵を再発行する（docs/バックアップと復旧.md 参照）。
 config.local.json は設置固有設定のため含めるが、バックアップ先自体を
 秘密情報として扱うこと（manifest にもその旨を記録する）。
 
@@ -314,7 +314,7 @@ def restore_backup(backup_dir, base, confirm=False, now=None):
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Local AI Studio backup / verify / restore "
-                    "(see docs/BACKUP_RESTORE.md)")
+                    "(see docs/INDEX.md)")
     parser.add_argument("--base", default=str(Path(__file__).resolve().parent.parent),
                         help="app directory (default: local-ai-studio/)")
     parser.add_argument("--dest", required=True,

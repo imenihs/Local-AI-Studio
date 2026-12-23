@@ -26,7 +26,7 @@ from .capability_principals import (current_principal_ids,
 from .tool_lanes import EXTERNAL_SECONDS, LANES, NoResponse
 from .user_auth import INDIVIDUAL_KINDS
 
-# 単発承認の有効期限（CAPABILITY_AUTH_DESIGN §5 の既定）。
+# 単発承認の有効期限（機能別認可設計 §5 の既定）。
 TTL_SECONDS = 300
 OPEN_STATES = ('pending', 'approved', 'running')
 STATUS_LABELS = {

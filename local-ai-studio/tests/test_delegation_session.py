@@ -327,12 +327,12 @@ class CorrectionTest(unittest.TestCase):
             {'path': 'a.py', 'supplied': True,
              'supplied_range': [446, 485], 'truncated': True,
              'next_start': 486},
-            {'path': 'docs/DESIGN_RECORD.md', 'supplied': True,
+            {'path': 'docs/確定設計.md', 'supplied': True,
              'supplied_range': [1, 68], 'truncated': True,
              'outline_lines': [631, 640]}]
         answer = ('結論 [根拠: a.py:446-460]。補足として a.py:446-460 と '
-                  'docs/DESIGN_RECORD.md 631-647行 と a.py (470-485行) '
-                  'と docs/DESIGN_RECORD.md §48 を参照。a.py の説明。')
+                  'docs/確定設計.md 631-647行 と a.py (470-485行) '
+                  'と docs/確定設計.md §48 を参照。a.py の説明。')
         checks = evidence_ref_checks(answer, manifest_files, [])
         formal = [c for c in checks if c['format'] == 'formal']
         informal = [c for c in checks if c['format'] == 'informal']
@@ -342,7 +342,7 @@ class CorrectionTest(unittest.TestCase):
         self.assertEqual(
             [(c['path'], [r['range'] for r in c['ranges']])
              for c in informal],
-            [('docs/DESIGN_RECORD.md', [[631, 647]]),
+            [('docs/確定設計.md', [[631, 647]]),
              ('a.py', [[470, 485]])])
         self.assertTrue(all(c['basis'] == 'unchecked'
                             and all(r['basis'] == 'unchecked'
@@ -350,7 +350,7 @@ class CorrectionTest(unittest.TestCase):
                             for c in informal))
         # 形式外表記は訂正対象にならない（到達状態を変えない）。
         self.assertIsNone(validate_answer(
-            answer, 'prose', {'a.py', 'docs/DESIGN_RECORD.md'},
+            answer, 'prose', {'a.py', 'docs/確定設計.md'},
             supplied_ranges=evidence_ranges(manifest_files, [])))
         # manifest要点に依頼量・予算クラスが出て、欠測はnull。
         summary = manifest_summary({

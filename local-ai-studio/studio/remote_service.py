@@ -61,7 +61,7 @@ class RemoteService:
             'permissions_editable_via_api': False,
             'settings_editable_via': 'allowed_network_or_admin_session_web_ui',
         }
-        # 対象・環境の能力表示統一（E/V、DESIGN_RECORD §26）。
+        # 対象・環境の能力表示統一（E/V、確定設計 §26）。
         # 既存フィールドは互換のため残し、同じ形の対象一覧を足す。
         dev = self.config.get('development', {}) if isinstance(
             self.config, dict) else {}

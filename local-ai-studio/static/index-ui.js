@@ -483,7 +483,7 @@ function renderAccount(me,notice=''){
     $('accountSettings').hidden=!(individual||knownShared);
     $('accountUsers').hidden=!admin;
     // /remote への入口はこのアカウントメニュー内ボタン1つだけ（分類は
-    // docs/UI_LAYOUT.md）。旧サイドバー「他PC設定」は管理者・開発者の
+    // docs/画面の配置.md）。旧サイドバー「他PC設定」は管理者・開発者の
     // 両方に出ていたため、統合後も開発者が入口を失わない条件にする。
     const canRemote=individual&&(me.role==='admin'||me.role==='operator');
     $('accountSystem').hidden=!canRemote;

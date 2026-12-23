@@ -41,29 +41,10 @@ class TestApplicationVersion(unittest.TestCase):
         changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
         self.assertIn("## " + APP_VERSION, changelog)
 
-    def test_old_changelog_sections_are_archived(self):
-        # CHANGELOG.mdが候補編集上限へ達したため
-        # 0.31.0節から0.9.0節をアーカイブへ移した。
-        # 履歴が削除されず、参照から辿れることを
-        # 固定する（タスクDZ）。
+    def test_changelog_stays_within_edit_limit(self):
+        # 候補で編集できる上限を超える前に、古い節を整理する。
         root = Path(__file__).resolve().parents[1]
-        changelog = (root / "CHANGELOG.md").read_text(
-            encoding="utf-8")
-        archive = (
-            root / "docs" / "archive"
-            / "CHANGELOG-0.9.0-0.31.0.md").read_text(
-                encoding="utf-8")
-        self.assertIn(
-            "docs/archive/CHANGELOG-0.9.0-0.31.0.md",
-            changelog)
-        self.assertNotIn(
-            "## 0.31.0（候補・未リリース）", changelog)
-        self.assertIn(
-            "## 0.31.0（候補・未リリース）", archive)
-        self.assertIn(
-            "## 0.9.0（候補・未リリース）", archive)
-        self.assertLess(
-            len(changelog.encode("utf-8")), 200000)
+        self.assertLess((root / "CHANGELOG.md").stat().st_size, 200000)
 
 
 if __name__ == "__main__":

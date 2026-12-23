@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""自動適用出口条件v2（DESIGN_RECORD §52）の弱体化検出テスト。"""
+"""自動適用出口条件v2（確定設計 §52）の弱体化検出テスト。"""
 import unittest
 
 from studio.promotion import _is_product_file, _test_weakening_reasons

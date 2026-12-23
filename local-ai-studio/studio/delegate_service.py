@@ -297,7 +297,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             'parent_work_session_id': (parent_work_session_id
                                        or (previous or {}).get('work_session_id')),
             'parent_delegation_id': session_id,
-            # 委任リンク（B/T、DESIGN_RECORD §26）: 子は親の主体を
+            # 委任リンク（B/T、確定設計 §26）: 子は親の主体を
             # 継承し、予算・モデル・目的・状態を親子で追える形に残す。
             'delegation_link': {
                 'parent_work_session_id': (parent_work_session_id

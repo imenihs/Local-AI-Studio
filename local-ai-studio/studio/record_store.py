@@ -1,4 +1,4 @@
-# セッション記録の共通永続層（設計ID B/T/E、DESIGN_RECORD §32）。
+# セッション記録の共通永続層（設計ID B/T/E、確定設計 §32）。
 # 破損記録を空扱いで上書き消去せず、隔離して復旧入口を残す。
 """JSON record store with corruption quarantine for session records."""
 import json, os, threading, time, uuid

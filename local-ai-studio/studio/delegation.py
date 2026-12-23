@@ -170,7 +170,7 @@ def progress_summary(sink, partial_chars=0, elapsed_seconds=0.0):
                                       if elapsed >= 1.0 else None),
     }
 
-# 推論試行の記録（設計ID T・I、AUTONOMOUS_WORK_DESIGN §12・§13）。
+# 推論試行の記録（設計ID T・I、自律作業設計 §12・§13）。
 # engine.checked は上限到達（length）で上限を倍にして作り直すが、従来は
 # 途中の試行の終わり方が記録に残らず、作り直しの頻度・捨てた時間・実測
 # 速度を後から確かめられなかった。phase sink の 'inference_attempts' に

@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """ファイル上限エラーの切り分け（存在しない／上限超過）の回帰テスト。
 
-2026-12-17タスクJ: workspace=selfの存在しないdocs/VERIFICATION.mdを
+2026-12-17タスクJ: workspace=selfの存在しないdocs/動作確認.mdを
 読んだ際、存在しない場合と上限超過で同一文言だったため「MAX_FILE超過で
 編集不可」と誤認し、代替文書が作られた。再発防止として文言分離を固定する。
 """
@@ -16,8 +16,8 @@ class TestRequireEditableFile(unittest.TestCase):
     def test_missing_file_says_not_found_and_hints_workspace(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError) as ctx:
-                require_editable_file(Path(tmp) / "docs" / "VERIFICATION.md",
-                                      "docs/VERIFICATION.md")
+                require_editable_file(Path(tmp) / "docs" / "動作確認.md",
+                                      "docs/動作確認.md")
         message = str(ctx.exception)
         self.assertIn("not found", message)
         self.assertIn("workspace", message)

@@ -78,7 +78,7 @@ def collect_instructions(root, files, max_total_chars=MAX_TOTAL_CHARS):
                 text = text[:max(0, budget)]
                 truncated = True
             budget -= len(text)
-            # 注入行範囲は根拠引用の照合対象（DESIGN_RECORD §47）。
+            # 注入行範囲は根拠引用の照合対象（確定設計 §47）。
             lines_injected = text.count('\n') + (
                 1 if text and not text.endswith('\n') else 0)
             found.append({'path': relative, 'sha256': digest,

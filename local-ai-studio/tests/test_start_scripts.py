@@ -2,7 +2,7 @@
 
 Windows実機でしか動かないPowerShellのため、ここでは
 「run_logged.pyラッパー経由でも起動確認・停止が成立する形か」を
-ソース上で検証する。実機確認は docs/VERIFICATION.md 側で管理する。
+ソース上で検証する。実機確認は docs/動作確認.md 側で管理する。
 """
 import unittest
 from pathlib import Path

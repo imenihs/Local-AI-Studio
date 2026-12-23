@@ -136,7 +136,7 @@ def normalize_carried_answer(answer):
 
     前回の申告は前回の供給状態に対するもので、今回の供給には無効。
     そのまま渡すと形式を写し続けて訂正ループを使い切る実例が出た
-    （DESIGN_RECORD §26）。意味内容・根拠参照は書き換えない。
+    （確定設計 §26）。意味内容・根拠参照は書き換えない。
     """
     if not isinstance(answer, str):
         return answer

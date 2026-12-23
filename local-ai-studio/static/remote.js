@@ -432,7 +432,7 @@ async function loadStatus() {
   renderPermissionStatus(s.permissions);
   updateStepBadges();
 }
-// 対象・環境の能力表示（DESIGN_RECORD §27）。remote_statusのtargetsを
+// 対象・環境の能力表示（確定設計 §27）。remote_statusのtargetsを
 // そのまま同じ形で出し、操作入口は増やさない。値は必ずエスケープする。
 function renderTargetCapabilities(targets) {
   const box = $("target-capabilities");
@@ -460,7 +460,7 @@ function renderTargetCapabilities(targets) {
       "</td><td>" + capText(t) + "</td><td>" + envText(t) +
       "</td></tr>").join("") + "</table>";
 }
-// 許可の実効状態（DESIGN_RECORD §51）。表示専用で変更入口は増やさない。
+// 許可の実効状態（確定設計 §51）。表示専用で変更入口は増やさない。
 // 設定値と実効状態が食い違うものは理由を併記し、実効判定不明は
 // 不明と明示する。値は必ずエスケープする。
 function renderPermissionStatus(permissions) {
