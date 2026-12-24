@@ -315,6 +315,9 @@ VS Code / Codex などの stdio MCP サーバーとして、実際の絶対パ�
   `github_exit_status`, `github_create_work_branch`, `github_create_pull_request`,
   `github_merge_pull_request`, `github_delete_work_branch`
 
+`get_development_job` の `contract` に、変えるファイル・試験の有無・今できる操作と、できない理由が入る。
+`operations` の `tools` が空の操作は、`/dev` で本人が行う。
+
 MCP からの正式反映は、`allow_auto_promote` を有効にした決定的パッチの自動反映だけ（§10）。
 ホストの任意シェル実行はできない。推奨監督フロー: 設計と受入条件を決定
 → ジョブ登録 → 状態確認 → 必要な差分ページだけ取得 → 監査 → 次の指示または正式反映。

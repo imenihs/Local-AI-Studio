@@ -57,6 +57,7 @@ from .chat_agent_definitions import (ADMIN_ONLY_TOOLS, ALL_TOOLS,
 from .chat_agent_execution import ExecutionMixin
 from .chat_agent_jobs import JobSubmitMixin
 from .chat_agent_tests import CandidateTestsMixin
+from .candidate_contract import CHAT
 from .git_targets import judge_git
 from .hidden_rows import hidden_check
 from .capability_registry import (authorize_alias, authorize_operation,
@@ -388,6 +389,9 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             'promotion': row.get('promotion'),
             'category': row.get('category'),
         }
+        # 候補の中身・確かめたこと・次にできること（§95）。画面やMCPと同じもの。
+        if row.get('contract'):
+            summary['contract'] = row['contract']
         if isinstance(result, dict):
             if result.get('files'):
                 summary['changed_files'] = result['files']
@@ -533,7 +537,7 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         if name == 'get_development_job':
             self._require_own_job(scope, level, args['id'])
             self._require_job_resource('task.read', args['id'])
-            return self._job_summary(jobs.get(args['id']))
+            return self._job_summary(jobs.describe(args['id'], CHAT))
         if name == 'get_development_diff':
             self._require_own_job(scope, level, args['id'])
             self._require_job_resource('candidate.diff', args['id'])

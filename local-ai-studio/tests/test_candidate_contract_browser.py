@@ -1,0 +1,50 @@
+# -*- coding: utf-8 -*-
+"""/dev が、サーバーの決めた「できない理由」に従うこと（§95）。APIはfixture。"""
+import unittest
+import unittest.mock
+
+from tests import test_job_rollback_browser as rollback
+
+BOOT = rollback.BOOT.replace(
+    'const store={a:job(\'a\')', r'''const ops=(over={})=>({version:1,operations:['candidate.create','task.reject','release.apply','release.rollback'].map(operation=>({operation,possible:!over[operation],blockers:over[operation]?[{code:'X',message:over[operation]}]:[]}))});
+const contracts={a:ops({'release.apply':'指示書が変わりました: CLAUDE.md'}),b:ops({'candidate.create':'正式反映済みです。続きは','release.apply':'正式反映済みです','release.rollback':'反映の後に変更されたファイルがあります: x.py'}),c:{operations:'broken'}};
+const store={a:job('a')''').replace(
+    "outdated:false,next_action:'n'})", "outdated:false,next_action:'n',contract:contracts[j.id]})")
+CHECK = r"""
+(async()=>{
+ const el=id=>document.getElementById(id),assert=(v,m)=>{if(!v)throw Error(m)},tick=(ms=80)=>new Promise(r=>setTimeout(r,ms));
+ try{
+ el('autoRefresh').checked=false;await tick();await loadJobs();
+ const open=async id=>{await selectJob(id).catch(()=>{});await tick()};
+ await open('a');
+ assert(el('promoteJob').disabled&&el('promoteJob').title.includes('CLAUDE.md'),'apply is stopped with the reason');
+ assert(!el('extendJob').disabled&&!el('rejectJob').disabled,'other operations stay');
+ await open('b');
+ assert(el('extendJob').disabled&&el('extendJob').title.includes('続きは'),'applied candidate is not extended');
+ assert(!el('rollbackJob').hidden&&el('rollbackJob').disabled&&el('rollbackJob').title.includes('x.py'),'undo is stopped with the reason');
+ // 契約が無い・読めない応答では、これまでの判定で動く。
+ await open('c');assert(!el('rollbackJob').disabled&&el('promoteJob').disabled,'broken contract falls back');
+ contracts.a=undefined;await open('b');await open('a');
+ assert(!el('promoteJob').disabled&&!el('extendJob').disabled,'an older server still works');
+ document.body.dataset.approvalTest='PASS';
+ }catch(e){document.body.dataset.approvalTest='FAIL';document.body.append(document.createTextNode(String(e.stack||e)))}
+})();
+"""
+
+
+class ContractBrowserTest(unittest.TestCase):
+    def check(self, size):
+        self.assertIn('contracts', BOOT)
+        with unittest.mock.patch.object(rollback, 'BOOT', BOOT), \
+                unittest.mock.patch.object(rollback, 'CHECK', CHECK):
+            rollback.RollbackBrowserTest.check(self, size)
+
+    def test_wide(self):
+        self.check('1280,900')
+
+    def test_narrow(self):
+        self.check('520,800')
+
+
+if __name__ == '__main__':
+    unittest.main()

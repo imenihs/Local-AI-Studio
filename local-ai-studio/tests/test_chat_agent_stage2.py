@@ -9,6 +9,7 @@ import json
 import unittest
 
 from tests.approval_helpers import approve, attach, run_approved
+from studio.candidate_contract import CandidateContractMixin
 from studio.chat_agent import (ChatAgentTools, access_level,
                                allowed_tool_names, parse_tool_call)
 from studio.ownership import Scope
@@ -34,7 +35,14 @@ class FakeEvents:
                             if jid == job_id]}
 
 
-class FakeJobs:
+class FakeJobs(CandidateContractMixin):
+    # 契約（§95）は本物を使い、ファイルと持ち主の照合だけを省く。
+    def _content_blockers(self, row):
+        return []
+
+    def _owner_blockers(self, job_id):
+        return []
+
     def __init__(self):
         self.submitted = []
         self.retried = []
@@ -84,7 +92,8 @@ class FakeJobs:
                            'diff_preview': '--- a/a.py\n+++ b/a.py\n',
                            'verification': self.verification},
                 'next_action': 'review it',
-                'promotion': None, 'category': 'awaiting_review'}
+                'promotion': None, 'category': 'awaiting_review',
+                'rejection': self.rejection(job_id)}
 
     def candidate_source(self, job_id, name, start, end):
         return {'id': job_id, 'file': name, 'start': start, 'end': end,
@@ -470,6 +479,10 @@ class ChatLoopStage2Test(AppCopyCase):
         original_promote = agent.promote
         promoted = []
         self.m.dev_jobs.get = lambda jid: row
+        # 候補のファイルもジョブの行も無いので、その照合だけを省く（§95）。
+        for name in ('_content_blockers', '_owner_blockers'):
+            setattr(self.m.dev_jobs, name, lambda _: [])
+            self.addCleanup(delattr, self.m.dev_jobs, name)
         agent.promote = lambda jid, diff_hash: (
             promoted.append((jid, diff_hash))
             or {'promoted': True, 'changed': ['app.py'],

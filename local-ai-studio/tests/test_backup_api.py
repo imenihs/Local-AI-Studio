@@ -310,7 +310,8 @@ class BackupServiceTests(unittest.TestCase):
             service.start()
             deadline = time.time() + 15
             while time.time() < deadline:
-                if service.status()['backups']:
+                # 控えのフォルダは、結果の記録より先に見える。記録まで待つ。
+                if service.status()['last_run']:
                     break
                 time.sleep(0.05)
             status = service.status()

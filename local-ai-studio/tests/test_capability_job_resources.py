@@ -58,6 +58,8 @@ class CapabilityJobResourceTest(unittest.TestCase):
         jobs.raw_request.return_value = request
         jobs.get.return_value = {'id': 'job-1', 'status': 'needs_review',
                                  'request': request, 'result': {}}
+        # 契約（§95）の組み立ては別に試す。ここでは元の記録をそのまま返す。
+        jobs.describe.side_effect = lambda id, entry: jobs.get(id)
         grants = Mock()
         grants.list_for.return_value = ['self', 'project']
         return ChatAgentTools(jobs, Mock(), grants, Mock(), config,

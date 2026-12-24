@@ -26,6 +26,7 @@ import asyncio, difflib, hashlib, json, os, re, time, uuid
 from contextlib import closing
 from pathlib import Path, PurePosixPath
 
+from ..candidate_contract import CandidateContractMixin
 from ..delegation import apply_edits, parse_object
 from ..history import History
 from ..inference import MODEL_IDLE_TIMEOUT_SECONDS
@@ -49,7 +50,7 @@ from .workspace import JobWorkspaceMixin
 # 実装は機能別 mixin（store / workspace / submit / runner）に分割し、
 # ここでは合成だけを行う。メソッドの呼び合い（self.submit 等）は従来通り。
 class Jobs(JobStoreMixin, JobReviewStateMixin, JobWorkspaceMixin,
-           JobSubmitMixin, JobRunnerMixin):
+           JobSubmitMixin, JobRunnerMixin, CandidateContractMixin):
     pass
 
 

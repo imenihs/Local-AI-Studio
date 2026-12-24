@@ -88,14 +88,6 @@ class CandidateDecisionMixin:
             'diff_preview': preview[:4000],
         }
 
-    @staticmethod
-    def _verification_failed(result):
-        verification = result.get('verification') or {}
-        if verification.get('status') == 'fail':
-            return True
-        regressions = verification.get('regressions') or {}
-        return regressions.get('status') in ('fail', 'error', 'timeout')
-
     def _is_rejected(self, job_id):
         # 正本はジョブ側の却下記録（§77）。イベント履歴は件数上限で消える。
         return bool(self.jobs.rejection(job_id))
@@ -115,22 +107,15 @@ class CandidateDecisionMixin:
         # 照合に使うだけの値で、承認の内容は変えない（差分は対象の状態
         # として束縛する）。付けたり外したりで承認カードを増やさない。
         args = {k: v for k, v in args.items() if k != 'diff_hash'}
-        if (row.get('promotion') or {}).get('status') == 'promoted':
+        # 反映できない候補の承認カードは出さない。承認した後で失敗すると、
+        # 本人の判断が無駄になるため、画面と同じ判定を先に通す（§95）。
+        blocked = self.jobs.blockers(row, 'release.apply')
+        if any(b['code'] == 'ALREADY_APPLIED' for b in blocked):
             return {'id': args['id'], 'status': 'already_promoted',
                     'summary': summary,
                     'note': 'この候補は既に正式反映済みです。'}
-        if (row.get('promotion') or {}).get('status') == 'recovery_required':
-            raise ValueError(
-                '前回の正式反映が途中で止まっています。開発画面（/dev）の'
-                '「反映を元に戻す」を先に行ってください')
-        if self._is_rejected(args['id']):
-            raise ValueError(
-                'この候補は却下記録があります。修正指示で再候補を'
-                '作ってください')
-        if self._verification_failed(result):
-            raise ValueError(
-                '検証に失敗した候補は正式反映できません。検証結果を'
-                '確認し、修正指示で再候補を作ってください')
+        if blocked:
+            raise ValueError(' / '.join(b['message'] for b in blocked))
         pending = self._approval(
             scope, turn, 'approve_candidate_job', args, summary,
             body=lambda: self._full_diff(args['id']))

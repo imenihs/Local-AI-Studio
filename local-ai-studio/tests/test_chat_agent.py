@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import Mock
 
 from tests.approval_helpers import attach, run_approved
+from studio.candidate_contract import CandidateContractMixin
 from studio.chat_agent import (ChatAgentTools, access_level,
                                allowed_tool_names, chat_agent_config,
                                parse_tool_call)
@@ -22,9 +23,17 @@ CHAT = Scope('user', owner_id='chat-id', username='guest', role='chat')
 SHARED = Scope('shared')
 
 
-class FakeJobs:
+class FakeJobs(CandidateContractMixin):
+    # 契約（§95）は本物を使い、ファイルと持ち主の照合だけを省く。
+    def _content_blockers(self, row):
+        return []
+
+    def _owner_blockers(self, job_id):
+        return []
+
     def __init__(self):
         self.submitted = []
+        self.base = '/nonexistent'
         self.requests = {'own-job': {'owner_id': 'op-id', 'goal': 'g'},
                          'other-job': {'owner_id': 'someone', 'goal': 'g'}}
 

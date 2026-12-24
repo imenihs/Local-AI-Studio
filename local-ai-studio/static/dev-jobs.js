@@ -24,6 +24,12 @@ async function loadJobs(blockPaging=false){const ticket=++jobsTicket,pageOffset=
 // 止め（従来は押せる見た目で無反応だった）、完了時は成功を詳細へ
 // 反映してから決め直すため、再読込失敗でも中止済み・正式反映済み
 // のボタンを再有効化しない（タスクAU）。
+// サーバーが決めた「今できない理由」（§95）。更新前の本体の応答には無いので、
+// そのときは null を返し、下の従来の判定だけで決める。
+function whyNot(operation){
+    const found=detail?.contract?.operations?.find?.(o=>o?.operation===operation);
+    return found&&found.possible===false&&Array.isArray(found.blockers)?found.blockers.map(b=>b?.message).filter(Boolean).join(' / ')||null:null;
+}
 function syncDetailButtons(){
     const r=detail||{status:'',promotion:null};
     const promoted=r.promotion?.status==='promoted';
@@ -39,8 +45,12 @@ function syncDetailButtons(){
     $('cancelJob').disabled=cancelling||promoting||!detail||!activeStates.includes(r.status);
     $('retryJob').disabled=cancelling||promoting||!detail||!['failed','cancelled','interrupted'].includes(r.status);
     $('extendJob').disabled=cancelling||promoting||!detail||r.status!=='needs_review'||rejecting||outdated;
-    if(recovery)$('extendJob').disabled=true;
+    const extendBlock=whyNot('candidate.create'),promoteBlock=whyNot('release.apply'),rollbackBlock=(promoted||recovery)?whyNot('release.rollback'):null;
+    if(recovery||extendBlock)$('extendJob').disabled=true;
     $('promoteJob').disabled=cancelling||promoting||!detail||r.status!=='needs_review'||promoted||recovery||rejecting||rejected||outdated;
+    if(promoteBlock)$('promoteJob').disabled=true;
+    if(rollbackBlock)$('rollbackJob').disabled=true;
+    $('rollbackJob').title=detailReason||rollbackBlock||'反映する前の内容へ戻す';
     $('rejectJob').disabled=cancelling||promoting||rejecting||!detail||r.status!=='needs_review'||promoted||recovery||rejected;
     $('rejectJob').textContent=rejected?'却下済み':'却下';
     $('rejectSubmit').disabled=rejecting;$('rejectCancel').disabled=rejecting;
@@ -49,9 +59,9 @@ function syncDetailButtons(){
     $('retryJob').title=detailReason||(['failed','cancelled','interrupted'].includes(r.status)?'再試行設定を開く':'失敗・中止・中断したジョブのみ再試行できます');
     const recoveryNote='正式反映が途中で止まっています。先に「反映を元に戻す」を押してください';
     const outdatedNote='候補の作成後に元のファイルが変わっています';
-    $('extendJob').title=detailReason||(recovery?recoveryNote:outdated?outdatedNote+'。新しいジョブで作り直してください':r.status==='needs_review'?'この候補を継承して新しいジョブを作る':'承認待ちの候補のみ継承できます');
+    $('extendJob').title=detailReason||(recovery?recoveryNote:outdated?outdatedNote+'。新しいジョブで作り直してください':r.status==='needs_review'?extendBlock||'この候補を継承して新しいジョブを作る':'承認待ちの候補のみ継承できます');
     $('rejectJob').title=detailReason||(recovery?recoveryNote:promoted?'正式反映済みです':rejected?'却下済みです':r.status==='needs_review'?'理由を残して、この候補を採用しないと決める':'承認待ちの候補のみ却下できます');
-    $('promoteJob').title=detailReason||(recovery?recoveryNote:promoted?'正式反映済みです。再起動で有効になります':rejected?'却下済みの候補は正式反映できません':outdated?outdatedNote+'。このままでは正式反映できません':r.status==='needs_review'?'差分を確認して正式反映':'承認待ちの候補のみ正式反映できます');
+    $('promoteJob').title=detailReason||(recovery?recoveryNote:promoted?'正式反映済みです。再起動で有効になります':rejected?'却下済みの候補は正式反映できません':outdated?outdatedNote+'。このままでは正式反映できません':r.status==='needs_review'?promoteBlock||'差分を確認して正式反映':'承認待ちの候補のみ正式反映できます');
 }
 // 詳細の入れ子（工程・正式反映・結果等）が壊れていると描画途中で
 // 生の英語エラーになり、detail だけ壊れた値へ置き換わった。描画前に

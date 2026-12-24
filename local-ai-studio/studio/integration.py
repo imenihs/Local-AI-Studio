@@ -32,6 +32,7 @@ from .permission_status import effective_permission, permission_status
 from .capability_registry import JOB_ID_ALIASES, SESSION_ID_ALIASES, authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
 from .hidden_rows import hidden_check
 from .guard_copy import install_guard_copy
+from .candidate_contract import MCP
 from .promotion import promote_candidate, rollback_candidate
 from .rest_approvals import approvable, stop_unapproved
 from .studio_control import StudioControl
@@ -407,7 +408,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     @off_loop('control','get_development_job')
     def status(id:str,request:Request):
         _require_own_job(request,id);_require_capability('get_development_job');_require_job_resource('get_development_job',id)
-        try:return jobs.get(id)
+        try:return jobs.describe(id)
         except KeyError:raise HTTPException(404,'Unknown job')
     @app.get('/api/v1/dev/jobs')
     @off_loop('control','list_development_jobs')
@@ -526,7 +527,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if p.get('confirm') is not True:
             raise HTTPException(400,'正式反映には差分確認後の確認（confirm=true）が必要です')
         def run():
-            grants.require_unmoved(id);result=promote_candidate(base,id,p.get('diff_hash'))
+            jobs.require_possible(id,'release.apply',('ALREADY_APPLIED',));result=promote_candidate(base,id,p.get('diff_hash'))
             jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False))
             return result
         return run
@@ -539,7 +540,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if p.get('confirm') is not True:
             raise HTTPException(400,'元に戻すには、確認（confirm=true）が必要です')
         def run():
-            grants.require_unmoved(id);result=rollback_candidate(base,id)
+            jobs.require_possible(id,'release.rollback');result=rollback_candidate(base,id)
             jobs.events_store.add(id,'promotion_rolled_back',changed=result.get('changed',[]))
             return result
         return run
@@ -812,7 +813,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='record_delegation_outcome':result=record_delegation_outcome(args.get('session_id'),args.get('outcome'),args.get('reason'))
         elif name=='submit_development_job':result=jobs.submit(args,**caller.owner)
         elif name=='submit_supervisor_patch':result=jobs.submit({**args,'mode':'deterministic_patch'},**caller.owner)
-        elif name=='get_development_job':result=jobs.get(args['id'])
+        elif name=='get_development_job':result=jobs.describe(args['id'],MCP)
         elif name=='get_development_diff':result=jobs.diff(args['id'],args.get('offset',0),args.get('limit',12000))
         elif name=='list_workspace_files':result=jobs.workspace_files(args.get('workspace','self'),args.get('cursor'),args.get('limit',500))
         elif name=='search_workspace_text':result=jobs.search_workspace(args.get('workspace','self'),args.get('terms'),args.get('directory'),args.get('max_hits',50),args.get('cursor'))
@@ -937,7 +938,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # そのまま通し、イベント記録も開発画面の承認と同じ形で残す。
     # admin 判定・確認提示・ユーザーの明示承認は chat_agent 側のゲート。
     def chat_promote(id,diff_hash):
-        grants.require_unmoved(id);result=promote_candidate(base,id,diff_hash)
+        jobs.require_possible(id,'release.apply',('ALREADY_APPLIED',));result=promote_candidate(base,id,diff_hash)
         jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False),via='chat_agent')
         return result
     # 段階3の監査は SSH executor と同じ監査ログへ残す（検索APIでも引ける）。
