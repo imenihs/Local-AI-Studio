@@ -5,6 +5,9 @@ submit_development_job / submit_candidate_patch / retry_development_job の
 実行手順を持つ mixin。候補方式・決定的パッチ経路のみで、実ソースの
 直接書き換え・auto_promote・remote は引数自体が無い（分割前と同一）。
 """
+from .capability_registry import authorize_alias
+from .chat_agent_definitions import access_level, allowed_tool_names
+from .edit_mismatch import may_read
 
 
 class JobSubmitMixin:
@@ -69,6 +72,22 @@ class JobSubmitMixin:
                 'に candidate_id: %s を付け、写しにあるファイルを動かす。'
                 'コードを命令に書き写して試しても、候補を確かめたことには'
                 'ならない。' % job_id)
+
+    def _mismatch_text(self, scope, error):
+        """編集の場所が決まらない理由。中身は、今読める人にだけ見せる（§97）。"""
+        def judge(name, args):
+            if name not in allowed_tool_names(scope, self.config):
+                raise ValueError('Tool not available')
+            args, resources = self._resolve_target(
+                scope, access_level(scope), name, args, None)
+            known, known_error = self._agent_known()
+            principals = None if getattr(scope, 'unrestricted', False) \
+                else (['user:' + str(scope.owner_id)]
+                      if getattr(scope, 'owner_id', None) else [])
+            return authorize_alias(
+                self.config, name, resources, extra_known_resources=known,
+                known_error=known_error, principal_ids=principals)
+        return error.explain(may_read(error, judge, self.config))
 
     def _submit_patch(self, scope, level, args, turn=None):
         # 候補編集は決定的パッチ経路のみ。実ソース直接書き換え・

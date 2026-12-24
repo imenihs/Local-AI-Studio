@@ -547,6 +547,11 @@ v0.7.3 の `patch` モード（§1）とは別の経路である。
   `new_files` に挙げて `{"content": "..."}`。`workspace`、
   `parent_job_id`、`client_request_id`、`test_profile`、`plan`、
   `acceptance` は任意（`plan` / `acceptance` 省略時は自動補完）。
+- `old` が1か所に決まらないときは、何も変えずにエラーを返す。
+  - 何番目の編集か、見つからないのか複数あるのかを書く。
+  - 同じファイルを読める接続には、近い行の番号・違う文字・今の中身も返す。
+  - 直すときは、`old` に変える行だけを入れると、書き写しの誤りが減る。
+  - 改行は `\n` でも `\r\n` でもよい。元のファイルの改行のまま書き出す。
 - ファイルを消すときは、`deleted_files` に名前を挙げる（`patches` は不要）。
 - 改名は、古い名前を `deleted_files`、新しい名前を `new_files` に入れる。
   `patches` には `{"from": "古い名前", "edits": []}` を書く。中身も直すなら

@@ -8,6 +8,7 @@
 import json, re, sqlite3, time, uuid
 from contextlib import closing
 from ..delegation import apply_edits
+from ..edit_mismatch import EditMismatch
 from ..full_regression import is_docs_only
 from ..permission_status import effective_permission
 from ..project_instructions import check_decisions
@@ -80,7 +81,7 @@ class JobSubmitMixin:
         if set(item)!={'from','edits'} or not isinstance(item['edits'],list) or item['from'] not in deleted:
             raise ValueError('改名は {"from": 消す側の名前, "edits": [...]} で、from を deleted_files に入れてください: '+name)
         if item['edits']:
-            text=apply_edits(base_path(item['from']).read_text(encoding='utf-8'),item['edits'],max_edits=64 if deterministic else 12,max_new=MAX_FILE if deterministic else 24000)
+            text=apply_edits(base_path(item['from']).read_text(encoding='utf-8'),item['edits'],max_edits=64 if deterministic else 12,max_new=MAX_FILE if deterministic else 24000,name=item['from'])
             if len(text.encode('utf-8'))>MAX_FILE:raise ValueError('Patched file too large')
     # 受付時の検証をここに集約する。実行開始後に前提不足で落ちるより、
     # 投入時点で弾く方が安全で、キューや候補も汚れない。
@@ -185,18 +186,22 @@ class JobSubmitMixin:
         # 中途半端な候補が残る事態を避けるための事前検証。
         if mode in PATCH_MODES:
             if not isinstance(patches,dict) or set(patches)!=set(files+new_files):raise ValueError('Patch entries must exactly match declared files')
+            def located(call):
+                # 比べた中身の出どころを残す。読んでよい相手にだけ、入口が中身を見せる（§97）。
+                try:return call()
+                except EditMismatch as e:
+                    e.workspace,e.candidate=workspace,parent_id if e.file in inherit_set else None
+                    if deterministic and plan_parent and e.file in plan_parent['superseded']:e.lead='Baseline drifted and edit anchor does not match current live source exactly once'
+                    raise
             for n,item in patches.items():
                 if not isinstance(item,dict):raise ValueError('Invalid patch entry')
-                if n in new_files and 'from' in item:self._check_rename(n,item,deleted,base_path,deterministic)
+                if n in new_files and 'from' in item:located(lambda:self._check_rename(n,item,deleted,base_path,deterministic))
                 elif n in new_files:
                     if set(item)!={'content'} or not isinstance(item['content'],str) or not item['content'].strip() or len(item['content'].encode('utf-8'))>MAX_FILE:raise ValueError('Invalid new file content')
                 else:
                     if set(item)!={'edits'}:raise ValueError('Expected exact edits')
                     original=base_path(n).read_text(encoding='utf-8')
-                    try:updated=apply_edits(original,item['edits'],max_edits=64 if deterministic else 12,max_new=MAX_FILE if deterministic else 24000)
-                    except ValueError as e:
-                        if deterministic and plan_parent and n in plan_parent['superseded']:raise ValueError('Baseline drifted and edit anchor does not match current live source exactly once: '+n) from e
-                        raise
+                    updated=located(lambda:apply_edits(original,item['edits'],max_edits=64 if deterministic else 12,max_new=MAX_FILE if deterministic else 24000,name=n))
                     if len(updated.encode('utf-8'))>MAX_FILE:raise ValueError('Patched file too large')
         elif patches:raise ValueError('Patches require patch mode')
         full_regression=request.get('full_regression',False)

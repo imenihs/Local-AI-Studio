@@ -7,6 +7,16 @@ from studio.delegation_session import MEANING_JUDGMENT_INVENTORY, SessionStore
 
 
 class SessionStoreTest(unittest.TestCase):
+    def test_one_file_has_one_lock_even_before_its_folder_exists(self):
+        # 別の書き方の同じファイルで錠が分かれ、中断の記録が進捗の保存で
+        # 消えることがあった。
+        with tempfile.TemporaryDirectory() as tmp:
+            first = SessionStore(
+                Path(tmp) / 'other' / '..' / 'runtime' / 'sessions.json')
+            path = Path(tmp).resolve() / 'runtime' / 'sessions.json'
+            path.parent.mkdir()
+            self.assertIs(first._lock, SessionStore(path)._lock)
+
     def test_create_reject_and_reload(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = SessionStore(Path(tmp) / 'sessions.json')

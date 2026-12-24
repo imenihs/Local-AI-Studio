@@ -4,6 +4,7 @@
 import json
 import time
 
+from .edit_mismatch import EditMismatch
 from .gpu_share import GpuShare
 
 # 役割ごとの既定モデル（§75）。code は編集を作る課題10件で Mellum が5件、qwen と gemma が
@@ -61,12 +62,17 @@ def edit_prompt(goal,plan,acceptance,rules,name,feedback,segment):
 
 # 編集は「旧文字列がちょうど1回だけ一致する」場合にのみ適用する。曖昧な置換で誤爆しないため。
 # 件数と新規テキスト量にも上限を掛け、暴走した出力をそのまま書き込ませない。
-def apply_edits(text,edits,max_edits=12,max_new=24000):
+# 改行は \n にそろえてから比べる（§97）。text は呼び出し側がそろえて渡し、書き出すときに
+# 元のファイルの改行へ戻す。編集にだけ \r\n が残ると、一致しないか、\r\r\n に壊れる。
+def apply_edits(text,edits,max_edits=12,max_new=24000,name=None):
     if not isinstance(edits,list) or not 1<=len(edits)<=max_edits:raise ValueError(f'Expected 1–{max_edits} exact edits')
-    for edit in edits:
+    original=text
+    for index,edit in enumerate(edits):
         if not isinstance(edit,dict) or set(edit)!= {'old','new'}:raise ValueError('Invalid edit fields')
         old,new=edit['old'],edit['new']
-        if not isinstance(old,str) or not isinstance(new,str) or not old or text.count(old)!=1:raise ValueError('Edit anchor must match exactly once')
+        if not isinstance(old,str) or not isinstance(new,str) or not old:raise ValueError('Edit anchor must be a non-empty string')
+        old,new=old.replace('\r\n','\n'),new.replace('\r\n','\n')
+        if text.count(old)!=1:raise EditMismatch(text,old,index,original,name)
         if len(new)>max_new:raise ValueError('Edit too large')
         text=text.replace(old,new,1)
     return text

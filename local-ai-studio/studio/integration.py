@@ -34,6 +34,7 @@ from .hidden_rows import hidden_check
 from .guard_copy import install_guard_copy
 from . import candidate_check
 from .candidate_contract import MCP
+from .edit_mismatch import explained
 from .promotion import promote_candidate, rollback_candidate
 from .rest_approvals import approvable, stop_unapproved
 from .studio_control import StudioControl
@@ -193,6 +194,13 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         _stop_unapproved(decision)
         if decision['resource_blocked'] or decision['principal_blocked']:
             raise HTTPException(403,'共通判定で停止: '+'; '.join(decision['reasons']))
+    def _explained(call,caller=None):
+        # 編集の場所が決まらないとき、同じファイルを今読める相手にだけ中身を見せる（§97）。
+        def judge(alias,args):
+            if caller:caller.check(alias,args)
+            known,error=remote.agent_resource_ids()
+            return authorize_alias(config,alias,_agent_resources(alias,args,known,error)+_job_resource_ids(args.get('id')),extra_known_resources=known,known_error=error)
+        return explained(call,judge,config)
     def _known_principals():
         # §67: DB登録user全件（無効化済み含む）を既知主体として渡す。
         # ユーザ名は出さず不変user_idのみ。読取失敗は診断を落とさず
@@ -407,7 +415,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def submit(p:dict,request:Request):
         _require_capability('submit_development_job');_require_resource('submit_development_job',p)
         payload,owner_id=_execution_payload(request,p)
-        return lambda:jobs.submit(payload,owner_id=owner_id,rules_for=rules_for(request))
+        return lambda:_explained(lambda:jobs.submit(payload,owner_id=owner_id,rules_for=rules_for(request)))
     @app.get('/api/v1/dev/jobs/{id}')
     @off_loop('control','get_development_job')
     def status(id:str,request:Request):
@@ -442,7 +450,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             if p.get('confirm') is not True:raise HTTPException(400,'実行前確認が必要です（confirm=true）')
             if p.get('auto_promote') or p.get('remote'):raise HTTPException(403,'個別ユーザーはauto_promote/remoteを使えません')
             p={k:v for k,v in p.items() if k!='confirm'}
-        return lambda:jobs.retry(id,p)
+        return lambda:_explained(lambda:jobs.retry(id,p))
     @app.post('/api/v1/dev/jobs/{id}/source')
     def candidate_source(id:str,p:dict,request:Request):
         _require_own_job(request,id);_require_capability('read_candidate_source');_require_job_resource('read_candidate_source',id)
@@ -818,8 +826,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='get_work_session':result=get_work_session(args.get('work_session_id'))
         elif name=='reject_delegation_session':result=reject_delegation_session(args.get('session_id'),args.get('category'),args.get('text'))
         elif name=='record_delegation_outcome':result=record_delegation_outcome(args.get('session_id'),args.get('outcome'),args.get('reason'))
-        elif name=='submit_development_job':result=jobs.submit(args,**caller.owner)
-        elif name=='submit_supervisor_patch':result=jobs.submit({**args,'mode':'deterministic_patch'},**caller.owner)
+        elif name=='submit_development_job':result=_explained(lambda:jobs.submit(args,**caller.owner),caller)
+        elif name=='submit_supervisor_patch':result=_explained(lambda:jobs.submit({**args,'mode':'deterministic_patch'},**caller.owner),caller)
         elif name=='get_development_job':result=jobs.describe(args['id'],MCP)
         elif name=='get_development_diff':result=jobs.diff(args['id'],args.get('offset',0),args.get('limit',12000))
         elif name=='list_workspace_files':result=jobs.workspace_files(args.get('workspace','self'),args.get('cursor'),args.get('limit',500))
@@ -830,7 +838,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='list_development_jobs':result=jobs.list(args.get('limit',30),args.get('offset',0),args.get('status'),args.get('q'),owner_id=caller.only_owner,hidden=_hidden())
         elif name=='get_development_events':result=jobs.events(args['id'],args.get('after',0),args.get('limit',100))
         elif name=='read_candidate_source':result=jobs.candidate_source(args['id'],args['file'],args.get('start',1),args.get('end',120))
-        elif name=='retry_development_job':result=jobs.retry(args['id'],args.get('overrides'))
+        elif name=='retry_development_job':result=_explained(lambda:jobs.retry(args['id'],args.get('overrides')),caller)
         elif name=='get_development_health':result=health()
         elif name=='studio_status':result=control.status()
         elif name=='get_approval_request':result=approvals.get(args.get('approval_request_id'),caller.scope)

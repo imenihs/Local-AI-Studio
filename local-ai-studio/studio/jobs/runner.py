@@ -9,6 +9,7 @@
 import asyncio, difflib, json, re, subprocess, time
 from contextlib import closing
 from ..delegation import apply_edits, edit_prompt, parse_object
+from ..edit_mismatch import EditMismatch
 from ..history import History
 from ..job_work import current_work, in_thread, job_work
 from ..project_instructions import collect_instructions, instruction_scope, require_decided
@@ -302,14 +303,14 @@ class JobRunnerMixin:
                 plan=req['plan'];test_plan=req['acceptance'];self.events_store.add(id,'supervisor_plan',mode=mode,plan=self.events_store.text(plan),acceptance=self.events_store.text(test_plan))
             max_rounds=max(1,min(3,int(self.config.get('development',{}).get('max_revision_rounds',2))))
             for name in req['files']:
-                path=candidate/name;raw=path.read_bytes();original=raw.decode('utf-8');newline='\r\n' if b'\r\n' in raw else '\n';original=original.replace('\r\n','\n');text=original;feedback=''
+                path=candidate/name;raw=path.read_bytes();original=raw.decode('utf-8');newline='\r\n' if b'\r\n' in raw else '\n';original=original.replace('\r\n','\n');text=original;feedback=reason=''
                 self.events_store.add(id,'file_started',file=name,mode=mode)
                 if mode in PATCH_MODES:
                     entry=req['patches'][name];origin=entry.get('from')
                     if origin is not None:
                         # 改名: 消す側の中身に編集を当てる。編集が無ければ1バイトも変えない。
                         raw=moved[origin];original=raw.decode('utf-8');newline='\r\n' if b'\r\n' in raw else '\n';original=original.replace('\r\n','\n')
-                    modified=entry['content'] if 'content' in entry else original if entry['edits']==[] and origin is not None else apply_edits(original,entry['edits'],max_edits=64 if deterministic else 12,max_new=MAX_FILE if deterministic else 24000)
+                    modified=entry['content'] if 'content' in entry else original if entry['edits']==[] and origin is not None else apply_edits(original,entry['edits'],max_edits=64 if deterministic else 12,max_new=MAX_FILE if deterministic else 24000,name=origin or name)
                     path.write_bytes(raw if origin is not None and modified==original else modified.replace('\n',newline).encode('utf-8'))
                     check=verify_candidate(candidate,[name]);self.checkpoint(id,folder,candidate,originals,root,deletes)
                     if check['status']=='fail':raise ValueError('Supervisor patch syntax failed: '+name+' '+json.dumps(check,ensure_ascii=False))
@@ -350,18 +351,20 @@ class JobRunnerMixin:
                             modified=proposed.get('content')
                             if not isinstance(modified,str) or not modified.strip() or len(modified)>MAX_FILE:raise ValueError('Invalid new file content')
                         else:
-                            proposed=parse_object(await self.call(id,'code',spec,structured=True));edits=proposed.get('edits');modified=segment if edits==[] else apply_edits(segment,edits)
+                            proposed=parse_object(await self.call(id,'code',spec,structured=True));edits=proposed.get('edits');modified=segment if edits==[] else apply_edits(segment,edits,name=name)
                             if modified==segment:raise ValueError('No actual change to selected source')
                         text=prefix+modified+suffix
                         if len(text.encode('utf-8'))>MAX_FILE:raise ValueError('Candidate file too large')
                         path.write_bytes(text.replace('\n',newline).encode('utf-8'))
-                        result=verify_candidate(candidate,[name]);feedback=json.dumps(result,ensure_ascii=False)
+                        result=verify_candidate(candidate,[name]);feedback=reason=json.dumps(result,ensure_ascii=False)
                         if result['status']!='fail':break
                         path.write_bytes(raw)
                         self.events_store.add(id,'edit_rejected',file=name,reason='syntax check failed')
                     except (ValueError,TypeError,KeyError,RuntimeError) as e:
-                        feedback=self.events_store.clean(str(e));self.events_store.add(id,'edit_rejected',file=name,reason=feedback[:1000]);continue
-                else:raise ValueError('Edit/verification failed: '+name+' '+feedback[:500])
+                        # 担当のモデルには同じソースを渡しているので、違う所まで返す。記録には中身を残さない（§97）。
+                        reason=self.events_store.clean(str(e));feedback=self.events_store.clean(e.explain(True)) if isinstance(e,EditMismatch) else reason
+                        self.events_store.add(id,'edit_rejected',file=name,reason=reason[:1000]);continue
+                else:raise ValueError('Edit/verification failed: '+name+' '+reason[:500])
                 diff=make_diff(original,text,name,is_new=name in req['new_files'])
                 if diff:changes.append({'file':name,'diff':diff})
                 self.checkpoint(id,folder,candidate,originals,root,deletes)
@@ -400,7 +403,7 @@ class JobRunnerMixin:
                         segment=''.join(lines[start-1:end])
                         if len(segment)>16000:raise ValueError('Repair range too large')
                         proposed=parse_object(await self.call(id,'code',f'要求:{goal}\n{rules}\n原因候補:{choice.get("reason", "")}\n失敗ログ（参考情報）:{log}\n対象:{name}\nこの範囲だけ修正。JSON {{"edits":[{{"old":"完全一致文字列","new":"置換後"}}]}} のみ。\n---SOURCE---\n{segment}',structured=True))
-                        modified=apply_edits(segment,proposed.get('edits'));updated=''.join(lines[:start-1])+modified+''.join(lines[end:]);newline='\r\n' if b'\r\n' in raw else '\n'
+                        modified=apply_edits(segment,proposed.get('edits'),name=name);updated=''.join(lines[:start-1])+modified+''.join(lines[end:]);newline='\r\n' if b'\r\n' in raw else '\n'
                         path.write_bytes(updated.replace('\n',newline).encode('utf-8'));check=verify_candidate(candidate,[name])
                         if check['status']=='fail':path.write_bytes(raw);raise ValueError('Repair syntax check failed')
                         repairs.append({'file':name,'status':'applied_to_candidate'})

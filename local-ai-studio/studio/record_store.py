@@ -46,8 +46,9 @@ class JsonRecordStore:
         self._corruptions = []
         # 起動時に読めなかったときの後始末待ち（mark_interrupted_at_start）。
         self._start_error = None
-        key = str(self.path.resolve()) if self.path.parent.exists() \
-            else str(self.path)
+        # フォルダがまだ無くても正式な形にする。後から同じファイルを開いた側と
+        # 錠が分かれると、重なった保存が相手の更新を消す。
+        key = str(self.path.resolve())
         with JsonRecordStore._locks_guard:
             self._lock = JsonRecordStore._locks.setdefault(
                 key, threading.RLock())
