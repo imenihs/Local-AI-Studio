@@ -22,6 +22,7 @@ from ..verification import verify_candidate
 from .paths import (ACTIVE, DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
                     TEST_EDIT_RULE, is_regression_test, source_path)
 from .remote_verify import run_remote_verification
+from .work_time import GpuWaitTimeout, WorkClock, current_clock, within
 
 
 # 互換のための差し替え口: 分割前は studio.jobs.run_regressions を
@@ -103,26 +104,30 @@ class JobRunnerMixin:
         with closing(self.db()) as c:count=c.execute('SELECT COUNT(*) FROM agent_steps WHERE job_id=?',(id,)).fetchone()[0]
         if count>=max(1,min(40,_config_int(cfg.get('max_delegations',20),20,'development.max_delegations'))):raise ValueError('Delegation budget exhausted')
         if not self.update(id,stage=role):raise RuntimeError('Job is no longer active; model call not started')
-        start=time.monotonic();status='failed';trace=Trace(self.events_store,id,role,structured);token=current.set(trace)
+        # 期限は、GPUの順番待ちを除いた時間で数える（§99）。
+        clock=current_clock.get() or WorkClock();waited=clock.waited()
+        start=time.monotonic();status='failed';trace=Trace(self.events_store,id,role,structured,clock);token=current.set(trace)
         deadline=self.step_deadline(role)
         with closing(self.db()) as c:
             step=c.execute('INSERT INTO agent_steps(job_id,role,status,elapsed,created) VALUES (?,?,?,?,?)',(id,role,'running',0,time.time())).lastrowid;c.commit()
         try:
             trace.emit('step_started',deadline_seconds=deadline)
             req=self.raw_request(id);ov={k:req.get(k) for k in ('model','thinking') if req.get(k) is not None}
-            result=await asyncio.wait_for(self.ask(role,text,**ov) if ov else self.ask(role,text),deadline);status='completed';return result
+            result=await within(self.ask(role,text,**ov) if ov else self.ask(role,text),clock,deadline);status='completed';return result
         except asyncio.TimeoutError:
             status='timeout';trace.emit('step_timeout',deadline_seconds=deadline);raise RuntimeError(role+' timeout after '+str(deadline)+' seconds') from None
         except asyncio.CancelledError:status='cancelled';raise
         except Exception as e:
             trace.emit('step_error',error_type=type(e).__name__,error=self.events_store.clean(str(e))[:1000]);raise
         finally:
+            # 待ったまま止めた工程の待ちを、次の工程へ持ち越さない。
+            clock.wait_finished();waited=clock.waited()-waited
             current.reset(token)
             # 後始末の失敗(DB競合等)で取消・本来の例外を覆い隠さない。
             # 取消が伝播しないとジョブが running のまま残るため。
             try:
                 with closing(self.db()) as c:c.execute('UPDATE agent_steps SET status=?,elapsed=? WHERE id=?',(status,time.monotonic()-start,step));c.commit()
-                trace.flush(True);trace.emit('step_finished',status=status,elapsed=round(time.monotonic()-start,3))
+                trace.flush(True);trace.emit('step_finished',status=status,elapsed=round(time.monotonic()-start,3),gpu_wait_seconds=round(waited,3))
             except Exception:pass
     # ジョブ全体の時間上限と直列実行ゲート。タイムアウト・キャンセル・例外は
     # いずれも状態へ記録して終端させ、running のまま残さない。
@@ -134,7 +139,14 @@ class JobRunnerMixin:
         try:
             async with self.run_gate:
                 if self.get(id)['status']!='queued':return
-                await asyncio.wait_for(self.run(id,root,req),max(30,min(7200,_config_int(_development_config(self.config).get('job_timeout_seconds',1800),1800,'development.job_timeout_seconds'))))
+                limit=max(30,min(7200,_config_int(_development_config(self.config).get('job_timeout_seconds',1800),1800,'development.job_timeout_seconds')))
+                # GPUの順番待ちは作業の時間に数えない。待ちの合計にも、同じ長さの上限を置く（§99）。
+                clock=WorkClock();token=current_clock.set(clock)
+                try:await within(self.run(id,root,req),clock,limit,wait_seconds=limit)
+                finally:current_clock.reset(token)
+        except GpuWaitTimeout:
+            # 下の時間切れと同じ理由で、cancelled からも遷移を許す。
+            if self.update(id,from_statuses=('queued','running','cancelled'),status='failed',error='GPU wait limit reached',stage='timeout'):self.events_store.add(id,'gpu_wait_timeout',wait_limit_seconds=limit)
         except asyncio.TimeoutError:
             # run側のキャンセル処理が先に cancelled を書く場合があるため
             # cancelled からも遷移を許し、タイムアウトを最終結果にする。

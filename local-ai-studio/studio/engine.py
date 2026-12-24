@@ -580,13 +580,13 @@ def install(S):
             pol=Policy(thinking=think,thinking_budget=total-answer if think else 0,answer_budget=answer,auto_retry=False)
         if trace:
             messages,logged=job_rules(S,trace,alias,messages,pol)
-            trace.model_start(alias,S.MODELS[alias],logged,alias in S.CONFIG.get('thinking_models',['qwen','gemma']));trace.emit('waiting_gpu')
+            trace.model_start(alias,S.MODELS[alias],logged,alias in S.CONFIG.get('thinking_models',['qwen','gemma']));trace.gpu_wait_started()
         # 資源待ち（GPUロック）を生成時間と分離して記録する（T-04/T-08）。
         record_phase(phase_sink,'waiting_resource')
         async with S.lock:
             # ロック取得直後はまだ読込・入力処理であり、complete側が
             # loading→thinking→generatingと遷移させる（§34履歴の正確さ）。
-            if trace:trace.emit('gpu_acquired')
+            if trace:trace.gpu_wait_finished()
             async with S.ide_client() as h:
                 return await S.complete(h,alias,messages,stage='specialist',request=pol,partial_sink=partial_sink,phase_sink=phase_sink,**({'format':'json'} if trace and trace.structured else {}))
     # VRAM・速度計測用プローブ。計測エンドポイント側が GPU ロックを保持する前提で、他推論と競合させない。

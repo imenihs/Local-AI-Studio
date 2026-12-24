@@ -42,6 +42,12 @@ class JobWork:
             self._threads += 1
             return True
 
+    def check_running(self):
+        """長い処理の途中で呼ぶ。ジョブが終わっていたら、続きをやめさせる。"""
+        with self._lock:
+            if self._closed:
+                raise RuntimeError('ジョブが終わったため、途中でやめました')
+
     def leave(self):
         with self._lock:
             self._threads -= 1

@@ -166,6 +166,7 @@ class JobStoreMixin:
             if result['status']=='failed':
                 error_text=result.get('error') if isinstance(result.get('error'),str) else ''
                 if 'Job time budget exhausted' in error_text:result['failure_kind']='job_timeout'
+                elif 'GPU wait limit reached' in error_text:result['failure_kind']='gpu_wait_timeout'
                 elif 'Ollama stream idle timeout' in error_text:result['failure_kind']='model_idle_timeout'
                 elif re.search(r'timeout after [0-9]+ seconds',error_text,re.I):result['failure_kind']='step_timeout'
                 elif error_text:result['failure_kind']='step_error'
@@ -180,12 +181,14 @@ class JobStoreMixin:
             result['active_in_process']=id in self.active
             running=next((step for step in reversed(result['steps']) if step['status']=='running'),None)
             result['current_deadline_seconds']=self.step_deadline(running['role']) if running else None
+            result['current_gpu_wait_seconds']=0
             result['current_model_state']=None
             running_created=_num(running['created']) if running else None
             if running and running_created is not None:
                 # 現在の実行ステップ内だけを参照し、前のモデル出力を混ぜない。
                 frame=c.execute("SELECT kind,payload FROM dev_events WHERE job_id=? AND created>=? AND kind IN ('waiting_gpu','gpu_acquired','context_plan','model_output','model_metrics') ORDER BY id DESC LIMIT 1",(id,running_created)).fetchone()
                 result['current_model_state']={'waiting_gpu':'waiting_gpu','gpu_acquired':'loading_or_prefill','context_plan':'loading_or_prefill','model_output':'generating','model_metrics':'finishing'}.get(frame[0],'starting') if frame else 'starting'
+                result['current_gpu_wait_seconds']=self._gpu_wait(c,id,running_created)
                 if not activity or (_num(activity[0]) is None or activity[0]<running_created):result['last_model_activity']=None
                 if result['current_model_state'] in ('loading_or_prefill','generating'):
                     plan=c.execute("SELECT created FROM dev_events WHERE job_id=? AND created>=? AND kind='context_plan' ORDER BY id DESC LIMIT 1",(id,running_created)).fetchone()
@@ -209,6 +212,15 @@ class JobStoreMixin:
             # 状態確認のたびに外部へ流さないための秘匿であり、実体はDBに残る。
             if isinstance(result['request'].get('patches'),dict):result['request']['patches']={n:'[stored candidate edit]' for n in result['request']['patches']}
             return result
+    # 今の工程で、GPUの順番を待った秒数。工程の期限には数えない（§99）。
+    @staticmethod
+    def _gpu_wait(c,id,since):
+        total=0;began=None
+        for kind,at in c.execute("SELECT kind,created FROM dev_events WHERE job_id=? AND created>=? AND kind IN ('waiting_gpu','gpu_acquired') ORDER BY id",(id,since)):
+            if _num(at) is None:continue
+            if kind=='waiting_gpu':began=at
+            elif began is not None:total+=max(0,at-began);began=None
+        return round(total+(max(0,time.time()-began) if began is not None else 0),1)
     @staticmethod
     # 次の行動は自動実行せず、人間／監督側への案内文だけを返す。
     # 特にタイムアウト系は「同じジョブの単純再送」を勧めず、原因確認を促す。
@@ -223,6 +235,7 @@ class JobStoreMixin:
         if status=='running':return 'Inspect events and last model activity; stage deadlines are enforced.'
         if result.get('failure_kind')=='model_idle_timeout':return f'Ollamaストリームが{MODEL_IDLE_TIMEOUT_SECONDS}秒間無通信。モデルとサーバの状態を確認してから手動再試行。'
         if result.get('failure_kind')=='step_timeout':return '役割別の処理期限を超過。対象ステップと最終モデル活動を確認してから手動再試行。'
+        if result.get('failure_kind')=='gpu_wait_timeout':return 'ほかの推論がGPUを使い続け、このジョブの順番が来なかった。その推論が終わってから、手動で再試行。'
         if result.get('failure_kind')=='job_timeout':return 'ジョブ全体の実行時間上限を超過。最終候補とイベントを確認してから手動再試行。'
         if status=='needs_review':return '変更差分タブで差分を確認し、問題なければ「正式反映」ボタンで承認できます（許可ネットワーク直接アクセス、またはadminログイン時）。候補を継承する場合は parent_job_id を指定してください。'
         if '指示書に未解決の点' in error:return '対象の指示書を読んで、どちらに従うかを決めてください。「再試行設定」の「指示書の判断」に、エラーに出ている番号と判断を書くと、続きから作り直せます。読めない指示書は、先に直してください。'

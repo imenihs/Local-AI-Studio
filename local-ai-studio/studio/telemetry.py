@@ -100,13 +100,21 @@ class Events:
 # 1回のモデル実行分の思考・回答・速度を集約し、定期的にスナップショットとして記録する。
 # 保持する本文は上限で切り、文字数は別に数えることで切り捨て後も実量が分かる。
 class Trace:
-    def __init__(self, events, job_id, role, structured=False):
+    def __init__(self, events, job_id, role, structured=False, clock=None):
+        self.clock=clock
         self.events,self.job_id,self.role,self.structured=events,job_id,role,structured
         self.started=time.monotonic();self.last_flush=0.;self.last_activity=None;self.model=None;self.attempt=0
         self.thinking='';self.answer='';self.thinking_chars=0;self.answer_chars=0;self.plan=None;self.generation_estimate=0;self.first_output=None;self.first_output_kind=None;self.model_started=None
         # 本人だけに見せる文（ローカルルール）。作業の記録は admin にも見えるため伏せる（§92）。
         self.private=()
     def emit(self, kind, **payload):self.events.add(self.job_id,kind,role=self.role,model=self.model,attempt=self.attempt,**payload)
+    # GPUの順番待ちの始まりと終わり。工程の期限は、この間を数えない（§99）。
+    def gpu_wait_started(self):
+        if self.clock:self.clock.wait_started()
+        self.emit('waiting_gpu')
+    def gpu_wait_finished(self):
+        if self.clock:self.clock.wait_finished()
+        self.emit('gpu_acquired')
     def model_start(self, alias, tag, messages, supports_thinking):
         self.model=tag;self.model_started=time.monotonic();self.supports_thinking=supports_thinking
         self.emit('model_input',alias=alias,supports_thinking=supports_thinking,**self.events.text(json.dumps(messages,ensure_ascii=False)))

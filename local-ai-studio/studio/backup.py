@@ -44,6 +44,8 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from .disk_space import GB, require_free_space
+
 BACKUP_PREFIX = "localai-backup-"
 _NAME_RE = re.compile(r"^localai-backup-(\d{8}-\d{6})(-\d+)?$")
 _INCOMPLETE_RE = re.compile(r"^localai-backup-(\d{8}-\d{6})(-\d+)?\.tmp$")
@@ -54,11 +56,8 @@ MAX_CANDIDATE_BYTES = 200 * 1024 * 1024
 DEFAULT_RETENTION_DAYS = 14
 DEFAULT_KEEP_MIN = 3
 DEFAULT_MAX_TOTAL_GB = 30
-GB = 1000 ** 3
 # 別のプロセス（CLI）が作成中のものを消さないための待ち時間。
 INCOMPLETE_HOURS = 6
-# DB の複写に加えて残しておく空き容量。
-FREE_MARGIN_BYTES = 1 * GB
 _CONFIG_FILES = ("config.json", "config.local.json")
 _DB_NAME = "chats.sqlite3"
 # SQLite が DB の横に置く作業用ファイル。DB と必ず組で扱う。
@@ -245,13 +244,8 @@ def create_backup(base, dest_root, retention_days=DEFAULT_RETENTION_DAYS,
 def _require_free_space(base, dest_root):
     """保存先に空きが無いまま書き始めて、ドライブを埋めないようにする。"""
     db = base / _DB_NAME
-    needed = (db.stat().st_size if db.is_file() else 0) + FREE_MARGIN_BYTES
-    free = shutil.disk_usage(dest_root).free
-    if free < needed:
-        raise ValueError(
-            "保存先の空き容量が足りません（空き %.1f GB、必要 %.1f GB）。"
-            "不要なファイルを片付けるか、保存先を変えてください"
-            % (free / GB, needed / GB))
+    require_free_space(dest_root, db.stat().st_size if db.is_file() else 0,
+                       'バックアップ')
 
 
 def list_incomplete(dest_root):

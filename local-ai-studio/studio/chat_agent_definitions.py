@@ -350,7 +350,7 @@ def chat_agent_config(config):
         'tool_result_chars': bounded('tool_result_chars', 120000, 8000, 1000000),
         'tool_timeout_seconds': bounded('tool_timeout_seconds', 30, 1, 300),
         # 進行中のものを待つ時間の合計。待つ相手の中でいちばん長い、ジョブ
-        # 1件の時間の上限と同じにする（§98）。別の設定は作らない。
+        # 1件の作業時間の上限と同じにする（§98）。別の設定は作らない。
         'wait_seconds': max(30, min(7200, limit)) if type(
             limit := dev.get('job_timeout_seconds', 1800)) is int else 1800,
     }

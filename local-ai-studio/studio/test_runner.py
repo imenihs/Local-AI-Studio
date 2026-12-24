@@ -7,7 +7,8 @@
 import ast, asyncio, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
-from .job_work import in_thread, tracked_process
+from .disk_space import require_free_space
+from .job_work import current_work, in_thread, tracked_process
 from .permission_status import effective_permission
 from agent.process_tree import (JobObjectError, normalize_limits,
                                 spawn_with_tree_guard)
@@ -438,19 +439,21 @@ _SNAPSHOT_SECRET_NAME = _re.compile(
     r'(secret|credential|api[-_]?key|password|token|^config[.-]|^\.env)', _re.I)
 
 
-# 対象プロジェクトを上限付きで候補へ写す。秘密らしい名前・DB・リンクは
-# 写さず、上限超過は部分コピーで誤魔化さず明示エラーにする。
+# 対象プロジェクトを候補へ写す。秘密らしい名前・DB・リンクは写さない。
+# ファイルの数では断らず、ディスクの空きが足りるかで決める（自律作業設計 §5.1）。
+# 足りないときは部分コピーで誤魔化さず、書き始める前に断る。
 # 不完全なスナップショットでのテスト結果は、合否どちらも信頼できないため。
-def snapshot_workspace(root, candidate, max_files=5000, max_bytes=100_000_000,
-                       max_file_bytes=5_000_000):
-    """Bounded copy of a target project so its fixed tests can run on the
-    candidate. Secret-looking files, databases, VCS data and symlinks are
-    never copied; exceeding the bounds is an explicit error, not a partial
-    snapshot that would make test results misleading."""
+def snapshot_workspace(root, candidate, max_file_bytes=5_000_000):
+    """Copy a target project so its fixed tests can run on the candidate.
+    Secret-looking files, databases, VCS data and symlinks are never copied."""
     root = Path(root).resolve()
     candidate = Path(candidate)
-    copied = skipped = total = 0
+    work = current_work()
+    found, large = [], []
+    skipped = total = 0
     for dirname, dirs, files in os.walk(root, followlinks=False):
+        if work is not None:
+            work.check_running()
         dirs[:] = sorted(d for d in dirs
                          if d.lower() not in _SNAPSHOT_DENY_DIRS
                          and not (Path(dirname) / d).is_symlink())
@@ -470,15 +473,18 @@ def snapshot_workspace(root, candidate, max_files=5000, max_bytes=100_000_000,
                 continue
             if size > max_file_bytes:
                 skipped += 1
+                large.append(relative.as_posix())
                 continue
-            copied += 1
+            found.append((src, relative))
             total += size
-            if copied > max_files or total > max_bytes:
-                raise ValueError(
-                    'Workspace snapshot exceeds bounds '
-                    f'({max_files} files / {max_bytes} bytes); narrow the workspace '
-                    'or raise the bounds in code review, not from a job request')
-            dst = candidate / relative
-            dst.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dst)
-    return {'files': copied, 'bytes': total, 'skipped': skipped}
+    require_free_space(candidate, total, '対象プロジェクトの写し')
+    for src, relative in found:
+        # 大きい対象では長くかかる。ジョブが止まったら、続きを写さない。
+        if work is not None:
+            work.check_running()
+        dst = candidate / relative
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, dst)
+    # 大きくて写さなかったものは、テストの失敗の原因になり得るので名前を残す。
+    return {'files': len(found), 'bytes': total, 'skipped': skipped,
+            'too_large': large[:10], 'too_large_count': len(large)}
