@@ -51,6 +51,7 @@ Local AI Studio は自己改修専用ではない。登録した他プロジェ�
    `get_development_health` で確認する。
 4. `tools\install-guard.bat` を一度実行する。独立復旧ツールが親フォルダの
    `localai-supervisor\release_guard.py` に保存される。既存コピーは上書きしない。
+   更新は `/dev` の「稼働状況」で行う。本体と違うときだけ、知らせとボタンが出る。
 5. `start.bat` で通常起動する。プロジェクトローカル Ollama・venv の起動方式は
    変更していない。
 

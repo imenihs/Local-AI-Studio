@@ -31,6 +31,7 @@ SETTINGS = {
     ('POST', '/api/v1/remote/isolated-exec/check'),
     ('POST', '/api/v1/dev/jobs/{id}/promote'),
     ('POST', '/api/v1/dev/jobs/{id}/rollback'),
+    ('POST', '/api/v1/dev/release-guard/copy'),
     ('POST', '/api/v1/dev/git/diff'),
     ('POST', '/api/v1/dev/git/commit'),
     ('POST', '/api/v1/dev/git/revert'),
@@ -42,6 +43,8 @@ LOGIN_ONLY = {
     ('POST', '/api/v1/admin/resource-grants/confirmations/'
              '{confirmation_id}/confirm'),
     ('PUT', '/api/v1/admin/resource-grants/{user_id}'),
+    ('POST', '/api/v1/admin/resource-grants/transfers/check'),
+    ('POST', '/api/v1/admin/resource-grants/transfers'),
     ('POST', '/api/v1/dev/approval-requests/{request_id}/decision'),
     ('POST', '/api/v1/dev/approval-ranges/{range_id}'),
     ('DELETE', '/api/v1/dev/approval-ranges/{range_id}'),

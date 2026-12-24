@@ -10,10 +10,17 @@ from pathlib import Path
 import hashlib
 import json
 import secrets
+import sqlite3
 import time
 import uuid
 
+from studio.job_work import booted_at, process_gone, process_tag
 from studio.os_identity import identity_path
+
+
+# 割当では奪えない。行き止まりにしないため、使う操作の名前を入れる。
+TAKEN = ('ほかの人に割り当てたことのある資源です。'
+         '「持ち主を変える」で渡してください')
 
 
 class ResourceGrantError(ValueError):
@@ -52,7 +59,7 @@ class WorkspaceGrantsReservationMixin:
                 claims = self._claims(c)
                 if self._conflicts(claims, owner_id, name, identity):
                     raise ResourceGrantError(
-                        '別ユーザーの帰属履歴と重複します', 'GRANT_CONFLICT')
+                        TAKEN, 'GRANT_CONFLICT')
                 if c.execute(
                         'SELECT 1 FROM dev_workspace_claim_history '
                         'WHERE workspace=? AND owner_id=? AND root_identity=?',
@@ -102,7 +109,7 @@ class WorkspaceGrantsReservationMixin:
                         '確認後に状態が変わっています', 'REVISION_CONFLICT')
                 if self._conflicts(self._claims(c), owner_id, name, identity):
                     raise ResourceGrantError(
-                        '別ユーザーの帰属履歴と重複します', 'GRANT_CONFLICT')
+                        TAKEN, 'GRANT_CONFLICT')
                 c.execute(
                     'INSERT OR IGNORE INTO dev_workspace_claim_history '
                     'VALUES (?,?,?)', (name, owner_id, identity))
@@ -123,6 +130,71 @@ class WorkspaceGrantsReservationMixin:
                 raise
         return {'workspace': name, 'owner_id': owner_id,
                 'revision': new_revision, 'confirmed': True}
+
+    @staticmethod
+    def _init_runs(c):
+        # どの Studio が動かしたか。contained は、その Studio が落ちたときに
+        # プロセスも必ず一緒に終わる形（Job Object）だったか。
+        c.execute('CREATE TABLE IF NOT EXISTS dev_reservation_runs('
+                  'reservation_id TEXT PRIMARY KEY, runner TEXT NOT NULL,'
+                  ' contained INTEGER NOT NULL)')
+
+    def mark_uncontained(self, job_id):
+        """Studio が落ちても残り得るプロセスを始める前に、記録しておく。"""
+        with closing(self.db()) as c:
+            c.execute('UPDATE dev_reservation_runs SET contained=0 WHERE '
+                      'reservation_id IN (SELECT reservation_id FROM '
+                      'dev_reservation_jobs WHERE job_id=?)', (job_id,))
+            c.commit()
+
+    def finish_job(self, job_id):
+        """処理が全部終わったジョブの予約を解放する（§94）。
+
+        呼ぶのは JobWork だけ。書けなければ終了待ちのまま残り、次に
+        Studio を起動したときに照合する。
+        """
+        try:
+            with closing(self.db()) as c:
+                c.execute('BEGIN IMMEDIATE')
+                for rid, owner in c.execute(
+                        'SELECT r.reservation_id,r.owner_id FROM '
+                        'dev_reservation_jobs b JOIN dev_resource_reservations'
+                        ' r ON r.reservation_id=b.reservation_id JOIN dev_jobs'
+                        " j ON j.id=b.job_id WHERE b.job_id=? AND r.state IN"
+                        " ('running','draining') AND j.status NOT IN"
+                        " ('queued','running')", (job_id,)).fetchall():
+                    self._release_in_tx(c, rid, owner, job_id)
+                c.commit()
+        except sqlite3.Error:
+            return
+
+    def _release_in_tx(self, c, rid, owner, correlation_id):
+        c.execute("UPDATE dev_resource_reservations SET state='released',"
+                  'updated=? WHERE reservation_id=?', (time.time(), rid))
+        self._audit_in_tx(c, owner, owner, 'release', 'OK', correlation_id)
+
+    def _release_ended_in_tx(self, c):
+        """前の Studio が残した予約のうち、終わったと確かめられるものを解放する。
+
+        動かした Studio が終わっていて、プロセスも一緒に終わる形だったか、
+        その後にPCが起動し直されていること。どちらも言えなければ残す。
+        """
+        boot = None
+        for rid, owner, created, runner, contained, job in c.execute(
+                'SELECT r.reservation_id,r.owner_id,r.created,n.runner,'
+                'n.contained,b.job_id FROM dev_resource_reservations r LEFT '
+                'JOIN dev_reservation_runs n ON n.reservation_id='
+                'r.reservation_id LEFT JOIN dev_reservation_jobs b ON '
+                'b.reservation_id=r.reservation_id WHERE '
+                "r.state='draining'").fetchall():
+            if runner is not None and not process_gone(runner):
+                continue
+            if not contained:
+                boot = booted_at() if boot is None else boot
+                # 時計のずれで、起動の前後を取り違えないだけの間を取る。
+                if boot is None or created > boot - 60:
+                    continue
+            self._release_in_tx(c, rid, owner, job)
 
     def reserve(self, owner_id, names, operation_id):
         """held予約を排他的に確保する。実行開始の許可ではない。"""
@@ -161,6 +233,7 @@ class WorkspaceGrantsReservationMixin:
                     '同じ操作IDで異なる要求です', 'GRANT_CONFLICT')
             return [{'reservation_id': r[0], 'workspace': r[1],
                      'state': r[2]} for r in existing]
+        self._release_ended_in_tx(c)
         roots = {}
         for name in names:
             self._require_in_tx(c, owner_id, name)
@@ -168,7 +241,7 @@ class WorkspaceGrantsReservationMixin:
         for _rid, _owner, _ws, identity, _state in \
                 self._active_reservations_in_tx(c):
             if any(_overlap(root, identity) for root in roots.values()):
-                raise ResourceGrantError('資源は利用予約中です',
+                raise ResourceGrantError('この対象では、別のジョブが終わっていません。終わってから、もう一度行ってください',
                                          'RESOURCE_BUSY')
         revision = self._revision_in_tx(c, owner_id)
         now = time.time()
@@ -238,6 +311,9 @@ class WorkspaceGrantsReservationMixin:
             if cur.rowcount != 1:
                 raise ResourceGrantError('予約状態が一致しません',
                                          'RESOURCE_BUSY')
+            c.execute('INSERT OR REPLACE INTO dev_reservation_runs'
+                      '(reservation_id,runner,contained) VALUES (?,?,1)',
+                      (rid, process_tag()))
             self._audit_in_tx(c, owner_id, owner_id, 'dispatch', 'OK', job_id)
         return len(rows)
 
@@ -271,7 +347,7 @@ class WorkspaceGrantsReservationMixin:
 
         queued/runningジョブはinterruptedへ明示する。束縛予約は
         queued+held（未起動確定）のみ解放し、running系は終了証拠が
-        揃うまでdrainingで保持する。束縛のないrunning予約も
+        揃うまでdrainingで保持し、最後に証拠を照合する。束縛のないrunning予約も
         終了を照合できないためdrainingへ倒す。held単独は保持する。
         """
         summary = {'interrupted_jobs': 0, 'released_held': 0,
@@ -335,6 +411,7 @@ class WorkspaceGrantsReservationMixin:
                     self._audit_in_tx(c, owner_id, owner_id, 'drain', 'OK',
                                       rid)
                     summary['draining'] += 1
+                self._release_ended_in_tx(c)
                 summary['held_kept'] = c.execute(
                     "SELECT count(*) FROM dev_resource_reservations "
                     "WHERE state='held'").fetchone()[0]

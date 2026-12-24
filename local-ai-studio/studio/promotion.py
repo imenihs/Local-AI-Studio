@@ -39,6 +39,17 @@ def _writing(job_id):
         _WRITE_LOCK.release()
 
 
+@contextmanager
+def exclusive_writes():
+    """正式反映と、元に戻す操作を始めさせない。持ち主の変更で使う（§94）。"""
+    if not _WRITE_LOCK.acquire(timeout=_WRITE_WAIT_SECONDS):
+        raise RuntimeError('正式反映が続いています。終わってからもう一度行ってください')
+    try:
+        yield
+    finally:
+        _WRITE_LOCK.release()
+
+
 def _load_guard(base):
     path = Path(base) / 'release_guard.py'
     spec = importlib.util.spec_from_file_location('localai_release_guard', path)

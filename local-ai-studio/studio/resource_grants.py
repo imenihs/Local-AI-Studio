@@ -21,9 +21,12 @@ from studio.os_identity import (
 
 
 from .resource_grants_reservation import (  # noqa: F401 互換再輸出
-    ResourceGrantError, WorkspaceGrantsReservationMixin, _overlap)
+    TAKEN, ResourceGrantError, WorkspaceGrantsReservationMixin, _overlap)
+from .workspace_transfer import WorkspaceTransferMixin
 
-class WorkspaceGrants(WorkspaceGrantsReservationMixin):
+
+class WorkspaceGrants(WorkspaceGrantsReservationMixin,
+                      WorkspaceTransferMixin):
     def __init__(self, db, base, config):
         self.db, self.base, self.config = db, Path(base).resolve(), config
         with closing(db()) as c:
@@ -74,6 +77,8 @@ class WorkspaceGrants(WorkspaceGrantsReservationMixin):
             c.execute("""CREATE TABLE IF NOT EXISTS dev_reservation_jobs(
                 reservation_id TEXT PRIMARY KEY, job_id TEXT NOT NULL UNIQUE,
                 owner_id TEXT NOT NULL, created REAL NOT NULL)""")
+            self._init_runs(c)
+            self._init_transfers(c)
             # 初回帰属確認: 短命確認IDのハッシュだけを保存する。
             c.execute("""CREATE TABLE IF NOT EXISTS dev_grant_confirmations(
                 id_hash TEXT PRIMARY KEY, actor_id TEXT NOT NULL,
@@ -112,6 +117,9 @@ class WorkspaceGrants(WorkspaceGrantsReservationMixin):
         except OsIdentityError as exc:
             raise ResourceGrantError(
                 'OS実体を識別できないため割当できません') from exc
+
+    def _root_path(self, name):
+        return Path(identity_path(self._root(name)))
 
     def available(self):
         """管理面の登録済み資源一覧。秘密や実体パスを返さない。"""
@@ -258,7 +266,7 @@ class WorkspaceGrants(WorkspaceGrantsReservationMixin):
             invalid.append((existing, previous, registered))
         for name, identity in wanted.items():
             if self._conflicts(claims, owner_id, name, identity):
-                raise ResourceGrantError('別ユーザーの帰属履歴と重複します')
+                raise ResourceGrantError(TAKEN)
             if any(name == existing or _overlap(identity, previous)
                    or (registered is not None and _overlap(identity, registered))
                    for existing, previous, registered in invalid):
@@ -356,10 +364,11 @@ class WorkspaceGrants(WorkspaceGrantsReservationMixin):
                             'revision': current_revision, 'changed': False}
                 removed = raw - set(names) if isinstance(names, list) else set()
                 if removed:
+                    self._release_ended_in_tx(c)
                     busy = [row for row in self._active_reservations_in_tx(c)
                             if row[1] == owner_id and row[2] in removed]
                     if busy:
-                        raise ResourceGrantError('利用予約中の資源は解除できません',
+                        raise ResourceGrantError('ジョブが終わっていないため、割当を外せません。/dev で終わりを確かめてください',
                                                  'RESOURCE_BUSY')
                 result = self._replace_in_tx(c, owner_id, names,
                                              require_claim=require_claim)

@@ -40,13 +40,17 @@ _LABELS = {
         'capabilities_saved': '操作の許可の保存',
         'backup_settings_saved': 'バックアップ設定の保存',
         'agent_registered': '他PCの登録', 'agent_revoked': '他PCの登録解除',
-        'agent_renamed': '他PCの名前の変更'},
+        'agent_renamed': '他PCの名前の変更',
+        'guard_copied': '独立ガードの写しの更新'},
     'grants': {
         'replace': '割当の保存', 'issue_confirmation': '帰属確認の発行',
         'confirm_confirmation': '帰属の確認', 'reserve': 'ジョブの予約',
         'bind_job': '予約とジョブの結び付け', 'dispatch': 'ジョブの開始',
         'drain': '予約の終了待ち', 'release': '予約の解放',
-        'expire_held': '未開始の予約の取り消し'},
+        'expire_held': '未開始の予約の取り消し',
+        'transfer': '持ち主の変更',
+        'transfer_from': '持ち主の変更（渡した人）',
+        'transfer_to': '持ち主の変更（受け取った人）'},
     'remote': {},
 }
 

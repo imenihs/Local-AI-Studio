@@ -312,7 +312,18 @@ function renderRecordNote(stores){
   }
   $('recordNote').hidden=!lines.length;text('recordNote',lines.join('\n'));
 }
-async function loadHealth(){let h=await api(apiBase+'/health');if(!h||typeof h!=='object'||typeof h.version!=='string'||!Number.isFinite(h.active_jobs)||!Number.isFinite(h.active_workflows)||!(h.gpu_locked===null||typeof h.gpu_locked==='boolean')||typeof h.log_model_text!=='boolean'||typeof h.patch_enabled!=='boolean'||typeof h.development_enabled!=='boolean')throw Error('稼働状況の応答を読み取れませんでした');text('healthText','接続済み / '+h.version);renderRecordNote(h.record_stores);if(h.version)text('appVersion','v'+h.version);metrics('serverInfo',[['実行・待機ジョブ',value(h.active_jobs)],['実行中の開発計画',value(h.active_workflows)],['GPU排他',h.gpu_locked===null?'不明':h.gpu_locked?'使用中':'空き'],['本文ログ',h.log_model_text?'ON':'OFF'],['直接パッチ',h.patch_enabled?'許可':'無効']]);text('serverNote',h.development_enabled?'開発機能ON。認証された端末から候補を操作できる。':'開発機能OFF。config.json の development.enabled を true にして再起動。');text('captureNote',h.log_model_text?'本文ログON。ローカルモデルの出力を抜粋・マスクして表示。機密情報の検出は完全ではない。':'本文ログOFF。config.json の development.log_model_text を true にして再起動すると入力・思考（thinking）・回答が記録される。')}
+// 独立ガードの写し（A-02）。設定を変えられる相手にだけ届く。ほかの人と更新前の
+// 本体では拒否か404になるので、何も出さない。
+let guardState=null,guardAsked=false;
+function renderGuardNote(r,error){
+  guardState=r;const s=r&&r.state;
+  const lines={different:'Studio が起動できなくなったときに使う独立ガードの写しが、今の本体と違います。今の本体で、正式反映と「反映を元に戻す」が正しく動いていれば、写しを更新してください。',missing:'独立ガードの写しがありません。無いと、Studio が起動できなくなったときに、反映を元に戻せません。',unreadable:'独立ガードの写しを読めませんでした。localai-supervisor フォルダのファイルを使っているプログラムを閉じて、ページを読み込み直してください。'};
+  $('guardNote').hidden=!lines[s];text('guardText',(lines[s]||'')+(error||''));
+  $('guardCopy').hidden=!['different','missing'].includes(s);text('guardCopy',s==='missing'?'写しを作る':'写しを更新');
+}
+async function loadGuard(){try{renderGuardNote(await api(apiBase+'/release-guard'))}catch(e){$('guardNote').hidden=true}}
+$('guardCopy').onclick=async()=>{const before=guardState,name=$('guardCopy').textContent;if(!before)return;$('guardCopy').disabled=true;try{renderGuardNote(await post(apiBase+'/release-guard/copy',{confirm:true,digest:before.digest}))}catch(e){renderGuardNote(before,' 「'+name+'」に失敗しました: '+e.message)}finally{$('guardCopy').disabled=false}};
+async function loadHealth(){let h=await api(apiBase+'/health');if(!h||typeof h!=='object'||typeof h.version!=='string'||!Number.isFinite(h.active_jobs)||!Number.isFinite(h.active_workflows)||!(h.gpu_locked===null||typeof h.gpu_locked==='boolean')||typeof h.log_model_text!=='boolean'||typeof h.patch_enabled!=='boolean'||typeof h.development_enabled!=='boolean')throw Error('稼働状況の応答を読み取れませんでした');text('healthText','接続済み / '+h.version);renderRecordNote(h.record_stores);if(!guardAsked){guardAsked=true;loadGuard()}if(h.version)text('appVersion','v'+h.version);metrics('serverInfo',[['実行・待機ジョブ',value(h.active_jobs)],['実行中の開発計画',value(h.active_workflows)],['GPU排他',h.gpu_locked===null?'不明':h.gpu_locked?'使用中':'空き'],['本文ログ',h.log_model_text?'ON':'OFF'],['直接パッチ',h.patch_enabled?'許可':'無効']]);text('serverNote',h.development_enabled?'開発機能ON。認証された端末から候補を操作できる。':'開発機能OFF。config.json の development.enabled を true にして再起動。');text('captureNote',h.log_model_text?'本文ログON。ローカルモデルの出力を抜粋・マスクして表示。機密情報の検出は完全ではない。':'本文ログOFF。config.json の development.log_model_text を true にして再起動すると入力・思考（thinking）・回答が記録される。')}
 // ジョブ状態遷移の通知。初回取得と表示集合の変化（検索・フィルタ・ページ移動）では
 // 既存ジョブを新規遷移と誤認しないよう、前回表示にあったジョブの遷移だけを通知する。
 // ブラウザ通知の許可は勝手に要求せず、画面内バナー（aria-live）とタブタイトルで知らせる。

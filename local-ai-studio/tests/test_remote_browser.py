@@ -33,6 +33,7 @@ let fixtureRemote = {
 };
 const fixtureAgents = [{agent_id:'a1',name:'Online PC',online:true,last_seen_at:1700000000},
  {agent_id:'a2',name:'Offline PC',online:false,last_seen_at:1600000000}];
+let fixtureOwner='u-family-a', transferCheck={}, transferAnswer='ok';
 let fixtureGrants = {
  users:[
   {user_id:'u-family-a',username:'family-a',role:'operator',disabled:false,workspaces:['self'],revision:3},
@@ -93,6 +94,15 @@ window.fetch = async (url, opts={}) => {
  if(path.endsWith('/confirmations/fixture-confirmation/confirm')){
    if(payload.confirm!==true)throw Error('missing confirm');
    return respond({confirmed:true});
+ }
+ if(path.endsWith('/resource-grants/owners')){
+   if(fixtureRole==='reader')return respond({detail:'Forbidden'},403);
+   return respond({owners:[{workspace:'<b>proj</b>',granted:true,owners:[{user_id:fixtureOwner,username:fixtureOwner.slice(2)}]}]});
+ }
+ if(path.endsWith('/transfers/check'))return respond({workspace:payload.workspace,from:['family-a'],to:'family-b',covers:['other'],blockers:[],unversioned:false,counts:{jobs:3,candidates:2},digest:'d1',...transferCheck});
+ if(path.endsWith('/resource-grants/transfers')){
+   if(transferAnswer!=='ok')return respond({error:transferAnswer,code:'TRANSFER_BLOCKED'},409);
+   fixtureOwner=payload.user_id;return respond({workspace:payload.workspace,to:'family-b',from:['family-a']});
  }
  if(path.includes('/api/v1/admin/resource-grants/')&&method==='PUT'){
    if(payload.confirm!==true)throw Error('missing confirm');
@@ -207,6 +217,7 @@ CHECK = r"""
   if(fixtureRole==='reader'){
    assert(!document.querySelector('[data-grant-resource]'),'reader no grant checkboxes');
    assert(el('grant-result').textContent.includes('Forbidden'),'reader grant error shown');
+   assert(el('transfer-step').hidden,'reader sees no transfer');
   } else {
    assert(el('grant-user').options.length===2,'grant users listed');
    assert(el('grant-user').value==='u-family-a','grant first user');
@@ -243,6 +254,29 @@ CHECK = r"""
    grantBox('project').checked=false;
    el('grant-save').click();await tick();await tick();
    assert(grantDiag().includes('不可（割当なし）'),'revoked back to unassigned note');
+   // 持ち主を変える（M-04）。止まる理由と渡るものを見てから押す。
+   const shown=id=>el(id).offsetParent!==null&&el(id).textContent;
+   const sent=()=>calls.filter(c=>c.path.endsWith('/resource-grants/transfers'));
+   assert(shown('transfer-step')&&el('transfer-workspace').textContent.includes('<b>proj</b>（今の持ち主: family-a）'),'who has it now');
+   assert(!shown('transfer-plan'),'nothing to press before checking');
+   el('transfer-user').value='u-family-b';el('transfer-user').dispatchEvent(new Event('change'));
+   transferCheck={blockers:[{code:'UNCOMMITTED',message:'コミットしていない変更が2件あります'}]};
+   el('transfer-check').click();await tick();await tick();
+   assert(shown('transfer-blockers').includes('2件')&&el('transfer-run').disabled&&!shown('transfer-notes'),'blocked');
+   transferCheck={unversioned:true};
+   el('transfer-check').click();await tick();await tick();
+   assert(shown('transfer-notes').includes('Git の履歴')&&shown('transfer-notes').includes('候補 2件')&&shown('transfer-notes').includes('other'),'what moves');
+   assert(shown('transfer-accept-row')&&el('transfer-run').disabled,'must confirm without git');
+   el('transfer-accept').click();assert(!el('transfer-run').disabled,'ready');
+   el('transfer-workspace').dispatchEvent(new Event('change'));assert(!shown('transfer-plan'),'another choice needs another check');
+   transferCheck={};el('transfer-check').click();await tick();await tick();
+   assert(!shown('transfer-accept-row')&&!el('transfer-run').disabled,'with git no checkbox');
+   transferAnswer='ジョブが動いています';el('transfer-run').click();await tick();await tick();
+   assert(shown('transfer-result').includes('持ち主を変えられませんでした: ジョブが動いています')&&!shown('transfer-plan'),'refusal shown: '+el('transfer-result').textContent);
+   transferAnswer='ok';el('transfer-check').click();await tick();await tick();
+   el('transfer-run').click();el('transfer-run').click();await tick();await tick();await tick();
+   assert(sent().length===2&&sent()[1].payload.confirm===true&&sent()[1].payload.digest==='d1'&&sent()[1].payload.user_id==='u-family-b','sent once with what was shown');
+   assert(shown('transfer-result').includes('family-b に変えました')&&el('transfer-workspace').textContent.includes('family-b'),'result and the new owner');
   }
   await nav('flow-ssh');
   el('ssh-target').value='alpha';el('ssh-probe').click();await tick();

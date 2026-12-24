@@ -10,6 +10,7 @@ import asyncio, difflib, json, re, subprocess, time
 from contextlib import closing
 from ..delegation import apply_edits, edit_prompt, parse_object
 from ..history import History
+from ..job_work import current_work, in_thread, job_work
 from ..project_instructions import collect_instructions, instruction_scope, require_decided
 from ..promotion import _git
 from ..telemetry import Trace, current
@@ -125,6 +126,10 @@ class JobRunnerMixin:
     # ジョブ全体の時間上限と直列実行ゲート。タイムアウト・キャンセル・例外は
     # いずれも状態へ記録して終端させ、running のまま残さない。
     async def run_timed(self,id,root,req):
+        # 残ったスレッドやプロセスも終わってから、対象の予約を解放する（§94）。
+        with job_work(id,self.grants.finish_job,self.grants.mark_uncontained):
+            await self._run_timed(id,root,req)
+    async def _run_timed(self,id,root,req):
         try:
             async with self.run_gate:
                 if self.get(id)['status']!='queued':return
@@ -207,6 +212,7 @@ class JobRunnerMixin:
         # 何もせず戻る（二重実行防止の要）。
         try:
             if not self.claim(id):return
+            if current_work():current_work().claimed()
         except Exception as e:
             # 予約・割当の再照合に失敗したら実行せず終端化する。
             self.update(id,from_statuses=('queued',),status='failed',stage='reservation',error=str(e)[:1000]);return
@@ -232,7 +238,7 @@ class JobRunnerMixin:
             snapshot=None
             if self_job:snapshot_self(root,candidate,self.config)
             elif project_job:snapshot_self(self.base,test_candidate,self.config)
-            elif profile:snapshot=await asyncio.to_thread(snapshot_workspace,root,candidate)
+            elif profile:snapshot=await in_thread(snapshot_workspace,root,candidate)
             # Bind edits to submission source; inherit only a verified parent candidate.
             deterministic=req.get('mode')==DETERMINISTIC_MODE
             parent_root=root;inherited={};parent_hashes={};inherit_set=set();reconciliation={'superseded':[],'dropped':[]}
@@ -266,19 +272,19 @@ class JobRunnerMixin:
                 # 写しに入っている分も含めて候補から消す。改名の元になる中身は控える。
                 if name in deletes:moved[name]=raw;dest.unlink(missing_ok=True);continue
                 dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
-            (folder/'manifest.json').write_text(json.dumps({'root':str(root),'workspace':req.get('workspace','self'),'files':manifest,'deleted':sorted(deletes),'source_revision':await asyncio.to_thread(source_revision,root),'parent_job_id':req.get('parent_job_id'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instruction_conflicts':instructions['conflicts'],'instruction_root':str(rules_root),'instruction_directories':instructions['searched'],'snapshot':snapshot},indent=2),encoding='utf-8')
-            history=await asyncio.to_thread(History,folder,self.config.get('development',{}).get('candidate_git',True))
-            await asyncio.to_thread(history.commit,root,[n for n in scope if manifest[n] is not None],'基準ソース')
-            self.events_store.add(id,'git_checkpoint',**(await asyncio.to_thread(history.report)))
+            (folder/'manifest.json').write_text(json.dumps({'root':str(root),'workspace':req.get('workspace','self'),'files':manifest,'deleted':sorted(deletes),'source_revision':await in_thread(source_revision,root),'parent_job_id':req.get('parent_job_id'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instruction_conflicts':instructions['conflicts'],'instruction_root':str(rules_root),'instruction_directories':instructions['searched'],'snapshot':snapshot},indent=2),encoding='utf-8')
+            history=await in_thread(History,folder,self.config.get('development',{}).get('candidate_git',True))
+            await in_thread(history.commit,root,[n for n in scope if manifest[n] is not None],'基準ソース')
+            self.events_store.add(id,'git_checkpoint',**(await in_thread(history.report)))
             if inherit_set:
                 inherit_message='レビュー済み候補を継承 '+req['parent_job_id'][:8] if plan_parent['status']=='needs_review' else '失敗候補を継承 '+req['parent_job_id'][:8]
-                await asyncio.to_thread(history.commit,candidate,[n for n in scope if n in inherit_set],inherit_message)
-            if removing:await asyncio.to_thread(history.commit,candidate,removing,'削除: '+', '.join(removing)[:200])
+                await in_thread(history.commit,candidate,[n for n in scope if n in inherit_set],inherit_message)
+            if removing:await in_thread(history.commit,candidate,removing,'削除: '+', '.join(removing)[:200])
             self.checkpoint(id,folder,candidate,originals,root,deletes)
             goal=req['goal'];mode=req.get('mode','auto');degraded=[];rules=instructions['text']
             if any(is_regression_test(n) for n in req['files']):rules+='\n'+TEST_EDIT_RULE
             # 却下された候補を継承した場合は、理由を要求に続けて全工程へ渡す（§77）。
-            rejections=await asyncio.to_thread(self.rejection_notes,req.get('parent_job_id'))
+            rejections=await in_thread(self.rejection_notes,req.get('parent_job_id'))
             if rejections:
                 goal+='\n\n継承元の候補が却下された理由（同じ問題を残さない）:\n'+'\n'.join(rejections)
                 self.events_store.add(id,'rejection_reasons_applied',count=len(rejections))
@@ -307,8 +313,8 @@ class JobRunnerMixin:
                     path.write_bytes(raw if origin is not None and modified==original else modified.replace('\n',newline).encode('utf-8'))
                     check=verify_candidate(candidate,[name]);self.checkpoint(id,folder,candidate,originals,root,deletes)
                     if check['status']=='fail':raise ValueError('Supervisor patch syntax failed: '+name+' '+json.dumps(check,ensure_ascii=False))
-                    await asyncio.to_thread(history.commit,candidate,[name],'監督パッチ: '+name)
-                    self.events_store.add(id,'git_checkpoint',**(await asyncio.to_thread(history.report)))
+                    await in_thread(history.commit,candidate,[name],'監督パッチ: '+name)
+                    self.events_store.add(id,'git_checkpoint',**(await in_thread(history.report)))
                     self.events_store.add(id,'file_finished',file=name,verification=check['status']);continue
                 # 大きなファイルは範囲を絞ってモデルへ渡す。全文を渡すと
                 # コンテキスト圧迫と無関係な箇所の改変リスクが増えるため。
@@ -359,8 +365,8 @@ class JobRunnerMixin:
                 diff=make_diff(original,text,name,is_new=name in req['new_files'])
                 if diff:changes.append({'file':name,'diff':diff})
                 self.checkpoint(id,folder,candidate,originals,root,deletes)
-                await asyncio.to_thread(history.commit,candidate,[name],'実装: '+name)
-                self.events_store.add(id,'git_checkpoint',**(await asyncio.to_thread(history.report)))
+                await in_thread(history.commit,candidate,[name],'実装: '+name)
+                self.events_store.add(id,'git_checkpoint',**(await in_thread(history.report)))
                 self.events_store.add(id,'file_finished',file=name,verification=result['status'])
             # 全ファイル編集後に候補全体を検証する。テスト実行は固定プロファイル
             # または自プロジェクトの回帰スイートのみで、任意コマンドは受け付けない。
@@ -398,7 +404,7 @@ class JobRunnerMixin:
                         path.write_bytes(updated.replace('\n',newline).encode('utf-8'));check=verify_candidate(candidate,[name])
                         if check['status']=='fail':path.write_bytes(raw);raise ValueError('Repair syntax check failed')
                         repairs.append({'file':name,'status':'applied_to_candidate'})
-                        self.checkpoint(id,folder,candidate,originals,root,deletes);await asyncio.to_thread(history.commit,candidate,[name],'回帰試験の修復: '+name)
+                        self.checkpoint(id,folder,candidate,originals,root,deletes);await in_thread(history.commit,candidate,[name],'回帰試験の修復: '+name)
                         verification=verify_scope(candidate,scope,deletes);verification['regressions']=await self._run_verification_tests(test_candidate if (self_job or project_job) and not profile else candidate,profile,timeout,scope,req,deterministic)
                     except (ValueError,TypeError,KeyError,RuntimeError) as e:repairs.append({'status':'failed','detail':str(e)[:500]})
                 verification['repairs']=repairs
@@ -435,7 +441,7 @@ class JobRunnerMixin:
                     review=await self.call(id,'review','独立レビュー。要求:'+goal+'\n受入条件:'+test_plan+'\n'+rules+'\n変更差分（抜粋）:\n'+diff[:12000]+'\n検証:'+json.dumps(verification,ensure_ascii=False)[:3000]+'\n未確認事項と問題を明示。');review_status='completed'
                 except (ValueError,RuntimeError) as e:review=self.events_store.clean(str(e));review_status='failed_external_review_required'
             with closing(self.db()) as c:model_steps=c.execute('SELECT COUNT(*) FROM agent_steps WHERE job_id=?',(id,)).fetchone()[0]
-            result={'plan':plan,'test_plan':test_plan,'files':[x['file'] for x in changes],'diff_chars':len(diff),'verification':verification,'review':review,'review_status':review_status,'degraded_steps':degraded,'candidate':str(candidate),'diff_preview':diff[:12000],'candidate_hashes':{n:None if n in deletes else digest((candidate/n).read_bytes()) for n in scope},'deleted_files':sorted(deletes),'source_revision':json.loads((folder/'manifest.json').read_text(encoding='utf-8'))['source_revision'],'diff_hash':digest(diff.encode('utf-8')),'git':await asyncio.to_thread(history.report),'parent_job_id':req.get('parent_job_id'),'deterministic':deterministic,'model_used':model_steps>0,'parent_reconciliation':reconciliation,'workspace':req.get('workspace','self'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instructions_missing':instructions['missing'],'project_instruction_conflicts':instructions['conflicts'],'project_instruction_conflict_check':instructions['conflict_check'],'project_instruction_state':instructions['state'],'project_instruction_unresolved':instructions['unresolved'],'project_instruction_decisions':instructions['applied'],'remote_verification':remote_result,'snapshot':snapshot}
+            result={'plan':plan,'test_plan':test_plan,'files':[x['file'] for x in changes],'diff_chars':len(diff),'verification':verification,'review':review,'review_status':review_status,'degraded_steps':degraded,'candidate':str(candidate),'diff_preview':diff[:12000],'candidate_hashes':{n:None if n in deletes else digest((candidate/n).read_bytes()) for n in scope},'deleted_files':sorted(deletes),'source_revision':json.loads((folder/'manifest.json').read_text(encoding='utf-8'))['source_revision'],'diff_hash':digest(diff.encode('utf-8')),'git':await in_thread(history.report),'parent_job_id':req.get('parent_job_id'),'deterministic':deterministic,'model_used':model_steps>0,'parent_reconciliation':reconciliation,'workspace':req.get('workspace','self'),'test_profile':profile['name'] if profile else None,'project_instructions':instructions['files'],'project_instructions_missing':instructions['missing'],'project_instruction_conflicts':instructions['conflicts'],'project_instruction_conflict_check':instructions['conflict_check'],'project_instruction_state':instructions['state'],'project_instruction_unresolved':instructions['unresolved'],'project_instruction_decisions':instructions['applied'],'remote_verification':remote_result,'snapshot':snapshot}
             # 終端は needs_review か failed のどちらか。ここで実ソースへの
             # 反映は決して行わず、最終判断は差分を見た人間側に残す。
             status='needs_review' if verification['status']!='fail' else 'failed'
@@ -451,7 +457,7 @@ class JobRunnerMixin:
             if status=='needs_review' and req.get('auto_promote') and not req.get('remote'):
                 from ..promotion import auto_promote_candidate
                 try:
-                    applied=await asyncio.to_thread(auto_promote_candidate,self.base,id,result['diff_hash'],req.get('goal',''),req.get('verification_level',''),work_branch=(self.config.get('development',{}) or {}).get('work_branch'))
+                    applied=await in_thread(auto_promote_candidate,self.base,id,result['diff_hash'],req.get('goal',''),req.get('verification_level',''),work_branch=(self.config.get('development',{}) or {}).get('work_branch'))
                     result['auto_promotion']=applied;stage='auto-promoted and committed'
                     self.events_store.add(id,'auto_promoted',commit=applied.get('commit'),changed=applied.get('changed',[]),verification_level=req.get('verification_level'))
                 except Exception as e:

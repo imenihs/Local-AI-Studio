@@ -16,13 +16,15 @@ from .capability_registry import require_operation_switch
 from .remote_settings import SettingsError, require_allowed_client
 from .resource_grants import ResourceGrantError, WorkspaceGrants
 from .user_auth import DEV_ROLES
+from .workspace_transfer_api import install_workspace_transfer
 
 
 def _error(status, code, message):
     return JSONResponse({'error': message, 'code': code}, status)
 
 
-def install_resource_grants(app, db, base, config):
+def install_resource_grants(app, db, base, config, jobs=None, busy=None):
+    """jobs と busy（委任中の対象名を返す関数）があれば、持ち主の変更も開く。"""
     grants = WorkspaceGrants(db, base, config)
 
     def principal(request):
@@ -58,7 +60,9 @@ def install_resource_grants(app, db, base, config):
         # 拒否監査は独立tx。失敗しても拒否分類は変えない。
         grants.record_denial_audit(actor_id, owner_id, operation, e.code)
         status = 409 if e.code in (
-            'REVISION_CONFLICT', 'RESOURCE_BUSY', 'GRANT_CONFLICT') else 400
+            'REVISION_CONFLICT', 'RESOURCE_BUSY', 'GRANT_CONFLICT',
+            'TRANSFER_NOT_NEEDED', 'TRANSFER_BLOCKED',
+            'PERMISSION_DENIED') else 400
         return _error(status, e.code, str(e))
 
     @app.get('/api/v1/admin/resource-grants')
@@ -153,4 +157,13 @@ def install_resource_grants(app, db, base, config):
                 'execution_available': bool(names),
                 'requires_confirmation': True}
 
+    def transfer_guard(request, write=False):
+        actor = require_direct_admin(request)
+        if write:
+            require_operation_switch(config, 'admin.resource_assign')
+        return actor
+
+    if jobs is not None:
+        install_workspace_transfer(app, grants, jobs, busy or (lambda: ()),
+                                   users, transfer_guard, grant_error)
     return grants

@@ -7,6 +7,7 @@
 import ast, asyncio, json, os, re, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
+from .job_work import in_thread, tracked_process
 from .permission_status import effective_permission
 from agent.process_tree import (JobObjectError, normalize_limits,
                                 spawn_with_tree_guard)
@@ -46,16 +47,14 @@ def _run_guarded(argv, candidate, env, timeout, output, limits):
     proc, guard = spawn_with_tree_guard(
         argv, {'cwd': str(candidate), 'env': env, 'stdout': output,
                'stderr': subprocess.STDOUT}, limits=limits)
-    try:
-        proc.wait(timeout=max(10, min(1800, int(timeout))))
-        return ('pass' if proc.returncode == 0 else 'fail'), proc.returncode
-    except subprocess.TimeoutExpired:
-        guard.stop(proc)
-        return 'timeout', proc.returncode
-    finally:
-        if proc.returncode is None:
+    # 抜けるときに子孫まで止め、終わった証拠をジョブへ残す（§94）。
+    with tracked_process(proc, guard):
+        try:
+            proc.wait(timeout=max(10, min(1800, int(timeout))))
+        except subprocess.TimeoutExpired:
             guard.stop(proc)
-        guard.close()
+            return 'timeout', proc.returncode
+        return ('pass' if proc.returncode == 0 else 'fail'), proc.returncode
 
 # 二重ゲート: 設定フラグだけでも環境変数だけでも実行できない。
 # サーバ起動時に意図して有効化した事実を、設定変更だけでは作れない形にする。
@@ -221,7 +220,7 @@ async def run_regressions(candidate,config,timeout=None,changed_files=None,full_
     with tempfile.TemporaryFile() as output:
         argv=[sys.executable,'-m','unittest']+(['discover'] if selection['test_scope']=='full' else ['tests.'+t for t in selection['selected_tests']])+['-v']
         # 資源上限（Job Object / rlimit）付きで候補内だけ実行する。
-        state,returncode=await asyncio.to_thread(
+        state,returncode=await in_thread(
             _run_guarded,argv,candidate,env,effective_timeout,output,
             execution_limits(config))
         size=output.tell();output.seek(0)
@@ -383,7 +382,7 @@ async def _run_argv(argv, candidate, env, timeout, config=None):
         argv = [str(resolved), *argv[1:]]
     with tempfile.TemporaryFile() as output:
         try:
-            state, returncode = await asyncio.to_thread(
+            state, returncode = await in_thread(
                 _run_guarded, argv, candidate, env, timeout, output,
                 execution_limits(config or {}))
         except OSError as e:

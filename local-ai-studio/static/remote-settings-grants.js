@@ -58,6 +58,7 @@ async function loadGrants() {
     fillSelect("grant-user", grantState.users.map(u =>
       [u.user_id, `${u.username} (${u.role}${u.disabled ? "/無効" : ""})`]));
     renderGrants();
+    loadTransfer();  // 割当が変わると、持ち主の一覧も変わる。
     return null;
   } catch (e) { return e; }
   finally {
@@ -211,6 +212,98 @@ $("grant-save").onclick = async () => {
     }
   }
   finally { savingGrants = false; refreshGrantDirty(); }
+};
+// --- 持ち主を変える（M-04、マルチユーザー設計 §94）---
+// 割当の保存とは別の操作。「確認する」で、止まる理由と渡るものを先に見せる。
+let transferPlan = null;
+let transferBusy = false;
+function refreshTransfer() {
+  const known = $("transfer-workspace").options.length
+    && $("transfer-user").options.length;
+  for (const id of ["transfer-workspace", "transfer-user",
+    "transfer-check", "transfer-accept"]) $(id).disabled = transferBusy;
+  $("transfer-check").disabled = transferBusy || !known;
+  $("transfer-plan").hidden = !transferPlan;
+  const waiting = transferPlan?.unversioned && !$("transfer-accept").checked;
+  $("transfer-run").disabled = transferBusy || !transferPlan
+    || transferPlan.blockers.length > 0 || waiting;
+}
+function clearTransferPlan() { transferPlan = null; refreshTransfer(); }
+async function loadTransfer() {
+  let data;
+  try { data = await api("/api/v1/admin/resource-grants/owners"); }
+  catch { return; }  // 個別の admin でないときと、更新前の本体では出さない。
+  if (!data || !Array.isArray(data.owners) || !grantState) return;
+  // 持ち主の記録が無い資源は、上の割当だけで付けられる。
+  $("transfer-step").hidden = !data.owners.length;
+  fillSelect("transfer-workspace", data.owners.map((o) => [o.workspace,
+    `${o.workspace}（今の持ち主: ${o.owners.map((u) => u.username).join("、")}`
+    + `${o.granted ? "" : "、割当は解除済み"}）`]));
+  fillSelect("transfer-user", grantState.users.filter((u) =>
+    !u.disabled && ["operator", "admin"].includes(u.role))
+    .map((u) => [u.user_id, u.username]));
+  clearTransferPlan();
+}
+function transferLines(id, lines) {
+  $(id).replaceChildren(...lines.map((line) => {
+    const li = document.createElement("li"); li.textContent = line; return li;
+  }));
+  $(id).hidden = !lines.length;
+}
+function renderTransferPlan(plan) {
+  const stopped = plan.blockers.length > 0;
+  $("transfer-title").textContent = stopped
+    ? "今は変えられません" : `${plan.workspace}: ${plan.from.join("、")} → ${plan.to}`;
+  transferLines("transfer-blockers", plan.blockers.map((b) => b.message));
+  transferLines("transfer-notes", stopped ? [] : [
+    `フォルダの中身と Git の履歴は、${plan.to} が見られるようになります。設定や鍵など、Git に入れていないファイルも含みます。見せたくないものは、先に移してください。`,
+    `${plan.from.join("、")} は、この資源を使えなくなります。`,
+    ...(plan.covers.length ? [`同じフォルダの別の登録名（${plan.covers.join("、")}）の割当も外れます。`] : []),
+    `これまでのジョブ ${plan.counts.jobs}件は、${plan.to} には見えません。`,
+    ...(plan.counts.candidates ? [`承認待ちの候補 ${plan.counts.candidates}件は、反映できなくなります。必要なら先に反映してください。`] : []),
+  ]);
+  $("transfer-accept").checked = false;
+  $("transfer-accept-row").hidden = stopped || !plan.unversioned;
+}
+$("transfer-workspace").onchange = clearTransferPlan;
+$("transfer-user").onchange = clearTransferPlan;
+$("transfer-accept").onchange = refreshTransfer;
+$("transfer-check").onclick = async () => {
+  if (transferBusy) return;
+  transferBusy = true; clearTransferPlan(); show("transfer-result", "");
+  try {
+    const plan = await post("/api/v1/admin/resource-grants/transfers/check", {
+      workspace: $("transfer-workspace").value,
+      user_id: $("transfer-user").value });
+    if (!plan || !Array.isArray(plan.blockers) || !Array.isArray(plan.from)
+        || !Array.isArray(plan.covers) || !plan.counts || !plan.digest)
+      throw new Error("応答を読み取れませんでした");
+    transferPlan = { ...plan, user_id: $("transfer-user").value };
+    renderTransferPlan(transferPlan);
+  } catch (e) {
+    show("transfer-result", "確認できませんでした: " + e.message);
+  } finally { transferBusy = false; refreshTransfer(); }
+};
+$("transfer-run").onclick = async () => {
+  if (transferBusy || !transferPlan) return;
+  transferBusy = true; refreshTransfer();
+  const plan = transferPlan;
+  try {
+    const done = await post("/api/v1/admin/resource-grants/transfers", {
+      workspace: plan.workspace, user_id: plan.user_id, digest: plan.digest,
+      accept_unversioned: $("transfer-accept").checked, confirm: true });
+    transferPlan = null;
+    if (!done || typeof done.to !== "string")
+      throw new Error("応答を読み取れませんでした。上の「今の持ち主」で結果を確かめてください");
+    show("transfer-result", `${plan.workspace} の持ち主を ${done.to} に変えました。`);
+  } catch (e) {
+    transferPlan = null;
+    show("transfer-result", "持ち主を変えられませんでした: " + e.message);
+  } finally {
+    transferBusy = false; refreshTransfer();
+    // 割当の一覧も変わる。編集中の選択は、保存し直してもらうために残す。
+    if (grantDirty) await loadTransfer(); else await loadGrants();
+  }
 };
 loadGrants().then((e) => {
   if (!e) return;

@@ -326,6 +326,21 @@
     <button type="button" id="grant-save" class="primary" disabled title="対象ユーザーを読み込むと使えます（上部の「設定を保存」とは別に、資源割当だけを保存します）" aria-label="割当を保存（資源割当だけを保存。上部の設定を保存とは別）">割当を保存</button>
     <pre id="grant-result" class="result" tabindex="0" role="status" aria-live="polite"></pre>
   </div>
+  <div class="step" id="transfer-step" hidden>
+    <h3>持ち主を変える</h3>
+    <p class="note">ほかの人に割り当てたことのある資源は、ここで渡します。割当を外しただけでは、別の人に付けられません。</p>
+    <label>資源 <select id="transfer-workspace"></select></label>
+    <label>渡す相手 <select id="transfer-user"></select></label>
+    <button type="button" id="transfer-check">確認する</button>
+    <div id="transfer-plan" role="region" aria-labelledby="transfer-title" hidden>
+      <h4 id="transfer-title"></h4>
+      <ul id="transfer-blockers"></ul>
+      <ul id="transfer-notes"></ul>
+      <label class="check" id="transfer-accept-row"><input type="checkbox" id="transfer-accept"> Git で管理していないため、書きかけがあるか調べられません。前の持ち主に確かめました</label>
+      <button type="button" id="transfer-run" class="primary">持ち主を変える</button>
+    </div>
+    <pre id="transfer-result" class="result" tabindex="0" role="status" aria-live="polite"></pre>
+  </div>
 </section>
       <section id="backup" class="remote-panel" aria-labelledby="backup-heading">
         <a class="panel-back" href="#status">← 概要へ戻る</a>

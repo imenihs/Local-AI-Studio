@@ -68,7 +68,7 @@ class ReservationJobTest(unittest.IsolatedAsyncioTestCase):
             'verification_level': 'none', 'client_request_id': key,
         }
 
-    async def test_owned_submit_binds_atomically_and_drains(self):
+    async def test_owned_submit_binds_atomically_and_releases(self):
         result = self.jobs.submit(self.request(), owner_id='alice-id')
         self.assertEqual(result['status'], 'queued')
         bound = self.grants.reservation_for_job(result['id'])
@@ -84,17 +84,10 @@ class ReservationJobTest(unittest.IsolatedAsyncioTestCase):
         row = self.jobs.get(result['id'])
         self.assertEqual(row['status'], 'needs_review')
         self.assertEqual(row['request']['owner_id'], 'alice-id')
-        # 終端でrunning→draining。証拠なしでは解放されない。
+        # 処理が全部終わったジョブの予約は、自動で解放される（§94）。
+        # 終わった証拠が無いときに残ることは、下の検査で確かめる。
         bound = self.grants.reservation_for_job(result['id'])
-        self.assertEqual(bound[0]['state'], 'draining')
-        with self.assertRaises(ResourceGrantError):
-            self.grants.release(bound[0]['reservation_id'])
-        self.assertEqual(
-            self.grants.release(
-                bound[0]['reservation_id'],
-                evidence={'complete': True,
-                          'result_collected': True})['state'],
-            'released')
+        self.assertEqual(bound[0]['state'], 'released')
         # 冪等再送は二重予約・二重ジョブを作らない。
         before = self.counts()
         dup = self.jobs.submit(self.request(), owner_id='alice-id')
@@ -153,6 +146,13 @@ class ReservationJobTest(unittest.IsolatedAsyncioTestCase):
             'draining')
         self.assertEqual(rid, self.grants.reservation_for_job(
             'job-claim')[0]['reservation_id'])
+        with self.assertRaises(ResourceGrantError):
+            self.grants.release(rid)
+        self.assertEqual(
+            self.grants.release(
+                rid, evidence={'complete': True,
+                               'result_collected': True})['state'],
+            'released')
 
     async def test_restart_reconciliation(self):
         # queued+heldは未起動確定で解放、runningはdraining保持。

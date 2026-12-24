@@ -69,6 +69,12 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
 
 
 
+    def active_workspaces(self):
+        """動いている委任が読む対象の名前。持ち主の変更を止めるため（§94）。"""
+        works = [e.get('work_session_id') for e in list(self._active.values())]
+        return [(self._work_sessions.get(w) or {}).get('workspace')
+                for w in works if w]
+
     def record_health(self):
         """記録破損の隔離状況をhealthへ出すための入口（§32）。"""
         return {'delegation_sessions': self._sessions.record_health(),

@@ -31,6 +31,7 @@ from .full_regression import health_summary as full_regression_summary
 from .permission_status import effective_permission, permission_status
 from .capability_registry import JOB_ID_ALIASES, SESSION_ID_ALIASES, authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
 from .hidden_rows import hidden_check
+from .guard_copy import install_guard_copy
 from .promotion import promote_candidate, rollback_candidate
 from .rest_approvals import approvable, stop_unapproved
 from .studio_control import StudioControl
@@ -88,7 +89,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     workflows=Workflows(jobs)
     control=StudioControl(base,config,jobs,workflows,gpu_lock)
     remote_settings=RemoteSettingsStore(base)
-    grants=install_resource_grants(app,db,base,config)
+    grants=install_resource_grants(app,db,base,config,jobs,lambda:delegate_service.active_workspaces())
     # 家族限定実行解禁の実判定。admin以外の個別ユーザーは割当済み資源・
     # 本人のジョブだけに触れ、実行投入は confirm=true（実行前確認）と
     # auto_promote/remote 禁止を必須とする。所有者admin（2026-12-17
@@ -525,7 +526,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if p.get('confirm') is not True:
             raise HTTPException(400,'正式反映には差分確認後の確認（confirm=true）が必要です')
         def run():
-            result=promote_candidate(base,id,p.get('diff_hash'))
+            grants.require_unmoved(id);result=promote_candidate(base,id,p.get('diff_hash'))
             jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False))
             return result
         return run
@@ -538,7 +539,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if p.get('confirm') is not True:
             raise HTTPException(400,'元に戻すには、確認（confirm=true）が必要です')
         def run():
-            jobs.get(id);result=rollback_candidate(base,id)
+            grants.require_unmoved(id);result=rollback_candidate(base,id)
             jobs.events_store.add(id,'promotion_rolled_back',changed=result.get('changed',[]))
             return result
         return run
@@ -549,6 +550,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def reject_job(id:str,p:dict,request:Request):
         owner=_require_own_job(request,id);_require_operation('task.reject');_require_operation_resource('task.reject',_job_resource_ids(id))
         return lambda:jobs.reject(id,p.get('reason'),actor='user:'+str(owner.get('username')) if owner else _audit_client(request))
+    install_guard_copy(app,base,_require_allowed_network,lambda request:remote_settings.audit('guard_copied',{},client=_audit_client(request)))
     # Web UI git操作。固定操作のみ (状態/差分/ログ/コミット/revert) で、
     # 許可ネットワーク直接アクセス、または admin ユーザセッションだけ許可する。任意コマンドは受けない。
     @app.get('/api/v1/dev/git/status')
@@ -935,7 +937,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # そのまま通し、イベント記録も開発画面の承認と同じ形で残す。
     # admin 判定・確認提示・ユーザーの明示承認は chat_agent 側のゲート。
     def chat_promote(id,diff_hash):
-        result=promote_candidate(base,id,diff_hash)
+        grants.require_unmoved(id);result=promote_candidate(base,id,diff_hash)
         jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False),via='chat_agent')
         return result
     # 段階3の監査は SSH executor と同じ監査ログへ残す（検索APIでも引ける）。
