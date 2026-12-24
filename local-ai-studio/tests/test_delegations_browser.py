@@ -39,7 +39,7 @@ CHECK = r"""
  assert(!button(first).hidden&&button(second).hidden,'only a running one can be cancelled');
  assert(!el('moreDelegations').hidden,'more rows exist');
  second.open=true;await tick(200);
- assert(second.textContent.includes('決めた時間内に終わりませんでした。 途中までの回答を残しています。'),'reason '+second.textContent);
+ assert(second.textContent.includes('決めた時間内に終わりませんでした。 途中までの回答です。'),'reason '+second.textContent);
  assert(second.textContent.includes('a.py（一部だけ）')&&second.textContent.includes('a.py: 未確認申告'),'files');
  assert(second.querySelector('pre').textContent==='<i>途中</i>'&&!second.querySelector('i'),'answer is not HTML');
  assert(document.documentElement.scrollWidth<=innerWidth,'fits the window');

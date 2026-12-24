@@ -174,7 +174,7 @@ $('form').onsubmit=async e=>{
     try{
         developmentConnection=selectedDevelopmentConnection();
         if(cloud&&developmentConnection.method!=='none')throw Error('クラウドモードでは開発接続できません。チャットのみを選んでください。');
-    }catch(err){$('connectionNotice').textContent='送信できませんでした: '+err.message+'。接続先を確認してください。入力内容はそのままです。';return}
+    }catch(err){$('connectionNotice').textContent='送信できませんでした: '+err.message+'。接続先を確認してください。';return}
     if(cloud&&!confirm('入力した文章'+(attached.length?'と添付ファイル（'+attached.map(x=>x.name).join(', ')+'）':'')+'をOpenAIへ送信します。機密情報がないことを確認してください。続行しますか？'))return;
     // チャット作成・履歴読み直しの間も busy にして二重送信を防ぐ
     // （busy は通常 runChat で立つため、この準備区間が穴だった）。
@@ -191,7 +191,7 @@ $('form').onsubmit=async e=>{
             connectionByChat.delete('new:'+projectId);
         }
         if(newer!==null)await showHistory();
-    }catch(err){busy=false;updateSendButton();alert('送信できませんでした: '+err.message+'。入力内容と添付はそのままです。もう一度送信してください。');return}
+    }catch(err){busy=false;updateSendButton();alert('送信できませんでした: '+err.message+'。');return}
     const sentIds=attached.map(x=>x.id),chat=current;
     $('input').value='';drafts.delete(chat);drafts.delete('new:'+projectId);updateSendButton();
     const v=liveView(text+(attached.length?'\n添付: '+attached.map(x=>x.name).join(', '):''));

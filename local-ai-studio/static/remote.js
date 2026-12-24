@@ -290,8 +290,7 @@ async function loadAccountBadge() {
       accountExpiresAt = null;
       if (accountTimer) { clearInterval(accountTimer); accountTimer = null; }
       accountLabel = "主体表示の取得失敗: " + e.message +
-        "。ログイン主体と権限は確認できていません。" +
-        "接続を確認して「状態を更新」を押してください";
+        "。接続を確認して「状態を更新」を押してください";
       renderAccountBadge();
     }
   }
@@ -316,7 +315,7 @@ function nextAction(message) {
     [/host key|known_hosts|ホスト鍵/i, "対象PCのホスト鍵が未登録か変わっています。このPCのターミナルで一度 ssh 接続して鍵を確認・登録してから再実行してください。"],
     [/Permission denied|認証|鍵ファイル|key_file|identity/i, "ユーザー名と鍵ファイルパス（~/.ssh/config の User / IdentityFile と同じか）、対象PC側に公開鍵が登録されているかを確認してください。"],
     [/timed out|timeout|接続できません|Connection refused|unreachable|名前解決/i, "ホスト（IP）とポートが正しいか、対象PCが起動してSSHが待ち受けているか、LAN/VPNに接続できているかを確認してください。"],
-    [/入力エラー/, "エラー文に示した欄を直してから、もう一度実行してください。送信はまだ行われていません。"],
+    [/入力エラー/, "エラー文に示した欄を直してから、もう一度実行してください。"],
     [/SHA|40桁/, "コミットSHAは40桁のフルSHAで入力してください（短縮形は使えません）。"],
     [/競合|CONFLICTING|DIRTY|mergeable/i, "競合は自動解決しません。GitHub上で競合を解消し、新しい先端SHAを再検証してから進めてください。"],
     [/gh |gh CLI|auth login/i, "このPCで gh auth login が済んでいるか、git の認証（SSH鍵／資格情報ヘルパー）が通るかを確認してください。"],
@@ -526,7 +525,7 @@ function showAgentJobsLoadError(e) {
       ? "表示中の一覧は切替前の端末のままで、選択中の端末のものではありません。"
       : agentJobsLoadedFor
         ? "表示中の一覧は前回取得したままで、最新とは限りません。"
-        : "一覧はまだ表示できていません。") +
+        : "") +
     "接続と権限を確認して、「ジョブ一覧を更新」を押して再試行してください。"));
 }
 async function loadAgentJobs() {
@@ -582,7 +581,7 @@ async function loadAgentJobs() {
         else showError("agent-result", new Error(
           "ジョブ「" + (b.dataset.operation || "") + " / " +
           b.dataset.cancel + "」のキャンセル要求を送れませんでした: " +
-          e.message + "。表示中の一覧はそのままです。" +
+          e.message + "。" +
           "「ジョブ一覧を更新」で状態を確認してから、必要なら" +
           "もう一度キャンセルしてください。"));
       }
@@ -619,7 +618,7 @@ $("refresh").onclick = async () => {
     e.message + "）。" + (stage === "状態"
       ? "表示中の状態は更新前のままです。"
       : "状態表示は更新済みで、" + stage + "だけ更新前のままです。") +
-    "「状態を更新」をもう一度押して再試行してください。")); }
+    "「状態を更新」を押してください。")); }
   finally {
     $("refresh").disabled = false;
     $("refresh").title = "状態・設定・一覧を更新";
@@ -702,7 +701,7 @@ $("ssh-probe").onclick = async () => {
     // （鍵・タイムアウト等のキーワード）もそのまま効かせる。
     showError("ssh-result", new Error(
       "SSH接続確認に失敗しました（対象: " + target + "）: " + e.message +
-      "。接続は成立していません。登録内容（ホスト・ポート・ユーザー・鍵）と対象PCの起動・ネットワーク接続を確認してから、もう一度「接続を確認」を押してください"));
+      "。登録内容（ホスト・ポート・ユーザー・鍵）と対象PCの起動・ネットワーク接続を確認してから、もう一度「接続を確認」を押してください"));
   } finally {
     sshProbeRunning = false;
     $("ssh-target").disabled = false;
@@ -759,7 +758,7 @@ $("agent-probe").onclick = async () => {
       "。「ジョブ一覧を更新」を押してください。再投入は不要です。";
     else showError("agent-result", new Error(
       "エージェント接続確認に失敗しました（対象: " + agentId + "）: " +
-      e.message + "。probeジョブは投入されていません。対象PCで" +
+      e.message + "。対象PCで" +
       "エージェントが起動しているか、登録が失効していないかを確認してから、もう一度「接続を確認」を押してください"));
   }
   finally {

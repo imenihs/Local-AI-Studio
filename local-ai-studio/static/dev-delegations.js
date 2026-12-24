@@ -49,7 +49,7 @@ async function loadDelegation(item){
     item.facts.replaceChildren(...rows.flatMap(([k,v])=>[node('dt',k),node('dd',v)]));
     const answer=d.answer||d.partial_answer||'';
     item.body.hidden=!answer;item.body.textContent=answer;item.body.setAttribute('aria-label',(d.status==='complete'?'回答':'途中までの回答')+'（スクロール可能）');
-    item.note.textContent=[delegationReasons[d.failure_code]||d.failure_code,d.error,d.status==='running'?answer?'途中までの回答です。':'まだ回答はありません。':answer?d.status==='complete'?'':'途中までの回答を残しています。':'回答は残っていません。',item.row.stale?'15分以上、記録が更新されていません。止まっている可能性があります。':''].filter(Boolean).join(' ');
+    item.note.textContent=[delegationReasons[d.failure_code]||d.failure_code,d.error,d.status==='running'?answer?'途中までの回答です。':'まだ回答はありません。':answer?d.status==='complete'?'':'途中までの回答です。':'回答は残っていません。',item.row.stale?'15分以上、記録が更新されていません。止まっている可能性があります。':''].filter(Boolean).join(' ');
   }catch(e){item.note.textContent='内容を取得できませんでした: '+e.message+(item.read?' 表示中の内容は前回のままです。':'')}
   finally{item.loading=false;item.body.removeAttribute('aria-busy')}
 }

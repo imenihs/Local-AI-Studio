@@ -97,7 +97,7 @@ $("backup-save").onclick = async () => {
     await loadBackup().catch(showBackupLoadError);
   } catch (e) {
     showError("backup-result", new Error("バックアップ設定を保存できませんでした: " +
-      e.message + "。入力は残っています。直してから、もう一度保存してください。"));
+      e.message + "。"));
   } finally {
     backupSaving = false; refreshBackupForm();
     $("backup-result").removeAttribute("aria-busy");
@@ -210,7 +210,7 @@ function showBackupLoadError(e) {
     "バックアップ状態を取得できませんでした: " + e.message + "。" +
     (backupLoaded
       ? "表示中の状態は前回取得したままで、最新とは限りません。"
-      : "状態はまだ表示できていません。") +
+      : "") +
     "admin権限と接続を確認して、「状態を再読み込み」を" +
     "もう一度押してください。"));
 }
@@ -440,7 +440,7 @@ function runAudit(nextOffset) {
       "監査ログを検索できませんでした: " + e.message + "。" +
       (hasRows
         ? "表示中の一覧は前回検索したままです。"
-        : "一覧はまだ表示できていません。") +
+        : "") +
       "admin権限と接続を確認して、「検索」をもう一度押してください。"));
   });
 }
@@ -788,7 +788,7 @@ function showModelsLoadError(e) {
     "モデル一覧を取得できませんでした: " + e.message + "。" +
     ($("models-list").querySelector("table")
       ? "表示中の一覧は前回取得したままです。最新とは限りません。"
-      : "一覧はまだ表示できていません。") +
+      : "") +
     "admin権限と接続を確認して、「一覧を再読み込み」または" +
     "「更新を確認」をもう一度押してください。"));
 }
@@ -820,6 +820,5 @@ loadStatus().then(() => { if (location.hash === "#flow-agent") return loadAgentJ
   // 出す（タスクBN）。
   $("status-cards").textContent =
     "状態を取得できませんでした: " + e.message +
-    "。SSH・エージェント・GitHubの状態は表示できていません。" +
-    "接続とログイン・権限を確認して、「状態を更新」を押してください。";
+    "。接続とログイン・権限を確認して、「状態を更新」を押してください。";
 });

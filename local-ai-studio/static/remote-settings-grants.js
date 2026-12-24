@@ -124,8 +124,7 @@ $("grant-reload").onclick = async () => {
     "資源割当を再読み込みできませんでした: " + e.message + "。" +
     (grantState
       ? "表示中の割当は前回読み込んだままで、最新とは限りません。"
-      : "割当はまだ表示できていません。") +
-    (grantDirty ? "未保存の選択は残っています。" : "") +
+      : "") +
     "個別管理者（admin）のログインと接続を確認して、" +
     "「再読み込み」をもう一度押してください。"));
 };
@@ -203,7 +202,7 @@ $("grant-save").onclick = async () => {
     const reloadError = await loadGrants();
     if (reloadError) $("grant-result").textContent +=
       "\n\n割当表示の再読み込みもできませんでした: " +
-      reloadError.message + "。表示中の選択はそのままです。";
+      reloadError.message + "。";
     else {
       restoreGrantSelection(wanted);
       $("grant-result").textContent +=
@@ -222,7 +221,7 @@ loadGrants().then((e) => {
     "ログインと接続を確認して、「再読み込み」を押してください。";
   showError("grant-result", new Error(
     "資源割当を読み込めませんでした: " + e.message +
-    "。割当はまだ表示できていません。個別管理者（admin）の" +
+    "。個別管理者（admin）の" +
     "ログインと接続を確認して、「再読み込み」を押して" +
     "再試行してください。"));
 });

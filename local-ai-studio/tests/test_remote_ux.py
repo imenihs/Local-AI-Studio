@@ -420,7 +420,6 @@ class RemoteUXTest(unittest.TestCase):
                        'const restoreControls = freezeSettingsControls();',
                        'restoreControls();',
                        '未保存の変更を破棄できませんでした: ',
-                       '編集内容はそのまま残っています。',
                        '無条件に再有効化せず',
                        'if ($("settings-result").textContent === savedText)'):
             self.assertIn(marker, settings)

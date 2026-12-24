@@ -21,14 +21,13 @@ class RemoteFailureUXTest(unittest.TestCase):
             self.assertIn(marker, js)
 
     def test_probe_failure_names_target_and_next_step(self):
-        # SSH／エージェント接続確認の失敗は対象名と未成立・未投入、
+        # SSH／エージェント接続確認の失敗は対象名と
         # 次アクションを示し、元のエラー文言も残す（タスクAX）。
         js = read_static("remote.js")
         for marker in ('"SSH接続確認に失敗しました（対象: " + target + "）: "',
-                       '接続は成立していません。登録内容',
+                       '。登録内容',
                        'もう一度「接続を確認」を押してください',
                        '"エージェント接続確認に失敗しました（対象: " + agentId',
-                       'probeジョブは投入されていません。',
                        '登録が失効していないかを確認してから'):
             self.assertIn(marker, js)
 
@@ -87,8 +86,7 @@ class RemoteFailureUXTest(unittest.TestCase):
         settings = read_static("remote-settings.js")
         remote = read_static("remote.js")
         self.assertIn('if (name === null) return;', settings)
-        self.assertIn('エージェント名を入力してください（空白のみは使えません）。'
-                      '名前は変更されていません。', settings)
+        self.assertIn('エージェント名を入力してください（空白のみは使えません）。"', settings)
         self.assertIn('同じ名前のため変更していません。', settings)
         self.assertNotIn('!name.trim() || name.trim() === b.dataset.agentName',
                          settings)
@@ -153,7 +151,6 @@ class RemoteFailureUXTest(unittest.TestCase):
         js = read_static("remote.js")
         for marker in ('監査ログを検索できませんでした: ',
                        '表示中の一覧は前回検索したままです。',
-                       '一覧はまだ表示できていません。',
                        'admin権限と接続を確認して、「検索」を'
                        'もう一度押してください。',
                        'const hasRows = $("audit-entries")'
@@ -171,7 +168,6 @@ class RemoteFailureUXTest(unittest.TestCase):
                        'バックアップ状態を取得できませんでした: ',
                        '表示中の状態は前回取得したままで、'
                        '最新とは限りません。',
-                       '状態はまだ表示できていません。',
                        'admin権限と接続を確認して、'
                        '「状態を再読み込み」を',
                        'catch (e) { showBackupLoadError(e); }',
@@ -219,7 +215,6 @@ class RemoteFailureUXTest(unittest.TestCase):
                        '選択中の端末のものではありません。',
                        '表示中の一覧は前回取得したままで、'
                        '最新とは限りません。',
-                       '一覧はまだ表示できていません。',
                        '接続と権限を確認して、「ジョブ一覧を更新」を'
                        '押して再試行してください。',
                        'agentJobsLoadedFor = selected;',
@@ -236,14 +231,12 @@ class RemoteFailureUXTest(unittest.TestCase):
         self.assertNotIn('else showError("agent-result",e);', js)
 
     def test_grant_failures_explain_permission_and_state(self):
-        # 資源割当の初回・再読込・保存失敗は、表示状態・未保存選択・
+        # 資源割当の初回・再読込・保存失敗は、表示状態・
         # 対象ユーザーとadmin権限確認・次アクションを示す。初回失敗で
         # 「読み込み中…」を残さない（タスクBI）。
         settings = read_static("remote-settings.js")
         for marker in ('表示中の割当は前回読み込んだままで、'
                        '最新とは限りません。',
-                       '割当はまだ表示できていません。',
-                       '未保存の選択は残っています。',
                        '個別管理者（admin）のログインと接続を確認して、',
                        'の資源割当 [',
                        '保存完了を確認',
@@ -259,11 +252,10 @@ class RemoteFailureUXTest(unittest.TestCase):
 
     def test_github_failures_name_target_and_unknown_completion(self):
         # GitHub検証・出口操作の失敗は生エラーだけにせず、対象と
-        # 検証未成立・完了不明時の確認手順を示す（タスクBJ）。
+        # 完了不明時の確認手順を示す（タスクBJ）。
         js = read_static("remote.js")
         for marker in ('"GitHub検証を実行できませんでした（ソース「"',
-                       '"。検証合格は成立していません。入力と接続・'
-                       '権限を確認して、"',
+                       '"。入力と接続・権限を確認してください。"',
                        '"/api/v1/remote/github/pull-request/create": '
                        '"PRの作成"',
                        'ghLabel + "を実行できませんでした（ソース「"',
@@ -271,8 +263,7 @@ class RemoteFailureUXTest(unittest.TestCase):
                        '分かりません。"',
                        '"押し直す前に「出口状態を確認」で現在の状態を'
                        '確認してください。"',
-                       '"出口状態は確認できていません。接続と権限を'
-                       '確認して、"'):
+                       '"接続と権限を確認して、"'):
             self.assertIn(marker, js)
         self.assertNotIn('showError("github-result", e)', js)
     def test_advanced_operation_failure_names_target_and_unknown(self):
@@ -283,7 +274,6 @@ class RemoteFailureUXTest(unittest.TestCase):
                        'label + "を実行できませんでした: "',
                        'startsWith("入力エラー")',
                        '"SSH計画（対象「"',
-                       "計画の取得のみで、対象PCは変更されていません。",
                        '"SSH操作「"',
                        "押し直す前に「状態を更新」と対象PCの状態を"
                        "確認してください。",
@@ -294,21 +284,19 @@ class RemoteFailureUXTest(unittest.TestCase):
         self.assertNotIn("catch (e) { showError(resultId, e); }", js)
 
     def test_account_badge_and_settings_save_failure_explain_state(self):
-        # 主体表示の取得失敗は理由と未確認の範囲、設定保存失敗は
-        # 未保存変更が残ることと保存済み不明時の確認手順を示す
+        # 主体表示の取得失敗は理由、設定保存失敗は
+        # 理由と保存済み不明時の確認手順を示す
         # （タスクBL）。
         js = read_static("remote.js")
         for marker in ('accountLabel = "主体表示の取得失敗: " + e.message +',
-                       '"。ログイン主体と権限は確認できていません。"',
-                       '"接続を確認して「状態を更新」を押してください"',
+                       '"。接続を確認して「状態を更新」を押してください"',
                        'el.title = accountLabel.startsWith'
                        '("主体表示の取得失敗")'):
             self.assertIn(marker, js)
         self.assertNotIn('accountLabel = "主体表示の取得失敗";', js)
         settings = read_static("remote-settings.js")
         for marker in ('"設定を保存できませんでした: " + e.message +',
-                       '"。未保存の変更は画面に残っています。'
-                       '接続と保存権限を"',
+                       '"。接続と保存権限を"',
                        '"確認して、「設定を保存」をもう一度'
                        '押してください。"',
                        '"保存済みかどうか不明な場合は、先に'
@@ -322,11 +310,9 @@ class RemoteFailureUXTest(unittest.TestCase):
         # 可能性と次アクションを示す（タスクBN）。
         js = read_static("remote.js")
         for marker in ('"状態を取得できませんでした: " + e.message +',
-                       '"。SSH・エージェント・GitHubの状態は表示できていません。"',
                        '"モデル一覧を取得できませんでした: "'
                        ' + e.message + "。"',
                        '"表示中の一覧は前回取得したままです。最新とは限りません。"',
-                       '"一覧はまだ表示できていません。"',
                        '"admin権限と接続を確認して、'
                        '「一覧を再読み込み」または"'):
             self.assertIn(marker, js)

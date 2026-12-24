@@ -221,12 +221,11 @@ class ChatUxFailuresTest(unittest.TestCase):
         core = self.js["index-core.js"]
         handlers = self.js["index-handlers.js"]
         self.assertIn("if(title===null)return;", core)
-        self.assertIn("チャット名を入力してください（空白のみは使えません）。"
-                      "名前はそのままです。", core)
+        self.assertIn("チャット名を入力してください（空白のみは使えません）。');"
+                      "return}", core)
         self.assertIn("if(pageText===null)return;", handlers)
         self.assertIn("PDFページ番号は1以上の整数で入力してください",
                       handlers)
-        self.assertIn("資料は添付されていません。", handlers)
 
     def test_connection_target_missing_is_not_announced_as_applied(self):
         # 開発接続は方式だけ選んで対象未選択の間、送信できない
@@ -250,8 +249,8 @@ class ChatUxFailuresTest(unittest.TestCase):
         self.assertIn("同じ名前のため変更していません。", self.js["index-core.js"])
         render = self.js["index-render.js"]
         self.assertIn("if(name===null)return;", render)
-        self.assertIn("ファイル名を入力してください（空白のみは使えません）。"
-                      "コードは保存されていません。", render)
+        self.assertIn("ファイル名を入力してください（空白のみは使えません）。');"
+                      "return}", render)
 
 
     def test_account_menu_all_entries_disabled_while_busy(self):
@@ -352,22 +351,22 @@ class ChatUxFailuresTest(unittest.TestCase):
             self.assertIn(marker, ui)
 
     def test_ide_action_and_record_failure_give_next_action(self):
-        # VS Code連携の操作失敗は生エラーだけにせず、操作名と再試行
-        # 方法を示して role=status で読み上げられるようにする。
+        # VS Code連携の操作失敗は生エラーだけにせず、操作名と理由を
+        # 示して role=status で読み上げられるようにする。
         # 保存チェックの失敗は元に戻したことも示す（タスクBG）。
         handlers = self.js["index-handlers.js"]
         for marker in ("done.setAttribute('role','status');",
                        "done.textContent='「'+text+'」を"
                        "実行できませんでした: '+e.message+"
-                       "'。もう一度押して再試行してください。'",
-                       "チェックは元に戻しました。"
-                       "もう一度操作して再試行してください。"):
+                       "'。'",
+                       "チェックは元に戻しました。"):
             self.assertIn(marker, handlers)
         self.assertNotIn("done.textContent=e.message", handlers)
 
-    def test_modal_save_failure_names_screen_and_keeps_input(self):
-        # モーダル保存失敗は生エラーだけにせず、対象画面名・理由・
-        # 入力が残ること・再保存方法を示し、確認取消は失敗と区別する。
+    def test_modal_save_failure_names_the_action(self):
+        # モーダル保存失敗は生エラーだけにせず、何ができなかったかと
+        # 理由を示し、確認取消は失敗と区別する。保存でない画面（ログイン等）を
+        # 「保存できませんでした」と言わない。
         # 検証で止まった欄が無ければエラー文へフォーカスを移す
         # （タスクBH）。
         ui = self.js["index-ui.js"]
@@ -375,9 +374,8 @@ class ChatUxFailuresTest(unittest.TestCase):
                        "const reason=(err.message||'原因不明のエラー')"
                        ".replace(/。$/,'');",
                        "reason.endsWith('取り消しました')",
-                       "'「'+modalBaseTitle+'」を保存できませんでした: '",
-                       "入力内容は残っています。内容を確認して、"
-                       "もう一度「保存」を押してください。",
+                       "(modalSubmitLabel==='保存'?'「'+modalBaseTitle+'」を保存'"
+                       ":modalSubmitLabel)+'できませんでした: '+reason+'。'",
                        "else feedback.focus({preventScroll:true})"):
             self.assertIn(marker, ui)
         self.assertNotIn("feedback.textContent=err.message||"
@@ -392,7 +390,6 @@ class ChatUxFailuresTest(unittest.TestCase):
                        "allChats=rows;chatListLoaded=true;drawChatList();",
                        "表示中の一覧は直前の結果で、検索語とは"
                        "一致しない場合があります。",
-                       "一覧はまだ表示できていません。",
                        "接続とログイン状態を確認して、検索語を編集するか"
                        "ページを再読み込みしてください。"):
             self.assertIn(marker, core)
@@ -407,7 +404,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         for marker in ("let stage='履歴';",
                        "stage='一覧';await refresh();"
                        "stage='再接続';await resumeRun(id)",
-                       "履歴は表示できていません。接続とログイン状態を"
+                       "接続とログイン状態を"
                        "確認して、一覧から選び直してください。",
                        "チャットの履歴は表示しましたが、一覧を"
                        "更新できませんでした: ",
@@ -557,8 +554,7 @@ class ChatUxFailuresTest(unittest.TestCase):
                        "プロジェクト一覧の応答を読み取れませんでした",
                        "projects=rows;",
                        "if(!p||typeof p.rules!=='string')throw Error("
-                       "'グローバルルールの応答を読み取れませんでした。"
-                       "ルールは変更していません')",
+                       "'グローバルルールの応答を読み取れませんでした')",
                        "if(!Array.isArray(ids)){alert("
                        "'関連チャット参照の応答を読み取れませんでした。"):
             self.assertIn(marker, ui)

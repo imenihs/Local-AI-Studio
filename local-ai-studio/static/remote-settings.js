@@ -488,7 +488,7 @@ function renderSettingsAgents(agents) {
       // 空白・同名は取消と区別して理由を示す（無言で戻ると
       // 変更できたか分からない。タスクBA）。
       if (!name.trim()) { showError("settings-result", new Error(
-        "エージェント名を入力してください（空白のみは使えません）。名前は変更されていません。")); return; }
+        "エージェント名を入力してください（空白のみは使えません）。")); return; }
       if (name.trim() === b.dataset.agentName) { show("settings-result",
         "同じ名前のため変更していません。"); return; }
       const hadFocus = document.activeElement === b;

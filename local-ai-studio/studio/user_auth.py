@@ -570,8 +570,7 @@ class UserStore:
                 raise UserAuthError(
                     f'最後の有効な admin「{username}」は{action}できません。'
                     '先に別の有効な admin を追加するか、無効化中の admin を'
-                    f'有効化してから、もう一度{action}してください。'
-                    '変更は行われていません')
+                    f'有効化してから、もう一度{action}してください')
 
     def update_user(self, username, *, role=None, disabled=None,
                     password=None, by=None):

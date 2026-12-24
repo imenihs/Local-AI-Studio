@@ -192,15 +192,14 @@ class ChatUxTest(unittest.TestCase):
                       self.js["index-render.js"])
 
     def test_chat_delete_create_failures_are_reported(self):
-        # 削除・新規作成の失敗を黙って握り潰さず、対象名と残る状態を示す。
+        # 削除・新規作成の失敗を黙って握り潰さず、対象名と理由を示す。
         # 削除は実行中に二重押しできない（タスクP）。
         core = self.js["index-core.js"]
-        self.assertIn("を削除できませんでした: '+e.message+'。一覧はそのままです。", core)
+        self.assertIn("を削除できませんでした: '+e.message+'。')", core)
         self.assertIn("del.disabled=true;ren.disabled=true", core)
         self.assertIn("の名前を変更できませんでした: ", core)
         history = self.js["index-history.js"]
         self.assertIn("新規チャットを作成できませんでした: ", history)
-        self.assertIn("入力中の下書きは残っています。", history)
         self.assertIn("$('new').disabled=true", history)
 
     def test_code_block_buttons_name_language_and_lines(self):
@@ -213,15 +212,15 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("b.ariaLabel=codeDesc+'をコピー済み'", render)
 
     def test_attachment_download_delete_failures_and_double_guard(self):
-        # 資料の取得・削除は失敗を対象名と残る状態付きで知らせ、
+        # 資料の取得・削除は失敗を対象名と理由付きで知らせ、
         # 実行中の二重押しを防ぐ。削除失敗は従来未処理で無反応だった
         # （タスクQ）。
         handlers = self.js["index-handlers.js"]
         self.assertIn("を取得できませんでした: '+e.message+"
-                      "'。資料はそのまま残っています。", handlers)
+                      "'。')", handlers)
         self.assertIn("if(fileActionRunning)return;setFileAction(true)", handlers)
         self.assertIn("を削除できませんでした: '+e.message+"
-                      "'。資料は削除されていません。", handlers)
+                      "'。')", handlers)
         self.assertIn("if(fileActionRunning||!confirm('資料「'", handlers)
         self.assertIn("finally{setFileAction(false)}", handlers)
 
@@ -236,33 +235,31 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("資料一覧を取得できませんでした: ", handlers)
         self.assertIn("チャット要約を取得できませんでした: ", handlers)
         self.assertIn("未要約分を更新できませんでした: ", handlers)
-        self.assertIn("表示中の要約はそのままです。", handlers)
         self.assertIn("if(fileActionRunning)return;let pageText=", handlers)
         self.assertIn("ページを画像化できませんでした: ", handlers)
 
     def test_project_user_logout_double_guard_and_named_failure(self):
         # 削除・ログアウトの二重押しを防ぎ、失敗時は対象名と
-        # 残る状態を示す（タスクR）。
+        # 理由を示す（タスクR）。
         ui = self.js["index-ui.js"]
         self.assertIn("deletingProject=true;", ui)
         self.assertIn("を削除できませんでした: '+err.message+"
-                      "'。プロジェクトとチャットはそのままです。", ui)
+                      "'。');", ui)
         self.assertIn("if(del.disabled||modalSaving||!confirm('ユーザー '", ui)
-        self.assertIn("ユーザーは削除されていません。", ui)
+        self.assertIn("ユーザー「'+u.username+'」を削除できませんでした: '+e.message", ui)
         self.assertIn("$('accountLogout').disabled=true", ui)
         self.assertIn("ログアウトできませんでした: ", ui)
-        self.assertIn("ログイン状態はそのままです。", ui)
 
     def test_transfer_gpu_history_failures_are_named(self):
         # 書き出し/読み込み・GPU・VS Code連携・履歴取得の失敗を
-        # 生のエラー文だけで出さず、対象と残る状態・再試行方法を
+        # 生のエラー文だけで出さず、対象と理由を
         # 示す（タスクS）。名前変更も実行中の二重押しを防ぐ。
         handlers = self.js["index-handlers.js"]
         self.assertNotIn("alert(e.message)", handlers)
         for marker in ("VS Code（Continue）連携の情報を取得できませんでした: ",
                        "で書き出せませんでした: ",
                        "を読み込めませんでした: ",
-                       "既存のチャットはそのままです。",
+                       "ファイルを確認して再試行してください。",
                        "の読み込みは完了しましたが、チャットを開けませんでした: ",
                        "GPU情報を取得できませんでした: ",
                        "実測プローブを実行できませんでした: "):
@@ -270,7 +267,6 @@ class ChatUxTest(unittest.TestCase):
         history = self.js["index-history.js"]
         self.assertNotIn("alert(err.message)", history)
         self.assertIn("履歴を取得できませんでした: ", history)
-        self.assertIn("表示中の履歴はそのままです。", history)
         self.assertIn("チャットを開けませんでした: ", history)
         self.assertIn("接続エラー。クリックまたはEnterで接続確認を再試行",
                       history)
@@ -282,14 +278,12 @@ class ChatUxTest(unittest.TestCase):
 
     def test_send_prepare_double_guard_and_named_failure(self):
         # チャット作成・履歴読み直しの準備区間でも busy にして
-        # 二重送信を防ぎ、失敗時は入力が残ることを示す（タスクT）。
+        # 二重送信を防ぎ、失敗時は理由を示す（タスクT）。
         run = self.js["index-run.js"]
         self.assertNotIn("alert(err.message)", run)
         self.assertIn("busy=true;updateSendButton();", run)
-        self.assertIn("busy=false;updateSendButton();alert('送信できませんでした: '",
-                      run)
-        self.assertIn("入力内容と添付はそのままです。もう一度送信してください。",
-                      run)
+        self.assertIn("busy=false;updateSendButton();alert('送信できませんでした: '"
+                      "+err.message+'。')", run)
 
     def test_account_login_double_guard_and_named_failure(self):
         # アカウント設定・ユーザー管理・ログインコード・モーダル内

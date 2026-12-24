@@ -88,7 +88,7 @@ async function loadAccountBadge(){
     try{const me=await api('/api/auth/me');if(ticket!==accountBadgeTicket)return;if(!validAccountMe(me))throw Error('アカウント情報の応答を読み取れませんでした');setAccountBadge(me)}
     catch(e){if(ticket!==accountBadgeTicket)return;
         if(e.status===401)setAccountBadge(null);
-        else{accountExpiresAt=null;if(accountTimer){clearInterval(accountTimer);accountTimer=null}accountLabel='主体表示の取得失敗: '+e.message+'。ログイン主体と権限は確認できていません。接続を確認して「更新」を押してください';renderAccountBadge()}
+        else{accountExpiresAt=null;if(accountTimer){clearInterval(accountTimer);accountTimer=null}accountLabel='主体表示の取得失敗: '+e.message+'。接続を確認して「更新」を押してください';renderAccountBadge()}
     }
 }
 // 背景タブではタイマーが間引かれるため、戻った時点で即時再描画する。

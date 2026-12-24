@@ -13,27 +13,24 @@ class AccessibilityUiPagesTest(unittest.TestCase):
         self.css = read_static("index.css")
 
     def test_git_load_failure_shows_freshness(self):
-        # Git状態・差分の取得失敗で、表示中が前回取得分か初回
-        # 未表示かを示し、古い表示を最新と誤認させない（タスクBK）。
+        # Git状態・差分の取得失敗で、表示中が前回取得分であることを
+        # 示し、古い表示を最新と誤認させない（タスクBK）。
         dev = read_static("dev.html")
         for marker in ("let gitStatusLoaded=false,gitDiffLoadedLabel='';",
                        "gitStatusLoaded=true;text('gitStatus'",
                        "表示中の状態・直近コミット・コミット対象は"
                        "前回取得したままで、最新とは限りません。",
-                       "状態はまだ表示できていません。",
                        "gitDiffLoadedLabel=label;",
                        "表示中の差分は前回取得した「'",
-                       "今回取得しようとした「'",
-                       "差分はまだ表示できていません。"):
+                       "今回取得しようとした「'"):
             self.assertIn(marker, dev)
         self.assertNotIn("text('gitStatus','取得失敗: '", dev)
 
     def test_dev_account_badge_failure_explains_reason_and_retry(self):
-        # 主体表示の取得失敗は理由と未確認の範囲、再試行方法を
+        # 主体表示の取得失敗は理由と再試行方法を
         # 示し、古いセッション期限titleを残さない（タスクBL）。
         dev = read_static("dev.html")
         for marker in ("accountLabel='主体表示の取得失敗: '+e.message+",
-                       "ログイン主体と権限は確認できていません。",
                        "接続を確認して「更新」を押してください",
                        "el.title=accountLabel.startsWith"
                        "('主体表示の取得失敗')?accountLabel:"):

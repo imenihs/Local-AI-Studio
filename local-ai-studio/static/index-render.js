@@ -41,7 +41,7 @@ function applyHtml(el,html){
         let saveTimer=null;
         // 保存名の不正文字と保存自体の失敗を無言・例外のままにせず、
         // 成功も「保存済み」で示す（コピー側とそろえる、タスクBC）。
-        d.onclick=()=>{const name=prompt('ファイル名',codeFileName(pre));if(name===null)return;const fileName=name.trim();if(!fileName){alert('ファイル名を入力してください（空白のみは使えません）。コードは保存されていません。');return}if(/[\\/:*?"<>|]/.test(fileName)){alert('ファイル名に使えない文字（\\ / : * ? " < > |）が含まれています: '+fileName+'。コードは保存されていません。');return}clearTimeout(saveTimer);try{saveBlob(new Blob([code],{type:'text/plain;charset=utf-8'}),fileName);d.textContent='保存済み';d.ariaLabel=codeDesc+'を保存済み（'+fileName+'）';d.title=d.ariaLabel;saveTimer=setTimeout(()=>{d.textContent='ダウンロード';d.ariaLabel=codeDesc+'をダウンロード';d.title=d.ariaLabel},2000)}catch(e){alert('コードを保存できませんでした: '+((e&&e.message)||e)+'。ファイル名を変えてもう一度押してください。コードは保存されていません。')}};
+        d.onclick=()=>{const name=prompt('ファイル名',codeFileName(pre));if(name===null)return;const fileName=name.trim();if(!fileName){alert('ファイル名を入力してください（空白のみは使えません）。');return}if(/[\\/:*?"<>|]/.test(fileName)){alert('ファイル名に使えない文字（\\ / : * ? " < > |）が含まれています: '+fileName+'。');return}clearTimeout(saveTimer);try{saveBlob(new Blob([code],{type:'text/plain;charset=utf-8'}),fileName);d.textContent='保存済み';d.ariaLabel=codeDesc+'を保存済み（'+fileName+'）';d.title=d.ariaLabel;saveTimer=setTimeout(()=>{d.textContent='ダウンロード';d.ariaLabel=codeDesc+'をダウンロード';d.title=d.ariaLabel},2000)}catch(e){alert('コードを保存できませんでした: '+((e&&e.message)||e)+'。ファイル名を変えてもう一度押してください。')}};
         tools.append(label,b,d);pre.before(tools);
     }
 }

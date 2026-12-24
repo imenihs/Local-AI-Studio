@@ -120,7 +120,6 @@ class AccessibilityUiTest(unittest.TestCase):
         self.assertIn("let workflowBusy=false", dev)
         self.assertIn("if(workflowBusy)return", dev)
         self.assertIn("開発計画を登録できませんでした: ", dev)
-        self.assertIn("入力内容は残っています。", dev)
         self.assertIn("を再開できませんでした: ", dev)
         self.assertIn("を中止できませんでした: '+e.message+"
                       "'。一覧を更新して状態を確認してください。", dev)
@@ -361,7 +360,6 @@ class AccessibilityUiTest(unittest.TestCase):
                        "const id=selected,gen=generation,prevEvents=events,prevCursor=cursor;",
                        "events=prevEvents;cursor=prevCursor;renderEvents()",
                        "イベント履歴を読み直せませんでした: ",
-                       "表示中の履歴はそのままです。",
                        "$('eventRows').setAttribute('aria-busy','true');",
                        "$('eventRows').removeAttribute('aria-busy');",
                        "$('saveEvents').onclick=()=>{if(eventsReloading)return;",
@@ -777,7 +775,6 @@ class AccessibilityUiTest(unittest.TestCase):
                        "ジョブ一覧を取得できませんでした: ",
                        "表示中の一覧は前回取得したままで、"
                        "検索・状態・ページの条件とは一致しない場合があります。",
-                       "一覧はまだ表示できていません。",
                        "ページ位置は元に戻しました。",
                        "接続と権限を確認して、検索・状態フィルタを"
                        "操作するか「更新」を押して再試行してください。",
@@ -805,7 +802,6 @@ class AccessibilityUiTest(unittest.TestCase):
                        "表示できていません。",
                        "表示中の一覧は前回取得したままで、"
                        "最新とは限りません。",
-                       "一覧はまだ表示できていません。",
                        "接続と権限を確認して、「一覧更新」を押して"
                        "再試行してください。",
                        "workflowsLoaded=true;if(wantedWorkflow){",

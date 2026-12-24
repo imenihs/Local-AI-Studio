@@ -406,7 +406,7 @@ $("ssh-plan").onclick = () => runAdvanced("ssh-result",
       profile: $("ssh-profile").value.trim() || null,
       base_sha: baseSha || null,
     }), "SSH計画"));
-}, "計画の取得のみで、対象PCは変更されていません。接続と権限を確認して、もう一度押してください。");
+}, "接続と権限を確認してください。");
 $("ssh-run").onclick = () => runAdvanced("ssh-result",
   "SSH操作「" + $("ssh-operation").selectedOptions[0].textContent +
     "」（対象「" + ($("ssh-target").value || "未選択") + "」）",
@@ -576,8 +576,7 @@ $("github-verify").onclick = async () => {
       "GitHub検証を実行できませんでした（ソース「" +
       $("github-source").value + "」/ SHA " + $("github-sha").value +
       " / ジョブ " + $("github-job").value + "）: " + e.message +
-      "。検証合格は成立していません。入力と接続・権限を確認して、" +
-      "もう一度「取得して検証」を押してください。"));
+      "。入力と接続・権限を確認してください。"));
   } finally { setGhBusy(false); }
 };
 
@@ -619,7 +618,7 @@ async function ghExit(path, data, confirmText, guard = {}) {
       (ghWrite
         ? "操作が完了したかどうかはこの表示だけでは分かりません。" +
           "押し直す前に「出口状態を確認」で現在の状態を確認してください。"
-        : "出口状態は確認できていません。接続と権限を確認して、" +
+        : "接続と権限を確認して、" +
           "もう一度「出口状態を確認」を押してください。")));
   }
   finally {

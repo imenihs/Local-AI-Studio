@@ -331,7 +331,6 @@ class UserStoreTest(unittest.TestCase):
                           message)
             self.assertIn('別の有効な admin を追加するか', message)
             self.assertIn('無効化中の admin を有効化', message)
-            self.assertIn('変更は行われていません', message)
         store.create_user('root2', 'root2-password', 'admin')
         store.delete_user('root')  # 2人いれば消せる
         self.assertIsNone(store.get_user('root'))

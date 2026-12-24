@@ -99,10 +99,9 @@ async function saveSettings() {
     // 押し直してよいか分からない（タスクBL）。
     showError("settings-result", new Error(savedMaybe ?
       "設定の保存だけ完了している可能性があります: " + e.message +
-      "。押し直す前に「状態を更新」で現在の設定を確認してください。" +
-      "未保存の変更は画面に残っています。" :
+      "。押し直す前に「状態を更新」で現在の設定を確認してください。" :
       "設定を保存できませんでした: " + e.message +
-      "。未保存の変更は画面に残っています。接続と保存権限を" +
+      "。接続と保存権限を" +
       "確認して、「設定を保存」をもう一度押してください。" +
       "保存済みかどうか不明な場合は、先に「状態を更新」で" +
       "現在の設定を確認してください。"));
@@ -147,7 +146,7 @@ $("settings-discard").onclick = async () => {
       "\n\n破棄は完了しましたが、状態表示を再読み込みできませんでした。「状態を更新」を押してください。"; }
   } catch (e) { showError("settings-result", new Error(
       "未保存の変更を破棄できませんでした: " + e.message +
-      "。編集内容はそのまま残っています。")); }
+      "。")); }
   finally {
     $("settings-result").removeAttribute("aria-busy");
     discardingSettings = false;

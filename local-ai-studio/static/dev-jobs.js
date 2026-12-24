@@ -4,7 +4,7 @@ let jobsTicket=0,jobsNextAvailable=false,jobsLoaded=false;
 // 検索・状態フィルタ・ページ送り・通知を閉じた直後の一覧取得失敗は
 // 生エラーだけにせず、表示中が前回取得分か初回未表示かと次アクションを
 // 示す（タスクBG）。ページ送り失敗では位置を戻したことも伝える。
-function showJobsLoadError(e,paging=false){error(new Error('ジョブ一覧を取得できませんでした: '+e.message+'。'+(jobsLoaded?'表示中の一覧は前回取得したままで、検索・状態・ページの条件とは一致しない場合があります。':'一覧はまだ表示できていません。')+(paging?'ページ位置は元に戻しました。':'')+'接続と権限を確認して、検索・状態フィルタを操作するか「更新」を押して再試行してください。'))}
+function showJobsLoadError(e,paging=false){error(new Error('ジョブ一覧を取得できませんでした: '+e.message+'。'+(jobsLoaded?'表示中の一覧は前回取得したままで、検索・状態・ページの条件とは一致しない場合があります。':'')+(paging?'ページ位置は元に戻しました。':'')+'接続と権限を確認して、検索・状態フィルタを操作するか「更新」を押して再試行してください。'))}
 // 検索・状態フィルタの取得中はページ送りを止める。取得完了前に
 // 「次へ」を押すと offset だけ進んで検索結果の先頭ページを
 // 飛ばしてしまうため（タスクAW）。自動更新・選択時の取得では
@@ -138,7 +138,7 @@ function syncHeaderButtons(){
         $(id).title=wfBusy?'開発計画を操作中です':label;
     }
 }
-async function refresh(){if(refreshing||!signedIn)return;refreshing=true;syncHeaderButtons();let stage='稼働状況';try{await loadHealth();stage='ジョブ一覧';await loadJobs();if(selected){let id=selected,gen=generation;stage='ジョブ詳細';let r=await api(apiBase+'/jobs/'+id);if(gen===generation&&id===selected){if(!validJobDetail(r))throw Error('ジョブ詳細の応答を読み取れませんでした');renderDetail(r);stage='イベント履歴';await loadEvents()}}if(!$('workflowPanel').hidden){stage='開発計画';await loadWorkflows()}error(null)}catch(e){if(e.status===401){signedIn=false;setAccountBadge(null)}if(e.status===401)text('healthText','認証が必要');else if(stage==='稼働状況')text('healthText','取得失敗');error(new Error(stage+'を更新できませんでした: '+e.message+'。'+(stage==='稼働状況'?'接続と権限を確認して、「更新」をもう一度押してください。':'稼働状況の表示は更新済みです。「更新」をもう一度押して再試行してください。')))}finally{refreshing=false;syncHeaderButtons()}}
+async function refresh(){if(refreshing||!signedIn)return;refreshing=true;syncHeaderButtons();let stage='稼働状況';try{await loadHealth();stage='ジョブ一覧';await loadJobs();if(selected){let id=selected,gen=generation;stage='ジョブ詳細';let r=await api(apiBase+'/jobs/'+id);if(gen===generation&&id===selected){if(!validJobDetail(r))throw Error('ジョブ詳細の応答を読み取れませんでした');renderDetail(r);stage='イベント履歴';await loadEvents()}}if(!$('workflowPanel').hidden){stage='開発計画';await loadWorkflows()}error(null)}catch(e){if(e.status===401){signedIn=false;setAccountBadge(null)}if(e.status===401)text('healthText','認証が必要');else if(stage==='稼働状況')text('healthText','取得失敗');error(new Error(stage+'を更新できませんでした: '+e.message+'。'+(stage==='稼働状況'?'接続と権限を確認して、「更新」をもう一度押してください。':'稼働状況の表示は更新済みです。「更新」を押してください。')))}finally{refreshing=false;syncHeaderButtons()}}
 // 接続。中継経由はセッションを確立してキー欄を空にし、自宅直接接続は sessionStorage にだけ保持する。
 let connecting=false;
 $('connect').onclick=async()=>{
@@ -249,8 +249,8 @@ function validateJobForm(){
     return req;
 }
 for(const id of ['goal','workspace','files','newFiles','plan','acceptance','remoteTarget','remoteWorkspace','remoteProfile','remoteBaseSha','remoteTimeout'])$(id).addEventListener('input',e=>e.target.removeAttribute('aria-invalid'));
-$('jobForm').onsubmit=async e=>{e.preventDefault();if(jobSubmitting)return;let req;try{req=validateJobForm()}catch(err){text('formStatus','投入できませんでした: '+err.message+'。入力内容は残っています。');error(err);return}jobSubmitting=true;setJobFormDisabled(true);text('formStatus','ジョブを投入中…');let submitted=null,submittedMaybe=false;try{let r=formRetry?await post(apiBase+'/jobs/'+formRetry+'/retry',req):await post(apiBase+'/jobs',req);submittedMaybe=true;// 応答のIDが壊れていると catch 側で落ち、投入済みか分からないまま再投入を招いた（タスクBV）。
-if(!r||r.id==null||r.id==='')throw Error('ジョブ投入の応答を読み取れませんでした');submitted=String(r.id);$('formPanel').hidden=true;formRetry=null;await selectJob(submitted);$('jobTitle').focus();error(null)}catch(e){if(submitted){error(new Error('ジョブは投入済みです（ID: '+submitted.slice(0,8)+'）が、詳細を開けませんでした: '+e.message+'。一覧から選んで確認してください。再投入は不要です。'))}else if(submittedMaybe){text('formStatus','ジョブだけ投入されている可能性があります: '+e.message+'。再投入する前に「更新」で一覧を確認してください。入力内容は残っています。');error(new Error('ジョブだけ投入されている可能性があります: '+e.message+'。再投入する前に一覧を確認してください。'))}else{text('formStatus','投入できませんでした: '+e.message+'。入力内容は残っています。');error(e)}}finally{jobSubmitting=false;setJobFormDisabled(false)}};
+$('jobForm').onsubmit=async e=>{e.preventDefault();if(jobSubmitting)return;let req;try{req=validateJobForm()}catch(err){text('formStatus','投入できませんでした: '+err.message+'。');error(err);return}jobSubmitting=true;setJobFormDisabled(true);text('formStatus','ジョブを投入中…');let submitted=null,submittedMaybe=false;try{let r=formRetry?await post(apiBase+'/jobs/'+formRetry+'/retry',req):await post(apiBase+'/jobs',req);submittedMaybe=true;// 応答のIDが壊れていると catch 側で落ち、投入済みか分からないまま再投入を招いた（タスクBV）。
+if(!r||r.id==null||r.id==='')throw Error('ジョブ投入の応答を読み取れませんでした');submitted=String(r.id);$('formPanel').hidden=true;formRetry=null;await selectJob(submitted);$('jobTitle').focus();error(null)}catch(e){if(submitted){error(new Error('ジョブは投入済みです（ID: '+submitted.slice(0,8)+'）が、詳細を開けませんでした: '+e.message+'。一覧から選んで確認してください。再投入は不要です。'))}else if(submittedMaybe){text('formStatus','ジョブだけ投入されている可能性があります: '+e.message+'。再投入する前に「更新」で一覧を確認してください。');error(new Error('ジョブだけ投入されている可能性があります: '+e.message+'。再投入する前に一覧を確認してください。'))}else{text('formStatus','投入できませんでした: '+e.message+'。');error(e)}}finally{jobSubmitting=false;setJobFormDisabled(false)}};
 // 中止・イベント再読込・差分取得。差分は分割取得し、表示上限を超えたらエラーにする。
 // 取得中に選択ジョブが変わったら結果を捨てる。
 let cancelling=false;
@@ -302,7 +302,7 @@ $('rejectForm').onsubmit=async event=>{
         if(!r||r.status!=='rejected')throw Error('却下の応答を読み取れませんでした。「更新」を押して状態を確認してください');
         if(selected===id){if(detail?.id===id)detail.rejection={reason:r.reason};closeRejectForm()}
         try{await refresh()}catch(e){error(new Error('却下は記録しましたが、一覧を更新できませんでした: '+e.message+'。「更新」を押して確認してください。'))}
-    }catch(e){if(selected===id)text('rejectStatus','却下を記録できませんでした: '+e.message+'。理由の入力は残っています。');else error(e)}
+    }catch(e){if(selected===id)text('rejectStatus','却下を記録できませんでした: '+e.message+'。');else error(e)}
     finally{rejecting=false;syncDetailButtons()}
 };
 // 差分は行単位で色分けする。textContent 経由で組み立て、差分本文をHTMLとして解釈しない。
@@ -312,13 +312,13 @@ function renderDiff(out){const pre=$('diffText');pre.replaceChildren(...(out?out
 // 先頭からの読み直しは連打で重ねず、読み直し中は空・途中状態の
 // ログを保存させない。失敗したら表示中の履歴とカーソルへ戻し、
 // 表示と内部状態が食い違ったまま保存できてしまう経路を塞ぐ（タスクAG）。
-$('reloadEvents').onclick=()=>{(async()=>{if(eventsReloading||!selected)return;eventsReloading=true;syncEventButtons();$('eventRows').setAttribute('aria-busy','true');const id=selected,gen=generation,prevEvents=events,prevCursor=cursor;try{await loadEvents(true)}catch(e){if(selected===id&&generation===gen){events=prevEvents;cursor=prevCursor;renderEvents()}throw new Error('イベント履歴を読み直せませんでした: '+e.message+'。表示中の履歴はそのままです。「先頭から読み直す」で再試行してください。')}finally{eventsReloading=false;$('eventRows').removeAttribute('aria-busy');syncEventButtons()}})().catch(error)};$('saveEvents').onclick=()=>{if(eventsReloading)return;if(!events.length){text('eventCount','保存するイベントがまだありません。ジョブが進行して履歴が表示されてから保存してください。');return}const name=(selected||'job')+'-events.json';try{save(name,pretty(events));text('eventCount','表示ログを保存しました: '+name+'（'+events.length+'件）')}catch(e){text('eventCount','表示ログを保存できませんでした: '+e.message+'。表示中の履歴はそのままです。もう一度押して再試行してください。')}};
+$('reloadEvents').onclick=()=>{(async()=>{if(eventsReloading||!selected)return;eventsReloading=true;syncEventButtons();$('eventRows').setAttribute('aria-busy','true');const id=selected,gen=generation,prevEvents=events,prevCursor=cursor;try{await loadEvents(true)}catch(e){if(selected===id&&generation===gen){events=prevEvents;cursor=prevCursor;renderEvents()}throw new Error('イベント履歴を読み直せませんでした: '+e.message+'。「先頭から読み直す」で再試行してください。')}finally{eventsReloading=false;$('eventRows').removeAttribute('aria-busy');syncEventButtons()}})().catch(error)};$('saveEvents').onclick=()=>{if(eventsReloading)return;if(!events.length){text('eventCount','保存するイベントがまだありません。ジョブが進行して履歴が表示されてから保存してください。');return}const name=(selected||'job')+'-events.json';try{save(name,pretty(events));text('eventCount','表示ログを保存しました: '+name+'（'+events.length+'件）')}catch(e){text('eventCount','表示ログを保存できませんでした: '+e.message+'。')}};
 // 差分取得は同じジョブで重ねない。正式反映が取得中の差分を待つ場合も
 // 同じPromiseを返し、取得完了前に「取得できなかった」と誤判定しない。
 // 取得中は保存ボタンも止め、古い差分を新しい差分として保存させない。
 let diffTicket=0,diffLoadPromise=null,diffLoadingFor=null;
 function loadDiff(){if(!selected){syncDiffButtons();text('diffNote','ジョブを選んでから「差分を取得」を押してください。');return Promise.resolve()}let id=selected;if(diffLoadPromise&&diffLoadingFor===id)return diffLoadPromise;const ticket=++diffTicket;diffLoadingFor=id;$('diffText').setAttribute('aria-busy','true');text('diffNote','差分を取得中…');diffLoadPromise=(async()=>{try{let out='',off=0,p;do{p=await api(apiBase+'/jobs/'+id+'/diff?offset='+off);if(!p||typeof p.text!=='string'||!(p.next_offset===null||(Number.isFinite(p.next_offset)&&p.next_offset>off)))throw Error('差分の応答を読み取れませんでした');out+=p.text;off=p.next_offset;if(out.length>15000000)throw Error('差分が表示上限を超えている')}while(off!==null);if(selected!==id||ticket!==diffTicket)return;diff=out;diffLoadedFor=id;renderDiff(out);text('diffNote',(p.complete?'完了候補':'途中チェックポイント')+'（'+diffSummary(out)+'）'+(out?'':' / 差分なし'))}catch(e){if(ticket===diffTicket)text('diffNote','差分を取得できませんでした: '+e.message+'。「差分を取得」で再試行してください。')}finally{if(ticket===diffTicket){diffLoadPromise=null;diffLoadingFor=null;syncDiffButtons();$('diffText').removeAttribute('aria-busy')}}})();syncDiffButtons();return diffLoadPromise}
-$('loadDiff').onclick=()=>loadDiff();$('saveDiff').onclick=()=>{if(diffLoadedFor!==selected||!diff){text('diffNote','保存する差分がありません。「差分を取得」で取得してから保存してください。');return}const name=(selected||'job')+'.diff';try{save(name,diff);text('diffNote','全差分を保存しました: '+name+'（'+diffSummary(diff)+'）')}catch(e){text('diffNote','全差分を保存できませんでした: '+e.message+'。表示中の差分はそのままです。もう一度押して再試行してください。')}};
+$('loadDiff').onclick=()=>loadDiff();$('saveDiff').onclick=()=>{if(diffLoadedFor!==selected||!diff){text('diffNote','保存する差分がありません。「差分を取得」で取得してから保存してください。');return}const name=(selected||'job')+'.diff';try{save(name,diff);text('diffNote','全差分を保存しました: '+name+'（'+diffSummary(diff)+'）')}catch(e){text('diffNote','全差分を保存できませんでした: '+e.message+'。')}};
 // 診断応答が壊れていると "null" 等を結果として表示してしまう。
 // 表示前に検証し、取得失敗として再試行案内へ回す（タスクBX）。
 let diagnosticTicket=0;

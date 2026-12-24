@@ -262,7 +262,7 @@ $("permission-save").onclick = async () => {
       + (r.backup ? `\n変更前の設定は ${r.backup} に残しました。` : ""));
   } catch (e) {
     showPermissionError("", new Error("保存できたか確認できませんでした: " + e.message
-      + "\n未保存の変更は残しています。「再読み込み」で今の設定を確かめてください。"));
+      + "\n「再読み込み」で今の設定を確かめてください。"));
   } finally {
     permissionBusy = false;
     $("permission-result").removeAttribute("aria-busy");

@@ -56,7 +56,7 @@ class ErrorRecoveryUiTest(unittest.TestCase):
         self.assertIn("offlineBanner.id='offlineBanner';", self.core)
         self.assertIn("offlineBanner.setAttribute('aria-live','polite');",
                       self.core)
-        self.assertIn("入力中の下書きはこの画面に残ります。", self.core)
+        self.assertIn("オフラインです。接続が戻ると自動で再接続します。", self.core)
         self.assertIn("offlineBanner.hidden=navigator.onLine!==false",
                       self.core)
         self.assertIn("addEventListener('online',updateOfflineBanner);",
