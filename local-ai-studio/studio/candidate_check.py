@@ -21,7 +21,6 @@ from .remote_ops.masking import mask_secrets
 
 LOG = logging.getLogger('uvicorn.error')
 EVENT = 'candidate_check'
-ACTIVE = ('queued', 'running')
 MAX_COMMAND = 300   # 記録と画面に出す命令の長さ
 SHOWN = 10
 CHANGED = ('検証した後に、候補の中身が変わっています。新しいジョブで'
@@ -48,7 +47,8 @@ def load(jobs, candidate_id, workspace, root):
     候補で消えるファイル。
     """
     # jobs は候補の契約を通してこのファイルを読むので、使うときに読み込む。
-    from .jobs.paths import MAX_FILE, digest, safe_name, source_path
+    from .jobs.paths import (ACTIVE, MAX_FILE, JobInProgress, digest,
+                             safe_name, source_path)
     if not isinstance(candidate_id, str) or not candidate_id:
         raise ValueError('candidate_id はジョブの番号で指定してください')
     if workspace_of(jobs, candidate_id) != workspace:
@@ -56,8 +56,7 @@ def load(jobs, candidate_id, workspace, root):
                          'workspace を省略してください')
     row = jobs.get(candidate_id)
     if row.get('status') in ACTIVE:
-        raise ValueError('候補を作っている途中です。get_development_job で'
-                         '終わったことを確かめてから、やり直してください')
+        raise JobInProgress(candidate_id, row['status'])
     folder = Path(jobs.base) / '.localai-work' / candidate_id
     try:
         manifest = json.loads(

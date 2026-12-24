@@ -35,6 +35,7 @@ from .guard_copy import install_guard_copy
 from . import candidate_check
 from .candidate_contract import MCP
 from .edit_mismatch import explained
+from .jobs.paths import JobInProgress
 from .promotion import promote_candidate, rollback_candidate
 from .rest_approvals import approvable, stop_unapproved
 from .studio_control import StudioControl
@@ -940,6 +941,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             # 例外は秘匿処理（clean）を通してから返す。エラーメッセージ経由で
             # 鍵や本文が外部へ漏れる経路を塞ぎ、長さにも上限を置く。
             except DelegateFailure as e:result=_delegate_failure_result(e);error=True
+            except JobInProgress as e:result=e.reply();error=True
             except Exception as e:result={'error':jobs.events_store.clean(str(e))[:2000]};error=True
             except BaseException:
                 # 取消等で抜けるときも実行中扱いを残さない

@@ -81,7 +81,7 @@ SYSTEM_GUIDANCE = (
     'reject_candidate_job を呼ぶ。どちらも承認カードで本人が決めるまで'
     '実行されない。承認・却下の判断をモデルが代行してはならない。'
     '進行中のジョブ・テスト・承認要求は、同じツールで状態を確認し直せる。'
-    '変わっていなければ、変化を少し待ってから返る。長くかかりそうなら、'
+    '変わっていなければ、変化を待ってから返る。長くかかりそうなら、'
     'IDと現在の状態を伝えて回答を終えてよい（完了は画面に通知される）。'
     '前ジョブの差分・結果・決定事項は履歴のツール実行記録と前ジョブ要約、'
     'get_development_job / get_development_diff で参照できる。'
@@ -165,6 +165,9 @@ TOOL_DEFINITIONS = {
                                _schema({})),
     'submit_development_job': (
         '候補方式の開発ジョブを投入する（実ソースは変わらず承認待ちで止まる）。'
+        'ローカルモデルが計画から作るので、小さな修正でも数分かかる。直す'
+        '前後の文字列が分かっているなら、submit_candidate_patch はモデルを'
+        '使わずに同じ候補を作れる。'
         'goal は目的と受け入れ条件、files は編集対象の既存ファイル、'
         'new_files は新規作成ファイル。parent_job_id を付けると前候補を'
         '継承した修正指示ジョブになる。test_profile は登録済み固定'
@@ -346,6 +349,10 @@ def chat_agent_config(config):
         'tool_budget_seconds': bounded('tool_budget_seconds', 300, 10, 1800),
         'tool_result_chars': bounded('tool_result_chars', 120000, 8000, 1000000),
         'tool_timeout_seconds': bounded('tool_timeout_seconds', 30, 1, 300),
+        # 進行中のものを待つ時間の合計。待つ相手の中でいちばん長い、ジョブ
+        # 1件の時間の上限と同じにする（§98）。別の設定は作らない。
+        'wait_seconds': max(30, min(7200, limit)) if type(
+            limit := dev.get('job_timeout_seconds', 1800)) is int else 1800,
     }
 
 

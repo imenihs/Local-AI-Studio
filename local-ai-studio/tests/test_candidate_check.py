@@ -208,6 +208,13 @@ class RefusalTest(CandidateBase):
                       (row['id'],))
             c.commit()
         self.refused('作っている途中', candidate_id=row['id'])
+        # 文だけでなく状態も返す。待てることが、呼び出し側に分かる（§98）。
+        for failed, value in (self.mcp(command='ls', candidate_id=row['id']),
+                              (True, self.chat(command='ls',
+                                               candidate_id=row['id']))):
+            self.assertTrue(failed)
+            self.assertEqual((value['id'], value['status']),
+                             (row['id'], self.jobs.get(row['id'])['status']))
 
     def test_moved_workspace(self):
         row = self.candidate()

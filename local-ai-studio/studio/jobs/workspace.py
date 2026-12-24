@@ -8,7 +8,7 @@ allow_source_read の明示許可が前提。親候補の引き継ぎ判定（pa
 """
 import json, os
 from pathlib import Path
-from .paths import DENY, MAX_FILE, digest, require_editable_file, safe_name, source_path
+from .paths import ACTIVE, DENY, MAX_FILE, JobInProgress, digest, require_editable_file, safe_name, source_path
 from ..remote_ops.masking import mask_secrets
 from ..permission_status import effective_permission
 
@@ -20,14 +20,18 @@ class JobWorkspaceMixin:
         row=self.get(id)
         if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source reading disabled')
         if type(start)!=int or type(end)!=int or not 1<=start<=end or end-start>399:raise ValueError('Read at most 400 lines')
-        folder=self.base/'.localai-work'/id;manifest=json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
+        folder=self.base/'.localai-work'/id;active=row['status'] in ACTIVE
+        if active and not (folder/'manifest.json').is_file():raise JobInProgress(id,row['status'])
+        manifest=json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
         name=safe_name(name)
         if name not in manifest['files']:raise ValueError('File outside candidate scope')
         path=source_path(folder/'candidate',name)
         if name in manifest.get('deleted',[]):raise ValueError('この候補で消すファイルです。元の内容は差分で確認してください: '+name)
         lines=path.read_text(encoding='utf-8').splitlines(keepends=True);text=''.join(lines[start-1:end])
         if len(text)>24000:raise ValueError('Line range too large')
-        return {'id':id,'file':name,'start':start,'end':min(end,len(lines)),'total_lines':len(lines),'text':text}
+        # 作っている途中の候補には、直す前の中身がそのまま入っていることがある（§98）。
+        state={'status':row['status'],**({'note':'候補を作っている途中。直す前の中身のことがある'} if active else {})}
+        return {'id':id,**state,'file':name,'start':start,'end':min(end,len(lines)),'total_lines':len(lines),'text':text}
     def deterministic_patch_enabled(self):
         return effective_permission(self.config.get('development',{}),'allow_deterministic_patch')
     def supervisor_patch_max_files(self):

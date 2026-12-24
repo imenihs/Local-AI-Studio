@@ -19,7 +19,7 @@ from ..test_runner import (resolve_test_profile, run_test_profile,
                            snapshot_self, snapshot_workspace)
 from ..tool_lanes import cancel_task
 from ..verification import verify_candidate
-from .paths import (DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
+from .paths import (ACTIVE, DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
                     TEST_EDIT_RULE, is_regression_test, source_path)
 from .remote_verify import run_remote_verification
 
@@ -164,12 +164,12 @@ class JobRunnerMixin:
         return changes,diff
     def diff(self,id,offset=0,limit=12000):
         row=self.get(id)
-        if row['status']=='queued':raise ValueError('Diff not ready')
+        active=row['status'] in ACTIVE
         if type(offset)!=int or type(limit)!=int or offset<0 or not 1<=limit<=24000:raise ValueError('Invalid page range')
         file=self.base/'.localai-work'/id/'changes.diff'
-        if not file.is_file():raise ValueError('No completed diff')
-        text=file.read_text(encoding='utf-8');end=min(len(text),offset+limit)
-        return {'offset':offset,'total_chars':len(text),'next_offset':end if end<len(text) else None,'text':text[offset:end],'complete':row['status']=='needs_review','status':row['status']}
+        if not file.is_file() and not active:raise ValueError('No completed diff')
+        text=file.read_text(encoding='utf-8') if file.is_file() else '';end=min(len(text),offset+limit)
+        return {'offset':offset,'total_chars':len(text),'next_offset':end if end<len(text) else None,'text':text[offset:end],'complete':row['status']=='needs_review','status':row['status'],**({'note':'候補を作っている途中。差分はまだそろっていない'} if active else {})}
     # 検証テストの実行範囲を決める。verification_level は呼び出し側指定で、
     # none は固定プロファイルも回さない (未実行を合格と表示しない)。
     # 旧ジョブ (level未記録) は決定的パッチ=related、それ以外=full の従来動作。

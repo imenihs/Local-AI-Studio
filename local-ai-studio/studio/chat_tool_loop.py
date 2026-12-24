@@ -24,9 +24,12 @@ READ_TOOLS = frozenset({
 READ_SSH_OPERATIONS = frozenset({
     'list_files', 'read_files', 'read_instructions', 'repo_state', 'probe',
     'collect_diff', 'read_file_page', 'search_text'})
-# 背景で進むものの状態。本体の記録を読むだけなので、変化を待てる。
+# 背景で進むものに答えが左右される読取。結果の status が進行中なら、変化を
+# 待てる。進行中の間は本体の記録を読むだけで終わる。候補の中身・差分・確認も
+# ここに入れる。外すと、順番を握ったまま聞き直し、待っている相手が進まない（§98）。
 WAITABLE_TOOLS = frozenset({
-    'get_development_job', 'get_candidate_test_result',
+    'get_development_job', 'get_development_diff', 'read_candidate_source',
+    'run_isolated_command', 'get_candidate_test_result',
     'get_execution_result', 'get_approval_request'})
 IN_PROGRESS = frozenset({'queued', 'running', 'pending', 'approved'})
 # 待つ間の確認間隔。本体のDB・メモリを1件読むだけで、外部へは問い合わせない。
@@ -162,20 +165,23 @@ def should_wait(log, signature, name, result):
     return in_progress(name, result) and log.unchanged(signature, result)
 
 
-async def wait_for_change(turn, log, signature, result, read, seconds):
-    """推論の順番を譲って変化を待つ。戻り値は (最新の結果, 待った秒数)。"""
+def moves_by_itself(result):
+    """人の決定を待たずに進むものか。どれも、自分の時間の上限で必ず終わる。"""
+    return (result.get('approval_status') or result.get('status')) \
+        != 'pending'
+
+
+async def watch(log, signature, result, read, seconds):
+    """変化を待つ。戻り値は (最新の結果, 変わったか)。順番を譲ってから呼ぶ。"""
     started = time.monotonic()
-    async with turn.yielded():
-        while True:
-            left = seconds - (time.monotonic() - started)
-            if left <= 0:
-                break
-            await asyncio.sleep(min(POLL_SECONDS, left))
-            result = await read()
-            if not log.unchanged(signature, result):
-                break
-        waited = time.monotonic() - started
-    return result, waited
+    while True:
+        left = seconds - (time.monotonic() - started)
+        if left <= 0:
+            return result, False
+        await asyncio.sleep(min(POLL_SECONDS, left))
+        result = await read()
+        if not log.unchanged(signature, result):
+            return result, True
 
 
 def make_room(messages):

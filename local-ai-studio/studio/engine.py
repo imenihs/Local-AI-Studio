@@ -21,7 +21,7 @@ import httpx
 from fastapi import HTTPException
 
 from .chat_agent import SYSTEM_GUIDANCE, chat_agent_config, parse_tool_call
-from .chat_tool_loop import InferenceTurn, ReadLog, make_room, read_signature, should_wait, wait_for_change
+from .chat_tool_loop import InferenceTurn, ReadLog, make_room, moves_by_itself, read_signature, should_wait, watch
 from .context import ceiling as _context_ceiling, plan as _context_plan
 from .delegation import default_thinking, model_for as specialist_model, record_partial_answer, record_phase, reset_partial_answer, validate_override
 from .ide_protocol import context_cost
@@ -334,11 +334,13 @@ def install(S):
                             tool_result_chars=0
                             budget_note_added=False;room_note_added=False
                             loop_started=time.monotonic()
+                            # 進行中のものを待った時間。AIの作業時間から外す（§98）。
+                            idle=0
                             round_no=-1
                             while True:
                                 round_no+=1
                                 exhausted=None
-                                if tools and time.monotonic()-loop_started>=agent_cfg['tool_budget_seconds']:
+                                if tools and time.monotonic()-loop_started-idle>=agent_cfg['tool_budget_seconds']:
                                     exhausted='ツール利用の時間予算に達しました'
                                 elif tools and tool_result_chars>=agent_cfg['tool_result_chars']:
                                     exhausted='ツール結果の量が予算に達しました'
@@ -437,10 +439,22 @@ def install(S):
                                         result=await read()
                                         # 同じ読取も毎回実行する。進行中のまま変わらなければ、
                                         # 推論の順番を譲って変化を待つ（§74）。
-                                        budget_left=agent_cfg['tool_budget_seconds']-(time.monotonic()-loop_started)
+                                        budget_left=agent_cfg['tool_budget_seconds']-(time.monotonic()-loop_started-idle)
                                         if budget_left>0 and should_wait(read_log,signature,name,result):
-                                            yield S.event('stage',model=final_model,text=name+' の変化を待っています')
-                                            result,waited=await wait_for_change(inference_turn,read_log,signature,result,read,min(agent_cfg['tool_timeout_seconds'],budget_left))
+                                            wait_started=time.monotonic()
+                                            # 自分で進むものは、待った時間を作業時間に数えず、変わるまで
+                                            # 待つ。人の決定を待つものは、短く待って返す（§98）。
+                                            free=agent_cfg['wait_seconds']-idle if moves_by_itself(result) else 0
+                                            limit=free if free>0 else min(agent_cfg['tool_timeout_seconds'],budget_left)
+                                            async with inference_turn.yielded():
+                                                changed=False
+                                                while not changed and waited<limit:
+                                                    # 黙ったままだと、間の中継に接続を切られることがある。
+                                                    yield S.event('stage',model=final_model,text=name+' の変化を待っています'+(f'（{round(waited)}秒）' if waited else ''))
+                                                    result,changed=await watch(read_log,signature,result,read,min(agent_cfg['tool_timeout_seconds'],limit-waited))
+                                                    waited=time.monotonic()-wait_started
+                                            # 順番が戻るまでの時間も、待ちに含める。
+                                            if free>0:idle+=time.monotonic()-wait_started
                                     if isinstance(result,dict) and result.get('error'):status='error'
                                     elif isinstance(result,dict) and result.get('status')=='confirmation_required':status='confirmation_required'
                                     elif name in ('ssh_operation','get_execution_result') and isinstance(result,dict) and result.get('status') in ('failed','refused','not_executed','timeout','cancelled','error'):status='error'

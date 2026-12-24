@@ -157,6 +157,94 @@ class RepeatedReadChatTest(_ChatLoopTest):
         # 確認の後も、別の操作（差分の取得）へ進めている。
         self.assertEqual(len(self.results()), 4)
 
+    def test_every_way_of_asking_about_a_job_lets_it_run(self):
+        # 差分や候補の中身を聞き続けても、順番を譲る（§98）。譲らないと、
+        # 聞いているチャットのせいで、ジョブが推論を始められない。
+        for name, args, reply in (
+                ('get_development_diff', {'id': 'j1'}, {'text': ''}),
+                ('read_candidate_source', {'id': 'j1', 'file': 'a.py'},
+                 {'text': 'old'}),
+                ('run_isolated_command',
+                 {'command': 'python a.py', 'candidate_id': 'j1'},
+                 {'error': '候補を作っている途中です'})):
+            with self.subTest(name=name):
+                state = {'status': 'running'}
+
+                async def job(state=state):
+                    async with InferenceTurn(self.m.lock):
+                        state['status'] = 'needs_review'
+
+                def execute(called, _args, name=name, reply=reply,
+                            state=state, job=job):
+                    if called == 'submit_development_job':
+                        spawn(job)
+                        return {'id': 'j1', 'status': 'queued'}
+                    if called == name:
+                        return {**state, **(reply if state['status']
+                                            == 'running' else {'text': 'new'})}
+                self.stub(execute)
+                self.calls.clear()
+                self.plan(('submit_development_job',
+                           {'goal': 'x', 'files': ['a']}),
+                          (name, args), (name, args))
+                self.assertIn('running', self.results()[1])
+                self.assertIn('needs_review', self.results()[2])
+
+    def test_waiting_for_a_job_does_not_use_up_the_working_time(self):
+        # 作業時間1秒に対し、ジョブは2秒かかる。終わった後も操作を続けられる。
+        self.config(tool_budget_seconds=1, tool_timeout_seconds=1,
+                    wait_seconds=30)
+        state = {'id': 'j1', 'status': 'running'}
+
+        async def job():
+            await asyncio.sleep(2)
+            async with InferenceTurn(self.m.lock):
+                state['status'] = 'needs_review'
+
+        def execute(name, _args):
+            if name == 'submit_development_job':
+                spawn(job)
+                return dict(state)
+            if name == 'get_development_job':
+                return dict(state)
+            if name == 'get_development_diff':
+                return {'text': 'DIFF', 'status': state['status']}
+        self.stub(execute)
+        events = self.plan(
+            ('submit_development_job', {'goal': 'x', 'files': ['a']}),
+            ('get_development_job', {'id': 'j1'}),
+            ('get_development_job', {'id': 'j1'}),
+            ('get_development_diff', {'id': 'j1'}))
+        self.assertIn('needs_review', self.results()[2])
+        self.assertIn('DIFF', self.results()[3])
+        texts = [e.get('text', '') for e in events]
+        self.assertFalse([t for t in texts if '時間予算' in t])
+        # 待っている間も、経過を出し続ける。
+        self.assertTrue([t for t in texts if '待っています（' in t], texts)
+
+    def test_waiting_for_a_person_is_short_and_counts_as_working(self):
+        self.config(tool_budget_seconds=1, tool_timeout_seconds=30,
+                    wait_seconds=600)
+        self.stub(lambda name, args: {'approval_status': 'pending'}
+                  if name == 'get_approval_request' else None)
+
+        def script(n, _messages):
+            if 'tools' in self.calls[-1][1]:
+                return [self.tool_frame('get_approval_request',
+                                        {'approval_request_id': 'a'}), DONE]
+            return self.text_frames('承認を待っています。')
+        self.install_infer(script)
+        _, events = self.chat()
+        self.assertEqual(events[-1]['type'], 'done')
+        self.assertTrue(any('時間予算' in e.get('text', '') for e in events))
+
+    def test_finished_reading_is_not_waited_for(self):
+        for name in ('get_development_diff', 'read_candidate_source'):
+            self.assertFalse(chat_tool_loop.in_progress(
+                name, {'status': 'needs_review'}))
+        self.assertFalse(chat_tool_loop.in_progress(
+            'run_isolated_command', {'status': 'completed'}))
+
     def test_temporary_error_can_be_retried(self):
         answers = [{'error': '一時的に接続できません'}, {'log': '復旧後'}]
         self.stub(lambda name, args: answers.pop(0)
@@ -177,7 +265,9 @@ class RepeatedReadChatTest(_ChatLoopTest):
                           if 'ツールなしで' in e.get('text', '')])
 
     def test_endless_waiting_ends_by_time_with_an_answer(self):
-        self.config(tool_budget_seconds=1, tool_timeout_seconds=30)
+        # 待つ時間にも作業時間にも上限があり、両方を使い切れば止まる（§98）。
+        self.config(tool_budget_seconds=1, tool_timeout_seconds=30,
+                    wait_seconds=1)
         self.stub(lambda name, args: {'id': 'j1', 'status': 'running'}
                   if name == 'get_development_job' else None)
 

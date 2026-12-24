@@ -20,6 +20,20 @@ SPECIAL_NAMES={'Makefile','Dockerfile'}
 # api-key.txt、.env 等を候補編集・読み取りの対象にしないための防壁。
 DENY={'.git','.venv','venv','node_modules','__pycache__','.localai-work','api-key.txt','config.json','config.local.json','start.local.bat','chats.sqlite3','ollama','data','secrets','credentials','.env','uploads','attachments'}
 MAX_FILE=200_000
+# 候補を作っている途中の状態。終わるまで、差分も中身もそろっていない。
+ACTIVE=('queued','running')
+
+class JobInProgress(ValueError):
+    """候補を作っている途中なので、まだ答えられない（§98）。
+
+    失敗ではなく、終われば答えられる。待つかどうかを呼び出し側が決められるよう、
+    文だけでなく状態も運ぶ。
+    """
+    def __init__(self,job_id,status):
+        super().__init__('候補を作っている途中です。get_development_job で終わったことを確かめてから、やり直してください')
+        self.job_id,self.status=job_id,status
+    def reply(self):
+        return {'error':str(self),'id':self.job_id,'status':self.status}
 
 # 存在しないファイルと上限超過を同一文言で返すと、workspace取り違え
 # （例: project側docs/をself側で読む）を「肥大化」と誤認する事故になる

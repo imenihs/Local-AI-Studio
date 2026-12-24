@@ -60,6 +60,7 @@ from .chat_agent_tests import CandidateTestsMixin
 from . import candidate_check
 from .candidate_contract import CHAT
 from .edit_mismatch import EditMismatch
+from .jobs.paths import JobInProgress
 from .git_targets import judge_git
 from .hidden_rows import hidden_check
 from .capability_registry import (authorize_both, authorize_operation,
@@ -510,6 +511,8 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                 return self._policy_confirmation(scope, turn, name, args)
         except EditMismatch as e:
             return {'error': self._mismatch_text(scope, e)[:1000]}
+        except JobInProgress as e:
+            return e.reply()
         except Exception as e:  # モデルへ戻して説明・再試行させるため握る
             return {'error': (str(e) or type(e).__name__)[:1000]}
 
