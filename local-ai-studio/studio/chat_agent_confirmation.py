@@ -53,7 +53,8 @@ class ConfirmationMixin:
         if body is not None:
             content += '\n\n' + body()
         context = {key: turn[key] for key in (
-            'chat_id', 'turn_id', 'development_connection') if key in turn}
+            'chat_id', 'turn_id', 'project_id',
+            'development_connection') if key in turn}
 
         def run(state):
             # 承認後の再実行。権限・割当・所有者・拒否設定の判定を

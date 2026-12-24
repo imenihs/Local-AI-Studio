@@ -25,6 +25,7 @@ BODIES = {
     ('POST', '/api/chats/{id}/summary'): {},
     ('POST', '/api/chats/{id}/attachments/{aid}/page-image'): {'page': 1},
     ('PUT', '/api/projects/{id}'): {'name': 'x', 'rules': ''},
+    ('PUT', '/api/local-rules/{rule_id}'): {'body': 'x', 'kind': 'rule'},
     ('POST', '/ide/{id}/v1/chat/completions'): CHAT_BODY,
     ('POST', '/api/v1/dev/jobs/{id}/source'): {'file': 'a.py'},
     ('POST', '/api/v1/dev/jobs/{id}/retry'): {'confirm': True},
@@ -76,6 +77,10 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
         self.session = ok(self.delegate(c, MARK))['session_id']
         self.connection = self.m.S.user_store.create_connection(
             'worker', 'ChatGPT')
+        saved = self.m.S.local_rules.save(self.owner_id, {
+            'chat_id': self.chat, 'turn_id': 't', 'user_text': MARK}, {
+            'body': MARK, 'kind': 'rule', 'applies_to': 'all', 'quote': MARK})
+        self.rule, self.rule_change = saved['id'], saved['change_id']
         self.job = 'job-' + uuid.uuid4().hex
         with self.m.db() as conn:
             conn.execute(
@@ -99,7 +104,8 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
         found = {'aid': self.attachment, 'run_id': self.run_id,
                  'request_id': self.job, 'job_id': self.job,
                  'session_id': self.session,
-                 'connection_id': self.connection}.get(name)
+                 'connection_id': self.connection, 'rule_id': self.rule,
+                 'change_id': self.rule_change}.get(name)
         if found is None and not path.startswith(ADMIN_ONLY + AGENT_ONLY):
             self.fail(f'{path} の {name} に渡すIDを value() に足すこと')
         return found or 'someone-elses-id'
@@ -135,7 +141,7 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
                 '/api/v1/tasks/' + self.task, '/api/v1/dev/jobs',
                 '/api/v1/dev/jobs/' + self.job, '/api/v1/dev/delegations',
                 '/api/v1/dev/delegations/' + self.session,
-                '/api/auth/connections']
+                '/api/auth/connections', '/api/local-rules']
         found = {}
         for url in urls:
             reply = c.get(url)
@@ -166,7 +172,8 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
     def lists(self, client, dev_is_shared=False):
         """IDを渡さない読取口（一覧・状態など）に、他人の内容が出ないこと。"""
         own = {self.project, self.chat, self.attachment, self.run_id,
-               self.task, self.session, self.job, MARK}
+               self.task, self.session, self.job, self.rule,
+               self.rule_change, MARK}
         seen = 0
         for route in self.m.app.routes:
             path = getattr(route, 'path', '')

@@ -485,6 +485,8 @@ function renderAccount(me,notice=''){
     $('accountPermissions').hidden=!me?.primary_problem&&(!categories.length||!(individual||knownShared));
     $('accountSettings').hidden=!(individual||knownShared);
     $('accountUsers').hidden=!admin;
+    // 本人だけの一覧なので、共有キーには出さない（§92）。
+    $('localRules').hidden=!individual||!categories.includes('chat')||typeof localRulesDialog!=='function';
     // /remote への入口はこのアカウントメニュー内ボタン1つだけ（分類は
     // docs/設計/確定設計/画面の配置.md）。旧サイドバー「他PC設定」は管理者・開発者の
     // 両方に出ていたため、統合後も開発者が入口を失わない条件にする。

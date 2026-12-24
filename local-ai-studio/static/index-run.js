@@ -72,6 +72,11 @@ async function readRun(v,response){
                 if(x.test_run_id)watchChatTest(x.test_run_id,x.test_status);
                 if(x.execution_id)watchChatExecution(x.execution_id,x.execution_status);
                 break;}
+            case 'notes':
+                // 変えたローカルルールと、使った別のチャット（§92）。
+                if(typeof answerNotes!=='function')break;
+                v.notes?.remove();v.notes=answerNotes(x);v.reply.append(v.notes);
+                break;
             case 'metrics':
                 v.meta.textContent=x.model+' / '+x.mode+' / '+(x.tps??'—')+' t/s';
                 break;

@@ -38,6 +38,7 @@ from .chat_agent import ChatAgentTools
 from .ownership import SHARED, request_scope
 from .approvals import ApprovalService, readable, target_state
 from .approvals_api import install_approvals
+from .local_rules_api import rules_for
 from .mcp_person import McpCaller
 from .user_auth import DEV_ROLES, is_admin_session
 from .resource_grants_api import install_resource_grants
@@ -398,7 +399,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def submit(p:dict,request:Request):
         _require_capability('submit_development_job');_require_resource('submit_development_job',p)
         payload,owner_id=_execution_payload(request,p)
-        return lambda:jobs.submit(payload,owner_id=owner_id)
+        return lambda:jobs.submit(payload,owner_id=owner_id,rules_for=rules_for(request))
     @app.get('/api/v1/dev/jobs/{id}')
     @off_loop('control','get_development_job')
     def status(id:str,request:Request):
@@ -455,7 +456,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     @_screen('submit_development_workflow')
     def submit_workflow(p:dict,request:Request):
         _require_capability('submit_development_workflow');_require_resource('submit_development_workflow',p)
-        return lambda:workflows.submit(p)
+        return lambda:workflows.submit(p,rules_for=rules_for(request))
     @app.get('/api/v1/dev/workflows')
     @off_loop('control','list_development_workflows')
     def list_workflows(limit:int=30,offset:int=0):

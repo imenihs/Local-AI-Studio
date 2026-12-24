@@ -69,7 +69,7 @@ class FakeJobs:
         return {'offset': offset, 'total_chars': 4, 'text': 'diff',
                 'status': 'needs_review', 'complete': True}
 
-    def submit(self, payload, owner_id=None):
+    def submit(self, payload, owner_id=None, rules_for=None):
         self.submitted.append((payload, owner_id))
         return {'id': 'new-job', 'status': 'queued'}
 

@@ -33,13 +33,13 @@ class JobSubmitMixin:
         req=self.raw_request(id);req['files']=[n for n in req['files'] if n not in req.get('new_files',[])];req.pop('base_hashes',None);req.pop('client_request_id',None)
         # 持ち主は元の記録から取り、上書きを混ぜる前に外す。上書きに書いてあれば、
         # 知らない項目として submit が断る。
-        owner_id=req.pop('owner_id',None);reserve=not req.pop('owner_unreserved',False)
+        owner_id=req.pop('owner_id',None);reserve=not req.pop('owner_unreserved',False);rules_for=req.pop('local_rules_for',None)
         if overrides is not None:
             if not isinstance(overrides,dict):raise ValueError('Expected override object')
             req.update(overrides)
             if req.get('mode') not in PATCH_MODES:req.pop('patches',None);req.pop('deleted_files',None)
         req['retry_of']=id
-        return self.submit(req,owner_id=owner_id,reserve=reserve)
+        return self.submit(req,owner_id=owner_id,reserve=reserve,rules_for=rules_for)
     # 実行タスクを作り、同時に実行中一覧へ載せる。受付は実行枠の
     # スレッドで動くため、タスク生成だけを元のループへ頼む（§73）。
     def _start(self,id,root,request):
@@ -85,7 +85,9 @@ class JobSubmitMixin:
     # 受付時の検証をここに集約する。実行開始後に前提不足で落ちるより、
     # 投入時点で弾く方が安全で、キューや候補も汚れない。
     # 未知フィールドの拒否は、権限や対象範囲を広げる項目の混入を防ぐため。
-    def submit(self,request,owner_id=None,reserve=True):
+    # rules_for は、だれのローカルルールを使うか（§92）。画面のログインから渡し、
+    # 本文からは受け取らない。中身は記録せず、実行するときに読む。
+    def submit(self,request,owner_id=None,reserve=True,rules_for=None):
         # owner_idは認証済み主体から渡す内部引数であり、リクエスト本文の
         # owner_idは未知フィールドとして拒否する（偽装防止）。指定時は
         # 対象workspaceの割当予約・ジョブ行・冪等キー・束縛を同一txで
@@ -251,6 +253,7 @@ class JobSubmitMixin:
             if not isinstance(owner_id,str) or not owner_id:raise ValueError('Invalid owner_id')
             request['owner_id']=owner_id
             if not reserve:request['owner_unreserved']=True
+        if rules_for:request['local_rules_for']=rules_for
         reserve=reserve and owner_id is not None
         if key:request['client_request_id']=key
         id=uuid.uuid4().hex

@@ -41,6 +41,7 @@ SESSION_AGE = 30 * 24 * 60 * 60
 PUBLIC_PAGES = {'/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/invite', '/static/invite.js', '/static/invite.css',
                 '/assets/index-invite.js', '/assets/index-connections.js',
+                '/assets/index-local-rules.js',
                 '/assets/index.css', '/assets/index-components.css',
                 '/assets/index-accessibility.css', '/assets/index-highlight.css',
                 '/assets/index-core.js', '/assets/index-history.js',

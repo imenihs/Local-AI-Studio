@@ -94,6 +94,8 @@ class Trace:
         self.events,self.job_id,self.role,self.structured=events,job_id,role,structured
         self.started=time.monotonic();self.last_flush=0.;self.last_activity=None;self.model=None;self.attempt=0
         self.thinking='';self.answer='';self.thinking_chars=0;self.answer_chars=0;self.plan=None;self.generation_estimate=0;self.first_output=None;self.first_output_kind=None;self.model_started=None
+        # 本人だけに見せる文（ローカルルール）。作業の記録は admin にも見えるため伏せる（§92）。
+        self.private=()
     def emit(self, kind, **payload):self.events.add(self.job_id,kind,role=self.role,model=self.model,attempt=self.attempt,**payload)
     def model_start(self, alias, tag, messages, supports_thinking):
         self.model=tag;self.model_started=time.monotonic();self.supports_thinking=supports_thinking
@@ -129,6 +131,7 @@ class Trace:
         self.last_flush=time.monotonic()
         def view(body, count):
             clipped=body if final else body[:-128] if len(body)>128 else ''
+            for text in self.private:clipped=clipped.replace(text,'（ローカルルール）')
             return {**self.events.text(clipped),'chars':count,'truncated':count>len(clipped)}
         now=time.monotonic();elapsed_generation=now-self.first_output if self.first_output is not None else 0
         no_output_seconds=round(now-(self.model_started or self.started),2) if self.first_output is None else None

@@ -22,18 +22,21 @@ def retrieve(p,db,selected,get_chat,owner_scope=None):
                 if score>0 or explicit:candidates.append((score+(2 if explicit else 0),r['name'],i,part))
         if p.chat_id:
             # Search only own chat and explicitly linked chats in the same project.
-            ch=get_chat(c,p.chat_id,owner_scope);linked=[r[0] for r in c.execute('SELECT chats.id FROM links JOIN chats ON chats.id=links.source WHERE target=? AND chats.project_id=? AND chats.owner_id IS ?',(p.chat_id,ch['project_id'],ch['owner_id']))]
-            for cid in [p.chat_id]+linked:
-                for row in c.execute('SELECT id,content FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 400',(cid,)):
+            ch=get_chat(c,p.chat_id,owner_scope);linked=[(r[0],f'別のチャット「{r[1]}」（最終更新 {str(r[2])[:10]}）') for r in c.execute('SELECT chats.id,chats.title,chats.updated FROM links JOIN chats ON chats.id=links.source WHERE target=? AND chats.project_id=? AND chats.owner_id IS ?',(p.chat_id,ch['project_id'],ch['owner_id']))]
+            for cid,name in [(p.chat_id,'このチャット')]+linked:
+                for row in c.execute('SELECT id,role,content FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 400',(cid,)):
                     part=row['content'];
                     for i in range(0,min(len(part),30000),650):
                         chunk=part[i:i+850];t=terms(chunk);score=sum(min(t[k],3)*(1+math.log(1+v)) for k,v in query.items())/math.sqrt(max(1,sum(t.values())))
-                        if score>0:candidates.append((score,'チャット '+cid[:8]+' / 発言 '+str(row['id']),i,chunk))
+                        if score>0:candidates.append((score,name+'の'+('本人' if row['role']=='user' else 'AI')+'の発言 '+str(row['id']),i,chunk))
     # 上位断片だけを総文字数の上限内で採用し、出典（資料名・文字位置）を付けて返す。
     candidates.sort(key=lambda x:x[0],reverse=True)
-    result=[];remaining=3000
-    for _,name,i,part in candidates[:5]:
+    # 別のチャットの断片は後ろにまとめ、ここで話したことと混ぜない（§92）。
+    result=[];remaining=3000;other=False
+    for _,name,i,part in sorted(candidates[:5],key=lambda x:x[1].startswith('別のチャット')):
         if remaining<150:break
+        if not other and name.startswith('別のチャット'):
+            other=True;result.append('＜ここからは別のチャットで話したこと。使うときは、そのチャットの名前を書く＞')
         snippet=f'[出典: {name} / 文字位置 {i}]\n'+part
         result.append(snippet[:remaining]);remaining-=len(result[-1])
     return '\n\n'.join(result)

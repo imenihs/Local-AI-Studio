@@ -31,6 +31,8 @@ from .ollama_servers import OllamaServers
 from .runtime import Incomplete, MODES, SYSTEM, URL
 from .schemas import Policy
 from .storage import normalize_chat_title
+from .local_rule_tools import GUIDANCE as RULE_GUIDANCE, NAMES as RULE_TOOLS, RuleTurn
+from .local_rules_api import job_rules
 from .telemetry import current as development_trace
 from .tool_lanes import LANES, LaneBusy, NoResponse
 from .engine_inference import install as install_inference
@@ -79,6 +81,16 @@ def _ssh_root_instructions(result):
     if conflicts:
         raise ValueError('ルート指示書に矛盾があります。' + format_conflicts(conflicts))
     return files
+
+
+def _with_guidance(messages, text):
+    """最初の system に指示を足した写しを返す。元の文脈は変えない。"""
+    messages = [dict(m) for m in messages]
+    for m in messages:
+        if m.get('role') == 'system':
+            m['content'] = m.get('content', '') + text
+            return messages
+    return [{'role': 'system', 'content': text.strip()}] + messages
 
 
 def install(S):
@@ -182,6 +194,14 @@ def install(S):
                         S.build_context,context_request,external,generation_cap,web,scope,
                         **({'ssh_rules':ssh_rules} if ssh_rules else {})
                     ) if mode!='cloud' or policy.include_project_context else []
+                    # 本人のローカルルール（§92）。どれを渡したかを、回答の控えに使う。
+                    rules=[];rule_turn=None
+                    if context and external is None and p.chat_id:
+                        with closing(S.db()) as c:turn['project_id']=S.get_chat(c,p.chat_id,scope)['project_id']
+                        rule_text,rules=S.local_rules_for(p,scope,turn['project_id'])
+                        if rules and rule_text not in context[0]['content']:
+                            rules=[]
+                            yield S.event('warning',text='ローカルルールは、このモデルの容量に入らないため使っていません。')
                     pictures=S.image_inputs(p,scope) if mode!='cloud' else []
                     if pictures:
                         if mode=='mellum':raise ValueError('Mellumは画像非対応。QwenまたはGemmaを選択してください')
@@ -299,6 +319,13 @@ def install(S):
                             if instruction_file:
                                 # 読取だけの依頼では、取得済みの本文を説明する。
                                 tools=[]
+                            elif web_progress and persist and external is None and final_model in agent_cfg['models']:
+                                # 開発の権限が無い人のチャットでも使う、本人だけの道具（§92）。
+                                rule_turn=S.local_rule_turn(scope,turn)
+                                own=rule_turn.definitions(rules) if rule_turn else []
+                                if own:
+                                    tools=list(tools or [])+own
+                                    messages=_with_guidance(messages,RULE_GUIDANCE if rule_turn.writable else '')
                             # 固定回数や同じ読取の反復ではなく、実時間と結果量で
                             # 有界化する（§74）。max_rounds/max_tool_calls は
                             # 明示設定時だけ保険として効く。
@@ -380,6 +407,18 @@ def install(S):
                                     except Exception as e:
                                         name,args='(不正なツール呼び出し)',{};result={'error':str(e) or type(e).__name__}
                                     else:
+                                        if rule_turn is not None and name in RULE_TOOLS:
+                                            made=len(rule_turn.changes)
+                                            try:result=await LANES.run('work',name,rule_turn.execute,name,args,limit=agent_cfg['tool_timeout_seconds'])
+                                            except (NoResponse,LaneBusy) as e:result={'error':str(e) or '時間内に終わりませんでした'}
+                                            if result.get('error'):yield S.event('stage',model=final_model,text='ローカルルールの操作をやり直しています',detail=result['error'])
+                                            elif name=='read_rule_source':yield S.event('stage',model=final_model,text=result['chat']+'を読みました')
+                                            if len(rule_turn.changes)>made:
+                                                # 回答を待たずに出す。途中で止めても、変えた内容と取り消しが見える。
+                                                with closing(S.db()) as c:yield S.event('notes',**S.local_rules.expand(c,scope.owner_id,rule_turn.changes,[]))
+                                            result_text=json.dumps(result,ensure_ascii=False);tool_result_chars+=len(result_text)
+                                            messages.append({'role':'tool','tool_name':name,'content':result_text})
+                                            continue
                                         yield S.event('tool',phase='start',name=name,text=name+' を実行中',detail=json.dumps(args,ensure_ascii=False,default=str)[:500])
                                         signature=read_signature(name,args)
                                         async def read(name=name,args=args):
@@ -463,6 +502,8 @@ def install(S):
                                 footer='\n\n【ツール実行記録】\n'+'\n'.join(lines)
                                 answer+=footer;yield S.event('token',text=footer)
                         if not answer.strip() and finish!='length':raise RuntimeError('モデルの回答が空です')
+                    changes=rule_turn.changes if rule_turn else []
+                    used=S.local_rules.used_chats(scope.owner_id,p.chat_id,rules,rule_turn.opened if rule_turn else [],answer) if rules else []
                     if finish=='length':yield S.event('warning',text='生成上限に到達しました。回答は途中までです。')
                     if persist:
                       with closing(S.db()) as c:
@@ -475,6 +516,7 @@ def install(S):
                         rows,ids=S.selected(c,p,scope)
                         c.executemany('INSERT INTO message_files VALUES (?,?,?,?)',[(mid,r['id'],r['name'],r['kind']) for r in rows if r['id'] in ids])
                         reply_id=c.execute('INSERT INTO messages(chat_id,role,content) VALUES (?,?,?)',(p.chat_id,'assistant',answer+('\n\n【生成上限に到達：回答未完了】' if finish=='length' else ''))).lastrowid
+                        if changes or used:S.local_rules.note(c,reply_id,changes,used)
                         c.execute("UPDATE chats SET title=CASE WHEN title='新規チャット' THEN ? ELSE title END,updated=CURRENT_TIMESTAMP WHERE id=?",(normalize_chat_title(p.text,36),p.chat_id));c.commit()
                     if persist:
                         try:
@@ -483,6 +525,8 @@ def install(S):
                                 await S.summarize_locked(p.chat_id,scope=scope)
                         except Exception as e:
                             yield S.event('warning',text='要約更新失敗（会話は保存済み）: '+str(e))
+                    if (changes or used) and web_progress:
+                        with closing(S.db()) as c:yield S.event('notes',**S.local_rules.expand(c,scope.owner_id,changes,used))
                     message_ids={'user_id':mid,'assistant_id':reply_id} if web_progress and persist else {}
                     yield S.event('done',finish_reason=finish,**message_ids)
                 except asyncio.CancelledError:raise
@@ -518,7 +562,8 @@ def install(S):
             answer=min(a,total) if think else total
             pol=Policy(thinking=think,thinking_budget=total-answer if think else 0,answer_budget=answer,auto_retry=False)
         if trace:
-            trace.model_start(alias,S.MODELS[alias],messages,alias in S.CONFIG.get('thinking_models',['qwen','gemma']));trace.emit('waiting_gpu')
+            messages,logged=job_rules(S,trace,alias,messages,pol)
+            trace.model_start(alias,S.MODELS[alias],logged,alias in S.CONFIG.get('thinking_models',['qwen','gemma']));trace.emit('waiting_gpu')
         # 資源待ち（GPUロック）を生成時間と分離して記録する（T-04/T-08）。
         record_phase(phase_sink,'waiting_resource')
         async with S.lock:

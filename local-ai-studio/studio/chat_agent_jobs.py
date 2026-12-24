@@ -10,6 +10,14 @@ submit_development_job / submit_candidate_patch / retry_development_job の
 class JobSubmitMixin:
     """候補ジョブの投入・候補編集・再試行。単体では使わず本体へ合成する。"""
 
+    @staticmethod
+    def _rules_for(scope, turn):
+        """頼んだ本人と、そのチャットのプロジェクト（§92）。"""
+        if getattr(scope, 'kind', None) != 'user' or not scope.owner_id:
+            return None
+        return {'user_id': scope.owner_id,
+                'project_id': (turn or {}).get('project_id')}
+
     def _submit(self, scope, level, args, turn=None):
         workspace = self._workspace(args)
         self._require_workspace(scope, level, workspace)
@@ -39,7 +47,8 @@ class JobSubmitMixin:
         if args.get('instruction_decisions'):
             payload['instruction_decisions'] = args['instruction_decisions']
         owner_id = scope.owner_id if level == 'operator' else None
-        result = self.jobs.submit(payload, owner_id=owner_id)
+        result = self.jobs.submit(
+            payload, owner_id=owner_id, rules_for=self._rules_for(scope, turn))
         return {**result, 'workspace': workspace,
                 'parent_job_id': parent_id,
                 'note': '候補ジョブを投入した。完了後は get_development_job / '
@@ -81,7 +90,8 @@ class JobSubmitMixin:
         if args.get('instruction_decisions'):
             payload['instruction_decisions'] = args['instruction_decisions']
         owner_id = scope.owner_id if level == 'operator' else None
-        result = self.jobs.submit(payload, owner_id=owner_id)
+        result = self.jobs.submit(
+            payload, owner_id=owner_id, rules_for=self._rules_for(scope, turn))
         return {**result, 'workspace': workspace,
                 'parent_job_id': parent_id,
                 'note': '決定的パッチ候補を投入した（実ソースは未変更、'

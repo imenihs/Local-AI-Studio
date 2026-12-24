@@ -105,6 +105,7 @@ function updateSendButton(){
     for(const [id,label] of [['accountSettings','アカウント設定'],
         ['accountUsers','ユーザー管理'],
         ['accountSystem','システム設定（他PC設定）'],
+        ['localRules','ローカルルール'],
         ['rules','グローバルルール'],
         ['gpuInfo','GPU計測'],
         ['login','ログイン方式・アカウント切替'],
@@ -187,6 +188,7 @@ async function showHistory(query=''){
             el.dataset.id=m.id;
             if(m.role==='assistant')applyHtml(el,m.html);
             else el.textContent=m.content+(m.attachments?.length?'\n添付: '+m.attachments.map(x=>x.name).join(', '):'');
+            if(m.notes&&typeof answerNotes==='function')el.append(answerNotes(m.notes));
             fragment.append(el);
         }
         clearMessages();

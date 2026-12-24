@@ -492,3 +492,4 @@ input:in-range:not([type=range]){border-color:var(--accent)}
 [hidden=until-found]{display:revert!important;content-visibility:visible}
 @page:blank{@bottom-center{content:none}}
 }
+.answerNotes{font-size:13px;color:var(--muted)}.answerNotes>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px}.answerNotes p,.localRuleRow p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.localRuleRow{border-bottom:1px solid var(--border);padding:10px 0}.localRuleRow p{margin-bottom:4px}.localRuleList{max-height:none;overflow:visible}dialog .localRuleRow textarea{min-height:84px}

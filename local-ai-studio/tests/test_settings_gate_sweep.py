@@ -49,6 +49,8 @@ OPERATIONS = (
     r'/api/auth/(login|logout|password)', r'/api/chats?(/.*)?',
     # 本人が、自分のつないだ外のAIを切る操作。外出先からも切れるようにする。
     r'/api/auth/connections/\{connection_id\}',
+    # 本人だけのデータ。外出先でも、覚えた内容を直せて消せるようにする。
+    r'/api/local-rules/.*',
     r'/api/projects(/.*)?', r'/api/render', r'/api/v1/tasks(/.*)?',
     r'/api/v1/agent/.*', r'/api/v1/(delegate|verify|vram/benchmark)',
     r'/api/v1/dev/(read-source|workflows(/.*)?)',

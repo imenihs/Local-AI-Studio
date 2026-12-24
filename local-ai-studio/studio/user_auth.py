@@ -219,7 +219,7 @@ def required_category(path):
             or path in ('/api/status', '/api/render', '/api/inference/config',
                         '/v1/models', '/v1/chat/completions',
                         '/api/v1/tasks', '/api/v1/queue')
-            or path.startswith('/api/v1/tasks/')):
+            or path.startswith(('/api/v1/tasks/', '/api/local-rules'))):
         return 'chat'
     # /mcp（開発・他PC制御を含む全ツール）と未知経路は admin のみ。
     return 'admin'

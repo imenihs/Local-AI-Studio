@@ -69,6 +69,7 @@ def install(S):
             ('index-ui.js', 'application/javascript'),
             ('index-invite.js', 'application/javascript'),
             ('index-connections.js', 'application/javascript'),
+            ('index-local-rules.js', 'application/javascript'),
             ('index-render.js', 'application/javascript'),
             ('index-handlers.js', 'application/javascript')):
         S.app.get('/assets/'+_asset)(_make_serve(_asset, _media))
@@ -311,7 +312,11 @@ def install(S):
                 if c.execute('SELECT 1' + base + ' AND id>? LIMIT 1',
                              (id, last)).fetchone():
                     newer = last
+            notes = S.local_rules.notes(
+                c, scope.owner_id, [item['id'] for item in items])
             for item in items:
+                if item['id'] in notes:
+                    item['notes'] = notes[item['id']]
                 item['attachments'] = [dict(x) for x in c.execute(
                     'SELECT attachment_id AS id,name,kind FROM message_files'
                     ' WHERE message_id=?', (item['id'],))]
@@ -341,6 +346,8 @@ def install(S):
             for sql in (
                     'DELETE FROM ide_records WHERE chat_id=?',
                     'DELETE FROM ide_settings WHERE chat_id=?',
+                    'DELETE FROM message_notes WHERE message_id IN'
+                    ' (SELECT id FROM messages WHERE chat_id=?)',
                     'DELETE FROM message_files WHERE message_id IN'
                     ' (SELECT id FROM messages WHERE chat_id=?)',
                     'DELETE FROM attachments WHERE chat_id=?',
