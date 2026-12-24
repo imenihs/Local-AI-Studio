@@ -186,7 +186,7 @@ def add_oauth_routes(app, prefix, origin, signing_key, password_ok, session_ok,
                 return {'username': ''}
             # 接続が切られていないかを、使うたびに確かめる。
             user = people.user(data['con']) if people else None
-            return {'username': user['username']} if user else None
+            return {'username': user['username'], 'connection': data['con']} if user else None
 
         def challenge(self, request):
             value = f'Bearer resource_metadata="{prm_url}", scope="{SCOPE}"'

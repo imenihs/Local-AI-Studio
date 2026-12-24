@@ -333,6 +333,9 @@ def _family_execution_path(method, path):
             method == 'POST' and re.fullmatch(
                 r'/api/v1/dev/approval-requests/[^/]+/decision', path)):
         return True
+    # まとめての許可（§93）。判定は承認窓口と同じ。
+    if re.fullmatch(r'/api/v1/dev/approval-ranges(?:/[^/]+)?', path):
+        return method in ('GET', 'POST', 'DELETE')
     if _FAMILY_JOB.fullmatch(path):
         # promote は正式反映であり実行解禁に含めない。
         return method in ('GET', 'POST', 'DELETE')

@@ -15,3 +15,11 @@
 .approvalActions button{min-height:44px;width:auto}
 .approvalActions [hidden]{display:none}
 .approvalApprove{border:2px solid var(--accent);font-weight:650}
+.approvalRange{border:1px solid var(--border);border-radius:8px;margin:8px 0;padding:6px 10px}
+.approvalRange label{display:inline-flex;align-items:center;gap:6px;min-height:44px;margin:0 16px 0 0}
+.approvalRange input{width:auto;margin:0}
+.approvalRange p,.approvalRangeRow>p{margin:4px 0;overflow-wrap:anywhere}
+.approvalRanges{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin:0 0 8px;font-size:14px;max-height:45vh;overflow:auto}
+.approvalRanges[hidden],.approvalRange[hidden]{display:none}
+.approvalRangeRow{border-top:1px solid var(--border);padding:8px 0;margin-top:8px}
+.approvalRangeRow pre{max-height:30vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}

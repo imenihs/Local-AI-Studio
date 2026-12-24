@@ -36,8 +36,10 @@ from .rest_approvals import approvable, stop_unapproved
 from .studio_control import StudioControl
 from .chat_agent import ChatAgentTools
 from .ownership import SHARED, request_scope
+from .approval_ranges import range_outcome, range_target
 from .approvals import ApprovalService, readable, target_state
 from .approvals_api import install_approvals
+from .connections import active_role
 from .local_rules_api import rules_for
 from .mcp_person import McpCaller
 from .user_auth import DEV_ROLES, is_admin_session
@@ -789,7 +791,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             summary={'tool':name,'args':{k:v for k,v in args.items() if isinstance(v,(str,int,float,bool))},'arg_keys':sorted(args)},
             run=run,operation_id=decision['operation_id'],resources=resources,
             state=lambda:target_state(name,args,jobs,git_for)[0],
-            content=readable(args)+('\n\n'+preview if preview else ''))
+            content=readable(args)+('\n\n'+preview if preview else ''),
+            source=caller.source,target=lambda state:range_target(name,args,state,resources,None,jobs,git_for))
+        if record['status']=='approved' and record['range_id']:return {'by_range':True,'approval_request_id':record['id']}
         return {'status':'confirmation_required' if record['status'] in ('pending','approved','running') else record['status'],
                 'approval_request_id':record['id'],'approval_status':record['status'],'summary':record['summary'],
                 'expires_in_seconds':record.get('expires_in_seconds'),
@@ -909,7 +913,11 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 # 判定もDBと登録情報を読むため、ツールと同じ枠で動かす（§73）。
                 args,_resources,_decision=await LANES.run(mcp_lane(name),name,_mcp_authorize,name,args,caller)
                 if _decision['enforcement']=='common' and not _decision['allowed'] and _hard_block(_decision):raise ValueError('共通判定で停止: '+'; '.join(_decision['reasons']))
-                if _decision['confirmation_required'] and not _hard_block(_decision):result=await LANES.run('work',name,_mcp_approval,name,args,_resources,_decision,caller,limit=EXTERNAL_SECONDS)
+                if _decision['confirmation_required'] and not _hard_block(_decision):
+                    result=await LANES.run('work',name,_mcp_approval,name,args,_resources,_decision,caller,limit=EXTERNAL_SECONDS)
+                    # 本人が「まとめて」を選んだ間の操作は、ここで実行まで進む（§93）。
+                    if result.get('by_range'):
+                        result=range_outcome(await approvals.settle(result['approval_request_id'],caller.scope,EXTERNAL_SECONDS));error=bool(result.get('error'))
                 else:result=await _mcp_call(name,args,caller)
             # 例外は秘匿処理（clean）を通してから返す。エラーメッセージ経由で
             # 鍵や本文が外部へ漏れる経路を塞ぎ、長さにも上限を置く。
@@ -939,7 +947,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     chat_audit=AuditLog(audit_log_path(base),retention_days=_remote_cfg.get('audit_retention_days',DEFAULT_AUDIT_RETENTION_DAYS))
     isolated.audit=chat_audit
     # 承認窓口（§72）。チャットとMCPが同じ保管庫を使い、決定は1か所で行う。
-    approvals=ApprovalService(db,config,clean=jobs.events_store.clean,audit=chat_audit,grants=grants.list_for,retention_days=configured_retention(base))
+    approvals=ApprovalService(db,config,clean=jobs.events_store.clean,audit=chat_audit,grants=grants.list_for,retention_days=configured_retention(base),roles=lambda user_id:active_role(db,user_id))
     jobs.approvals=approvals
     install_approvals(app,approvals)
     jobs.chat_agent=ChatAgentTools(jobs,git_for,grants,remote,config,health=health,promote=chat_promote,audit=chat_audit,approvals=approvals)

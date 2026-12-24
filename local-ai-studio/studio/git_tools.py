@@ -35,6 +35,7 @@ from pathlib import Path, PurePosixPath
 # パス単位の拒否リスト。実行時データ・鍵・DB・候補作業領域は、
 # 読み取り対象としてもコミット対象としても扱わない。
 from .approval_context import ApprovalNeeded, is_approved
+from .approval_ranges import PROTECTED_BRANCHES
 from .permission_status import effective_permission
 from .git_tools_safety import (  # noqa: F401 互換再輸出
     DENY_NAMES, DENY_PARTS, DENY_SUFFIXES, GitToolsSafetyMixin,
@@ -159,6 +160,14 @@ class GitTools(GitToolsSafetyMixin):
                              check=False).strip() if branch else ''
             branch = merge.removeprefix('refs/heads/')
         return branch, remote
+
+    def push_is_protected(self):
+        """送り先が、共有の本流のブランチか。分からなければ、そうとみなす。"""
+        branch, remote = self.target('git.push')
+        default = self.run('symbolic-ref', '--short',
+                           f'refs/remotes/{remote}/HEAD', check=False).strip()
+        return not branch or branch in PROTECTED_BRANCHES \
+            or default == f'{remote}/{branch}'
 
     def blocked(self, operation_id):
         """この操作を止める拒否の理由。実行はしない（入口での早い判定用）。"""

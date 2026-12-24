@@ -9,6 +9,7 @@ confirm=true、同意らしい言葉は、実行の根拠に使わない。
 どの操作に確認が要るかは変えない（operator の投入・テスト・再試行、
 候補の承認・却下、SSH/gitの書込、確認付き許可に設定した主体×操作）。
 """
+from .approval_ranges import range_outcome, range_target
 from .approvals import call_digest, readable, target_state
 
 
@@ -69,8 +70,22 @@ class ConfirmationMixin:
             state=lambda: target_state(
                 tool, args, self.jobs, self.git_for)[0],
             content=content, chat_id=turn.get('chat_id'),
-            turn_id=turn.get('turn_id'), connection=connection)
+            turn_id=turn.get('turn_id'), connection=connection,
+            source=turn.get('chat_id') and 'chat:' + turn['chat_id'],
+            target=lambda state: range_target(
+                tool, args, state, turn.get('_resources') or (), connection,
+                self.jobs, self.git_for))
         return self._approval_result(record)
+
+    async def settle(self, scope, result, timeout):
+        """「まとめて」の間の操作なら、実行まで進めて結果に差し替える（§93）。
+
+        engine がツールの結果を受け取った直後に呼ぶ。それ以外は素通しする。
+        """
+        if not isinstance(result, dict) or not result.get('by_range'):
+            return result
+        return range_outcome(await self.approvals.settle(
+            result['approval_request_id'], scope, timeout))
 
     @staticmethod
     def _approval_result(record):
@@ -79,6 +94,8 @@ class ConfirmationMixin:
                   'approval_request_id': record['id'],
                   'approval_status': record['status'],
                   'summary': record['summary']}
+        if record['status'] == 'approved' and record['range_id']:
+            return {**result, 'by_range': True}
         if record['status'] == 'pending':
             result['expires_in_seconds'] = record['expires_in_seconds']
             result['instruction'] = (

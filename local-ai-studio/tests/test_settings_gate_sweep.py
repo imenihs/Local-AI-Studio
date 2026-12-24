@@ -43,6 +43,8 @@ LOGIN_ONLY = {
              '{confirmation_id}/confirm'),
     ('PUT', '/api/v1/admin/resource-grants/{user_id}'),
     ('POST', '/api/v1/dev/approval-requests/{request_id}/decision'),
+    ('POST', '/api/v1/dev/approval-ranges/{range_id}'),
+    ('DELETE', '/api/v1/dev/approval-ranges/{range_id}'),
 }
 # 設定ではない操作。操作ごとの許可・所有者・承認で守る。
 OPERATIONS = (

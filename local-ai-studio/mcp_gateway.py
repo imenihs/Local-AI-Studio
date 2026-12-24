@@ -230,7 +230,7 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
     # Studioへの中継。本文は上限超過で即413とし、認証ヘッダは外部のものを捨ててStudio用キーへ
     # 差し替える。上流のタイムアウトは504、接続不能は502と、原因を切り分けられる形で返す。
     # user_key は利用者の申告に使う署名鍵。省略時は key と同じ。
-    async def relay(request, path, key, max_body, user='', user_key=None):
+    async def relay(request, path, key, max_body, user='', user_key=None, connection=''):
         body = bytearray()
         async for chunk in request.stream():
             if len(body) + len(chunk) > max_body:
@@ -256,6 +256,10 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
             headers['x-localai-user'] = user
             headers['x-localai-user-ts'] = stamp
             headers['x-localai-user-sig'] = sign_user_header(user_key or key, user, stamp)
+            if connection:
+                from studio.mcp_person import CONNECTION_HEADER, sign_connection
+                headers[CONNECTION_HEADER] = connection + '.' + sign_connection(
+                    user_key or key, connection, user, stamp)
         client = request.app.state.upstream
         url = upstream.copy_with(path=path, query=request.scope['query_string'])
         outgoing = client.build_request(request.method, url, headers=headers, content=bytes(body))
@@ -283,14 +287,15 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
     @app.api_route(PREFIX + '/mcp', methods=['GET', 'POST', 'DELETE'])
     @app.api_route('/mcp/mcp', methods=['GET', 'POST', 'DELETE'])
     async def mcp(request: Request):
-        person = ''
+        person = connection = ''
         if not authorized(request, remote_key):
             access = oauth.access(request) if oauth else None
             if access is None:
                 return oauth.challenge(request) if oauth else unauthorized()
-            person = access['username']
+            person, connection = access['username'], access.get('connection', '')
         # 本人のログインでつないだ接続は、だれの作業かを Studio へ申告する（§91）。
-        return await relay(request, '/mcp', studio_key, 2_000_000, user=person, user_key=studio_web_key)
+        return await relay(request, '/mcp', studio_key, 2_000_000, user=person, user_key=studio_web_key,
+                           connection=connection)
 
     # OAuth for ChatGPT, Claude and other connectors. A person signs in, or uses a shared key.
     class OAuthPeople:

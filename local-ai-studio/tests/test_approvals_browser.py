@@ -81,8 +81,65 @@ CHECK = r"""
 """
 
 
+# まとめての許可（§93）。カードの選択と、有効な許可の一覧。
+RANGE_BOOT = BOOT.replace(
+    "let store=[record('r1','chat-1')", "let ranges=[],rangeCalls=[],detail=[];\n"
+    "let store=[record('r1','chat-1',{range:{target:{workspace:'self',"
+    "branch:'feat/<b>x</b>'},shared:false}}),record('plain','chat-1')").replace(
+    " const m=url.match(", """
+ const g=url.match(/approval-ranges(?:\\/([^/?]+))?(?:\\?(.*))?$/);
+ if(g){
+  const method=opts.method||'GET',r=ranges.find(x=>x.id===g[1]);
+  if(method!=='GET')rangeCalls.push([method,g[1],opts.body?JSON.parse(opts.body):null,opts.headers||{}]);
+  if(method==='DELETE'){Object.assign(r,{active:false,can_change:false,reason:'やめました'});return reply(200,r)}
+  if(method==='POST'){Object.assign(r,{remaining_seconds:3600});return reply(200,r)}
+  return reply(200,g[1]?{...r,requests:detail}:{ranges});
+ }
+ const m=url.match(""")
+RANGE_CHECK = r"""
+(async()=>{
+ const assert=(v,m)=>{if(!v)throw Error(m)},tick=(ms=40)=>new Promise(r=>setTimeout(r,ms)),host=document.getElementById('approvals');
+ const button=(c,t)=>[...c.querySelectorAll('button')].find(b=>b.textContent===t);
+ try{
+ Approvals.mount(host,{chatId:()=>chat,rangesAfter:document.getElementById('approvalPanel')||undefined});await tick();
+ const [plain,card]=host.querySelectorAll('.approvalCard'),box=document.querySelector('.approvalRanges');
+ assert(!plain.querySelector('fieldset'),'no choice for what cannot be bundled');
+ const radios=[...card.querySelectorAll('input[type=radio]')];
+ assert(radios.length===3&&radios[0].checked&&radios[0].value==='','once is chosen first');
+ assert(card.textContent.includes('中身を見ずに実行されます')&&card.textContent.includes('feat/<b>x</b>')&&!card.querySelector('b'),'the limits are shown before choosing');
+ assert(card.textContent.includes('1回だけ実行します'),'once');
+ radios[1].click();assert(card.textContent.includes('選んだ間は同じ操作を続けて実行します'),'explains the choice');
+ const size=radios[1].closest('label').getBoundingClientRect();assert(size.height>=44,'large enough');
+ assert(document.documentElement.scrollWidth<=innerWidth,'fits the window');
+ assert(box.hidden,'no list yet');
+ ranges=[{id:'g1',entry:'chat',tool:'git_push',target:{branch:'feat/x'},active:true,can_change:true,uses:2,remaining_seconds:5400,shared:false}];
+ detail=[{id:'u1',tool:'git_push',created:1,status_label:'承認済み・実行した',summary:{message:'<i>a</i>'},target_state:{},result:{ok:1}}];
+ button(card,'承認して実行').click();await tick();
+ assert(calls.find(c=>c[1]==='POST'&&c[2]?.decision)[2].range==='hour','the choice is sent');
+ button(plain,'承認して実行').click();await tick();
+ assert(!('range' in calls.filter(c=>c[1]==='POST'&&c[2]?.decision)[1][2]),'once sends nothing');
+ assert(!box.hidden&&box.textContent.includes('あと1時間30分・2回使用')&&box.textContent.includes('1件'),'list with the time left: '+box.textContent);
+ box.open=true;const used=box.querySelector('.approvalRangeRow details');used.open=true;await tick();
+ assert(used.textContent.includes('<i>a</i>')&&!used.querySelector('i'),'what ran is text');
+ button(box,'今から1時間にする').click();await tick();assert(box.textContent.includes('あと1時間0分'),'changed');
+ Approvals.refresh();await tick();assert(used.open&&used.isConnected,'refresh keeps what is open');
+ button(box,'やめる').click();await tick();
+ assert(rangeCalls.map(c=>c[0]).join()==='POST,DELETE'&&rangeCalls[0][2].range==='hour','calls');
+ assert(rangeCalls.every(c=>!('Authorization' in c[3])),'never carries the shared key');
+ assert(box.textContent.includes('やめました')&&box.querySelector('.approvalActions').hidden,'stopped');
+ chat='chat-2';ranges=[];Approvals.reset();assert(box.hidden&&!box.querySelector('.approvalRangeRow'),'other chat');
+ document.body.dataset.approvalTest='PASS';
+ }catch(e){document.body.dataset.approvalTest='FAIL';document.body.append(document.createTextNode(String(e.stack||e)))}
+})();
+"""
+
+
 class ApprovalBrowserTest(unittest.TestCase):
-    def check(self, page, size):
+    def check(self, page, size, boot=None, script=None):
+        # ほかの画面のテストが BOOT・CHECK を差し替えるので、呼ぶ時に読む。
+        # 既定の引数にすると差し替えが効かず、別の確認で合格してしまう。
+        boot = BOOT if boot is None else boot
+        script = CHECK if script is None else script
         browser = browser_path()
         if not browser:
             self.skipTest('Chromium/Edge not installed')
@@ -97,7 +154,7 @@ class ApprovalBrowserTest(unittest.TestCase):
                                 'id="approvalPanel" class="panel"')
             text = text.replace('</body>', (
                 '<script>%s</script><script src="static/approvals.js">'
-                '</script><script>%s</script></body>') % (BOOT, CHECK))
+                '</script><script>%s</script></body>') % (boot, script))
             (root / 'index.html').write_text(text, encoding='utf-8')
             server = PageServer(
                 ('127.0.0.1', 0),
@@ -133,6 +190,12 @@ class ApprovalBrowserTest(unittest.TestCase):
 
     def test_dev_page(self):
         self.check('dev.html', '1280,900')
+
+    def test_ranges(self):
+        for page, size in (('index.html', '520,800'),
+                           ('dev.html', '1280,900')):
+            with self.subTest(page=page):
+                self.check(page, size, RANGE_BOOT, RANGE_CHECK)
 
 
 if __name__ == '__main__':

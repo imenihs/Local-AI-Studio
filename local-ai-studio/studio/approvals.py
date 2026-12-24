@@ -12,6 +12,8 @@
 - 状態の遷移はDBの条件付き更新で行い、同時に承認されても1回しか進まない。
 - 実行の直前に、認可の版・対象の状態・チャットの存在を照合し直す。
 - 終わった要求の記録は、監査ログと同じ保持日数で消す（§85）。
+- 「まとめて」を選んだ間の要求は、承認待ちにせず実行へ進める（§93、
+  approval_ranges.py）。実行の手順と照合は、1回ずつの承認と同じ。
 """
 import asyncio
 import hashlib
@@ -22,11 +24,13 @@ import time
 import uuid
 from contextlib import closing
 
-from .approval_context import approved_operation
+from .approval_context import (ApprovalError, approved_operation,
+                               is_human_session)
+from .approval_ranges import (SPANS, RangeGrants, RangeMixin,
+                              shown_target)
 from .capability_principals import (current_principal_ids,
                                     use_principal_ids)
 from .tool_lanes import EXTERNAL_SECONDS, LANES, NoResponse
-from .user_auth import INDIVIDUAL_KINDS
 
 # 単発承認の有効期限（機能別認可設計 §5 の既定）。
 TTL_SECONDS = 300
@@ -48,23 +52,6 @@ STATUS_LABELS = {
 # ツール結果表示（engine）と同じ2000字で、超えたことは明示する。
 _KEEP_RESULTS = 50
 _RESULT_EXCERPT = 2000
-
-
-class ApprovalError(ValueError):
-    """承認窓口の明示エラー。code と HTTP 状態を呼び出し側へ渡す。"""
-
-    def __init__(self, status, code, message):
-        super().__init__(message)
-        self.status = status
-        self.code = code
-
-
-def is_human_session(principal):
-    """本人のログインセッションか。共有キー・MCPキーは含めない。"""
-    return (isinstance(principal, dict)
-            and principal.get('kind') in INDIVIDUAL_KINDS
-            and isinstance(principal.get('user_id'), str)
-            and bool(principal.get('user_id')))
 
 
 def call_digest(tool, args, connection=None):
@@ -116,11 +103,11 @@ def target_state(tool, args, jobs, git_for):
     return {}, ''
 
 
-class ApprovalService:
+class ApprovalService(RangeMixin):
     """承認要求の登録・決定・実行。1プロセスに1つだけ作る。"""
 
     def __init__(self, db, config, clean=None, audit=None, grants=None,
-                 retention_days=None):
+                 retention_days=None, roles=None):
         self.db = db
         self.config = config
         self.clean_text = clean or (lambda text: text)
@@ -143,7 +130,11 @@ class ApprovalService:
                 ' revision TEXT NOT NULL, created REAL NOT NULL,'
                 ' expires REAL NOT NULL, status TEXT NOT NULL,'
                 ' decided_at REAL, decided_by TEXT, finished REAL,'
-                ' reason TEXT, result TEXT)')
+                ' reason TEXT, result TEXT, range_id TEXT)')
+            if 'range_id' not in {r[1] for r in c.execute(
+                    'PRAGMA table_info(approval_requests)')}:
+                c.execute('ALTER TABLE approval_requests'
+                          ' ADD COLUMN range_id TEXT')
             c.execute('CREATE INDEX IF NOT EXISTS approval_requests_status'
                       ' ON approval_requests(status, created)')
             # 本文はメモリにしか無いので、前回の未実行分は実行できない。
@@ -157,6 +148,7 @@ class ApprovalService:
                       "対象の状態を確認してください' WHERE status='running'",
                       (time.time(),))
             c.commit()
+        self.ranges = RangeGrants(db, roles)
         self._prune()
 
     # --- 補助 ---
@@ -220,10 +212,13 @@ class ApprovalService:
         now = time.time()
         with closing(self.db()) as c:
             rows = c.execute(
-                "SELECT id FROM approval_requests WHERE status='pending'"
-                ' AND expires<=?', (now,)).fetchall()
+                "SELECT id,status FROM approval_requests WHERE expires<=?"
+                " AND (status='pending' OR"
+                # 許可で通ったのに、呼び出し側が先に切れて始まらなかったもの。
+                " (status='approved' AND range_id IS NOT NULL))",
+                (now,)).fetchall()
         for row in rows:
-            self._move(row['id'], 'pending', 'expired', finished=now,
+            self._move(row['id'], row['status'], 'expired', finished=now,
                        reason='有効期限（%d秒）が過ぎました' % TTL_SECONDS)
 
     def _row(self, request_id):
@@ -246,7 +241,7 @@ class ApprovalService:
         record = {key: row[key] for key in (
             'id', 'entry', 'chat_id', 'tool', 'operation_id', 'digest',
             'created', 'expires', 'status', 'decided_at', 'decided_by',
-            'finished', 'reason')}
+            'finished', 'reason', 'range_id')}
         record['status_label'] = STATUS_LABELS.get(
             row['status'], row['status'])
         record['resources'] = json.loads(row['resources'])
@@ -261,6 +256,11 @@ class ApprovalService:
         if result is None and row['result']:
             result = json.loads(row['result'])
         record['result'] = result
+        if row['status'] == 'pending' and live and live['range']:
+            # まとめて許可できる操作だけに付ける。固定する対象も見せる。
+            record['range'] = {
+                'target': self._clean(shown_target(live['range']['target'])),
+                'shared': row['owner_id'] is None}
         if principal is not None:
             record['can_decide'] = (row['status'] == 'pending'
                                     and self.can_decide(row, principal))
@@ -294,15 +294,19 @@ class ApprovalService:
     # --- 登録・照会 ---
     def request(self, *, entry, scope, tool, args, summary, run,
                 operation_id=None, resources=(), state=None, content='',
-                chat_id=None, turn_id=None, connection=None):
+                chat_id=None, turn_id=None, connection=None,
+                source=None, target=None):
         """承認要求を登録し、公開形で返す。実行はしない。
 
         state は「今の対象の状態」を返す関数。run は承認後に呼ぶ関数で、
-        対象の状態を1つ受け取る。
+        対象の状態を1つ受け取る。source はどのチャット・接続からかで、
+        target は「まとめて許可するときに固定する対象」を返す関数。
         """
         digest = call_digest(tool, args, connection)
         current = state() if state is not None else {}
         revision = self.revision(scope)
+        plan = self._range_plan(
+            source, target and (lambda: target(current)), tool)
         self._prune()
         with self._lock:
             self._expire()
@@ -337,7 +341,7 @@ class ApprovalService:
                 'expires': now + TTL_SECONDS, 'status': 'pending'}
             self._live[row['id']] = {
                 'scope': scope, 'state': state, 'run': run,
-                'content': self._clean(content),
+                'content': self._clean(content), 'range': plan,
                 'principals': current_principal_ids()}
             try:
                 with closing(self.db()) as c:
@@ -354,7 +358,8 @@ class ApprovalService:
             self._record_audit('approval_requested', row, 'pending')
         except Exception:
             pass  # 提示だけなら無害。決定時の監査で止める。
-        return self.public(row)
+        self._pass_by_range(row, plan)
+        return self.public(self._row(row['id']))
 
     def _same_request(self, entry, scope, chat_id, turn_id, digest):
         """同じ内容の要求があればその行を返し、承認カードを増やさない。
@@ -408,8 +413,11 @@ class ApprovalService:
         return [self.public(dict(row), principal) for row in rows]
 
     # --- 決定と実行 ---
-    def decide(self, request_id, decision, digest, principal):
-        """本人の決定を記録する。承認なら呼び出し側が start() を呼ぶ。"""
+    def decide(self, request_id, decision, digest, principal, span=None):
+        """本人の決定を記録する。承認なら呼び出し側が start() を呼ぶ。
+
+        span は「まとめて」の期限（hour・today）。None なら今回だけ。
+        """
         if not is_human_session(principal):
             raise ApprovalError(
                 403, 'HUMAN_SESSION_REQUIRED',
@@ -428,6 +436,15 @@ class ApprovalService:
                 409, 'APPROVAL_CONTENT_MISMATCH',
                 '表示していた内容と承認要求が一致しません。'
                 '表示を更新して確認し直してください')
+        with self._lock:
+            live = self._live.get(request_id)
+        plan = live['range'] if live else None
+        if span is not None and (
+                span not in SPANS or decision != 'approve' or not plan):
+            raise ApprovalError(
+                400, 'INVALID_RANGE',
+                'この操作は、まとめて許可できません。「今回だけ」を選んで'
+                'ください')
         now = time.time()
         after = 'approved' if decision == 'approve' else 'denied'
         values = {'decided_at': now, 'decided_by': principal['user_id']}
@@ -450,7 +467,11 @@ class ApprovalService:
                            finished=time.time(),
                            reason='監査ログへ記録できないため実行していません: '
                            + (str(e) or type(e).__name__)[:300])
-        return self.public(self._row(request_id), principal)
+                span = None
+        problem = self._grant_range(row, plan, span, principal) \
+            if span is not None else None
+        record = self.public(self._row(request_id), principal)
+        return {**record, 'range_error': problem} if problem else record
 
     def start(self, request_id):
         """承認済みの操作を背景で開始する。イベントループ上で呼ぶ。"""
@@ -498,7 +519,10 @@ class ApprovalService:
                 self._finish(row, 'approved', problem[0], problem[1], None)
                 return
             # ここで一回消費する。先に進んだ実行があれば何もしない。
-            if not self._move(request_id, 'approved', 'running'):
+            begun, refused = self._begin(row)
+            if refused:
+                self._finish(row, 'approved', 'invalidated', refused, None)
+            if not begun:
                 return
             result, reason, status = None, None, 'executed'
             try:

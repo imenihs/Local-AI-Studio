@@ -10,6 +10,9 @@
 
 どちらの接続も、本人のログインとはみなさない。承認も決定もできない。
 """
+import hashlib
+import hmac
+
 from .ownership import SHARED, Scope
 from .user_auth import CONNECTED_KIND
 
@@ -37,6 +40,27 @@ MEMBER_TOOLS = (_JOB_TOOLS | _SOURCE_TOOLS | _SUBMIT_TOOLS | _DELEGATE_TOOLS
                 | _OWN_RECORD_TOOLS | _OPEN_TOOLS)
 
 
+# 中継が、どの接続からかを Studio へ伝えるヘッダ。値は「番号.署名」（§93）。
+CONNECTION_HEADER = 'x-localai-connection'
+
+
+def sign_connection(api_key, connection_id, username, timestamp):
+    message = f'connection.{connection_id}.{username}.{int(timestamp)}'
+    return hmac.new(api_key.encode('utf-8'), message.encode('utf-8'),
+                    hashlib.sha256).hexdigest()
+
+
+def signed_connection(api_key, value, username, timestamp):
+    """署名の合う接続の番号。無い・合わないときは None。
+
+    時刻の新しさは、同じ時刻を使う利用者の署名の検証で確かめてある。
+    """
+    ident, _, signature = value.partition('.')
+    return ident if ident and hmac.compare_digest(
+        signature, sign_connection(api_key, ident, username, timestamp)) \
+        else None
+
+
 class McpCaller:
     """1回の要求の呼び出し元。"""
 
@@ -49,6 +73,13 @@ class McpCaller:
         self.scope = Scope(
             'user', owner_id=self.owner_id, username=person.get('username'),
             role=person.get('role')) if person else SHARED
+        # まとめての許可（§93）が効く「同じ接続」。共有キーは、だれの接続かを
+        # 分けられないので、同じキーの全部を1つとみなす。
+        if person:
+            ident = person.get('connection_id')
+            self.source = 'connection:' + ident if ident else None
+        else:
+            self.source = (principal or {}).get('kind')
 
     def tools(self, tools):
         """一覧にも、使えないツールを出さない。"""

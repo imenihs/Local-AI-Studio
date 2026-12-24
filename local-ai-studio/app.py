@@ -45,6 +45,7 @@ from studio.runtime import (CONTINUE_TOKEN_RATIO, MODES, SYSTEM, URL,
 from studio.backup_api import install_backup
 from studio.audit_api import install_audit
 from studio.loop_watchdog import install as install_loop_watchdog
+from studio.mcp_person import CONNECTION_HEADER, signed_connection
 from studio.model_updates_api import install_model_updates
 from studio.body_limit import BodyLimitMiddleware
 from studio.schemas import Chat, Policy
@@ -203,7 +204,10 @@ async def protect(request: Request, call_next):
                     'INVALID_CREDENTIALS'), 401))
             request.state.principal = {
                 'kind': user_auth.CONNECTED_KIND, 'username': person,
-                'user_id': owner['user_id'], 'role': owner['role']}
+                'user_id': owner['user_id'], 'role': owner['role'],
+                'connection_id': signed_connection(
+                    S.API_KEY, request.headers.get(CONNECTION_HEADER, ''),
+                    person, request.headers[user_auth.USER_TS_HEADER])}
             return await run()
         # 共有資格は admin 相当（全データ可、新規作成は所有者なし）。
         request.state.principal = {'kind': 'mcp_key', 'username': None,

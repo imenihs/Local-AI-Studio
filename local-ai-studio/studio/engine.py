@@ -427,7 +427,10 @@ def install(S):
                                             # ループへ戻る。
                                             # 承認が要る操作はここでは要求の登録だけで、実行は
                                             # 承認窓口（approvals.py）が本人の決定後に行う（§72）。
-                                            try:return await LANES.run('work',name,agent.execute,scope,name,args,*((turn,) if agent_accepts_turn else ()),limit=agent_cfg['tool_timeout_seconds'])
+                                            try:
+                                                got=await LANES.run('work',name,agent.execute,scope,name,args,*((turn,) if agent_accepts_turn else ()),limit=agent_cfg['tool_timeout_seconds'])
+                                                # 本人が「まとめて」を選んだ間の操作は、ここで実行まで進む（§93）。
+                                                return await agent.settle(scope,got,agent_cfg['tool_timeout_seconds']) if isinstance(got,dict) and got.get('by_range') else got
                                             except NoResponse:
                                                 return {'error':f"ツール実行が{agent_cfg['tool_timeout_seconds']}秒でタイムアウトしました（処理自体は継続している可能性があり、結果は破棄しました）。変更を伴う操作は、対象の状態を確認してからやり直してください"}
                                             except LaneBusy as e:return {'error':str(e)}

@@ -306,7 +306,11 @@ let auditOffset = 0;
 let auditLoading = false;
 const AUDIT_LIMIT = 50;
 const AUDIT_EVENT_LABELS = { started: "開始", finished: "終了",
-  refused: "拒否" };
+  refused: "拒否", approval_requested: "承認を求めた",
+  approval_decided: "承認か拒否を決めた", approval_finished: "承認した操作の終了",
+  approval_range_granted: "まとめて許可した", approval_range_used: "まとめての許可で実行",
+  approval_range_changed: "まとめての許可の期限を変えた",
+  approval_range_stopped: "まとめての許可をやめた" };
 const AUDIT_SOURCE_LABELS = { access: "ログイン・利用者",
   settings: "設定の変更", grants: "資源の割当", remote: "他PCの操作" };
 const AUDIT_STATUS_LABELS = { succeeded: "成功", failed: "失敗",

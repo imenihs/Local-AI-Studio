@@ -15,6 +15,14 @@ IDLE_SECONDS = 30 * 24 * 3600
 _TOUCH_SECONDS = 3600
 
 
+def active_role(db, user_id):
+    """有効な利用者の、今のロール。削除・無効化されていれば None。"""
+    with closing(db()) as c:
+        row = c.execute('SELECT role FROM auth_users WHERE user_id=?'
+                        ' AND disabled=0', (user_id,)).fetchone()
+    return row['role'] if row else None
+
+
 class ConnectionMixin:
     """UserStore へ合成する。"""
 

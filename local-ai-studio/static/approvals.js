@@ -14,18 +14,21 @@ const Approvals=(()=>{
         file_paths:'書き込むファイル',args:'引数',branch:'ブランチ',head:'現在のコミット',upstream:'送り先ブランチ',remote_url:'送り先',repository:'リポジトリ',
         title:'題名',paths:'コミットするファイル',commit:'コミット',source:'GitHubの登録名',sha:'コミット',pr_number:'プルリクエスト番号',agent_id:'接続先'};
     const OPEN=['pending','approved','running'];
-    let host=null,options={},timer=null,ticket=0,failed=false;
+    // まとめて許可できる期限（§93）。最初は必ず「今回だけ」で、前の選択は覚えない。
+    const RANGES=[['','今回だけ'],['hour','1時間まとめて'],['today','今日のうちはまとめて']];
+    let host=null,options={},timer=null,ticket=0,failed=false,rangeBox=null,rangeTicket=0,rangeOff=false;
+    const rangeRows=new Map();
     const cards=new Map();
     const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
     // 決定はログインのセッションで送る。接続キーを付けると共有キー扱いになり、
     // 本人の操作と確認できないため、付けずに送る。未ログイン時の表示だけは
     // 接続キーで読み直す（決定はできない）。
-    async function call(path,opts={},withKey=false){
+    async function call(path,opts={},withKey=false,base='approval-requests'){
         let response;
-        try{response=await fetch(appPath('/api/v1/dev/approval-requests'+path),{...opts,cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json',...(withKey?options.keyHeaders():{})}})}
+        try{response=await fetch(appPath('/api/v1/dev/'+base+path),{...opts,cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json',...(withKey?options.keyHeaders():{})}})}
         catch(err){throw Error(navigator.onLine===false?'オフラインです。接続が戻ったらもう一度お試しください。':'サーバーに接続できませんでした。')}
         let body=null;try{body=await response.json()}catch{}
-        if(response.status===401&&!opts.method&&!withKey&&Object.keys(options.keyHeaders()).length)return call(path,opts,true);
+        if(response.status===401&&!opts.method&&!withKey&&Object.keys(options.keyHeaders()).length)return call(path,opts,true,base);
         if(!response.ok){
             const e=Error(response.status===401?'承認にはログインが必要です。ユーザー名とパスワードでログインしてから、もう一度押してください。':typeof body?.detail==='string'?body.detail:'承認の要求に失敗しました（HTTP '+response.status+'）');
             e.status=response.status;throw e;
@@ -41,6 +44,19 @@ const Approvals=(()=>{
     function rows(record){
         const shown={...record.target_state,...record.summary};
         return Object.entries(shown).filter(([k,v])=>FIELD_LABELS[k]&&v!=null&&v!==''&&!(Array.isArray(v)&&!v.length)&&!(typeof v==='object'&&!Array.isArray(v)&&!Object.keys(v).length)&&!(k==='files'&&!Array.isArray(v)));
+    }
+    const targetText=target=>Object.entries(target||{}).filter(([k])=>FIELD_LABELS[k]).map(([k,v])=>FIELD_LABELS[k]+'：'+fieldText(v)).join('、');
+    const sourceText=(entry,shared)=>entry==='chat'?'このチャットからの依頼':shared?'共有キーでつないだAIからの依頼':'同じ接続からの依頼';
+    // 選ぶ前に、何が見えなくなり、どこまで効くかを示す。
+    function rangeChoice(record,title){
+        const box=el('fieldset',null,'approvalRange'),radios=[];
+        box.append(el('legend','許可する範囲'));
+        for(const [value,label] of RANGES){
+            const row=el('label'),radio=el('input');radio.type='radio';radio.name='range-'+record.id;radio.value=value;radio.checked=!value;
+            radios.push(radio);row.append(radio,document.createTextNode(label));box.append(row);
+        }
+        box.append(el('p','「まとめて」の間は、中身を見ずに実行されます。効くのは、'+sourceText(record.entry,record.range.shared)+'で、「'+title+'」（'+targetText(record.range.target)+'）だけです。'));
+        return {box,value:()=>radios.find(r=>r.checked).value};
     }
     function build(record){
         const card=el('section',null,'approvalCard');card.setAttribute('role','group');
@@ -60,8 +76,10 @@ const Approvals=(()=>{
         actions.append(approve,deny,close);
         const outcome=el('details'),outcomeBody=el('pre');outcomeBody.tabIndex=0;outcomeBody.setAttribute('aria-label',title+'の実行結果（スクロール可能）');
         outcome.append(el('summary','実行結果'),outcomeBody);outcome.hidden=true;
-        card.append(head,list,details,note,actions,outcome);
-        const item={record,card,state,body,note,approve,deny,close,outcome,outcomeBody,loaded:false,sending:false,until:0,reported:false};
+        const range=record.range?rangeChoice(record,title):null;
+        card.append(head,list,details,...(range?[range.box]:[]),note,actions,outcome);
+        const item={record,card,range,state,body,note,approve,deny,close,outcome,outcomeBody,loaded:false,sending:false,until:0,reported:false};
+        if(range)range.box.onchange=()=>paint(item,item.record);
         approve.onclick=()=>decide(item,'approve');deny.onclick=()=>decide(item,'deny');
         close.onclick=()=>{card.remove();item.closed=true;sync()};
         host.append(card);
@@ -76,10 +94,11 @@ const Approvals=(()=>{
         item.approve.hidden=item.deny.hidden=!pending;
         item.approve.disabled=item.deny.disabled=item.sending||!item.loaded||!record.can_decide;
         item.close.hidden=open;
+        if(item.range){item.range.box.hidden=!pending;item.range.box.disabled=item.approve.disabled}
         if(!item.sending){
             if(pending&&!record.can_decide)item.note.textContent='この承認は、'+(record.entry==='mcp'||record.can_decide===undefined?'管理者としてログインした人':'依頼した本人（共有キーの依頼は管理者）')+'だけが決められます。ログインしてから開き直してください。';
-            else if(pending)item.note.textContent=item.note.dataset.error||'会話の返事では実行されません。ボタンを押すと、この内容を1回だけ実行します。';
-            else item.note.textContent=record.reason||'';
+            else if(pending)item.note.textContent=item.note.dataset.error||(item.range?.value()?'会話の返事では実行されません。ボタンを押すと実行し、選んだ間は同じ操作を続けて実行します。':'会話の返事では実行されません。ボタンを押すと、この内容を1回だけ実行します。');
+            else item.note.textContent=item.rangeError||record.reason||'';
         }
         if(record.result!=null){item.outcome.hidden=false;item.outcomeBody.textContent=JSON.stringify(record.result,null,2)}
         item.card.classList.toggle('approvalFailed',['failed','unknown'].includes(record.status));
@@ -104,8 +123,8 @@ const Approvals=(()=>{
         if(item.sending)return;
         item.sending=true;delete item.note.dataset.error;item.approve.disabled=item.deny.disabled=true;item.note.textContent='送信中…';
         try{
-            const record=await call('/'+item.record.id+'/decision',{method:'POST',body:JSON.stringify({decision,digest:item.record.digest})});
-            item.sending=false;paint(item,record);
+            const record=await call('/'+item.record.id+'/decision',{method:'POST',body:JSON.stringify({decision,digest:item.record.digest,...(decision==='approve'&&item.range?.value()?{range:item.range.value()}:{})})});
+            item.sending=false;item.rangeError=record.range_error;paint(item,record);
         }catch(err){
             // 通信が切れた場合は決定が届いた可能性がある。状態を読み直して示す。
             item.sending=false;item.note.dataset.error='決定できませんでした: '+err.message;
@@ -114,10 +133,74 @@ const Approvals=(()=>{
         refresh();
     }
     function sync(){if(host)host.hidden=![...cards.values()].some(item=>!item.closed);options.onChange?.([...cards.values()].filter(i=>i.record.status==='pending').length)}
+    // --- まとめて許可している操作の一覧（§93） ---
+    const rangeCall=(path,opts)=>call(path,opts,false,'approval-ranges');
+    function rangeLeft(row){
+        const r=row.range,left=Math.max(0,Math.ceil((row.until-Date.now())/60000));
+        row.state.textContent=(r.active?left>=60?'あと'+Math.floor(left/60)+'時間'+left%60+'分':'あと'+left+'分':r.reason)+'・'+r.uses+'回使用';
+    }
+    function rangeRow(range){
+        const title=TOOL_LABELS[range.tool]||range.tool,node=el('section',null,'approvalRangeRow'),head=el('div',null,'approvalHead'),state=el('span',null,'approvalState'),
+            note=el('p',null,'approvalNote'),actions=el('div',null,'approvalActions'),used=el('details'),list=el('div');
+        note.setAttribute('role','status');head.append(el('strong',title),state);
+        const row={range,node,state,actions,until:0};
+        const button=(text,label,run)=>{
+            const b=el('button',text);b.type='button';b.setAttribute('aria-label','「'+title+'」の許可'+label);
+            b.onclick=async()=>{
+                for(const x of actions.children)x.disabled=true;note.textContent='';
+                try{paintRange(row,await run())}catch(err){note.textContent='「'+text+'」ができませんでした: '+err.message}
+                for(const x of actions.children)x.disabled=false;
+            };
+            actions.append(b);
+        };
+        const change=span=>()=>rangeCall('/'+range.id,{method:'POST',body:JSON.stringify({range:span})});
+        button('今から1時間にする','を、今から1時間にする',change('hour'));button('今日の終わりまでにする','を、今日の終わりまでにする',change('today'));
+        button('やめる','をやめる',()=>rangeCall('/'+range.id,{method:'DELETE'}));
+        used.append(el('summary','実行した操作を見る'),list);
+        used.ontoggle=async()=>{
+            if(!used.open)return;
+            list.replaceChildren(el('p','読み込み中…'));
+            try{
+                const data=await rangeCall('/'+range.id);
+                list.replaceChildren(...(data.requests.length?data.requests.map(r=>{
+                    const one=el('details'),body=el('pre',[...rows(r).map(([k,v])=>FIELD_LABELS[k]+': '+fieldText(v)),r.reason?'理由: '+r.reason:'',r.result!=null?'結果:\n'+JSON.stringify(r.result,null,2):''].filter(Boolean).join('\n'));
+                    body.tabIndex=0;body.setAttribute('aria-label',title+'の内容（スクロール可能）');
+                    one.append(el('summary',new Date(r.created*1000).toLocaleTimeString('ja-JP')+' '+r.status_label),body);return one;
+                }):[el('p','まだありません。')]));
+            }catch(err){list.replaceChildren(el('p','読み込めませんでした: '+err.message))}
+        };
+        node.append(head,el('p',targetText(range.target)+'（'+sourceText(range.entry,range.shared)+'）'),note,actions,used);
+        return row;
+    }
+    function paintRange(row,range){row.range=range;row.until=Date.now()+range.remaining_seconds*1000;row.actions.hidden=!range.can_change;rangeLeft(row)}
+    function clearRanges(){rangeTicket++;rangeRows.clear();if(rangeBox){rangeBox.hidden=true;rangeBox.querySelectorAll('.approvalRangeRow').forEach(x=>x.remove())}}
+    async function refreshRanges(chat){
+        if(!rangeBox||rangeOff)return;
+        const mine=++rangeTicket;let data;
+        try{data=await rangeCall(chat?'?chat_id='+encodeURIComponent(chat):'');if(!Array.isArray(data.ranges))throw Error('一覧を読み取れませんでした')}
+        catch(err){
+            // この機能の無い版のサーバーには、聞き続けない。
+            if(err.status===404)rangeOff=true;
+            else if(mine===rangeTicket&&rangeRows.size&&![401,403].includes(err.status))rangeBox.firstChild.textContent='まとめて許可している操作（最新の状態を取得できません）';
+            return;
+        }
+        if(mine!==rangeTicket)return;
+        const seen=new Set(data.ranges.map(r=>r.id));
+        for(const [id,row] of rangeRows)if(!seen.has(id)){row.node.remove();rangeRows.delete(id)}
+        for(const range of data.ranges){
+            let row=rangeRows.get(range.id);
+            if(!row){row=rangeRow(range);rangeRows.set(range.id,row);rangeBox.append(row.node)}
+            paintRange(row,range);
+        }
+        const active=data.ranges.filter(r=>r.active).length;
+        rangeBox.firstChild.textContent=active?'まとめて許可している操作：'+active+'件':'終わった「まとめて」の許可';
+        rangeBox.hidden=!data.ranges.length;
+    }
     async function refresh(){
         if(!host)return;
         const mine=++ticket,chat=options.chatId?options.chatId():undefined;
         if(options.chatId&&!chat){reset();return}
+        refreshRanges(chat);
         let data;
         try{
             data=await call('?limit=50'+(chat?'&chat_id='+encodeURIComponent(chat):''));
@@ -138,13 +221,16 @@ const Approvals=(()=>{
         }
         sync();
     }
-    function reset(){ticket++;cards.clear();if(host){host.replaceChildren();sync()}}
+    function reset(){ticket++;cards.clear();clearRanges();if(host){host.replaceChildren();sync()}}
     function mount(target,opts){
         host=target;options={keyHeaders:()=>({}),...opts};
-        timer=setInterval(()=>{for(const item of cards.values())tick(item)},1000);
+        // 一覧は承認待ちの隣に置く。承認待ちが無いときも見えるよう、中には入れない。
+        rangeBox=el('details',null,'approvalRanges');rangeBox.append(el('summary'));rangeBox.hidden=true;rangeBox.open=!!options.always;
+        (options.rangesAfter||host).after(rangeBox);
+        timer=setInterval(()=>{for(const item of cards.values())tick(item);for(const row of rangeRows.values())rangeLeft(row)},1000);
         // 未決・実行中がある間だけ短い間隔で読む。開発画面はMCPからの
         // 要求を見つける必要があるので、常に読む（always）。
-        setInterval(()=>{if(!document.hidden&&(options.always||[...cards.values()].some(i=>OPEN.includes(i.record.status))))refresh()},3000);
+        setInterval(()=>{if(!document.hidden&&(options.always||[...cards.values()].some(i=>OPEN.includes(i.record.status))||[...rangeRows.values()].some(r=>r.range.active)))refresh()},3000);
         document.addEventListener('visibilitychange',()=>{if(!document.hidden)refresh()});
         refresh();
     }

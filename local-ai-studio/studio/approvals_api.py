@@ -41,10 +41,45 @@ def install_approvals(app, service):
         try:
             record = await LANES.run(
                 'control', '承認の決定', service.decide, request_id,
-                p.get('decision'), p.get('digest'), principal(request))
+                p.get('decision'), p.get('digest'), principal(request),
+                p.get('range'))
         except ApprovalError as e:
             fail(e)
         if record['status'] == 'approved':
             # 長い操作でも応答を待たせない。結果は詳細APIで読む。
             service.start(request_id)
         return record
+
+    # まとめての許可（§93）。一覧は見える人だけ、変更はログインした本人だけ。
+    @app.get('/api/v1/dev/approval-ranges')
+    @off_loop('control', 'まとめての許可の一覧')
+    def approval_ranges(request: Request, chat_id: str | None = None):
+        return {'ranges': service.list_ranges(
+            request_scope(request), principal(request), chat_id)}
+
+    @app.get('/api/v1/dev/approval-ranges/{range_id}')
+    @off_loop('control', 'まとめての許可の照会')
+    def approval_range(request: Request, range_id: str):
+        try:
+            return service.range_detail(range_id, request_scope(request),
+                                        principal(request))
+        except ApprovalError as e:
+            fail(e)
+
+    @app.post('/api/v1/dev/approval-ranges/{range_id}')
+    async def approval_range_change(request: Request, range_id: str, p: dict):
+        try:
+            return await LANES.run('control', 'まとめての許可の変更',
+                                   service.change_range, range_id,
+                                   p.get('range'), principal(request))
+        except ApprovalError as e:
+            fail(e)
+
+    @app.delete('/api/v1/dev/approval-ranges/{range_id}')
+    async def approval_range_stop(request: Request, range_id: str):
+        try:
+            return await LANES.run('control', 'まとめての許可の停止',
+                                   service.change_range, range_id, 'stop',
+                                   principal(request))
+        except ApprovalError as e:
+            fail(e)

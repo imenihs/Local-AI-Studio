@@ -9,7 +9,26 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from .user_auth import INDIVIDUAL_KINDS
+
 _approved = ContextVar('approved_operations', default=frozenset())
+
+
+class ApprovalError(ValueError):
+    """承認窓口の明示エラー。code と HTTP 状態を呼び出し側へ渡す。"""
+
+    def __init__(self, status, code, message):
+        super().__init__(message)
+        self.status = status
+        self.code = code
+
+
+def is_human_session(principal):
+    """本人のログインセッションか。共有キー・MCPキーは含めない。"""
+    return (isinstance(principal, dict)
+            and principal.get('kind') in INDIVIDUAL_KINDS
+            and isinstance(principal.get('user_id'), str)
+            and bool(principal.get('user_id')))
 
 
 class ApprovalNeeded(ValueError):
