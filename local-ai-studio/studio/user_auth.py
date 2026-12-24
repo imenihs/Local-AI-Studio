@@ -70,6 +70,7 @@ from fastapi.responses import JSONResponse
 
 from .access_audit import AccessAudit, WRITE_FAILED, request_by
 from .auth_errors import UserAuthError
+from .connections import ConnectionMixin
 from .invitations import InvitationMixin
 from .login_limiter import LoginLimiter
 from .primary_admin import PrimaryAdminMixin
@@ -86,7 +87,7 @@ ROLES = tuple(ROLE_CATEGORIES)
 # 開発の資源を割り当てられるロール。
 DEV_ROLES = frozenset(r for r, c in ROLE_CATEGORIES.items() if 'dev' in c)
 # 自分の情報とパスワード変更。どの機能を使う人にも要る。
-SELF_PATHS = ('/api/auth/me', '/api/auth/password')
+SELF_PATHS = ('/api/auth/me', '/api/auth/password', '/api/auth/connections')
 # ユーザ名は識別子として安全な文字だけに限る（登録名の既存規則と同じ）。
 _USERNAME = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
 SESSION_COOKIE = 'localai_user_session'
@@ -160,7 +161,7 @@ def required_category(path):
         # ただし末尾スラッシュだけの通常経路もここに落ちる（admin必須で安全側）。
         return 'admin'
     # 認証系: 自分の情報・パスワード変更は全ロール可、ユーザ管理は設定系。
-    if path in SELF_PATHS:
+    if is_self_path(path):
         return 'chat'
     if path in ('/api/auth/users', '/api/auth/invitations') or path.startswith(
             ('/api/auth/users/', '/api/auth/invitations/')):
@@ -224,9 +225,14 @@ def required_category(path):
     return 'admin'
 
 
+def is_self_path(path):
+    """だれでも、自分のことにだけ使える経路かどうか。"""
+    return path in SELF_PATHS or path.startswith('/api/auth/connections/')
+
+
 def role_allows(role, path):
     """ロールがその経路へアクセスできるかどうか。"""
-    if path in SELF_PATHS:
+    if is_self_path(path):
         return role in ROLE_CATEGORIES
     return required_category(path) in ROLE_CATEGORIES.get(role, frozenset())
 
@@ -289,6 +295,9 @@ def is_admin_session(principal):
 # 主体を区別できない場合は fail closed（拒否）に倒す。
 INDIVIDUAL_KINDS = frozenset({'user', 'gateway_user'})
 SHARED_KINDS = frozenset({'api_key', 'mcp_key', 'gateway_key'})
+# 本人がログインしてつないだ外のAI（§91）。/mcp だけで使い、作業の持ち主は
+# その人になる。本人のログインではないので、INDIVIDUAL_KINDS には入れない。
+CONNECTED_KIND = 'connected_ai'
 # 渡すと共有資格そのものになる発行・配布経路（IDE接続キー、ログインコード）。
 SHARED_CREDENTIAL_PATHS = frozenset(
     {'/api/continue-config', '/api/remote-login-code'})
@@ -419,7 +428,7 @@ def forbidden_payload(code=None, role=None, required=None):
         'contact_admin', role=role, required=required, required_label=label)
 
 
-class UserStore(PrimaryAdminMixin, InvitationMixin):
+class UserStore(PrimaryAdminMixin, InvitationMixin, ConnectionMixin):
     """ユーザとセッションの保存（chats.sqlite3 内の auth_* テーブル）。
 
     db_factory は sqlite3 接続（row_factory=Row）を返す呼び出し可能オブジェクト。
@@ -435,6 +444,7 @@ class UserStore(PrimaryAdminMixin, InvitationMixin):
             self.audit.create_table(c)
             self._create_primary_table(c)
             self._create_invitation_table(c)
+            self._create_connection_table(c)
             c.executescript(
                 'CREATE TABLE IF NOT EXISTS auth_users('
                 ' username TEXT PRIMARY KEY, password_hash TEXT NOT NULL,'
@@ -548,6 +558,18 @@ class UserStore(PrimaryAdminMixin, InvitationMixin):
         user = self.get_user(username)
         return user if user and not user['disabled'] else None
 
+    # 外のAIをつなげるのは、開発の権限がある人だけ（§91）。
+    connection_roles = DEV_ROLES
+
+    def credential_stamp(self, username):
+        """今の資格の印。パスワードの変更や同名の再登録で変わる。"""
+        with closing(self.db_factory()) as c:
+            row = c.execute('SELECT user_id,password_hash FROM auth_users'
+                            ' WHERE username=? AND disabled=0',
+                            (username,)).fetchone()
+        return hashlib.sha256('\0'.join(tuple(row)).encode()).hexdigest() \
+            if row else None
+
     def verify_credentials(self, username, password):
         """資格照合。成功時は公開ユーザ情報、失敗時は None（理由は区別しない）。"""
         with closing(self.db_factory()) as c:
@@ -646,6 +668,8 @@ class UserStore(PrimaryAdminMixin, InvitationMixin):
         self._settle_primary(c)
         # 権限変更と旧セッション失効を同じ接続で確定する。
         c.execute('DELETE FROM auth_sessions WHERE username=?', (username,))
+        if password_hash is not None or disabled:
+            self._drop_connections(c, row['user_id'])
         changes = [text for text, on in (
             (f"ロール: {row['role']} → {role}",
              role is not None and role != row['role']),
@@ -679,6 +703,7 @@ class UserStore(PrimaryAdminMixin, InvitationMixin):
         self._guard_primary(c, row, action='削除')
         self._guard_last_admin(c, username, removing_admin=True, action='削除')
         c.execute('DELETE FROM auth_sessions WHERE username=?', (username,))
+        self._drop_connections(c, row['user_id'])
         c.execute('DELETE FROM auth_users WHERE username=?', (username,))
         self.audit.write(c, 'user_deleted', target=username, by=by)
         return {'username': username, 'deleted': True}

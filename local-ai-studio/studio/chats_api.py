@@ -68,6 +68,7 @@ def install(S):
             ('index-run.js', 'application/javascript'),
             ('index-ui.js', 'application/javascript'),
             ('index-invite.js', 'application/javascript'),
+            ('index-connections.js', 'application/javascript'),
             ('index-render.js', 'application/javascript'),
             ('index-handlers.js', 'application/javascript')):
         S.app.get('/assets/'+_asset)(_make_serve(_asset, _media))

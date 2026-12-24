@@ -37,6 +37,9 @@ def principal_ids_for(principal):
     kind = principal.get('kind')
     if kind in ('user', 'gateway_user') and principal.get('user_id'):
         return ['user:' + str(principal['user_id'])]
+    if kind == 'connected_ai' and principal.get('user_id'):
+        # 本人がつないだAI。その人への制限と「つないだAI」への制限の両方が効く。
+        return ['user:' + str(principal['user_id']), 'service:mcp_key']
     if kind in ('mcp_key', 'api_key', 'gateway_key'):
         return ['service:' + kind]
     return []

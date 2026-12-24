@@ -103,7 +103,7 @@ S.user_store = user_auth.UserStore(db)
 # 署名付きユーザ申告を含む）の場合だけ許可する（integration.py）。
 PUBLIC_PAGES = ('/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/invite', '/static/invite.js', '/static/invite.css',
-                '/assets/index-invite.js',
+                '/assets/index-invite.js', '/assets/index-connections.js',
                 '/assets/index.css',
                 '/assets/index-components.css',
                 '/assets/index-accessibility.css',
@@ -187,6 +187,23 @@ async def protect(request: Request, call_next):
     mcp_key = os.environ.get('LOCALAI_MCP_API_KEY', '')
     if (path == '/mcp' and mcp_key
             and hmac.compare_digest(authorization, 'Bearer ' + mcp_key)):
+        person = request.headers.get(user_auth.USER_HEADER, '')
+        if person:
+            # 本人のログインでつないだ外のAI（§91）。申告には中継だけが持つ
+            # APIキーの署名を要求する。MCPキーでは、他人を名乗れない。
+            owner = S.user_store.get_principal_user(person) \
+                if user_auth.verify_user_header(
+                    S.API_KEY, person,
+                    request.headers.get(user_auth.USER_TS_HEADER, ''),
+                    request.headers.get(user_auth.USER_SIG_HEADER, '')) \
+                else None
+            if owner is None or owner['role'] not in user_auth.DEV_ROLES:
+                return finish(JSONResponse(user_auth.unauthorized_payload(
+                    'INVALID_CREDENTIALS'), 401))
+            request.state.principal = {
+                'kind': user_auth.CONNECTED_KIND, 'username': person,
+                'user_id': owner['user_id'], 'role': owner['role']}
+            return await run()
         # 共有資格は admin 相当（全データ可、新規作成は所有者なし）。
         request.state.principal = {'kind': 'mcp_key', 'username': None,
                                    'user_id': None, 'role': 'admin'}

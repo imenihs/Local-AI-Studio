@@ -86,7 +86,8 @@ class Workflows:
     # ワークフロー全体の受付。段階数・同時実行数・総量に上限を置き、
     # 全段階が単一ワークスペースであることを要求する（親候補の
     # 引き継ぎ先が途中で変わると基準管理が破綻するため）。
-    def submit(self, request):
+    def submit(self, request, owner_id=None):
+        # owner_id は認証済みの主体から渡す（§91）。本文からは受け取らない。
         if not self.jobs.config.get('development',{}).get('enabled',False):raise ValueError('Development disabled locally')
         if not isinstance(request,dict) or set(request)-{'title','steps','parent_job_id','instruction_decisions'}:raise ValueError('Invalid workflow fields')
         title=request.get('title');steps=request.get('steps')
@@ -127,6 +128,7 @@ class Workflows:
         # 親候補が指定された場合は投入時点で検証し、引き継げない候補を
         # 抱えたまま段階実行へ進まないようにする。
         if parent:self.jobs.parent(parent,self.jobs.workspace_root(workspace))
+        if owner_id:request={**request,'owner_id':owner_id}
         id=uuid.uuid4().hex;now=time.time()
         state={'index':0,'parent_job_id':parent,'stages':[{'status':'pending','attempts':[],'next_attempt':0} for _ in steps]}
         with admission(self._admission,'開発計画'):
@@ -244,7 +246,7 @@ class Workflows:
                     # 無期限に隠れて待ち続けると、止まった理由が見えなくなる。
                     until=time.monotonic()+60
                     while True:
-                        try:job=self.jobs.submit(main);break
+                        try:job=self.jobs.submit(main,owner_id=req.get('owner_id'),reserve=False);break
                         except ValueError as e:
                             if str(e)!='Development queue full' or time.monotonic()>=until:raise
                             stage['status']='waiting_queue';self._save(id,state);await asyncio.sleep(1)

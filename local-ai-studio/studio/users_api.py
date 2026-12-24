@@ -11,7 +11,7 @@ from fastapi import HTTPException, Request
 
 from .access_audit import request_by
 from .capability_registry import require_operation_switch
-from .user_auth import ROLES, UserAuthError, origin_ok
+from .user_auth import INDIVIDUAL_KINDS, ROLES, UserAuthError, origin_ok
 
 
 def install(S, store, principal, write_failed):
@@ -96,6 +96,30 @@ def install(S, store, principal, write_failed):
     def users_delete(username: str, request: Request):
         return managed(request, 'user_deleted', username,
                        lambda by: store.delete_user(username, by))
+
+    # 外のAIの接続（§91）。本人が自分の分だけを見て、切れる。公開URLからも使う。
+    def connected_person(request):
+        who = principal(request)
+        if who.get('kind') not in INDIVIDUAL_KINDS or not who.get('user_id'):
+            raise HTTPException(403, 'ユーザー名とパスワードでログインした人'
+                                     'だけが使えます')
+        return who['user_id']
+
+    @S.app.get('/api/auth/connections')
+    def connections_list(request: Request):
+        return {'connections': store.list_connections(
+            connected_person(request))}
+
+    @S.app.delete('/api/auth/connections/{connection_id}')
+    def connections_revoke(connection_id: str, request: Request):
+        user_id = connected_person(request)
+        try:
+            return store.revoke_connection(user_id, connection_id,
+                                           request_by(request))
+        except UserAuthError as e:
+            raise HTTPException(404, str(e)) from None
+        except sqlite3.Error as e:
+            raise write_failed(e) from None
 
     @S.app.get('/api/auth/invitations')
     def invitations_list(request: Request):

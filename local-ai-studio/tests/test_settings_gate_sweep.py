@@ -47,6 +47,8 @@ LOGIN_ONLY = {
 # 設定ではない操作。操作ごとの許可・所有者・承認で守る。
 OPERATIONS = (
     r'/api/auth/(login|logout|password)', r'/api/chats?(/.*)?',
+    # 本人が、自分のつないだ外のAIを切る操作。外出先からも切れるようにする。
+    r'/api/auth/connections/\{connection_id\}',
     r'/api/projects(/.*)?', r'/api/render', r'/api/v1/tasks(/.*)?',
     r'/api/v1/agent/.*', r'/api/v1/(delegate|verify|vram/benchmark)',
     r'/api/v1/dev/(read-source|workflows(/.*)?)',

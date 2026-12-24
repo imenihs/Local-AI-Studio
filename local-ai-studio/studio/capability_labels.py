@@ -69,7 +69,7 @@ OPERATIONS = {
 }
 
 SERVICES = {
-    'service:mcp_key': 'MCPの共有キー（つないだAI）',
+    'service:mcp_key': 'つないだAI（MCP）',
     'service:api_key': 'StudioのAPIキー（スクリプトやこのPCの道具）',
     'service:gateway_key': '外からのキーログイン（中継）',
 }

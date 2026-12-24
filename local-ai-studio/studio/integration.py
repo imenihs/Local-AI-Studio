@@ -38,6 +38,7 @@ from .chat_agent import ChatAgentTools
 from .ownership import SHARED, request_scope
 from .approvals import ApprovalService, readable, target_state
 from .approvals_api import install_approvals
+from .mcp_person import McpCaller
 from .user_auth import DEV_ROLES, is_admin_session
 from .resource_grants_api import install_resource_grants
 from .context import ceiling
@@ -756,9 +757,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     @app.get('/mcp')
     async def mcp_get():return Response(status_code=405)
     # MCPの対象確定と共通判定。承認後の実行でも同じ判定をやり直す（§72）。
-    def _mcp_authorize(name,args):
+    def _mcp_authorize(name,args,caller):
         known,known_error=remote.agent_resource_ids()
         args=_resolve_args(name,args)
+        caller.check(name,args)
         resources=_agent_resources(name,args,known,known_error)
         if name in JOB_ID_ALIASES:
             resources+=_job_resource_ids(args.get('id'),args.get('overrides') if name=='retry_development_job' else None)
@@ -772,17 +774,17 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 確認付き許可の操作をMCPから呼んだときは、実行せず承認要求を返す。
     # 決定は管理者のログインセッションだけが行える（approvals_api.py）。
     # 対象の状態を調べるのにgitを動かすため、実行枠で呼ぶ。
-    def _mcp_approval(name,args,resources,decision):
+    def _mcp_approval(name,args,resources,decision,caller):
         # confirm は「うっかり実行」を防ぐ引数で、依頼側が付けても承認には
         # ならない。人が承認した後は満たされたものとして扱う。
         own_confirm=any(t['name']==name and 'confirm' in t['inputSchema'].get('properties',{}) for t in tools)
         args={k:v for k,v in args.items() if k!='confirm'}
         async def run(_state):
-            again,_,latest=await LANES.run('work',name,_mcp_authorize,name,args)
+            again,_,latest=await LANES.run('work',name,_mcp_authorize,name,args,caller)
             if _hard_block(latest) and not latest['allowed']:raise ValueError('共通判定で停止: '+'; '.join(latest['reasons']))
-            return await _mcp_call(name,{**again,'confirm':True} if own_confirm else again)
+            return await _mcp_call(name,{**again,'confirm':True} if own_confirm else again,caller)
         preview=target_state(name,args,jobs,git_for)[1]
-        record=approvals.request(entry='mcp',scope=SHARED,tool=name,args=args,
+        record=approvals.request(entry='mcp',scope=caller.scope,tool=name,args=args,
             summary={'tool':name,'args':{k:v for k,v in args.items() if isinstance(v,(str,int,float,bool))},'arg_keys':sorted(args)},
             run=run,operation_id=decision['operation_id'],resources=resources,
             state=lambda:target_state(name,args,jobs,git_for)[0],
@@ -790,19 +792,19 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return {'status':'confirmation_required' if record['status'] in ('pending','approved','running') else record['status'],
                 'approval_request_id':record['id'],'approval_status':record['status'],'summary':record['summary'],
                 'expires_in_seconds':record.get('expires_in_seconds'),
-                'instruction':'Not executed. This operation needs approval by a signed-in administrator in the Studio development page (/dev, section 承認待ち). '
+                'instruction':'Not executed. This operation needs approval by '+('the person who connected this app, signed in' if caller.owner_id else 'a signed-in administrator')+' in the Studio development page (/dev, section 承認待ち). '
                               'Once approved, the server runs exactly this call once; do not resend it. Poll get_approval_request with approval_request_id for the state and result. confirm=true does not approve it.'}
     # MCPツールの実処理（§73）。判定を済ませてから呼ぶこと。
     # 同期ツールは実行枠のスレッドで動かし、戻らなくても他の要求を止めない。
-    def _mcp_sync(name,args):
+    def _mcp_sync(name,args,caller):
         if name=='list_delegation_sessions':result=list_delegation_sessions(args.get('limit',20),args.get('status'),hidden=_hidden())
         elif name=='get_delegation_session':result=get_delegation_session(args.get('session_id'))
         elif name=='list_work_sessions':result=list_work_sessions(args.get('limit',20),args.get('status'),hidden=_hidden())
         elif name=='get_work_session':result=get_work_session(args.get('work_session_id'))
         elif name=='reject_delegation_session':result=reject_delegation_session(args.get('session_id'),args.get('category'),args.get('text'))
         elif name=='record_delegation_outcome':result=record_delegation_outcome(args.get('session_id'),args.get('outcome'),args.get('reason'))
-        elif name=='submit_development_job':result=jobs.submit(args)
-        elif name=='submit_supervisor_patch':result=jobs.submit({**args,'mode':'deterministic_patch'})
+        elif name=='submit_development_job':result=jobs.submit(args,**caller.owner)
+        elif name=='submit_supervisor_patch':result=jobs.submit({**args,'mode':'deterministic_patch'},**caller.owner)
         elif name=='get_development_job':result=jobs.get(args['id'])
         elif name=='get_development_diff':result=jobs.diff(args['id'],args.get('offset',0),args.get('limit',12000))
         elif name=='list_workspace_files':result=jobs.workspace_files(args.get('workspace','self'),args.get('cursor'),args.get('limit',500))
@@ -810,13 +812,13 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='run_isolated_command':result=isolated.run(args.get('workspace','self'),args.get('command'),args.get('paths'),args.get('timeout_seconds'))
         elif name=='read_workspace_source':result=jobs.read_source(args.get('workspace','self'),args.get('file'),args.get('start',1),args.get('end',120))
         elif name=='cancel_development_job':result=jobs.cancel(args['id'])
-        elif name=='list_development_jobs':result=jobs.list(args.get('limit',30),args.get('offset',0),args.get('status'),args.get('q'),hidden=_hidden())
+        elif name=='list_development_jobs':result=jobs.list(args.get('limit',30),args.get('offset',0),args.get('status'),args.get('q'),owner_id=caller.only_owner,hidden=_hidden())
         elif name=='get_development_events':result=jobs.events(args['id'],args.get('after',0),args.get('limit',100))
         elif name=='read_candidate_source':result=jobs.candidate_source(args['id'],args['file'],args.get('start',1),args.get('end',120))
         elif name=='retry_development_job':result=jobs.retry(args['id'],args.get('overrides'))
         elif name=='get_development_health':result=health()
         elif name=='studio_status':result=control.status()
-        elif name=='get_approval_request':result=approvals.get(args.get('approval_request_id'),SHARED)
+        elif name=='get_approval_request':result=approvals.get(args.get('approval_request_id'),caller.scope)
         elif name=='studio_restart':result=control.request_restart(args.get('force',False),args.get('reason'),args.get('scope','app'))
         elif name=='git_status':result=git_for(args.get('workspace')).status()
         elif name=='git_log':result=git_for(args.get('workspace')).log(args.get('limit',20),args.get('path'))
@@ -825,7 +827,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='git_fetch':result=git_for(args.get('workspace')).fetch()
         elif name=='git_pull':result=git_for(args.get('workspace')).pull()
         elif name=='git_push':result=git_for(args.get('workspace')).push(args.get('confirm',False),args.get('expected_head'))
-        elif name=='submit_development_workflow':result=workflows.submit(args)
+        elif name=='submit_development_workflow':result=workflows.submit(args,caller.owner_id)
         elif name=='list_development_workflows':result=workflows.list(args.get('limit',30),args.get('offset',0),hidden=_hidden())
         elif name=='get_development_workflow':result=workflows.get(args['id'])
         elif name=='resume_development_workflow':result=workflows.resume(args['id'])
@@ -847,7 +849,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         else:raise ValueError('Unknown tool')
         return result
     # 生成・外部取得を待つツールだけをループ上で動かす。
-    async def _mcp_call(name,args):
+    async def _mcp_call(name,args,caller):
         if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False))
         elif name=='continue_work_session':result=await continue_work_session(args.get('work_session_id'),args.get('prompt'),role=args.get('role'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),output_format=args.get('output_format','prose'),previous_outcome=args.get('previous_outcome'),previous_outcome_reason=args.get('previous_outcome_reason'))
         elif name=='cancel_delegation_session':result=await cancel_delegation_session(args.get('session_id'))
@@ -858,7 +860,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='fetch_url_raw':result=await web_raw(args)
         elif name=='get_vram_policy':result=await refresh_policy()
         elif name=='benchmark_vram':result=await benchmark(args)
-        else:result=await LANES.run(mcp_lane(name),name,_mcp_sync,name,args,limit=mcp_limit(name))
+        else:result=await LANES.run(mcp_lane(name),name,_mcp_sync,name,args,caller,limit=mcp_limit(name))
         return result
     @app.post('/mcp')
     # MCP入口。認証は既存のBearerミドルウェアが担い、ここではOrigin確認、
@@ -881,7 +883,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             version=params.get('protocolVersion');version=version if version in ('2025-03-26','2025-06-18','2025-11-25') else '2025-06-18'
             return reply({'protocolVersion':version,'capabilities':{'tools':{'listChanged':False}},'serverInfo':{'name':'Local AI Studio','version':APP_VERSION}})
         if method=='ping':return reply({})
-        if method=='tools/list':return reply({'tools':tools})
+        caller=McpCaller(getattr(request.state,'principal',None),jobs,grants)
+        if method=='tools/list':return reply({'tools':caller.tools(tools)})
         if method=='tools/call':
             name=params.get('name');args=params.get('arguments') or {};error=False
             # 実行中ツールを停止監視へ登録する。ループが止まったとき、どの
@@ -903,10 +906,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
                 # §63: ジョブID入口はジョブ記録から資源を解決する。
                 # 未知・壊れた記録では導出せず従来エラー経路のまま。
                 # 判定もDBと登録情報を読むため、ツールと同じ枠で動かす（§73）。
-                args,_resources,_decision=await LANES.run(mcp_lane(name),name,_mcp_authorize,name,args)
+                args,_resources,_decision=await LANES.run(mcp_lane(name),name,_mcp_authorize,name,args,caller)
                 if _decision['enforcement']=='common' and not _decision['allowed'] and _hard_block(_decision):raise ValueError('共通判定で停止: '+'; '.join(_decision['reasons']))
-                if _decision['confirmation_required'] and not _hard_block(_decision):result=await LANES.run('work',name,_mcp_approval,name,args,_resources,_decision,limit=EXTERNAL_SECONDS)
-                else:result=await _mcp_call(name,args)
+                if _decision['confirmation_required'] and not _hard_block(_decision):result=await LANES.run('work',name,_mcp_approval,name,args,_resources,_decision,caller,limit=EXTERNAL_SECONDS)
+                else:result=await _mcp_call(name,args,caller)
             # 例外は秘匿処理（clean）を通してから返す。エラーメッセージ経由で
             # 鍵や本文が外部へ漏れる経路を塞ぎ、長さにも上限を置く。
             except DelegateFailure as e:result=_delegate_failure_result(e);error=True

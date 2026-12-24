@@ -74,6 +74,8 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
         self.task = ok(c.post('/api/v1/tasks', json={
             **CHAT_BODY, 'chat_id': self.chat}))['id']
         self.session = ok(self.delegate(c, MARK))['session_id']
+        self.connection = self.m.S.user_store.create_connection(
+            'worker', 'ChatGPT')
         self.job = 'job-' + uuid.uuid4().hex
         with self.m.db() as conn:
             conn.execute(
@@ -96,7 +98,8 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
                     return ident
         found = {'aid': self.attachment, 'run_id': self.run_id,
                  'request_id': self.job, 'job_id': self.job,
-                 'session_id': self.session}.get(name)
+                 'session_id': self.session,
+                 'connection_id': self.connection}.get(name)
         if found is None and not path.startswith(ADMIN_ONLY + AGENT_ONLY):
             self.fail(f'{path} の {name} に渡すIDを value() に足すこと')
         return found or 'someone-elses-id'
@@ -131,7 +134,8 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
                 f'{base}/attachments/{self.attachment}/download',
                 '/api/v1/tasks/' + self.task, '/api/v1/dev/jobs',
                 '/api/v1/dev/jobs/' + self.job, '/api/v1/dev/delegations',
-                '/api/v1/dev/delegations/' + self.session]
+                '/api/v1/dev/delegations/' + self.session,
+                '/api/auth/connections']
         found = {}
         for url in urls:
             reply = c.get(url)

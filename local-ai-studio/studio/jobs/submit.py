@@ -31,12 +31,15 @@ class JobSubmitMixin:
         row=self.get(id)
         if row['status'] not in ('failed','cancelled','interrupted'):raise ValueError('Only terminal unsuccessful jobs may be retried')
         req=self.raw_request(id);req['files']=[n for n in req['files'] if n not in req.get('new_files',[])];req.pop('base_hashes',None);req.pop('client_request_id',None)
+        # 持ち主は元の記録から取り、上書きを混ぜる前に外す。上書きに書いてあれば、
+        # 知らない項目として submit が断る。
+        owner_id=req.pop('owner_id',None);reserve=not req.pop('owner_unreserved',False)
         if overrides is not None:
             if not isinstance(overrides,dict):raise ValueError('Expected override object')
             req.update(overrides)
             if req.get('mode') not in PATCH_MODES:req.pop('patches',None);req.pop('deleted_files',None)
         req['retry_of']=id
-        return self.submit(req,owner_id=req.get('owner_id'))
+        return self.submit(req,owner_id=owner_id,reserve=reserve)
     # 実行タスクを作り、同時に実行中一覧へ載せる。受付は実行枠の
     # スレッドで動くため、タスク生成だけを元のループへ頼む（§73）。
     def _start(self,id,root,request):
@@ -82,11 +85,13 @@ class JobSubmitMixin:
     # 受付時の検証をここに集約する。実行開始後に前提不足で落ちるより、
     # 投入時点で弾く方が安全で、キューや候補も汚れない。
     # 未知フィールドの拒否は、権限や対象範囲を広げる項目の混入を防ぐため。
-    def submit(self,request,owner_id=None):
+    def submit(self,request,owner_id=None,reserve=True):
         # owner_idは認証済み主体から渡す内部引数であり、リクエスト本文の
         # owner_idは未知フィールドとして拒否する（偽装防止）。指定時は
         # 対象workspaceの割当予約・ジョブ行・冪等キー・束縛を同一txで
         # 確定し、予約なしにキューへ登録しない。実行入口の解禁ではない。
+        # reserve=False は管理者がつないだ外のAI用（§91）。管理者は割当に
+        # 縛られないため、だれの作業かだけを残す。
         cfg=self.config.get('development',{})
         if not cfg.get('enabled',False):raise ValueError('Development disabled; enable locally in config.json')
         if not isinstance(request,dict):raise ValueError('Expected object')
@@ -130,6 +135,8 @@ class JobSubmitMixin:
         if len({n.casefold() for n in files+new_files+deleted})!=len(files)+len(new_files)+len(deleted):raise ValueError('Duplicate paths')
         parent_id=request.get('parent_job_id');parent_root=root;inherited={};plan_parent=None
         if parent_id is not None:
+            # 割り当てで動く人は、他人の候補を引き継げない。無い番号と同じに扱う。
+            if owner_id is not None and reserve and self.raw_request(parent_id).get('owner_id')!=owner_id:raise KeyError('Unknown job')
             plan_parent=self.parent_plan(parent_id,root,deterministic=deterministic,edit_files=files+deleted)
             parent_root=plan_parent['candidate'];inherited=plan_parent['files']
         inherit_set=set(plan_parent['inherit']) if plan_parent else set(inherited)
@@ -243,6 +250,8 @@ class JobSubmitMixin:
         if owner_id is not None:
             if not isinstance(owner_id,str) or not owner_id:raise ValueError('Invalid owner_id')
             request['owner_id']=owner_id
+            if not reserve:request['owner_unreserved']=True
+        reserve=reserve and owner_id is not None
         if key:request['client_request_id']=key
         id=uuid.uuid4().hex
         with admission(self.admission,'ジョブ'):
@@ -258,12 +267,12 @@ class JobSubmitMixin:
                     # ジョブだけが残る状態を作らない。同時投入の競合では
                     # 主キー制約が最後の防壁になる。
                     c.execute('BEGIN IMMEDIATE')
-                    if owner_id is not None:
+                    if reserve:
                         # grants実体はJobs初期化時に構築済み。tx内で新規構築すると
                         # 別接続のBEGIN IMMEDIATEが自txと競合しdatabase is lockedになる。
                         reservations=self.grants._reserve_in_tx(c,owner_id,[workspace],f'job:{id}')
                     c.execute('INSERT INTO dev_jobs VALUES (?,?,?,?,?,?,?,?)',(id,'queued','queued',json.dumps(request,ensure_ascii=False),None,None,time.time(),time.time()))
-                    if owner_id is not None:self.grants.bind_job_in_tx(c,owner_id,reservations,id)
+                    if reserve:self.grants.bind_job_in_tx(c,owner_id,reservations,id)
                     if key:c.execute('INSERT INTO dev_request_ids VALUES (?,?,?)',(key,fingerprint,id))
                     c.commit()
             except sqlite3.IntegrityError:

@@ -552,13 +552,15 @@ $('accountSettings').onclick=async()=>{
             accountText('権限カテゴリ：'+(me.categories||[]).map(k=>accountPermissionLabels[k]||k).join('、')),
             accountText('権限カテゴリがあっても、資源割当や接続方式によって操作は制限されます。')];
         if(typeof me.session_expires_at==='number')detail.push(accountText('セッション期限：'+new Date(me.session_expires_at*1000).toLocaleString('ja-JP')));
+        if(accountIndividual(me)&&typeof accountConnections==='function')detail.push(await accountConnections());
+        if(!modalOpenCurrent(ticket))return;
         if(me.kind!=='user'){accountReadonly('アカウント設定',[...detail,accountText('パスワード変更は設置PCまたは許可ネットワークからの直接ユーザーログインで行ってください。')]);return}
         const [a,currentPassword]=field('現在のパスワード','input',''),[b,newPassword]=field('新しいパスワード（8〜256文字）','input',''),[c,again]=field('新しいパスワード（確認）','input','');
         for(const [el,auto,hint] of [[currentPassword,'current-password','next'],[newPassword,'new-password','next'],[again,'new-password','go']]){el.type='password';el.autocomplete=auto;el.enterKeyHint=hint;el.required=true;el.maxLength=256}
         newPassword.minLength=again.minLength=8;
         const checkNewPassword=()=>{setFieldValidity(newPassword,newPassword.value&&newPassword.value.length<8?'新しいパスワードは8〜256文字です（現在'+newPassword.value.length+'文字）':'');setFieldValidity(again,again.value&&again.value!==newPassword.value?'新しいパスワード（確認）が一致しません。確認欄を入力し直してください':'')};
         newPassword.oninput=checkNewPassword;again.oninput=checkNewPassword;
-        show('アカウント設定',[...detail,a,b,c,accountText('保存すると他端末のセッションは失効します。')],async()=>{
+        show('アカウント設定',[...detail,a,b,c,accountText('保存すると、ほかの端末のログインと、つないだ外部アプリは切れます。')],async()=>{
             if(newPassword.value!==again.value){again.setAttribute('aria-invalid','true');throw Error('新しいパスワード（確認）が一致しません。確認欄を入力し直してください。')}again.removeAttribute('aria-invalid');
             updateSessionExpiry(await api('/api/auth/password',{method:'POST',body:JSON.stringify({current_password:currentPassword.value,new_password:newPassword.value})}));
             currentPassword.value=newPassword.value=again.value='';$('accountNotice').textContent='パスワードを変更しました。';

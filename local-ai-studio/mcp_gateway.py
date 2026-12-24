@@ -40,7 +40,7 @@ SESSION_AGE = 30 * 24 * 60 * 60
 # protect 許可リストと同じ列挙に保つこと）。
 PUBLIC_PAGES = {'/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/invite', '/static/invite.js', '/static/invite.css',
-                '/assets/index-invite.js',
+                '/assets/index-invite.js', '/assets/index-connections.js',
                 '/assets/index.css', '/assets/index-components.css',
                 '/assets/index-accessibility.css', '/assets/index-highlight.css',
                 '/assets/index-core.js', '/assets/index-history.js',
@@ -148,6 +148,21 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
     def not_recorded():
         return JSONResponse({'detail': WRITE_FAILED}, status_code=503, headers={'Cache-Control': 'no-store'})
 
+    def check_password(request, username, password, event):
+        """名前とパスワードの照合。ログインと外部アプリの許可で、失敗の数え方をそろえる。"""
+        sender = failure_limit.client_key(request)
+        name = audit.known(username)
+        if password_failures.locked(sender):
+            audit_refused(request, event, '失敗が続いたため受付を停止中', name, name, once=True)
+            return None, 429, 'ログイン失敗が続いたため、10分ほど受け付けを停止しています。'
+        user = user_store.verify_credentials(username, password)
+        if user is None:
+            password_failures.record(sender)
+            print(f'user login rejected; sender={sender}', file=sys.stderr, flush=True)
+            audit_refused(request, event, '利用者名かパスワードの違い、または無効化中', name, name)
+            return None, 401, 'ユーザ名かパスワードが違います。'
+        return user, 200, ''
+
     # ログインコード認証。長いWeb UIキーをスマホへ打たせず、ログイン済み画面が出す8桁・短命・
     # 使い切りコードで代用する。誤りは送信元ごとに数え、総当たりを一時停止する。
     def login_code_ok(request):
@@ -173,7 +188,11 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
     def unauthorized():
         return Response(status_code=401, headers={'WWW-Authenticate': 'Bearer', 'Cache-Control': 'no-store'})
 
-    def session_signature(payload):
+    # 利用者のセッションは、今のパスワードにも結び付ける。変更や無効化の後は、
+    # 前に配ったCookieを使えない（マルチユーザー設計 §7）。
+    def session_signature(payload, username=''):
+        if username:
+            payload += '\0' + str(user_store.credential_stamp(username) if user_store else None)
         return hmac.new(session_secret, payload.encode(), 'sha256').hexdigest()
 
     # Web UIセッションはサーバ側保存なしの署名付きCookie。期限と署名の両方を確認し、
@@ -187,7 +206,7 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
                 and bool(nonce)
                 and (not username or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,63}', username))
                 and 0 < int(expires) - int(time.time()) <= SESSION_AGE
-                and hmac.compare_digest(proof.encode(), session_signature(stamp).encode())):
+                and hmac.compare_digest(proof.encode(), session_signature(stamp, username).encode())):
             return None
         return username  # '' は Web UI キー／ログインコードのセッション
 
@@ -209,7 +228,8 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
 
     # Studioへの中継。本文は上限超過で即413とし、認証ヘッダは外部のものを捨ててStudio用キーへ
     # 差し替える。上流のタイムアウトは504、接続不能は502と、原因を切り分けられる形で返す。
-    async def relay(request, path, key, max_body, user=''):
+    # user_key は利用者の申告に使う署名鍵。省略時は key と同じ。
+    async def relay(request, path, key, max_body, user='', user_key=None):
         body = bytearray()
         async for chunk in request.stream():
             if len(body) + len(chunk) > max_body:
@@ -234,7 +254,7 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
             stamp = str(int(time.time()))
             headers['x-localai-user'] = user
             headers['x-localai-user-ts'] = stamp
-            headers['x-localai-user-sig'] = sign_user_header(key, user, stamp)
+            headers['x-localai-user-sig'] = sign_user_header(user_key or key, user, stamp)
         client = request.app.state.upstream
         url = upstream.copy_with(path=path, query=request.scope['query_string'])
         outgoing = client.build_request(request.method, url, headers=headers, content=bytes(body))
@@ -262,11 +282,30 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
     @app.api_route(PREFIX + '/mcp', methods=['GET', 'POST', 'DELETE'])
     @app.api_route('/mcp/mcp', methods=['GET', 'POST', 'DELETE'])
     async def mcp(request: Request):
-        if not authorized(request, remote_key) and not (oauth and oauth.access_valid(request)):
-            return oauth.challenge(request) if oauth else unauthorized()
-        return await relay(request, '/mcp', studio_key, 2_000_000)
+        person = ''
+        if not authorized(request, remote_key):
+            access = oauth.access(request) if oauth else None
+            if access is None:
+                return oauth.challenge(request) if oauth else unauthorized()
+            person = access['username']
+        # 本人のログインでつないだ接続は、だれの作業かを Studio へ申告する（§91）。
+        return await relay(request, '/mcp', studio_key, 2_000_000, user=person, user_key=studio_web_key)
 
-    # OAuth for ChatGPT connectors. Approval needs the MCP or Web UI key, or a Web UI session.
+    # OAuth for ChatGPT, Claude and other connectors. A person signs in, or uses a shared key.
+    class OAuthPeople:
+        """承認画面から、利用者のログインと接続の記録を使う窓口（§91）。"""
+        def sign_in(self, request, username, password):
+            return check_password(request, username, password, 'connector_approved')
+
+        def signed_in(self, request):
+            return session_user(request)
+
+        def connect(self, request, username, client, how):
+            return user_store.create_connection(username, client, audit_by(request, username), how)
+
+        def user(self, connection_id):
+            return user_store.connection_user(connection_id)
+
     oauth = None
     if oauth_key is not None:
         def password_ok(key):
@@ -276,7 +315,8 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
                                  # 発行しない（第1段階）。キーセッションのみ。
                                  lambda request: not session_user(request)
                                  and session_role(request) == 'admin',
-                                 audit_ok, audit_refused)
+                                 audit_ok, audit_refused,
+                                 people=OAuthPeople() if user_store is not None else None)
 
     # OpenAI-compatible IDE API (not MCP); must precede the Web UI catch-all route.
     add_ide_routes(app, PREFIX, ide_key, studio_web_key, relay, authorized, unauthorized)
@@ -310,20 +350,10 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
                 except ValueError:
                     credential = None
             if isinstance(credential, dict) and credential.get('username'):
-                sender = failure_limit.client_key(request)
-                name = audit.known(credential['username'])
-                if password_failures.locked(sender):
-                    audit_refused(request, 'login', '失敗が続いたため受付を停止中', name, name, once=True)
-                    return JSONResponse({'detail': 'ログイン失敗が続いたため、10分ほど受け付けを停止しています。'},
-                                        status_code=429, headers={'Cache-Control': 'no-store'})
-                user = user_store.verify_credentials(
-                    credential.get('username'), credential.get('password'))
+                user, status, message = check_password(
+                    request, credential.get('username'), credential.get('password'), 'login')
                 if user is None:
-                    password_failures.record(sender)
-                    print(f'user login rejected; sender={sender}', file=sys.stderr, flush=True)
-                    audit_refused(request, 'login', '利用者名かパスワードの違い、または無効化中', name, name)
-                    return JSONResponse({'detail': 'ユーザ名かパスワードが違います。'},
-                                        status_code=401, headers={'Cache-Control': 'no-store'})
+                    return JSONResponse({'detail': message}, status_code=status, headers={'Cache-Control': 'no-store'})
                 username, method = user['username'], '利用者名とパスワード'
             else:
                 result, method = login_code_ok(request), 'ログインコード'
@@ -345,7 +375,7 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
         stamp = f'{int(time.time()) + SESSION_AGE}-{secrets.token_urlsafe(16)}'
         if username:
             stamp += '.' + username
-        response.set_cookie(WEB_SESSION, f'{stamp}.{session_signature(stamp)}',
+        response.set_cookie(WEB_SESSION, f'{stamp}.{session_signature(stamp, username)}',
                             max_age=SESSION_AGE, **cookie_scope)
         return response
 

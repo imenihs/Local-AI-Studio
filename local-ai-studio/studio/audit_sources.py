@@ -26,6 +26,7 @@ _LABELS = {
         'login': 'ログイン', 'logout': 'ログアウト',
         'login_code_issued': 'ログインコードの発行',
         'connector_approved': '外部アプリの接続の許可',
+        'connector_revoked': '外部アプリの接続の切断',
         'user_created': '利用者の追加', 'user_updated': '利用者の変更',
         'user_deleted': '利用者の削除',
         'primary_admin_changed': '消せない管理者の交代',

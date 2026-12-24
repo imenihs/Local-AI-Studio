@@ -112,6 +112,7 @@ class PrimaryAdminMixin:
                       (password_hash, self.clock(), row['username']))
             c.execute('DELETE FROM auth_sessions WHERE username=?',
                       (row['username'],))
+            self._drop_connections(c, row['user_id'])
             self.audit.write(c, 'user_updated', target=row['username'],
                              detail='消せない管理者のパスワードの再設定', by=by)
             c.commit()
