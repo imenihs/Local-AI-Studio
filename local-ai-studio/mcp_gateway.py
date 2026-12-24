@@ -39,6 +39,8 @@ SESSION_AGE = 30 * 24 * 60 * 60
 # index-*.css|js は '/' に内包されていた画面の殻の分離先（app.py の
 # protect 許可リストと同じ列挙に保つこと）。
 PUBLIC_PAGES = {'/', '/dev', '/remote', '/assets/tex-svg.js',
+                '/invite', '/static/invite.js', '/static/invite.css',
+                '/assets/index-invite.js',
                 '/assets/index.css', '/assets/index-components.css',
                 '/assets/index-accessibility.css', '/assets/index-highlight.css',
                 '/assets/index-core.js', '/assets/index-history.js',
@@ -364,6 +366,11 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
         code, until = codes.issue()
         return JSONResponse({'code': code, 'expires': until, 'url': web_origin + PREFIX + '/'},
                             headers={'Cache-Control': 'no-store'})
+
+    # 招待を受ける入口。ログイン前に使うため、受け口(catch-all)より先に置く。
+    if user_store is not None:
+        from studio.invite_accept import add_invite_routes
+        add_invite_routes(app, PREFIX, user_store, web_origin, local_config.load)
 
     # Web UIの受け口(catch-all)。公開ページ以外は許可リストAPIのみ。セッション認証の書き込みは
     # Origin一致を必須にし、他サイトからの操作(CSRF)を防ぐ。

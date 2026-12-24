@@ -23,6 +23,8 @@ SETTINGS = {
     ('POST', '/api/auth/users'),
     ('PATCH', '/api/auth/users/{username}'),
     ('DELETE', '/api/auth/users/{username}'),
+    ('POST', '/api/auth/invitations'),
+    ('DELETE', '/api/auth/invitations/{invitation_id}'),
     ('POST', '/api/v1/remote/agents'),
     ('POST', '/api/v1/remote/agents/{agent_id}/rename'),
     ('POST', '/api/v1/remote/agents/{agent_id}/revoke'),

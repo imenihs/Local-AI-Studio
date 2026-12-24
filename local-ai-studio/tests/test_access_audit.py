@@ -294,7 +294,7 @@ class StudioRoutesTest(unittest.TestCase):
         self.assertEqual(root.post('/api/auth/password', json={
             'current_password': 'root-password',
             'new_password': 'new-password-1'}).status_code, 200)
-        # 最後の管理者を消す操作は拒否され、理由も残る。
+        # 消せない管理者を消す操作は拒否され、理由も残る。
         self.assertEqual(root.delete('/api/auth/users/root').status_code, 400)
         self.assertEqual(root.post('/api/auth/logout').status_code, 200)
         self.assertEqual(self.rows(), [
@@ -310,7 +310,7 @@ class StudioRoutesTest(unittest.TestCase):
                              self.m.S.user_store.audit.rows(100)],
                             ensure_ascii=False)
         self.assertNotIn('password', stored)
-        self.assertIn('最後の有効な admin', stored)
+        self.assertIn('消せない管理者', stored)
         # 画面の検索からも読める。
         found = key.get('/api/v1/admin/audit/search',
                         params={'source': 'access', 'event': 'refused'}).json()

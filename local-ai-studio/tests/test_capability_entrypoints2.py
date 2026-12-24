@@ -56,7 +56,8 @@ class CapabilityEntrypoint2Test(unittest.TestCase):
             'studio/audit_api.py': ("'admin.audit_read'",),
             'studio/model_updates_api.py': ("'model.update'",),
             'studio/resource_grants_api.py': ("'admin.resource_assign'",),
-            'studio/user_auth.py': ("'admin.user_manage'",),
+            'studio/users_api.py': ("'admin.user_manage'",),
+            'studio/invite_accept.py': ("'admin.user_manage'",),
             'studio/integration.py': ("'release.apply'",
                                       "'service.agent_register'",
                                       "'service.agent_revoke'"),
@@ -81,9 +82,14 @@ class CapabilityEntrypoint2Test(unittest.TestCase):
         self.assertNotIn('_require_capability', settings_put)
         user_auth = (ROOT / 'studio' / 'user_auth.py').read_text(
             encoding='utf-8')
-        for handler in ('def login', 'def logout', 'def me',
-                        'def change_password', 'def users_list'):
-            body = user_auth.split(handler, 1)[1].split(
+        users_api = (ROOT / 'studio' / 'users_api.py').read_text(
+            encoding='utf-8')
+        for source, handler in ((user_auth, 'def login'),
+                                (user_auth, 'def logout'),
+                                (user_auth, 'def me'),
+                                (user_auth, 'def change_password'),
+                                (users_api, 'def users_list')):
+            body = source.split(handler, 1)[1].split(
                 '@S.app.', 1)[0]
             self.assertNotIn('require_operation_switch', body, handler)
 

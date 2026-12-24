@@ -481,7 +481,8 @@ function renderAccount(me,notice=''){
     $('accountKind').textContent=individual?(kind==='gateway_user'?'中継ユーザー':'直接ユーザー')+' / '+accountRoleLabel(me.role):knownShared?'個別アカウントではありません':me?'権限を確認できません':'ログインしてください';
     $('accountPermissions').replaceChildren();
     if(individual||knownShared)for(const k of categories){if(!accountPermissionLabels[k])continue;const span=document.createElement('span');span.textContent=accountPermissionLabels[k];$('accountPermissions').append(span)}
-    $('accountPermissions').hidden=!categories.length||!(individual||knownShared);
+    if(me?.primary_problem){const warn=document.createElement('p');warn.setAttribute('role','alert');warn.textContent=me.primary_problem;$('accountPermissions').append(warn)}
+    $('accountPermissions').hidden=!me?.primary_problem&&(!categories.length||!(individual||knownShared));
     $('accountSettings').hidden=!(individual||knownShared);
     $('accountUsers').hidden=!admin;
     // /remote への入口はこのアカウントメニュー内ボタン1つだけ（分類は
@@ -602,6 +603,7 @@ async function openAccountUsers(deletedName='',savedName=''){
         // modal を閉じるため、閉鎖で modalSaving が解けて編集画面を
         // 開けてしまい、削除完了時の close が編集入力を消していた。
         const userActionButtons=[];
+        const isPrimary=user=>!!user&&user.username===data.primary?.username;
         const openEdit=user=>{
             if(modalSaving)return;
             $('modal').close();
@@ -614,12 +616,13 @@ async function openAccountUsers(deletedName='',savedName=''){
             const fields=[a,b,c];
             let disabled=null;
             if(user){const label=document.createElement('label');disabled=document.createElement('input');disabled.type='checkbox';disabled.checked=!!user.disabled;label.append(disabled,document.createTextNode(' 無効化'));fields.push(label)}
-            fields.push(accountText('ロール変更・無効化・パスワード変更は既存セッションを失効させます。最後の管理者を削除・無効化・降格することはできません。'));
+            if(isPrimary(user)){role.disabled=disabled.disabled=true;fields.push(accountText('消せない管理者です。ここで変えられるのはパスワードだけです。別の人に替えるときは、設置PCの reset-admin.bat を開いてください。'))}
+            else fields.push(accountText('保存すると、この人がログイン中の端末はログアウトされます。'));
             show(user?'ユーザー編集':'ユーザー登録',fields,async()=>{
                 // 使っている人の権限が変わるときだけ聞く。登録はボタンで足りる。
                 if(user&&(role.value!==user.role||disabled.checked!==!!user.disabled)&&!confirm(name.value+' を '+accountRoleLabel(role.value)+(disabled.checked?'・無効':'')+' に変更しますか？ログイン中の端末はログアウトされます。'))throw Error('操作を取り消しました。');
-                const body={role:role.value,confirm:true};if(password.value)body.password=password.value;
-                if(user)body.disabled=disabled.checked;else body.username=name.value;
+                const body={confirm:true};if(password.value)body.password=password.value;
+                if(!isPrimary(user)){body.role=role.value;if(user)body.disabled=disabled.checked;else body.username=name.value}
                 await api('/api/auth/users'+(user?'/'+encodeURIComponent(user.username):''),{method:user?'PATCH':'POST',body:JSON.stringify(body)});
                 password.value='';
                 if(user?.username===me.username){location.reload();return}
@@ -631,7 +634,7 @@ async function openAccountUsers(deletedName='',savedName=''){
         };
         for(const u of data.users){
             const row=document.createElement('div');row.className='accountUserRow';
-            const info=accountText(u.username+' / '+accountRoleLabel(u.role)+(u.disabled?' / 無効':' / 有効'));
+            const info=accountText(u.username+' / '+accountRoleLabel(u.role)+(u.disabled?' / 無効':' / 有効')+(isPrimary(u)?' / 消せない管理者':''));
             const edit=accountButton('編集',()=>openEdit(u),'ユーザー「'+u.username+'」を編集');
             const del=accountButton('削除',async()=>{
                 if(del.disabled||modalSaving||!confirm('ユーザー '+u.username+' を削除しますか？ 既存データは自動移管しません。この操作は取り消せません。'))return;
@@ -644,12 +647,20 @@ async function openAccountUsers(deletedName='',savedName=''){
                 setModalActionBusy(true);
                 try{await api('/api/auth/users/'+encodeURIComponent(u.username),{method:'DELETE'});if(u.username===me.username){location.reload();return}setModalActionBusy(false);$('modal').close();if(await openAccountUsers(u.username))$('accountNotice').textContent='ユーザー「'+u.username+'」を削除しました。'}
                 catch(e){for(const x of userActionButtons){x.disabled=false;x.title=x.dataset.userBusyTitle||'';delete x.dataset.userBusyTitle}list.removeAttribute('aria-busy');setModalActionBusy(false);$('modalBody').querySelector('[role=alert]').textContent='ユーザー「'+u.username+'」を削除できませんでした: '+e.message+'。';$('modalBody').querySelector('[role=alert]').hidden=false}
-            },'ユーザー「'+u.username+'」を削除');userActionButtons.push(edit,del);row.append(info,edit,del);list.append(row)
+            },'ユーザー「'+u.username+'」を削除');row.append(info);
+            // 消せない管理者は削除できず、編集できるのも本人だけ（§90）。
+            if(!isPrimary(u)||u.username===me.username){userActionButtons.push(edit);row.append(edit)}
+            if(!isPrimary(u)){userActionButtons.push(del);row.append(del)}
+            list.append(row)
         }
         if(!data.users.length)list.append(accountText('登録済みユーザーはまだいません。「＋ ユーザー登録」から追加してください。'));
         const registerUser=accountButton('＋ ユーザー登録',()=>openEdit(null),'新しいユーザーを登録');
         userActionButtons.push(registerUser);
-        accountReadonly('ユーザー管理',[accountText('登録済みユーザーとロール。管理操作はサーバー側で認可されます。'),list,registerUser]);
+        const fields=[accountText('登録済みユーザーとロール'),list,registerUser];
+        if(data.primary?.reason){const warn=accountText(data.primary.reason);warn.setAttribute('role','alert');fields.unshift(warn)}
+        if(data.primary&&typeof accountInvites==='function')fields.push(await accountInvites(data));
+        if(!modalOpenCurrent(ticket))return;
+        accountReadonly('ユーザー管理',fields);
         // 保存直後は対象ユーザーの行へフォーカスを移し、結果をその場で
         // 確認して続けて管理できるようにする（タスクBQ）。
         if(savedName){const target=[...list.querySelectorAll('button')].find(b=>b.getAttribute('aria-label')==='ユーザー「'+savedName+'」を編集');if(target)target.focus({preventScroll:true})}

@@ -101,6 +101,13 @@ class HashAndClassificationTest(unittest.TestCase):
         self.assertFalse(user_auth.role_allows('unknown-role', '/api/chats'))
 
 
+def lose_primary(store):
+    """消せない管理者の登録が、いない人を指している状態を作る。"""
+    with closing(store.db_factory()) as c:
+        c.execute("UPDATE auth_meta SET value='gone' WHERE key='primary_admin'")
+        c.commit()
+
+
 class UserStoreTest(unittest.TestCase):
     def test_create_verify_disable_and_sessions(self):
         now = [1_800_000_000.0]
@@ -138,6 +145,7 @@ class UserStoreTest(unittest.TestCase):
                     self.addCleanup(store._tmp.cleanup)
                     for name in ('root', 'root2'):
                         store.create_user(name, name+'-password', 'admin')
+                    lose_primary(store)
                     tokens = {name: store.create_session(name, 3600)
                               for name in ('root', 'root2')}
                     # 一方の検査と書込を未確定状態で保持し、他方を別接続で開始。
@@ -174,8 +182,9 @@ class UserStoreTest(unittest.TestCase):
     def test_user_transaction_rollback_and_public_failure(self):
         store = memory_store()
         self.addCleanup(store._tmp.cleanup)
-        store.create_user('root', 'root-password', 'admin')
+        # 先に登録した人が消せない管理者になるので、変える相手は2人目にする。
         store.create_user('root2', 'root2-password', 'admin')
+        store.create_user('root', 'root-password', 'admin')
         token = store.create_session('root', 3600)
         original = store.get_user('root')
         with closing(store.db_factory()) as c:
@@ -315,8 +324,10 @@ class UserStoreTest(unittest.TestCase):
         self.assertFalse(limiter.locked('alice|127.0.0.1'))
 
     def test_last_admin_guard(self):
+        # 消せない管理者の登録が崩れていても、最後の1人は残す。
         store = memory_store()
         store.create_user('root', 'root-password', 'admin')
+        lose_primary(store)
         # 止めた操作・対象・次アクションが文言で分かる（タスクAW）。
         for change, action in (
                 (lambda: store.delete_user('root'), '削除'),

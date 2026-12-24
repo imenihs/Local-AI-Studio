@@ -10,7 +10,59 @@ import sqlite3
 from pathlib import Path
 
 from .access_audit import LOCAL_CLI, WRITE_FAILED
-from .user_auth import ROLES, UserAuthError, UserStore
+from .user_auth import ROLES, UserAuthError, UserStore, hash_password
+
+
+def _new_password():
+    while True:
+        password = getpass.getpass('新しいパスワード（8〜256文字。'
+                                   '打った文字は表示されません）: ')
+        if password == getpass.getpass('もう一度: '):
+            return password
+        print('2回のパスワードが違います。もう一度入力してください。')
+
+
+def _admin_recovery(store):
+    """消せない管理者の復旧（§90）。コマンドを覚えなくても、番号で選べる。"""
+    state = store.primary_state()
+    print('消せない管理者: ' + (state['username'] or 'なし'))
+    if state['reason']:
+        print('異常: ' + state['reason'].split('。')[0])
+    print('  1  パスワードを決め直す\n'
+          '  2  消せない管理者を、別の管理者に替える\n'
+          '  3  管理者を新しく登録する\n'
+          '  0  やめる')
+    choice = input('番号: ').strip()
+    if choice == '1':
+        if not state['username']:
+            raise UserAuthError('消せない管理者がいません。2 か 3 を選んでください')
+        state = store.recover_primary(hash_password(_new_password()),
+                                      LOCAL_CLI)
+        print(f'「{state["username"]}」のパスワードを変えました。')
+    elif choice == '2':
+        names = [u['username'] for u in store.list_users()
+                 if u['role'] == 'admin' and not u['disabled']
+                 and u['username'] != state['username']]
+        if not names:
+            raise UserAuthError('替えられる管理者がいません。'
+                                '3 を選んで登録してください')
+        for number, name in enumerate(names, 1):
+            print(f'  {number}  {name}')
+        picked = input('替える先の番号: ').strip()
+        if not picked.isdecimal() or not 1 <= int(picked) <= len(names):
+            raise UserAuthError('一覧に無い番号です')
+        state = store.set_primary(names[int(picked) - 1], LOCAL_CLI)
+        print(f'消せない管理者を「{state["username"]}」に替えました。')
+    elif choice == '3':
+        name = input('ユーザー名: ').strip()
+        store.create_user(name, _new_password(), 'admin', by=LOCAL_CLI)
+        # 守る相手がいない状態なら、登録した人をそのまま守る。
+        if not state['ok']:
+            store.set_primary(name, LOCAL_CLI)
+        print(f'管理者「{name}」を登録しました。')
+    else:
+        print('何も変えていません。')
+    return 0
 
 
 def _cli(argv=None):
@@ -47,6 +99,8 @@ def _cli(argv=None):
     unowned.add_argument('username')
     unowned.add_argument('--chats', action='store_true')
     unowned.add_argument('--projects', action='store_true')
+    sub.add_parser('admin-recovery',
+                   help='消せない管理者を、番号を選んで直す（reset-admin.bat）')
     args = parser.parse_args(argv)
 
     def factory():
@@ -60,6 +114,8 @@ def _cli(argv=None):
     from .storage import initialize_chat_db
     initialize_chat_db(factory)
     try:
+        if args.command == 'admin-recovery':
+            return _admin_recovery(store)
         if args.command == 'add':
             password = getpass.getpass('パスワード: ')
             if password != getpass.getpass('パスワード（確認）: '):
@@ -101,9 +157,13 @@ def _cli(argv=None):
             if password != getpass.getpass('新しいパスワード（確認）: '):
                 parser.error('パスワードが一致しません')
             print(store.update_user(args.username, password=password,
-                                    by=LOCAL_CLI))
+                                    by=LOCAL_CLI, password_by='local'))
     except UserAuthError as e:
         parser.error(str(e))
+    except (EOFError, KeyboardInterrupt):
+        # 入力の途中でやめた。変更は、入力がそろってからまとめて行う。
+        print('\n途中でやめました。何も変えていません。')
+        return 1
     except sqlite3.Error as e:
         # 変更と記録は同じトランザクションなので、どちらも残っていない。
         parser.error(f'{WRITE_FAILED}（{e}）')

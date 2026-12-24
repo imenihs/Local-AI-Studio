@@ -643,7 +643,8 @@ class ChatUxTest(unittest.TestCase):
                        "const openEdit=user=>{\n"
                        "            if(modalSaving)return;",
                        "for(const x of userActionButtons){x.disabled=true;",
-                       "userActionButtons.push(edit,del);",
+                       "userActionButtons.push(edit);row.append(edit)",
+                       "userActionButtons.push(del);row.append(del)",
                        "userActionButtons.push(registerUser);",
                        "for(const x of userActionButtons){x.disabled=false;",
                        "forget.onclick=()=>{if(modalSaving)return;",

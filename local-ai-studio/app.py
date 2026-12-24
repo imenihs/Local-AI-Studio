@@ -102,6 +102,8 @@ S.user_store = user_auth.UserStore(db)
 # 許可ネットワーク直接アクセス、または admin ユーザセッション（中継経由の
 # 署名付きユーザ申告を含む）の場合だけ許可する（integration.py）。
 PUBLIC_PAGES = ('/', '/dev', '/remote', '/assets/tex-svg.js',
+                '/invite', '/static/invite.js', '/static/invite.css',
+                '/assets/index-invite.js',
                 '/assets/index.css',
                 '/assets/index-components.css',
                 '/assets/index-accessibility.css',

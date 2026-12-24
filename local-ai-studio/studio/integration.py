@@ -479,9 +479,12 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return lambda:workflows.cancel(id)
     @app.get('/dev')
     def dashboard():return FileResponse(base/'static/dev.html')
+    @app.get('/invite')
+    def invite_page():return FileResponse(base/'static/invite.html')
     # 画面の殻の静的ファイルは列挙した名前だけを配信する（設計ID Rで
     # JS/CSSを機能分割。公開範囲は分割前と同じ殻だけ）。
     for _name,_media in (
+            ('invite.css','text/css'),('invite.js','application/javascript'),
             ('dev.css','text/css'),('dev-components.css','text/css'),
             ('dev-accessibility.css','text/css'),
             ('approvals.js','application/javascript'),('approvals.css','text/css'),

@@ -34,7 +34,8 @@ BODIES = {
 }
 # 個人のデータではなく、設定や接続先を指すもの。chat・operator に開いて
 # いないこと（403）だけを確かめる。
-ADMIN_ONLY = ('/api/auth/users/', '/api/v1/admin/', '/api/v1/remote/')
+ADMIN_ONLY = ('/api/auth/users/', '/api/auth/invitations/',
+              '/api/v1/admin/', '/api/v1/remote/')
 # 利用者のログインではなく、対象PCに渡した専用の資格で認証する入口。
 AGENT_ONLY = ('/api/v1/agent/',)
 # 登録した対象の名前を受け取る入口。個人のデータのIDではなく、対象ごとの

@@ -1,0 +1,16 @@
+/* 招待を受ける画面（§90）。ログイン前に開くため、ほかの画面の部品に頼らない。 */
+:root{color-scheme:dark;--bg:#202124;--panel:#2a2b2f;--border:#5f6368;--text:#e8eaed;--muted:#bdc1c6;--accent:#8ab4f8}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:16px;background:var(--bg);color:var(--text);font:16px/1.7 system-ui,sans-serif}
+main{width:min(100%,420px);padding:24px;background:var(--panel);border:1px solid var(--border);border-radius:12px}
+h1{margin:0 0 12px;font-size:20px}
+form{display:grid;gap:6px}
+label{margin-top:10px}
+small{color:var(--muted)}
+input{width:100%;min-height:44px;padding:8px 10px;border:1px solid var(--border);border-radius:8px;background:var(--bg);color:var(--text);font:inherit}
+button,#open{min-height:44px;margin-top:16px;padding:8px 16px;border:0;border-radius:8px;background:var(--accent);color:#202124;font:inherit;font-weight:600;cursor:pointer}
+#open{display:inline-block;text-decoration:none}
+button:disabled{opacity:.6;cursor:default}
+:focus-visible{outline:3px solid #fdd663;outline-offset:2px}
+#error{margin:10px 0 0;color:#f6aea9}
+[hidden]{display:none!important}

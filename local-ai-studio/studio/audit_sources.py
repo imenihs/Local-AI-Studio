@@ -28,6 +28,10 @@ _LABELS = {
         'connector_approved': '外部アプリの接続の許可',
         'user_created': '利用者の追加', 'user_updated': '利用者の変更',
         'user_deleted': '利用者の削除',
+        'primary_admin_changed': '消せない管理者の交代',
+        'invitation_created': '招待の作成',
+        'invitation_revoked': '招待の取り消し',
+        'invitation_used': '招待の使用',
         'owner_assigned': 'データの引き継ぎ',
         'refusals_omitted': '拒否の記録の省略'},
     'settings': {
