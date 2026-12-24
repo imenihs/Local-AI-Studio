@@ -1,6 +1,10 @@
 """アプリと開発APIが同じバージョンを返すことを検証する。"""
 import importlib.util
+import os
+import shutil
+import sqlite3
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -10,7 +14,13 @@ from studio.version import APP_VERSION
 
 class TestApplicationVersion(unittest.TestCase):
     def test_fastapi_metadata_and_health_share_version(self):
-        root = Path(__file__).resolve().parents[1]
+        # 本体は読み込むだけで DB を作り、起動時の後始末も走る。稼働版を
+        # 書き換えないように、必ず写しを読み込む。
+        tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(tmp.cleanup)
+        source, root = Path(__file__).resolve().parents[1], Path(tmp.name)
+        for name in ("app.py", "config.json"):
+            shutil.copy(source / name, root / name)
         module_name = "_local_ai_studio_version_check"
         spec = importlib.util.spec_from_file_location(module_name, root / "app.py")
         self.assertIsNotNone(spec)
@@ -29,6 +39,19 @@ class TestApplicationVersion(unittest.TestCase):
             self.assertEqual(response.json()["version"], APP_VERSION)
         finally:
             sys.modules.pop(module_name, None)
+
+    def test_tests_cannot_touch_live_data(self):
+        root = Path(__file__).resolve().parents[1]
+        with self.assertRaises(PermissionError):
+            sqlite3.connect(root / "chats.sqlite3")
+        with self.assertRaises(PermissionError):
+            sqlite3.connect("file:%s?mode=ro" % (root / "chats.sqlite3").as_posix(),
+                            uri=True)
+        for name in ("config.local.json", ".localai-work/x.json"):
+            with self.assertRaises(PermissionError):
+                open(root / name, "a", encoding="utf-8")
+            with self.assertRaises(PermissionError):
+                os.open(root / name, os.O_WRONLY | os.O_CREAT)
 
     def test_current_version_is_0_34_0(self):
         # 現在版の固定値は置かない（§52）。版上げのたびにテストを
