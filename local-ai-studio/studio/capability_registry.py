@@ -41,7 +41,7 @@ from .capability_resources import (JOB_ID_ALIASES, SESSION_ID_ALIASES,
                                    workspace_names_for_root)
 from .permission_status import permission_status
 
-__all__ = ['JOB_ID_ALIASES', 'SESSION_ID_ALIASES', 'WORKFLOW_ID_ALIASES', 'authorize_alias',
+__all__ = ['JOB_ID_ALIASES', 'SESSION_ID_ALIASES', 'WORKFLOW_ID_ALIASES', 'authorize_alias', 'authorize_both',
            'authorize_operation', 'coverage', 'descriptors',
            'lookup_alias', 'registry_summary',
            'require_operation_switch', 'resource_ids_for_alias',
@@ -483,6 +483,25 @@ def authorize_alias(config, alias, resource_ids=None,
             'principal_ids': principals,
             'reasons': switch_reasons + resource_reasons
             + principal_reasons + confirm_reasons + gate_reasons}
+
+
+def _severity(decision):
+    if not decision.get('registered', True) or any(decision.get(
+            key + '_blocked') for key in ('switch', 'resource', 'principal')):
+        return 3
+    if decision['gate_mode'] == 'all' and decision['blocked_gates']:
+        return 2
+    return 1 if decision['confirmation_required'] else 0
+
+
+def authorize_both(config, aliases, resource_ids, **known):
+    """2つの許可が要る入口の判定。いちばん厳しい結果を返す（§96）。
+
+    候補の中身で命令を動かすときに使う。命令だけを許して候補の読取を
+    止めた設定を、命令の出力で通り抜けさせない。
+    """
+    return max((authorize_alias(config, alias, resource_ids, **known)
+                for alias in aliases), key=_severity)
 
 
 def authorize_operation(config, operation_id, resource_ids=None,

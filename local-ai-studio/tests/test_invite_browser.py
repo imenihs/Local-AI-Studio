@@ -44,7 +44,8 @@ report(async()=>{
  // 新しいほうが上に並ぶ。取り消したリンクは画面からも消す。
  body.querySelector('.accountInvites .accountUserRow button').click();
  await until(()=>link.offsetParent===null,'cancelled link is hidden');
- must(body.querySelectorAll('.accountInvites .accountUserRow').length===1,'one left');
+ // リンクを隠した後に、一覧を読み直す。
+ await until(()=>body.querySelectorAll('.accountInvites .accountUserRow').length===1,'one left');
  button('編集',row('root')).click();await wait(100);
  must(body.querySelector('select').disabled&&body.querySelector('input[type=checkbox]').disabled,'role is fixed');
  body.querySelector('input[type=password]').value='root-password-2';

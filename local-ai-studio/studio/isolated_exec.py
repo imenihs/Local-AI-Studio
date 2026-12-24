@@ -8,6 +8,7 @@
 - 初回と WSL の再起動後に、隔離の条件を実際に試す。1つでも成立しなければ
   実行を断る。隔離なしの実行へは切り替えない。
 - 終わったこと・止めたこと・確認できないことを、結果で区別する。
+- candidate_id を渡すと、写しに候補の変更を重ねる（candidate_check.py、§96）。
 """
 import hashlib
 import io
@@ -21,6 +22,7 @@ import time
 from datetime import datetime
 from pathlib import Path, PurePosixPath
 
+from . import candidate_check
 from .jobs.paths import EXTS, safe_name, source_path
 from .permission_status import effective_permission
 from .remote_ops.masking import mask_secrets
@@ -289,13 +291,25 @@ class IsolatedExec:
         return result
 
     # --- 対象ファイルの写し ---
-    def _source(self, workspace, paths):
+    def _root(self, workspace):
         root = self.jobs.workspace_root(workspace)
         if not effective_permission(self.config.get('development', {}),
                                     'allow_source_read'):
             raise ValueError('Source reading disabled; enable locally')
+        return root
+
+    def _source(self, workspace, paths, overlay=None):
+        root = self._root(workspace)
         hidden = []
         names, incomplete = self.jobs._all_workspace_files(root, hidden)
+        changed, unread, candidate = overlay or ({}, [], None)
+        if candidate is not None:
+            # 変わるファイルは、元の中身を写さない。読ませない決まりの分も、
+            # 古い中身で代わりにせず、写していないものとして数える。
+            names = sorted((set(names) - set(changed)) | {
+                n for n, data in changed.items()
+                if data is not None and n not in unread})
+            hidden = [n for n in hidden if n not in changed] + unread
         if paths is not None:
             if not isinstance(paths, list) or not 1 <= len(paths) <= 100 \
                     or any(not isinstance(p, str) or not p.strip('/')
@@ -320,7 +334,8 @@ class IsolatedExec:
         digest = hashlib.sha256()
         for name in names:
             try:
-                data = source_path(root, safe_name(name)).read_bytes()
+                data = changed[name] if name in changed else source_path(
+                    root, safe_name(name)).read_bytes()
             except (OSError, ValueError):
                 skipped += 1  # 一覧の後で消えた・使用中
                 continue
@@ -334,6 +349,10 @@ class IsolatedExec:
             entries.append((name, data))
         if not entries:
             raise ValueError('読み取れるファイルがありません')
+        if candidate is not None:
+            candidate['left_out'] = sorted(
+                n for n, data in changed.items()
+                if data is not None and n not in names)
         return entries, {
             'workspace': workspace, 'files': len(entries), 'bytes': total,
             'sha256': digest.hexdigest(), 'skipped': skipped,
@@ -342,7 +361,7 @@ class IsolatedExec:
 
     # --- 実行 ---
     def run(self, workspace, command, paths=None, timeout_seconds=None,
-            max_seconds=MAX_SECONDS):
+            max_seconds=MAX_SECONDS, candidate_id=None):
         if not self.enabled():
             raise ValueError('隔離した調査コマンドは無効です。システム設定の'
                              '「共通設定」で有効にしてください')
@@ -356,7 +375,13 @@ class IsolatedExec:
             raise ValueError('timeout_seconds は1〜%dの整数で指定してください'
                              % MAX_SECONDS)
         seconds = min(timeout_seconds or DEFAULT_SECONDS, max_seconds)
-        entries, source = self._source(workspace, paths)
+        overlay = candidate = None
+        if candidate_id is not None:
+            overlay = candidate_check.load(self.jobs, candidate_id, workspace,
+                                           self._root(workspace))
+            candidate = overlay[2]
+        entries, source = self._source(workspace, paths, overlay)
+        del overlay
         archive = _archive(entries)
         del entries
         if not self._slots.acquire(timeout=5):
@@ -376,11 +401,12 @@ class IsolatedExec:
                     'WSLが再起動を繰り返しているため、実行していません')
         except (IsolationUnavailable, OSError) as error:
             self._record('isolated_exec', workspace, 'refused', command,
-                         detail=str(error))
+                         detail=str(error), candidate=candidate)
             raise ValueError('実行していません: ' + str(error))
         finally:
             self._slots.release()
-        return self._result(workspace, command, seconds, source, result)
+        return self._result(workspace, command, seconds, source, result,
+                            candidate)
 
     def _ensure_verified(self):
         with self._check_lock:
@@ -388,7 +414,8 @@ class IsolatedExec:
                 raise IsolationUnavailable(self._last_check['reason'])
             return self._verified_boot
 
-    def _result(self, workspace, command, seconds, source, result):
+    def _result(self, workspace, command, seconds, source, result,
+                candidate=None):
         termination = result.get('termination')
         status = {'exited': 'completed', 'time_limit': 'time_limit'}.get(
             termination, 'unknown')
@@ -405,6 +432,12 @@ class IsolatedExec:
             value['stdout_lines'] = len(value['stdout'].splitlines())
         value['source'] = source
         notes = []
+        if candidate is not None:
+            value['candidate'] = candidate
+            notes += candidate_check.notes(candidate, command)
+            if not candidate_check.record(
+                    self.jobs, candidate, command, value):
+                notes.append('この確認を、候補の記録に残せなかった')
         if source['not_copied']:
             notes.append(
                 '読ませない決まりのファイルは写していない（%s）。件数や集計に'
@@ -424,14 +457,17 @@ class IsolatedExec:
             value = {'note': '。'.join(notes), **value}
         self._record('isolated_exec', workspace, status, command,
                      seconds=result.get('seconds'),
-                     detail='exit=%s' % result.get('exit_code'))
+                     detail='exit=%s' % result.get('exit_code'),
+                     candidate=candidate)
         return value
 
     def _record(self, event, workspace, status, command=None, seconds=None,
-                detail=None):
+                detail=None, candidate=None):
         """監査へ残す。命令の本文は、照合できる値と先頭だけにする。"""
         if self.audit is None:
             return
+        if candidate is not None:
+            detail = '%s candidate=%s' % (detail or '', candidate['id'])
         if command is not None:
             detail = '%s sha256=%s %s' % (
                 detail or '', hashlib.sha256(command.encode()).hexdigest()[:16],

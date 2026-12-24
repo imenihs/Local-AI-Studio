@@ -53,7 +53,22 @@ class JobSubmitMixin:
                 'parent_job_id': parent_id,
                 'note': '候補ジョブを投入した。完了後は get_development_job / '
                         'get_development_diff で状態と差分を確認できる。'
-                        '正式反映は承認が必要で、このツールでは行わない。'}
+                        '正式反映は承認が必要で、このツールでは行わない。'
+                        + self._how_to_check(result.get('id'))}
+
+    def _how_to_check(self, job_id):
+        """候補そのものを確かめる方法（§96）。道具が使えるときだけ伝える。
+
+        これが無いと、モデルは直したつもりのコードを命令に書き写して試し、
+        候補を確かめたと答えた（実モデルで確認）。
+        """
+        isolated = getattr(self.jobs, 'isolated', None)
+        if isolated is None or not isolated.enabled():
+            return ''
+        return ('自分で選んだ命令で候補を確かめるときは、run_isolated_command '
+                'に candidate_id: %s を付け、写しにあるファイルを動かす。'
+                'コードを命令に書き写して試しても、候補を確かめたことには'
+                'ならない。' % job_id)
 
     def _submit_patch(self, scope, level, args, turn=None):
         # 候補編集は決定的パッチ経路のみ。実ソース直接書き換え・
@@ -95,7 +110,8 @@ class JobSubmitMixin:
         return {**result, 'workspace': workspace,
                 'parent_job_id': parent_id,
                 'note': '決定的パッチ候補を投入した（実ソースは未変更、'
-                        '関係回帰の検証後に needs_review で止まる）。'}
+                        '関係回帰の検証後に needs_review で止まる）。'
+                        + self._how_to_check(result.get('id'))}
 
     def _retry(self, scope, level, args, turn=None):
         self._require_own_job(scope, level, args['id'])
@@ -113,4 +129,5 @@ class JobSubmitMixin:
         result = self.jobs.retry(args['id'], overrides or None)
         return {**result, 'retry_of': args['id'],
                 'note': '再試行ジョブを投入した。候補方式で needs_review '
-                        'で止まる。'}
+                        'で止まる。'
+                        + self._how_to_check(result.get('id'))}

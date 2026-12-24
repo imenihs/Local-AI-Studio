@@ -29,9 +29,10 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
 from .agent_server import AgentError
 from .full_regression import health_summary as full_regression_summary
 from .permission_status import effective_permission, permission_status
-from .capability_registry import JOB_ID_ALIASES, SESSION_ID_ALIASES, authorize_alias, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
+from .capability_registry import JOB_ID_ALIASES, SESSION_ID_ALIASES, authorize_alias, authorize_both, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
 from .hidden_rows import hidden_check
 from .guard_copy import install_guard_copy
+from . import candidate_check
 from .candidate_contract import MCP
 from .promotion import promote_candidate, rollback_candidate
 from .rest_approvals import approvable, stop_unapproved
@@ -132,6 +133,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     # 引数へ入れる。判定した引数をそのまま実行へ渡す。未知の作業は
     # 変更せず、従来のエラー経路に委ねる。
     def _resolve_args(alias,args):
+        # 候補を確かめる命令の対象は、候補の記録から決める（§96）。
+        if alias=='run_isolated_command' and isinstance(args,dict) and args.get('candidate_id') and args.get('workspace') is None:
+            return {**args,'workspace':candidate_check.workspace_of(jobs,args['candidate_id'])}
         if alias!='continue_work_session' or not isinstance(args,dict) or args.get('workspace') is not None:return args
         try:recorded=get_work_session(args.get('work_session_id')).get('workspace')
         except Exception:return args
@@ -770,7 +774,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         resources=_agent_resources(name,args,known,known_error)
         if name in JOB_ID_ALIASES:
             resources+=_job_resource_ids(args.get('id'),args.get('overrides') if name=='retry_development_job' else None)
-        decision=authorize_alias(config,name,resources,extra_known_resources=known,known_error=known_error)
+        aliases=[name]
+        if name=='run_isolated_command' and args.get('candidate_id'):
+            aliases.append('read_candidate_source');resources=list(dict.fromkeys(resources+_job_resource_ids(args['candidate_id'])))
+        decision=authorize_both(config,aliases,resources,extra_known_resources=known,known_error=known_error)
         return args,resources,judge_git(decision,config,git_for,name,args.get('workspace'))
     # 承認では解除できない停止理由があるか。拒否・スイッチ無効・許可設定の
     # 無効は、確認付き許可と重なっていても承認要求にせず止める。
@@ -817,7 +824,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='get_development_diff':result=jobs.diff(args['id'],args.get('offset',0),args.get('limit',12000))
         elif name=='list_workspace_files':result=jobs.workspace_files(args.get('workspace','self'),args.get('cursor'),args.get('limit',500))
         elif name=='search_workspace_text':result=jobs.search_workspace(args.get('workspace','self'),args.get('terms'),args.get('directory'),args.get('max_hits',50),args.get('cursor'))
-        elif name=='run_isolated_command':result=isolated.run(args.get('workspace','self'),args.get('command'),args.get('paths'),args.get('timeout_seconds'))
+        elif name=='run_isolated_command':result=isolated.run(args.get('workspace','self'),args.get('command'),args.get('paths'),args.get('timeout_seconds'),candidate_id=args.get('candidate_id'))
         elif name=='read_workspace_source':result=jobs.read_source(args.get('workspace','self'),args.get('file'),args.get('start',1),args.get('end',120))
         elif name=='cancel_development_job':result=jobs.cancel(args['id'])
         elif name=='list_development_jobs':result=jobs.list(args.get('limit',30),args.get('offset',0),args.get('status'),args.get('q'),owner_id=caller.only_owner,hidden=_hidden())

@@ -15,7 +15,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import promotion
+from . import candidate_check, promotion
 
 VERSION = 1
 SCREEN, CHAT, MCP = 'screen', 'chat', 'mcp'
@@ -29,6 +29,8 @@ OPERATIONS = (
         CHAT: ('get_development_diff',), MCP: ('get_development_diff',)}),
     ('candidate.read', '候補のファイルを読む', {
         CHAT: ('read_candidate_source',), MCP: ('read_candidate_source',)}),
+    ('exec.inspect', '自分で選んだ命令で候補を確かめる', {
+        CHAT: ('run_isolated_command',), MCP: ('run_isolated_command',)}),
     ('candidate.create', '候補を継承して直す', {
         CHAT: ('submit_candidate_patch', 'submit_development_job'),
         MCP: ('submit_supervisor_patch', 'submit_development_job')}),
@@ -236,6 +238,30 @@ class CandidateContractMixin:
     def _content_blockers(self, row):
         return _content_blockers(self.base, row)
 
+    def _check_blockers(self, row):
+        """隔離した環境で候補を確かめられない理由（§96）。
+
+        設定が無効だと道具そのものが動かない。隔離がまだ未確認なのは
+        理由にしない。最初に使うときに確かめる。
+        """
+        if row.get('status') in ACTIVE:
+            return [_blocker('NOT_READY', '候補を作っている途中です')]
+        found = self.blockers(row, 'candidate.read')
+        if found:
+            return found
+        isolated = getattr(self, 'isolated', None)
+        state = isolated.status() if isolated is not None else {
+            'state': 'disabled'}
+        if state['state'] == 'disabled':
+            return [_blocker(
+                'CHECK_DISABLED', '隔離した調査コマンドが無効です。使うには、'
+                '利用者が「システム設定」の「共通設定」で許可します')]
+        if state['state'] == 'unavailable':
+            return [_blocker('CHECK_UNAVAILABLE',
+                             '隔離した環境を使えません: '
+                             + str(state['reason']))]
+        return []
+
     def blockers(self, row, operation):
         """この操作が今できない理由。空なら、候補の状態としてはできる。"""
         status = row.get('status')
@@ -246,6 +272,8 @@ class CandidateContractMixin:
         if operation == 'task.retry':
             return [] if status in RETRYABLE else [_blocker(
                 'NOT_FAILED', '失敗・中止・中断したジョブだけ再試行できます')]
+        if operation == 'exec.inspect':
+            return self._check_blockers(row)
         if operation in ('candidate.diff', 'candidate.read'):
             folder = _folder(self.base, row['id'])
             kept = (folder / 'changes.diff').is_file() \
@@ -322,7 +350,10 @@ class CandidateContractMixin:
             'state': row.get('category'),
             'changes': _changes(manifest, result, self._renames(id)),
             'diff_hash': result.get('diff_hash'),
-            'verification': _verification(row), 'operations': operations}
+            'verification': _verification(row),
+            # AIが選んだ確認の記録（§96）。試験の合否とは分けて返す。
+            'checks': candidate_check.history(self, id),
+            'operations': operations}
         self._explain(row, entry)
         return row
 

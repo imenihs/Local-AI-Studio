@@ -57,10 +57,11 @@ from .chat_agent_definitions import (ADMIN_ONLY_TOOLS, ALL_TOOLS,
 from .chat_agent_execution import ExecutionMixin
 from .chat_agent_jobs import JobSubmitMixin
 from .chat_agent_tests import CandidateTestsMixin
+from . import candidate_check
 from .candidate_contract import CHAT
 from .git_targets import judge_git
 from .hidden_rows import hidden_check
-from .capability_registry import (authorize_alias, authorize_operation,
+from .capability_registry import (authorize_both, authorize_operation,
                                   lookup_alias,
                                   resource_ids_for_alias,
                                   resource_ids_for_job_request)
@@ -207,7 +208,7 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                 raise ValueError('選択中のプロジェクトと操作対象が一致しません')
             args[key] = target
         if method == 'local':
-            for key in ('id', 'parent_job_id'):
+            for key in ('id', 'parent_job_id', 'candidate_id'):
                 if args.get(key) is not None:
                     self._require_own_job(scope, level, args[key])
                     if self.jobs.raw_request(args[key]).get('workspace', 'self') != target:
@@ -237,6 +238,11 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         properties = TOOL_DEFINITIONS[name][1]['properties']
         if connection is not None:
             args = self._connection_args(scope, level, name, args, connection)
+        elif 'candidate_id' in properties and args.get('candidate_id'):
+            # 候補を確かめる命令の対象は、候補の記録から決める（§96）。
+            self._require_own_job(scope, level, args['candidate_id'])
+            args.setdefault('workspace', candidate_check.workspace_of(
+                self.jobs, args['candidate_id']))
         elif 'workspace' in properties:
             args.setdefault('workspace', 'self')
         if 'workspace' in properties:
@@ -261,8 +267,12 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             return args, [kind + ':' + str(summary[key]) for kind, key in (
                 ('workspace', 'workspace'), ('ssh', 'target'))
                 if summary.get(key)]
-        return args, resource_ids_for_alias(
+        found = resource_ids_for_alias(
             _CAPABILITY_ALIASES.get(name, name), args)
+        if 'candidate_id' in properties and args.get('candidate_id'):
+            found = list(dict.fromkeys(
+                found + self._job_resources(args['candidate_id'])))
+        return args, found
 
     def _job_resources(self, job_id):
         # 未知・壊れた記録では導出せず、従来のエラー経路を変えない（§63）。
@@ -451,9 +461,12 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                     raise ValueError('共通判定で停止: '
                                      + '; '.join(decision['reasons']))
             else:
-                decision = authorize_alias(
-                    self.config, _CAPABILITY_ALIASES.get(name, name),
-                    resources,
+                aliases = [_CAPABILITY_ALIASES.get(name, name)]
+                if name == 'run_isolated_command' \
+                        and args.get('candidate_id'):
+                    aliases.append('read_candidate_source')
+                decision = authorize_both(
+                    self.config, aliases, resources,
                     extra_known_resources=known, known_error=error,
                     principal_ids=principals)
                 # §80: 同じリポジトリの別名と、ブランチ・リモートの拒否。
@@ -518,7 +531,8 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             limit = chat_agent_config(self.config)['tool_timeout_seconds']
             return jobs.isolated.run(
                 workspace, args.get('command'), args.get('paths'),
-                args.get('timeout_seconds'), max_seconds=max(1, limit - 10))
+                args.get('timeout_seconds'), max_seconds=max(1, limit - 10),
+                candidate_id=args.get('candidate_id'))
         if name == 'read_workspace_source':
             workspace = self._workspace(args)
             self._require_workspace(scope, level, workspace)

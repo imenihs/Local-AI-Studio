@@ -72,6 +72,16 @@ class Events:
             return value if isinstance(value,dict) else {'corrupt':True}
         events=[{'id':r['id'],'kind':r['kind'],'created':r['created'],'payload':payload_of(r['payload'])} for r in rows[:limit]]
         return {'events':events,'next_after':events[-1]['id'] if events else after,'has_more':len(rows)>limit,'oldest_id':bounds[0],'latest_id':bounds[1]}
+    # 1種類のイベントだけを、新しい順に返す（§96）。壊れた記録も、消さずに明示する。
+    def recent(self, job_id, kind, limit):
+        with closing(self.db()) as c:
+            rows=c.execute('SELECT payload,created FROM dev_events WHERE job_id=? AND kind=? ORDER BY id DESC LIMIT ?',(job_id,kind,limit)).fetchall()
+        found=[]
+        for r in rows:
+            try:value=json.loads(r['payload'])
+            except ValueError:value=None
+            found.append({**(value if isinstance(value,dict) else {'corrupt':True}),'at':r['created']})
+        return found
     # IDE診断はメタデータ専用で件数も小さく保つ。本文・引数・認証情報はここに入れない。
     def ide(self, **payload):
         # Metadata only; never record IDE prompt, source, arguments or auth.
