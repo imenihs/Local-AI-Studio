@@ -12,6 +12,34 @@ from .paths import ACTIVE, DENY, MAX_FILE, JobInProgress, digest, require_editab
 from ..remote_ops.masking import mask_secrets
 from ..permission_status import effective_permission
 
+# 1回の返事に入れる行数と文字数。探索全体の上限ではなく、続きは next_start で読む。
+MAX_LINES=400
+MAX_TEXT=24000
+
+
+def line_range(start,end):
+    """行の範囲を確かめる。直せない指定だけを、直し方と一緒に断る。
+
+    モデルは0から数えて頼むことが多い。0は「先頭から」としか読めないので、
+    1行目からとして扱い、返事の start に実際の行番号を入れる。
+    """
+    if type(start)!=int or type(end)!=int:
+        raise ValueError('start と end は整数の行番号で指定する')
+    first=1 if start==0 else start
+    if not 1<=first<=end:
+        raise ValueError('行番号は1から数える。start は1以上、end は start 以上にする'
+                         '（例: start=1, end=400。受け取った値: start=%d, end=%d）'%(start,end))
+    return first,end
+
+
+def take_lines(lines,start,end):
+    """範囲のうち、1回の返事に入る分と、続きの行番号を返す（黙って切らない）。"""
+    last=min(end,len(lines));text='';actual=start-1
+    for i in range(start-1,min(last,start-1+MAX_LINES)):
+        if text and len(text)+len(lines[i])>MAX_TEXT:break
+        text+=lines[i];actual=i+1
+    return text,actual,(actual+1 if actual<last else None)
+
 
 class JobWorkspaceMixin:
     # 候補ソースの読み取りも設定で明示許可された場合のみ。対象はそのジョブの
@@ -19,7 +47,7 @@ class JobWorkspaceMixin:
     def candidate_source(self,id,name,start=1,end=120):
         row=self.get(id)
         if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source reading disabled')
-        if type(start)!=int or type(end)!=int or not 1<=start<=end or end-start>399:raise ValueError('Read at most 400 lines')
+        start,end=line_range(start,end)
         folder=self.base/'.localai-work'/id;active=row['status'] in ACTIVE
         if active and not (folder/'manifest.json').is_file():raise JobInProgress(id,row['status'])
         manifest=json.loads((folder/'manifest.json').read_text(encoding='utf-8'))
@@ -27,11 +55,11 @@ class JobWorkspaceMixin:
         if name not in manifest['files']:raise ValueError('File outside candidate scope')
         path=source_path(folder/'candidate',name)
         if name in manifest.get('deleted',[]):raise ValueError('この候補で消すファイルです。元の内容は差分で確認してください: '+name)
-        lines=path.read_text(encoding='utf-8').splitlines(keepends=True);text=''.join(lines[start-1:end])
-        if len(text)>24000:raise ValueError('Line range too large')
+        lines=path.read_text(encoding='utf-8').splitlines(keepends=True);text,actual_end,more=take_lines(lines,start,end)
         # 作っている途中の候補には、直す前の中身がそのまま入っていることがある（§98）。
         state={'status':row['status'],**({'note':'候補を作っている途中。直す前の中身のことがある'} if active else {})}
-        return {'id':id,**state,'file':name,'start':start,'end':min(end,len(lines)),'total_lines':len(lines),'text':text}
+        return {'id':id,**state,'file':name,'start':start,'end':actual_end,'total_lines':len(lines),'text':text,
+                'truncated':more is not None,'next_start':more}
     def deterministic_patch_enabled(self):
         return effective_permission(self.config.get('development',{}),'allow_deterministic_patch')
     def supervisor_patch_max_files(self):
@@ -185,16 +213,11 @@ class JobWorkspaceMixin:
         if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source reading disabled; enable locally')
         path=source_path(root,name)
         require_editable_file(path,name)
-        if type(start)!=int or type(end)!=int or not 1<=start<=end or end-start>399:raise ValueError('Read at most 400 lines')
+        start,end=line_range(start,end)
         lines=path.read_text(encoding='utf-8').splitlines(keepends=True)
         # E/V: 文字数上限で拒否せず、収まる行まで供給して続き位置を
         # 明示する（黙った切り捨てはしない）。
-        text='';actual_end=start-1
-        for i in range(start-1,min(end,len(lines))):
-            if len(text)+len(lines[i])>24000 and text:break
-            text+=lines[i];actual_end=i+1
-            if len(text)>24000:break
-        truncated=actual_end<min(end,len(lines))
+        text,actual_end,more=take_lines(lines,start,end)
         return {'workspace':workspace,'file':name,'start':start,'end':actual_end,
-                'total_lines':len(lines),'text':text,'truncated':truncated,
-                'next_start':actual_end+1 if truncated else None}
+                'total_lines':len(lines),'text':text,'truncated':more is not None,
+                'next_start':more}

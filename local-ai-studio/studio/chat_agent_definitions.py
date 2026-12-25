@@ -153,7 +153,7 @@ TOOL_DEFINITIONS = {
                  'paths': {'type': 'array', 'items': _S, 'description':
                            '写す範囲。ふつうは書かない'},
                  'timeout_seconds': _I}, ('command',))),
-    'read_workspace_source': ('ワークスペース内ファイルの指定行範囲を読む（最大400行、読み取り専用）。',
+    'read_workspace_source': ('ワークスペース内ファイルの指定行範囲を読む（読み取り専用）。行番号は1から。1回に最大400行で、続きは next_start から読む。',
                               _schema({'workspace': _S, 'file': _S,
                                        'start': _I, 'end': _I}, ('file',))),
     'list_development_jobs': ('最近の開発ジョブ一覧（状態・エラー付き）を返す。',
@@ -182,7 +182,7 @@ TOOL_DEFINITIONS = {
                  'instruction_decisions': _DECISIONS,
                  'test_profile': _S}, ('goal', 'files'))),
     'read_candidate_source': (
-        '候補ジョブの候補内ファイルの指定行範囲を読む（最大400行、読み取り専用）。',
+        '候補ジョブの候補内ファイルの指定行範囲を読む（読み取り専用）。行番号は1から。1回に最大400行で、続きは next_start から読む。',
         _schema({'id': _S, 'file': _S, 'start': _I, 'end': _I},
                 ('id', 'file'))),
     'submit_candidate_patch': (
