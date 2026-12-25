@@ -29,6 +29,7 @@ from studio.remote_ops import (AuditLog, OpRequest, OpStatus, Operation,
 from studio.remote_service import RemoteService
 from studio.remote_settings import SettingsError, validate_remote_settings
 from studio.ssh_executor import SshExecutor, SshTargetConfig, TransportResult
+from tests.static_text import read_static
 
 DAY = 86400
 
@@ -481,7 +482,7 @@ class SshWorktreeCleanupTest(unittest.TestCase):
         html = (static / 'remote.html').read_text(encoding='utf-8')
         self.assertIn('cleanup_expired_worktrees', html)
         self.assertIn('set-ssh-retention', html)
-        js = (static / 'remote-settings.js').read_text(encoding='utf-8')
+        js = read_static('remote-settings.js')
         self.assertIn('worktree_retention_days', js)
 
 

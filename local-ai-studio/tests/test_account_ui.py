@@ -3,13 +3,15 @@ import re
 import unittest
 from pathlib import Path
 
+from tests.static_text import read_static
+
 ROOT = Path(__file__).resolve().parents[1] / 'static'
 
 
 class AccountUITest(unittest.TestCase):
     def test_account_controls_and_dom_contract(self):
         html = (ROOT / 'index.html').read_text(encoding='utf-8')
-        js = (ROOT / 'index-ui.js').read_text(encoding='utf-8')
+        js = read_static('index.js')
         ids = re.findall(r'\bid="([^"]+)"', html)
         self.assertEqual(len(ids), len(set(ids)))
         self.assertNotIn('accountHeader', ids)

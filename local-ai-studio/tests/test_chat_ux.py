@@ -10,34 +10,29 @@ class ChatUxTest(unittest.TestCase):
     def setUp(self):
         self.html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
         self.css = read_static("index.css")
-        self.js = {
-            name: read_static(name)
-            for name in ("index-core.js", "index-history.js", "index-run.js",
-                         "index-ui.js", "index-render.js", "index-handlers.js")
-        }
-        self.all_js = "".join(self.js.values())
+        self.js = read_static("index.js")
 
     def test_send_button_starts_disabled_and_state_is_centralized(self):
         # 空・空白のみでは送信できず、理由が title で分かること。
         self.assertIn('id="send" disabled title="メッセージを入力すると送信できます"',
                       self.html)
         self.assertIn("Enterで送信、Shift+Enterで改行", self.html)
-        history = self.js["index-history.js"]
+        history = self.js
         self.assertIn("function updateSendButton()", history)
         self.assertIn(
             "send.disabled=busy||uploading||importingChat||loadingHistory||deletingProject||empty", history)
         self.assertIn("$('input').oninput=()=>{saveDraft();updateSendButton()}",
                       history)
         # 直接 disabled を戻す経路が残ると空送信・生成中送信が復活する。
-        self.assertNotIn("$('send').disabled=false", self.all_js)
-        self.assertNotIn("$('send').disabled=true", self.all_js)
+        self.assertNotIn("$('send').disabled=false", self.js)
+        self.assertNotIn("$('send').disabled=true", self.js)
 
     def test_history_search_is_server_side_debounced_with_snippet(self):
         self.assertIn('id="chatSearch" type="search"', self.html)
         self.assertIn("#chatSearch{", self.css)
         self.assertIn(".listEmpty{", self.css)
         self.assertIn(".chatSnippet{", self.css)
-        core = self.js["index-core.js"]
+        core = self.js
         draw = core.split("function drawChatList()")[1].split(
             "// 検索入力は300ms")[0]
         # 描画自体はAPIを叩かず、本文一致のsnippetをtextContentで出す。
@@ -53,16 +48,16 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("'?q='+encodeURIComponent(query)", core)
         self.assertIn("$('chatSearch').oninput=e=>{if(!e.isComposing)"
                       "scheduleChatSearch()};",
-                      self.js["index-history.js"])
+                      self.js)
 
     def test_draft_is_kept_per_chat_and_not_carried_over(self):
-        ui = self.js["index-ui.js"]
+        ui = self.js
         self.assertIn("function saveDraft()", ui)
         self.assertIn("function restoreDraft()", ui)
         # 切替時に保存して入力欄を空にし、別チャットへ持ち越さない。
         self.assertIn("function resetChat(){Approvals.reset();saveDraft();", ui)
         self.assertIn("$('input').value='';historyControls()}", ui)
-        history = self.js["index-history.js"]
+        history = self.js
         self.assertIn("restoreDraft();", history)
         # 新規作成（添付の自動作成含む）では新規分下書きを移す。
         self.assertIn("await load(x.id,true)", history)
@@ -70,31 +65,31 @@ class ChatUxTest(unittest.TestCase):
                       history)
         # 送信したら下書きを消し、削除したチャットの下書きも残さない。
         self.assertIn("drafts.delete(chat);drafts.delete('new:'+projectId)",
-                      self.js["index-run.js"])
-        self.assertIn("drafts.delete(x.id)", self.js["index-core.js"])
+                      self.js)
+        self.assertIn("drafts.delete(x.id)", self.js)
         # ログイン切替で前ユーザーの下書きを残さない。保存はメモリ内のみ。
         self.assertEqual(ui.count("drafts.clear();resetChat()"), 2)
-        self.assertNotIn("localStorage.setItem('draft", self.all_js)
-        self.assertNotIn("sessionStorage.setItem('draft", self.all_js)
+        self.assertNotIn("localStorage.setItem('draft", self.js)
+        self.assertNotIn("sessionStorage.setItem('draft", self.js)
 
     def test_delete_confirm_names_target_and_empty_states_guide(self):
         # 削除確認は対象チャット名と取消不可を示し、ボタンにもtitleを付ける。
-        core = self.js["index-core.js"]
+        core = self.js
         self.assertIn("del.ariaLabel='チャット「'+x.title+'」を削除'", core)
         self.assertIn("を削除しますか？この操作は取り消せません。", core)
         self.assertNotIn("confirm('この履歴を削除しますか？')", core)
         # 資料管理と関連チャット参照の空状態は次アクションを案内する。
         self.assertIn("資料はまだありません。入力欄への貼り付け",
-                      self.js["index-handlers.js"])
+                      self.js)
         self.assertIn("参照できる他のチャットがまだありません",
-                      self.js["index-ui.js"])
+                      self.js)
 
     def test_repeated_action_buttons_name_their_target(self):
         # 同じ「削除」「取得」が並ぶ一覧では、読み上げ名に対象名が無いと
         # どのチャット・資料・ユーザーへの操作か判別できない（タスクO）。
-        core = self.js["index-core.js"]
-        handlers = self.js["index-handlers.js"]
-        ui = self.js["index-ui.js"]
+        core = self.js
+        handlers = self.js
+        ui = self.js
         for marker in ("ren.ariaLabel='チャット「'+x.title+'」の名前を変更'",
                        "del.ariaLabel='チャット「'+x.title+'」を削除'"):
             self.assertIn(marker, core)
@@ -112,7 +107,7 @@ class ChatUxTest(unittest.TestCase):
         self.assertNotIn("ren.ariaLabel='名前を変更'", core)
 
     def test_tool_stage_marks_phase_and_search_wording_matches_scope(self):
-        run = self.js["index-run.js"]
+        run = self.js
         # ツール開始行は完了後も残るため、記号・色・進捗文で状態を区別する。
         for mark in ("start:'▶ '", "ok:'✓ '", "error:'✕ '",
                      "confirmation_required:'⚠ '"):
@@ -133,7 +128,7 @@ class ChatUxTest(unittest.TestCase):
         # 一覧がプロジェクト絞り込みでも「一致なし」と誤認させない。
         self.assertIn('id="chatSearchStatus"', self.html)
         self.assertIn('aria-live="polite"', self.html)
-        core = self.js["index-core.js"]
+        core = self.js
         self.assertIn("function setChatSearchStatus(text)", core)
         self.assertIn("他のプロジェクト'+other+'件", core)
         self.assertIn("このプロジェクトに「'+query+'」に一致する", core)
@@ -148,7 +143,7 @@ class ChatUxTest(unittest.TestCase):
         self.assertNotIn("alert(", schedule)
 
     def test_modal_unsaved_tracking_is_opt_in(self):
-        ui = self.js["index-ui.js"]
+        ui = self.js
         self.assertIn("function modalUnsaved()", ui)
         self.assertIn("（未保存の変更あり）", ui)
         self.assertIn("保存せずに閉じますか？入力内容は失われます。", ui)
@@ -158,15 +153,16 @@ class ChatUxTest(unittest.TestCase):
         # 保存対象画面だけ有効化し、即時反映・読み取り専用では有効化しない。
         self.assertGreaterEqual(ui.count("{trackUnsaved:true}"), 6)
         self.assertIn("{trackUnsaved:true})};",
-                      self.js["index-handlers.js"])
-        self.assertNotIn("show('GPU測定", ui)
+                      self.js)
+        gpu = ui.split("show('GPU測定", 1)[1].split("show(", 1)[0]
+        self.assertNotIn("trackUnsaved", gpu)
         # 判定はハッシュ比較で、入力値の平文コピーを保持しない。
         self.assertIn("function modalValuesHash()", ui)
 
     def test_job_notifications_are_live_and_japanese(self):
         # ジョブ/テスト/実行の完了通知は live region で読み上げられ、
         # 状態は生の英語値だけで出さない（タスクN）。
-        run = self.js["index-run.js"]
+        run = self.js
         self.assertIn("function notifyChat(text)", run)
         self.assertIn("el.setAttribute('aria-live','polite')", run)
         self.assertIn("function chatRunLabel(status)", run)
@@ -182,30 +178,30 @@ class ChatUxTest(unittest.TestCase):
     def test_destructive_confirms_name_target_and_irreversibility(self):
         self.assertIn("資料「'+f.name+'」を完全に削除しますか？"
                       "この操作は取り消せません。",
-                      self.js["index-handlers.js"])
+                      self.js)
         self.assertNotIn("confirm('資料を完全に削除しますか？')",
-                         self.js["index-handlers.js"])
-        ui = self.js["index-ui.js"]
+                         self.js)
+        ui = self.js
         self.assertIn("既存データは自動移管しません。この操作は取り消せません。", ui)
         self.assertIn("ログアウトしますか？未送信の下書きは消えます。", ui)
         self.assertIn("コードを選択して手動でコピーしてください。",
-                      self.js["index-render.js"])
+                      self.js)
 
     def test_chat_delete_create_failures_are_reported(self):
         # 削除・新規作成の失敗を黙って握り潰さず、対象名と理由を示す。
         # 削除は実行中に二重押しできない（タスクP）。
-        core = self.js["index-core.js"]
+        core = self.js
         self.assertIn("を削除できませんでした: '+e.message+'。')", core)
         self.assertIn("del.disabled=true;ren.disabled=true", core)
         self.assertIn("の名前を変更できませんでした: ", core)
-        history = self.js["index-history.js"]
+        history = self.js
         self.assertIn("新規チャットを作成できませんでした: ", history)
         self.assertIn("$('new').disabled=true", history)
 
     def test_code_block_buttons_name_language_and_lines(self):
         # コードブロックが複数並んでも、コピー/ダウンロードの対象を
         # 言語と行数で判別できる（タスクP）。
-        render = self.js["index-render.js"]
+        render = self.js
         self.assertIn("const codeDesc=label.textContent+'のコード（'", render)
         self.assertIn("b.ariaLabel=codeDesc+'をコピー'", render)
         self.assertIn("d.ariaLabel=codeDesc+'をダウンロード'", render)
@@ -215,7 +211,7 @@ class ChatUxTest(unittest.TestCase):
         # 資料の取得・削除は失敗を対象名と理由付きで知らせ、
         # 実行中の二重押しを防ぐ。削除失敗は従来未処理で無反応だった
         # （タスクQ）。
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         self.assertIn("を取得できませんでした: '+e.message+"
                       "'。')", handlers)
         self.assertIn("if(fileActionRunning)return;setFileAction(true)", handlers)
@@ -228,10 +224,10 @@ class ChatUxTest(unittest.TestCase):
     def test_modal_open_failures_are_reported(self):
         # モーダルを開くための取得失敗を未処理で無反応にせず、
         # 何が取れなかったかと再試行方法を示す（タスクR）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         self.assertIn("グローバルルールを取得できませんでした: ", ui)
         self.assertIn("関連チャット参照を取得できませんでした: ", ui)
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         self.assertIn("資料一覧を取得できませんでした: ", handlers)
         self.assertIn("チャット要約を取得できませんでした: ", handlers)
         self.assertIn("未要約分を更新できませんでした: ", handlers)
@@ -241,7 +237,7 @@ class ChatUxTest(unittest.TestCase):
     def test_project_user_logout_double_guard_and_named_failure(self):
         # 削除・ログアウトの二重押しを防ぎ、失敗時は対象名と
         # 理由を示す（タスクR）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         self.assertIn("deletingProject=true;", ui)
         self.assertIn("を削除できませんでした: '+err.message+"
                       "'。');", ui)
@@ -254,7 +250,7 @@ class ChatUxTest(unittest.TestCase):
         # 書き出し/読み込み・GPU・VS Code連携・履歴取得の失敗を
         # 生のエラー文だけで出さず、対象と理由を
         # 示す（タスクS）。名前変更も実行中の二重押しを防ぐ。
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         self.assertNotIn("alert(e.message)", handlers)
         for marker in ("VS Code（Continue）連携の情報を取得できませんでした: ",
                        "で書き出せませんでした: ",
@@ -264,13 +260,13 @@ class ChatUxTest(unittest.TestCase):
                        "GPU情報を取得できませんでした: ",
                        "実測プローブを実行できませんでした: "):
             self.assertIn(marker, handlers)
-        history = self.js["index-history.js"]
+        history = self.js
         self.assertNotIn("alert(err.message)", history)
         self.assertIn("履歴を取得できませんでした: ", history)
         self.assertIn("チャットを開けませんでした: ", history)
         self.assertIn("接続エラー。クリックまたはEnterで接続確認を再試行",
                       history)
-        core = self.js["index-core.js"]
+        core = self.js
         self.assertIn("if(busy||uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||ren.disabled)return", core)
         # 名前変更成功後の再読込失敗では古い行を再操作させない（タスクU）。
         self.assertIn("busyChats.delete(x.id);if(refreshed){drawChatList();", core)
@@ -279,7 +275,7 @@ class ChatUxTest(unittest.TestCase):
     def test_send_prepare_double_guard_and_named_failure(self):
         # チャット作成・履歴読み直しの準備区間でも busy にして
         # 二重送信を防ぎ、失敗時は理由を示す（タスクT）。
-        run = self.js["index-run.js"]
+        run = self.js
         self.assertNotIn("alert(err.message)", run)
         self.assertIn("busy=true;updateSendButton();", run)
         self.assertIn("busy=false;updateSendButton();alert('送信できませんでした: '"
@@ -290,7 +286,7 @@ class ChatUxTest(unittest.TestCase):
         # ログアウトの二重押しを防ぎ、失敗を生エラー文だけで
         # 出さない（タスクT）。ログインコードは連打で表示中の
         # コードが無効化される競合も防ぐ。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         self.assertNotIn("alert(err.message)", ui)
         self.assertNotIn("$('accountNotice').textContent=e.message", ui)
         self.assertNotIn("out.textContent=err.message", ui)
@@ -310,7 +306,7 @@ class ChatUxTest(unittest.TestCase):
         # 二重押しで showModal が例外になって取得失敗と誤表示しない。
         # 保存・削除成功後の再読込失敗は操作失敗と混同させない
         # （タスクU）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("let modalSaving=false",
                        "if(modalSaving)return;",
                        "if(!$('modal').open)$('modal').showModal();",
@@ -321,7 +317,7 @@ class ChatUxTest(unittest.TestCase):
                        "再保存は不要です。",
                        "syncProjectButtons();\n        try{await loadProjects()}"):
             self.assertIn(marker, ui)
-        core = self.js["index-core.js"]
+        core = self.js
         for marker in ("let renamed=false,refreshed=false",
                        "への名前変更は完了しましたが、一覧を更新できませんでした: ",
                        "let deleted=false,refreshed=false",
@@ -334,7 +330,7 @@ class ChatUxTest(unittest.TestCase):
         # 停止要求の失敗を「停止しました」と誤表示せず、連打も防ぐ。
         # プロジェクト切替は切替中の再切替と未処理失敗を防ぎ、
         # 切替完了後の一覧更新失敗を切替失敗と区別する（タスクW）。
-        run = self.js["index-run.js"]
+        run = self.js
         for marker in ("let runId=null,stopRequested=false,stopFailed=null,stopping=false",
                        "if(!busy||stopping)return;",
                        "stopping=true;stopRequested=true;$('stop').disabled=true;",
@@ -342,7 +338,7 @@ class ChatUxTest(unittest.TestCase):
                        "サーバ側では生成が続いて回答が保存される可能性があります"):
             self.assertIn(marker, run)
         self.assertNotIn("}catch{}\n    streamCtl?.abort();", run)
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("let switchingProject=false;",
                        "if(uploading||importingChat||switchingProject||deletingProject)",
                        "$('project').disabled=true;",
@@ -356,7 +352,7 @@ class ChatUxTest(unittest.TestCase):
         # 読み込み中の二重読み込み・送信・切替との競合を防ぎ、
         # 書き出しは押せない理由（生成中/添付中/読み込み中/未選択）を
         # 分けて知らせる。両形式の同時押しも止める（タスクX）。
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("importingChat=true;$('importChat').disabled=true",
                        "生成中はチャットを読み込めません。",
                        "生成中は書き出せません。",
@@ -365,30 +361,30 @@ class ChatUxTest(unittest.TestCase):
                        "for(const x of formatButtons)x.disabled=true",
                        "await downloadExport(format,chatId)"):
             self.assertIn(marker, handlers)
-        core = self.js["index-core.js"]
+        core = self.js
         self.assertIn("importingChat=false", core)
         self.assertIn("if(uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||b.disabled)return;",
                       core)
-        history = self.js["index-history.js"]
+        history = self.js
         self.assertIn("importingChat?'チャットを読み込み中です'", history)
-        run = self.js["index-run.js"]
+        run = self.js
         self.assertIn("if(busy||uploading||importingChat||loadingHistory||deletingProject)",
                       run)
-        ui = self.js["index-ui.js"]
+        ui = self.js
         self.assertIn("if(uploading||importingChat||switchingProject||deletingProject)", ui)
 
     def test_status_check_and_detail_text(self):
         # 接続確認の連打・online復帰との重なりを1つにし、確認中を
         # 示す。detail配列（入力検証エラー）を項目名付きで読める
         # 文言にする（タスクX）。
-        history = self.js["index-history.js"]
+        history = self.js
         for marker in ("let statusCheckFailed=false,statusChecking=false;",
                        "if(statusChecking)return;",
                        "$('status').textContent='接続確認中…';",
                        "setAttribute('aria-busy','true')",
                        "removeAttribute('aria-busy')"):
             self.assertIn(marker, history)
-        core = self.js["index-core.js"]
+        core = self.js
         for marker in ("function detailText(detail){",
                        "item.loc.filter(x=>x!=='body')",
                        "const message=detailText(detail);"):
@@ -400,7 +396,7 @@ class ChatUxTest(unittest.TestCase):
         # 要約の未要約分更新は編集中内容の置換を確認し、更新後は
         # 未保存表示を解く。IDE保存チェックとGPU計測条件も固定する
         # （タスクY）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("let modalOpenTicket=0;",
                        "function beginModalOpen(){return ++modalOpenTicket}",
                        "function modalOpenCurrent(ticket)",
@@ -408,7 +404,7 @@ class ChatUxTest(unittest.TestCase):
                        "const id=current,pid=projectId,ticket=beginModalOpen()",
                        "current!==id||projectId!==pid"):
             self.assertIn(marker, ui)
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("const chatId=current,ticket=beginModalOpen()",
                        "if(!modalOpenCurrent(ticket)||current!==chatId)return;",
                        "編集中の長期記憶を、未要約分から更新した内容で置き換えますか？",
@@ -425,7 +421,7 @@ class ChatUxTest(unittest.TestCase):
         # 選択を変えて後半だけプロジェクト共有にしない。完了通知
         # ポーリングは前回取得が終わるまで重ねず、同じ通知を二重に
         # 並べない（タスクZ）。
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("const scope=$('scope').value;",
                        "uploading=true;$('scope').disabled=true;",
                        "const chatId=current;",
@@ -436,7 +432,7 @@ class ChatUxTest(unittest.TestCase):
         self.assertNotIn("data.append('scope',$('scope').value);",
                          handlers)
         self.assertNotIn("$('scope').value==='project'", handlers)
-        run = self.js["index-run.js"]
+        run = self.js
         for marker in ("let chatJobPollTimer=null,chatJobPolling=false,chatJobPollFailures=0,chatJobPollFailureNotified=false;",
                        "if(chatJobPolling)return;",
                        "chatJobPolling=true;",
@@ -446,7 +442,7 @@ class ChatUxTest(unittest.TestCase):
     def test_account_refresh_stale_response_guard(self):
         # アカウント情報取得が重なったとき、古い応答・古い失敗が
         # 新しい主体表示を上書きしない（タスクAA）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("let accountRefreshTicket=0;",
                        "const ticket=++accountRefreshTicket;",
                        "if(ticket===accountRefreshTicket)renderAccount(me);return me",
@@ -458,7 +454,7 @@ class ChatUxTest(unittest.TestCase):
         # 保存中にモーダル本文を編集できると、保存対象は開始時点の値
         # なのに完了で閉じて編集分が黙って消える。本文の操作要素も
         # 止め、元々無効だった要素は完了後も無効のまま戻す（タスクAD）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("const frozen=[...$('modalBody').querySelectorAll("
                        "'input,select,textarea,button')].filter(el=>!el.disabled);",
                        "for(const el of frozen)el.disabled=true;",
@@ -469,7 +465,7 @@ class ChatUxTest(unittest.TestCase):
         # チャット切替（履歴読込）中や読み込み中は、一覧の行連打で
         # 切替順が逆転したり、開いている途中のチャットを名前変更・
         # 削除したりできないようにする（タスクAG）。
-        core = self.js["index-core.js"]
+        core = self.js
         for marker in ("b.disabled=true;try{await detachRun();await load(x.id)}finally{syncChatListButtons()}",
                        "if(busy||uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||ren.disabled)return;",
                        "if(busy||uploading||importingChat||loadingHistory||deletingProject||busyChats.has(x.id)||del.disabled||!confirm("):
@@ -479,7 +475,7 @@ class ChatUxTest(unittest.TestCase):
     def test_ide_action_mutual_exclusion_and_timer(self):
         # VS Code連携の各操作（ダウンロード・コピー）を重ねず、前回の
         # 完了表示の消去タイマーが次の表示を消さないようにする（タスクAI）。
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("const ideActionButtons=[];let ideActionRunning=false;",
                        "if(ideActionRunning||modalSaving)return;ideActionRunning=true;"
                        "setModalActionBusy(true);",
@@ -493,7 +489,7 @@ class ChatUxTest(unittest.TestCase):
         # コードコピーの連打を重ねず、前回の「コピー済み」復帰
         # タイマーが次のコピー表示を消さないようにし、title も
         # 読み上げ名とそろえる（タスクAH）。
-        render = self.js["index-render.js"]
+        render = self.js
         for marker in ("let copyTimer=null;",
                        "if(b.disabled)return;b.disabled=true;clearTimeout(copyTimer);",
                        "b.title=b.ariaLabel;copyTimer=setTimeout(",
@@ -505,7 +501,7 @@ class ChatUxTest(unittest.TestCase):
         # 止め、一覧が再描画されても再有効化しない。成功後の再読込で
         # 作り直した行は無効のまま残さず、再読込失敗時は旧行を止める
         # （タスクAJ）。
-        core = self.js["index-core.js"]
+        core = self.js
         for marker in ("const busyChats=new Set();",
                        "b.dataset.action='open';",
                        "ren.dataset.action='rename';",
@@ -523,7 +519,7 @@ class ChatUxTest(unittest.TestCase):
         # に添付を始めると旧チャットへ上げたファイルが新チャットの送信
         # 対象に混ざる。添付ボタン・チップ取り外し・ドロップも同じ条件で
         # 止める（タスクAK）。
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("if(importingChat){alert('チャットを読み込み中は添付できません。",
                        "if(loadingHistory){alert('履歴を読み込み中は添付できません。",
                        "b.disabled=busy||uploading||importingChat||loadingHistory||deletingProject;",
@@ -531,7 +527,7 @@ class ChatUxTest(unittest.TestCase):
                        "$('fileInput').click()",
                        "dropEffect=(busy||uploading||importingChat||loadingHistory||deletingProject)"):
             self.assertIn(marker, handlers)
-        history = self.js["index-history.js"]
+        history = self.js
         for marker in ("attach.disabled=busy||uploading||importingChat||loadingHistory||deletingProject;",
                        "document.querySelectorAll('#chips button')"):
             self.assertIn(marker, history)
@@ -540,7 +536,7 @@ class ChatUxTest(unittest.TestCase):
         # 資料管理の取得・ページ画像化・削除を重ねず、実行中は選択・
         # 保存・閉じるも止める。保存後に完了したページ画像化・削除が
         # 添付対象やモーダル表示を上書きしないようにする（タスクAL）。
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("let fields=[],checks=[],fileButtons=[],"
                        "fileActionRunning=false;",
                        "const setFileAction=v=>{fileActionRunning=v;"
@@ -562,8 +558,8 @@ class ChatUxTest(unittest.TestCase):
         # GPU実測・ログインコード・ユーザー削除）の実行中に閉じる・
         # Esc・別モーダルで上書きされると、完了処理が別画面を閉じたり
         # 結果が消えたりするため、保存と同じロックで止める（タスクAM）。
-        ui = self.js["index-ui.js"]
-        handlers = self.js["index-handlers.js"]
+        ui = self.js
+        handlers = self.js
         for marker in ("function setModalActionBusy(v){modalSaving=v;",
                        "$('cancelModal').disabled=v;",
                        "if(del.disabled||modalSaving||!confirm(",
@@ -600,11 +596,11 @@ class ChatUxTest(unittest.TestCase):
         # 消したり、削除対象へ新規チャットを作ったりしないようにする。
         # 再描画でも行が再有効化せず、完了後は現在の状態で戻す
         # （タスクAM）。
-        core = self.js["index-core.js"]
-        ui = self.js["index-ui.js"]
-        history = self.js["index-history.js"]
-        run = self.js["index-run.js"]
-        handlers = self.js["index-handlers.js"]
+        core = self.js
+        ui = self.js
+        history = self.js
+        run = self.js
+        handlers = self.js
         self.assertIn("importingChat=false,deletingProject=false;", core)
         for marker in ("button.disabled=!selected||!!reason;",
                        "switchingProject||deletingProject){"
@@ -638,7 +634,7 @@ class ChatUxTest(unittest.TestCase):
         # 編集画面を開けて削除完了時の close が入力を消していた。
         # ログイン画面のログアウトも送信・コード表示と重ねず、成功
         # 時は再読込までロックを解かない（タスクAN）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("const userActionButtons=[];",
                        "const openEdit=user=>{\n"
                        "            if(modalSaving)return;",
@@ -660,7 +656,7 @@ class ChatUxTest(unittest.TestCase):
         # 閉じない。新規作成だけ切り替えて閉じるため、添付・読み込み・
         # 履歴読込中は理由を示して止める。チャット整理の保存対象は
         # 開いた時点で固定する（タスクAO）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("if(!p&&(uploading||importingChat||"
                        "loadingHistory)){",
                        "新規プロジェクトを作成できません",
@@ -683,7 +679,7 @@ class ChatUxTest(unittest.TestCase):
             self.assertIn(
                 f'id="{bid}" disabled title="チャットを開くと使えます"',
                 self.html)
-        history = self.js["index-history.js"]
+        history = self.js
         for marker in ("const blockedReason=busy?",
                        "const chatActions=[['editChat','チャットを整理'],",
                        "b.disabled=!current||!!blockedReason||"
@@ -696,7 +692,7 @@ class ChatUxTest(unittest.TestCase):
                        "'compositionend',()=>scheduleChatSearch());"):
             self.assertIn(marker, history)
         self.assertIn("syncProjectButtons();\n    updateSendButton();",
-                      self.js["index-ui.js"])
+                      self.js)
 
     def test_project_buttons_start_disabled_and_attach_waits_delete(self):
         # プロジェクト未選択（未分類）の初期状態では編集・削除を押しても
@@ -709,7 +705,7 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn(
             'id="deleteProject" disabled title="未分類は削除できません。'
             'プロジェクトを選んでください"', self.html)
-        history = self.js["index-history.js"]
+        history = self.js
         for marker in ("attach.title=busy?'生成中は添付できません'",
                        "deletingProject?'プロジェクトを削除中です'"
                        ":'ファイルを添付'"):

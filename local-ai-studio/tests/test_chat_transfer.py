@@ -15,6 +15,7 @@ from fastapi.testclient import TestClient
 from studio.chat_transfer import (TransferError, build_export,
                                   export_filename, parse_import,
                                   render_markdown)
+from tests.static_text import read_static
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -134,8 +135,7 @@ class TransferApiTest(unittest.TestCase):
 
     def test_ui_has_export_import_entry_points(self):
         html = (ROOT / 'static' / 'index.html').read_text(encoding='utf-8')
-        js = (ROOT / 'static' / 'index-handlers.js').read_text(
-            encoding='utf-8')
+        js = read_static('index.js')
         self.assertIn('id="exportChat"', html)
         self.assertIn('id="importChat"', html)
         self.assertIn('id="importFile" type="file"', html)

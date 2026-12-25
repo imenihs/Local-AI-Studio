@@ -87,9 +87,7 @@ class DisplayMathJaxTest(unittest.TestCase):
 
     def setUp(self):
         self.html = (ROOT / 'static' / 'index.html').read_text(encoding='utf-8')
-        self.core = (ROOT / 'static' / 'index-core.js').read_text(encoding='utf-8')
-        self.render = (ROOT / 'static' / 'index-render.js').read_text(encoding='utf-8')
-        self.history = (ROOT / 'static' / 'index-history.js').read_text(encoding='utf-8')
+        self.js = read_static('index.js')
 
     def test_dollar_not_in_inline_math(self):
         # $..$ を MathJax に直接判定させない。$$..$$ の表示数式は残す。
@@ -99,21 +97,24 @@ class DisplayMathJaxTest(unittest.TestCase):
 
     def test_typeset_goes_through_currency_check(self):
         # typeset の入口は変換を挟む typesetMath に一本化する。
-        self.assertIn('await typesetMath(el);', self.render)
-        self.assertIn("await typesetMath($('messages'));", self.history)
-        self.assertNotIn('typesetPromise', self.render)
-        self.assertNotIn('typesetPromise', self.history)
+        self.assertIn('await typesetMath(el);', self.js)
+        self.assertIn("await typesetMath($('messages'));", self.js)
+        entry = re.search(r'async function typesetMath\(el\)\{.*?\n\}\n',
+                          self.js, re.DOTALL)
+        self.assertIsNotNone(entry)
+        self.assertNotIn('typesetPromise',
+                         self.js.replace(entry.group(), ''))
         # MathJax 読み込み前でも変換を済ませ、自動 typeset で拾える順序にする。
         self.assertIn('prepareInlineMath(el);\n    if(window.MathJax?.typesetPromise)',
-                      self.core)
+                      self.js)
         # コード内の $ を書き換えないよう pre/code は変換対象外。
         self.assertIn("closest('script,noscript,style,textarea,pre,code,mjx-container')",
-                      self.core)
+                      self.js)
 
     @unittest.skipUnless(shutil.which('node'), 'node が無い環境では変換関数の実行検証を省略')
     def test_convert_inline_math(self):
         match = re.search(r'function convertInlineMath\(text\)\{.*?\n\}\n',
-                          self.core, re.DOTALL)
+                          self.js, re.DOTALL)
         self.assertIsNotNone(match, 'convertInlineMath が見つからない')
         cases = {
             # 本物のインライン数式は \(..\) へ変換される。
@@ -212,7 +213,7 @@ class MarkdownDisplayTest(unittest.TestCase):
 
     def test_display_css_and_code_label_contract(self):
         css = read_static("index.css")
-        render = (ROOT / 'static' / 'index-render.js').read_text(encoding='utf-8')
+        render = read_static('index.js')
         # インラインコードの地色・表見出し・見出しスケール（画面のみ）。
         self.assertIn('.rendered :not(pre)>code', css)
         self.assertIn('.rendered th{background:', css)

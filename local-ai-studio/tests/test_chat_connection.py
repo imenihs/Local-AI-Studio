@@ -10,6 +10,8 @@ from studio.chat_agent import ChatAgentTools
 from studio.ownership import Scope
 from studio.schemas import Chat
 
+from tests.static_text import read_static
+
 
 class ChatConnectionTest(unittest.TestCase):
     def setUp(self):
@@ -78,9 +80,9 @@ class ChatConnectionTest(unittest.TestCase):
 
     def test_web_ui_update_path_is_wired(self):
         root = Path(__file__).resolve().parents[1] / 'static'
-        ui = (root / 'index-ui.js').read_text(encoding='utf-8')
-        history = (root / 'index-history.js').read_text(encoding='utf-8')
-        run = (root / 'index-run.js').read_text(encoding='utf-8')
+        ui = read_static('index.js')
+        history = read_static('index.js')
+        run = read_static('index.js')
         self.assertIn('refreshDevelopmentConnections(me);', ui)
         self.assertIn('syncDevelopmentConnection(blockedReason);', history)
         self.assertIn('development_connection:developmentConnection', run)

@@ -15,7 +15,7 @@ class SessionExpiryUiTest(unittest.TestCase):
     def setUp(self):
         self.html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
         self.css = read_static("index.css")
-        self.ui = (ROOT / "static" / "index-ui.js").read_text(encoding="utf-8")
+        self.ui = read_static('index.js')
 
     def test_header_has_countdown_element_without_live_announcements(self):
         # 毎分の更新を読み上げさせないため role=timer / aria-live=off。

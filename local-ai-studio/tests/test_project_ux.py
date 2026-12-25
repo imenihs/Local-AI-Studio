@@ -16,6 +16,8 @@ from contextlib import closing
 
 from fastapi.testclient import TestClient
 
+from tests.static_text import read_static
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
@@ -118,8 +120,7 @@ class ProjectApiUxTest(unittest.TestCase):
 
 class ProjectUiUxTest(unittest.TestCase):
     def setUp(self):
-        self.js = (ROOT / 'static' / 'index-ui.js').read_text(
-            encoding='utf-8')
+        self.js = read_static('index.js')
 
     def test_selection_restored_from_session_storage_only(self):
         # 再読込で復元するが、共有PCへ残さないため localStorage は使わない。

@@ -20,6 +20,8 @@ import time
 import unittest
 from pathlib import Path
 
+from tests.static_text import read_static
+
 SRC = Path(__file__).parents[1]
 
 try:
@@ -123,7 +125,7 @@ class SourceInvariantTest(unittest.TestCase):
         self.assertEqual(serves[0].args.kwonlyargs, [])
 
     def test_remote_js_attaches_stored_key_and_prompts_on_401(self):
-        js = (SRC / 'static' / 'remote.js').read_text(encoding='utf-8')
+        js = read_static('remote.js')
         self.assertIn('Authorization: "Bearer " + apiKey', js)
         self.assertIn('localai_key', js)
         self.assertIn('res.status === 401', js)

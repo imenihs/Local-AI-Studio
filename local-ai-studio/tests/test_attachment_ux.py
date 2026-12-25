@@ -10,12 +10,14 @@ from openpyxl import Workbook
 
 from studio.documents import MAX_PDF_PAGES, extract
 
+from tests.static_text import read_static
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class AttachmentUxTest(unittest.TestCase):
     def setUp(self):
-        self.handlers = (ROOT / "static" / "index-handlers.js").read_text(encoding="utf-8")
+        self.handlers = read_static('index.js')
         self.html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
         self.api = (ROOT / "studio" / "attachments_api.py").read_text(encoding="utf-8")
         self.documents = (ROOT / "studio" / "documents.py").read_text(encoding="utf-8")

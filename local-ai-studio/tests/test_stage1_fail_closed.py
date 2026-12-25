@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from studio import ownership, user_auth
+from tests.static_text import read_static
 
 EXEC = 'EXECUTION_NOT_AVAILABLE'
 ISSUE = 'SHARED_CREDENTIAL_ISSUANCE_CLOSED'
@@ -211,8 +212,7 @@ class OwnershipBoundaryTest(unittest.TestCase):
 class ChatInitAlertTest(unittest.TestCase):
     def test_init_does_not_alert_on_denied_api(self):
         # 初期化時の拒否APIで alert を出さない（401だけログインへ誘導）。
-        text = (Path(__file__).resolve().parent.parent
-                / 'static' / 'index-ui.js').read_text(encoding='utf-8')
+        text = read_static('index.js')
         init = text.split('async function init(){', 1)[1].split(
             "$('accountSettings')", 1)[0]
         self.assertNotIn('alert(', init)

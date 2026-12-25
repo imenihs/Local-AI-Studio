@@ -285,7 +285,7 @@ class AccessibilityUiPagesTest(unittest.TestCase):
         # ワークスペース名・パス・SHA等の識別子欄では自動大文字化
         # 等が入力を書き換えかねなかった（タスクCD）。
         dev = "".join(read_static(f) for f in ("dev.html", "dev.css"))
-        ui = (ROOT / "static" / "index-ui.js").read_text(encoding="utf-8")
+        ui = read_static('index.js')
         self.assertIn("@media(prefers-reduced-motion:reduce)", dev)
         for field in ("gitPaths", "gitMessage"):
             self.assertRegex(
@@ -307,7 +307,7 @@ class AccessibilityUiPagesTest(unittest.TestCase):
         # ログイン欄の aria-describedby をパスワード欄の宣言前に
         # 付けていたため、宣言前参照（TDZ）で例外になりログイン
         # モーダル自体が開かなかった（タスクCE）。宣言後に付ける。
-        ui = (ROOT / "static" / "index-ui.js").read_text(encoding="utf-8")
+        ui = read_static('index.js')
         self.assertLess(
             ui.index("const [passLabel,passInput]="),
             ui.index("passInput.setAttribute('aria-describedby',"
@@ -315,8 +315,7 @@ class AccessibilityUiPagesTest(unittest.TestCase):
         # 接続確認の成功時に role=status を消したまま戻しておらず、
         # 以後の状態変化が読み上げられなかった。再試行欄から
         # フォーカスが落ちないよう入力欄へ移す（タスクCE）。
-        history = (ROOT / "static"
-                   / "index-history.js").read_text(encoding="utf-8")
+        history = read_static('index.js')
         self.assertIn("$('status').setAttribute('role','status')", history)
         self.assertNotIn("$('status').removeAttribute('role')", history)
         self.assertIn("const statusHadFocus="
@@ -405,8 +404,7 @@ class AccessibilityUiPagesTest(unittest.TestCase):
         # だけでは送れない。領域自体へ tabindex と名前を付ける（CH）。
         self.assertIn('<div id="scroll" tabindex="0" role="region" '
                       'aria-label="会話履歴（スクロール可能）">', self.html)
-        render = (ROOT / "static" / "index-render.js").read_text(
-            encoding="utf-8")
+        render = read_static('index.js')
         self.assertIn("table.tabIndex=0", render)
         self.assertIn("pre.tabIndex=0", render)
         dev = read_static("dev.html")
@@ -491,7 +489,7 @@ class AccessibilityUiPagesTest(unittest.TestCase):
         for fid in ("audit-q", "audit-status", "audit-operation"):
             self.assertIn(f'id="{fid}" autocomplete="off" placeholder=',
                           remote)
-        ui = (ROOT / "static" / "index-ui.js").read_text(encoding="utf-8")
+        ui = read_static('index.js')
         self.assertIn("input.enterKeyHint='go'", ui)
         self.assertIn("userInput.enterKeyHint='next'", ui)
         self.assertIn("passInput.enterKeyHint='go'", ui)
@@ -530,8 +528,7 @@ class AccessibilityUiPagesTest(unittest.TestCase):
         # コミットメッセージ（dev）は画面内にしか無いため、再読み込みや
         # タブを閉じる操作で黙って消えないよう離脱前に確認する。
         # remote画面の設定未保存警告とそろえる（タスクCK）。
-        handlers = (ROOT / "static" / "index-handlers.js").read_text(
-            encoding="utf-8")
+        handlers = read_static('index.js')
         self.assertIn("addEventListener('beforeunload',e=>{"
                       "if(drafts.size||$('input').value)", handlers)
         dev = read_static("dev.html")

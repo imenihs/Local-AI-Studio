@@ -10,12 +10,7 @@ class ChatUxFailuresTest(unittest.TestCase):
     def setUp(self):
         self.html = (ROOT / "static" / "index.html").read_text(encoding="utf-8")
         self.css = read_static("index.css")
-        self.js = {
-            name: read_static(name)
-            for name in ("index-core.js", "index-history.js", "index-run.js",
-                         "index-ui.js", "index-render.js", "index-handlers.js")
-        }
-        self.all_js = "".join(self.js.values())
+        self.js = read_static("index.js")
 
     def test_header_and_list_actions_wait_for_transitions(self):
         # 整理・参照・要約・資料・VS Code・読込は、読み込み・履歴読込・
@@ -23,7 +18,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 中央判定で理由付きで止める。一覧の名前変更・削除と
         # プロジェクト追加・編集・削除も押せる見た目で無反応にしない
         # （タスクAR）。
-        history = self.js["index-history.js"]
+        history = self.js
         for marker in ("const blockedReason=busy?",
                        "importingChat?'チャットを読み込み中は使えません'",
                        "loadingHistory?'履歴を読み込み中は使えません'",
@@ -35,13 +30,13 @@ class ChatUxFailuresTest(unittest.TestCase):
                        "if(typeof syncChatListButtons==='function')"
                        "syncChatListButtons();"):
             self.assertIn(marker, history)
-        core = self.js["index-core.js"]
+        core = self.js
         for marker in ("function chatListBlockedReason(action){",
                        "if(action!=='open'&&busy)return '生成中は使えません';",
                        "if(b.dataset.stale){b.disabled=true;return}",
                        "x.dataset.stale='1'"):
             self.assertIn(marker, core)
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("add.disabled=busy||deletingProject;",
                        "id==='deleteProject'&&loadingHistory?",
                        "$('editChat').onclick=()=>{if(busy||uploading||"
@@ -51,7 +46,7 @@ class ChatUxFailuresTest(unittest.TestCase):
                        "importingChat||loadingHistory||deletingProject||"
                        "!current)return;"):
             self.assertIn(marker, ui)
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("$('files').onclick=async()=>{if(busy||uploading||"
                        "importingChat||loadingHistory||deletingProject||"
                        "!current)return;",
@@ -67,13 +62,13 @@ class ChatUxFailuresTest(unittest.TestCase):
         self.assertIn('id="stop" disabled title="生成中のみ停止できます"',
                       self.html)
         self.assertIn("$('stop').title='停止を要求中です';",
-                      self.js["index-run.js"])
+                      self.js)
 
     def test_history_nav_disabled_reasons_and_focus_return(self):
         # 前の発言／次の発言／最新に戻るは遷移中（生成・添付・
         # 読み込み・履歴読込・プロジェクト削除）理由付きで止め、
         # 移動後はフォーカスを履歴ナビへ戻す（タスクAS）。
-        history = self.js["index-history.js"]
+        history = self.js
         for marker in ("function syncHistoryNavButtons(){",
                        "uploading?'添付をアップロード中は履歴を移動できません'",
                        "importingChat?'チャットを読み込み中は履歴を移動できません'",
@@ -98,7 +93,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # ハンドラ側で止める条件と見た目をそろえ、理由を title で示す。
         # 作成・切替・アカウント処理の完了が他状態の無効化を上書きしない
         # （タスクAT）。
-        history = self.js["index-history.js"]
+        history = self.js
         for marker in ("let creatingChat=false;",
                        "creatingChat?'新規チャットを作成中です'",
                        "uploading?'添付をアップロード中は新規チャットを"
@@ -111,7 +106,7 @@ class ChatUxFailuresTest(unittest.TestCase):
                        "creatingChat=true;updateSendButton();",
                        "finally{creatingChat=false;updateSendButton();"):
             self.assertIn(marker, history)
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("$('accountSettings').dataset.accountBusy='1';",
                        "delete $('accountSettings').dataset.accountBusy;",
                        "$('accountUsers').dataset.accountBusy='1';",
@@ -127,14 +122,14 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 処理モード・思考設定は送信時に読み取るため、生成中に変えても
         # 実行中の生成には効かない。生成中は理由付きで止め、思考設定は
         # Mellum非対応の理由と完了後に戻し分ける（タスクAU）。
-        history = self.js["index-history.js"]
+        history = self.js
         for marker in ("const modeSelectEl=$('mode');",
                        "modeSelectEl.disabled=busy;",
                        "生成中はモデルを変更できません。",
                        "if(typeof syncEffortAvailability==='function')"
                        "syncEffortAvailability();"):
             self.assertIn(marker, history)
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("const generating=typeof busy!=='undefined'&&busy;",
                        "effortSelect.disabled=noThinking||generating;",
                        "生成中は思考設定を変更できません。",
@@ -147,17 +142,17 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 添付チップの取り外しとモーダルの閉じる・保存は、実行中に
         # 無効化するだけでなく理由を title で示し、完了後は対象名／
         # 通常文言へ戻す（タスクAV）。
-        history = self.js["index-history.js"]
+        history = self.js
         for marker in ("function chipRemoveReason(){",
                        "生成中は添付を外せません。",
                        "const chipReason=chipRemoveReason();",
                        "b.title=chipReason||b.getAttribute('aria-label')"):
             self.assertIn(marker, history)
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("b.title=b.disabled?chipRemoveReason():b.ariaLabel;",
                        "資料を操作中は閉じられません。"):
             self.assertIn(marker, handlers)
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("処理中は閉じられません。完了を待ってください",
                        "submit.title=modalSubmitLabel+'中です。完了を待ってください'",
                        "$('cancelModal').title='閉じる';"):
@@ -168,7 +163,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # ユーザー削除中は全行の編集・削除と登録へ理由を title で示し、
         # 失敗時は元の対象名 title へ戻す。空一覧は次アクションを出す
         # （タスクAW）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("x.dataset.userBusyTitle=x.title;",
                        "を削除中です。完了を待ってください",
                        "list.setAttribute('aria-busy','true');",
@@ -182,7 +177,7 @@ class ChatUxFailuresTest(unittest.TestCase):
     def test_send_button_label_and_aria_busy_follow_state(self):
         # 送信ボタンは title だけでなく表示文言と aria-busy も状態に
         # 追随し、完了・空入力では通常文言へ戻る（タスクAX）。
-        history = self.js["index-history.js"]
+        history = self.js
         for marker in ("const sendBusy=busy||uploading||importingChat||"
                        "loadingHistory||deletingProject;",
                        "send.textContent=busy?'生成中…'",
@@ -198,7 +193,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # アカウント設定・ユーザー登録/編集の検証は既定文言任せに
         # せず直し方を示し、aria-invalid の欄へ保存失敗後に戻す
         # （タスクAY）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("function setFieldValidity(el,message)",
                        "el.setCustomValidity(message||'');",
                        "el.setAttribute('aria-invalid','true')",
@@ -218,8 +213,8 @@ class ChatUxFailuresTest(unittest.TestCase):
         # チャット名変更・PDFページ指定の prompt は、取消と
         # 不正入力を区別し、不正入力は理由を示して無言で戻らない
         # （タスクAZ）。
-        core = self.js["index-core.js"]
-        handlers = self.js["index-handlers.js"]
+        core = self.js
+        handlers = self.js
         self.assertIn("if(title===null)return;", core)
         self.assertIn("チャット名を入力してください（空白のみは使えません）。');"
                       "return}", core)
@@ -231,7 +226,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 開発接続は方式だけ選んで対象未選択の間、送信できない
         # ことを aria-invalid・通知・title で示し、取得中は
         # aria-busy を付ける（タスクBA）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("const targetMissing=method.value!=='none'&&!target.value;",
                        "target.setAttribute('aria-invalid','true');",
                        "else target.removeAttribute('aria-invalid');",
@@ -246,8 +241,8 @@ class ChatUxFailuresTest(unittest.TestCase):
         self.assertIn('#developmentConnection select[aria-invalid="true"]',
                       self.css)
         # 同名の名前変更・空白のコード保存名も無言で戻らない。
-        self.assertIn("同じ名前のため変更していません。", self.js["index-core.js"])
-        render = self.js["index-render.js"]
+        self.assertIn("同じ名前のため変更していません。", self.js)
+        render = self.js
         self.assertIn("if(name===null)return;", render)
         self.assertIn("ファイル名を入力してください（空白のみは使えません）。');"
                       "return}", render)
@@ -258,25 +253,25 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 生成・添付中は理由付きで止め、ハンドラ側でも止める。
         # 従来は3件だけ押せて、遷移で下書きが消えたりGPU計測が
         # 生成と競合したりした（タスクBB）。
-        history = self.js["index-history.js"]
+        history = self.js
         for marker in ("['accountSystem','システム設定（他PC設定）']",
                        "['rules','グローバルルール']",
                        "['gpuInfo','GPU計測']"):
             self.assertIn(marker, history)
-        ui = self.js["index-ui.js"]
+        ui = self.js
         self.assertIn("$('rules').onclick=async()=>{if(busy||uploading||"
                       "$('rules').disabled)return;", ui)
         self.assertIn("$('accountSystem').onclick=()=>{if(busy||uploading||"
                       "$('accountSystem').disabled)return;", ui)
         self.assertIn("$('gpuInfo').onclick=async()=>{if(busy||uploading||"
                       "$('gpuInfo').disabled)return;",
-                      self.js["index-handlers.js"])
+                      self.js)
 
     def test_code_copy_download_failure_feedback(self):
         # コードのコピー失敗は理由を出し、保存は不正なファイル名と
         # 保存自体の失敗を無言・例外のままにせず、成功も示す
         # （タスクBC）。
-        render = self.js["index-render.js"]
+        render = self.js
         for marker in ("catch(e){alert('コピーできませんでした: '",
                        "コードを選択して手動でコピーしてください。",
                        "if(/[\\\\/:*?\"<>|]/.test(fileName))",
@@ -289,7 +284,7 @@ class ChatUxFailuresTest(unittest.TestCase):
     def test_completed_run_refresh_failure_is_not_unsaved(self):
         # 回答保存後の一覧更新失敗を「未保存の可能性あり」と誤表示し、
         # 入力文を戻して二重送信させない（タスクBD）。
-        run = self.js["index-run.js"]
+        run = self.js
         for marker in ("let completed=false;",
                        "completed=true;",
                        "回答は保存済みです。チャット一覧を更新できませんでした: ",
@@ -307,7 +302,7 @@ class ChatUxFailuresTest(unittest.TestCase):
     def test_chat_job_poll_failures_are_not_silent_forever(self):
         # 完了通知ポーリングが無言で失敗し続けず、3回連続で一度だけ
         # 知らせ、復旧も知らせる（タスクBD）。
-        run = self.js["index-run.js"]
+        run = self.js
         for marker in ("chatJobPollFailures++;",
                        "if(chatJobPollFailures>=3&&"
                        "!chatJobPollFailureNotified){",
@@ -325,7 +320,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 生成ランのIDを確認できないまま監視だけ止めると、サーバ側で
         # 生成が続いていても「停止しました」と誤表示する。停止要求を
         # 送れていないものとして案内へ回す（タスクBE）。
-        run = self.js["index-run.js"]
+        run = self.js
         for marker in ("if(!id)throw Error('生成ランのIDを"
                        "確認できませんでした');",
                        "await api('/api/chat/runs/'+id,{method:'DELETE'});",
@@ -339,7 +334,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # SSH選択時は、送信ごとにルート指示書を自動取得し確認できない
         # ターンは中断する前提を選択直後と一覧再取得後に示す。
         # 復元できなかった接続先の警告は適用案内で上書きしない（タスクBF）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("function developmentConnectionNotice(method,target){",
                        "if(method==='ssh')",
                        "のルート指示書を自動取得し、確認できない場合は"
@@ -354,7 +349,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # VS Code連携の操作失敗は生エラーだけにせず、操作名と理由を
         # 示して role=status で読み上げられるようにする。
         # 保存チェックの失敗は元に戻したことも示す（タスクBG）。
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("done.setAttribute('role','status');",
                        "done.textContent='「'+text+'」を"
                        "実行できませんでした: '+e.message+"
@@ -369,7 +364,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 「保存できませんでした」と言わない。
         # 検証で止まった欄が無ければエラー文へフォーカスを移す
         # （タスクBH）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("feedback.tabIndex=-1;",
                        "const reason=(err.message||'原因不明のエラー')"
                        ".replace(/。$/,'');",
@@ -384,7 +379,7 @@ class ChatUxFailuresTest(unittest.TestCase):
     def test_chat_search_failure_explains_stale_and_retry(self):
         # 検索失敗は直前結果の有無を区別し、検索語と一致しない
         # 可能性と次アクションを示す（タスクBI）。
-        core = self.js["index-core.js"]
+        core = self.js
         for marker in ("let chatSearchTimer=null,chatSearchTicket=0,"
                        "chatListLoaded=false;",
                        "allChats=rows;chatListLoaded=true;drawChatList();",
@@ -400,7 +395,7 @@ class ChatUxFailuresTest(unittest.TestCase):
     def test_chat_open_failure_distinguishes_stage(self):
         # 履歴表示・一覧更新・再接続の失敗を「開けませんでした」で
         # 一括りにせず、表示済みの範囲と再送信不要を示す（タスクBJ）。
-        history = self.js["index-history.js"]
+        history = self.js
         for marker in ("let stage='履歴';",
                        "stage='一覧';await refresh();"
                        "stage='再接続';await resumeRun(id)",
@@ -420,7 +415,7 @@ class ChatUxFailuresTest(unittest.TestCase):
     def test_files_delete_reopen_failure_distinguishes_stage(self):
         # 資料削除後の一覧再表示失敗を削除失敗と取り違えさせない
         # （タスクBK）。
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("let filesReopenAfterDelete=null;",
                        "filesReopenAfterDelete={name:f.name,chatId};",
                        "の削除は完了しましたが、一覧を再表示"
@@ -432,7 +427,7 @@ class ChatUxFailuresTest(unittest.TestCase):
     def test_connection_targets_failure_explains_reason_and_next(self):
         # 接続先一覧の取得失敗は理由と、対象が選べない状態、
         # チャットのみで送る手順を示す（タスクBL）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("接続先一覧を取得できませんでした: '+err.message+",
                        "ローカル／SSHの対象は選べません。",
                        "接続とログイン・開発権限を確認して"
@@ -446,7 +441,7 @@ class ChatUxFailuresTest(unittest.TestCase):
     def test_init_list_failure_explains_what_is_missing(self):
         # 初期表示の一覧取得失敗は生エラーだけにせず、何が表示
         # できていないかと再読み込み手順を示す（タスクBN）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("$('status').textContent="
                        "'一覧を取得できませんでした';",
                        "'プロジェクト・チャット一覧を"
@@ -460,7 +455,7 @@ class ChatUxFailuresTest(unittest.TestCase):
     def test_user_delete_reopen_failure_distinguishes_stage(self):
         # ユーザー削除後の一覧再表示失敗を削除失敗と取り違えさせず、
         # 成功時は削除完了を通知する（タスクBO）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("async function openAccountUsers(deletedName='',savedName=''){",
                        "の削除は完了しましたが、ユーザー一覧を再表示"
                        "できませんでした: ",
@@ -476,7 +471,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # detailが無い403/404/409を「通信エラー」だけにせず確認先を
         # 示し、api()を通らない直接fetchの通信断も生の英語で出さない
         # （タスクBP）。
-        core = self.js["index-core.js"]
+        core = self.js
         for marker in ("response.status===403?'この操作を行う権限が"
                        "ありません。",
                        "response.status===404?'対象が見つかりませんでした。",
@@ -485,10 +480,10 @@ class ChatUxFailuresTest(unittest.TestCase):
                        "await fetch(url,opts)}catch(e){throw "
                        "networkError(e)}}"):
             self.assertIn(marker, core)
-        for name in ("index-handlers.js", "index-render.js",
-                     "index-ui.js"):
-            self.assertIn("await directFetch(", self.js[name], name)
-            self.assertNotIn("await fetch(", self.js[name], name)
+        # 素の fetch は、directFetch・api・回答の受信の3か所だけ。どれも、
+        # 通信の失敗を自分で日本語にする。ほかは directFetch を通す。
+        self.assertEqual(self.js.count("await fetch("), 3)
+        self.assertGreater(self.js.count("await directFetch("), 3)
 
     def test_chat_rename_delete_and_user_save_restore_focus(self):
         # 名前変更・削除の成功後は一覧再描画で押したボタンが消え、
@@ -496,14 +491,14 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 残った先頭）へ移す。ユーザー編集・登録の保存後は削除時と
         # 同様に一覧へ戻り、対象行へフォーカスを移し、再表示失敗は
         # 保存失敗と区別する（タスクBQ）。
-        core = self.js["index-core.js"]
+        core = self.js
         for marker in ("function focusChatListButton(chatId,action){",
                        "const hadFocus=document.activeElement===ren;",
                        "if(hadFocus)focusChatListButton(x.id,'rename')",
                        "const hadFocus=document.activeElement===del;",
                        "if(hadFocus)focusChatListButton(null,'open')"):
             self.assertIn(marker, core)
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("let afterClose=null;",
                        "if(typeof result==='function')afterClose=result;",
                        "if(afterClose)afterClose();",
@@ -521,7 +516,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 資料一覧・要約の応答が壊れていると、生の英語エラーや
         # 空欄表示のまま保存して長期記憶を消す事故になるため、
         # 開く前に理由付きで止める（タスクBR）。
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("!Array.isArray(rows)||rows.some(f=>!f||"
                        "typeof f!=='object'||f.id==null||"
                        "typeof f.name!=='string'||",
@@ -538,7 +533,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 入れた後に生の英語エラーになり壊れた値が残る。グローバル
         # ルールは空欄で開いて保存すると消せてしまい、関連参照は
         # 無言で開かなかったため、開く前に理由付きで止める（BS）。
-        core = self.js["index-core.js"]
+        core = self.js
         for marker in ("function validChatRows(rows){",
                        "!Array.isArray(rows)||rows.some(x=>!x||"
                        "typeof x!=='object'",
@@ -548,7 +543,7 @@ class ChatUxFailuresTest(unittest.TestCase):
             self.assertIn(marker, core)
         self.assertEqual(
             core.count("validChatRows(await api(chatListUrl()))"), 2)
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("const rows=await api('/api/projects');",
                        "p.id==null||typeof p.name!=='string')",
                        "プロジェクト一覧の応答を読み取れませんでした",
@@ -565,7 +560,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # attached に入ってチップ描画や送信で落ちたり、生の構文
         # エラーだけが出たりした。入れる前に検証し、保存だけ
         # 完了している可能性と確認手順を示す（タスクBT）。
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("function validAttachment(x){",
                        "x.id!=null&&typeof x.name==='string'",
                        "let uploaded;try{uploaded=await r.json()}catch{",
@@ -589,7 +584,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 応答が壊れていると undefined のチャットを開こうとして
         # 空チャットだけ増えた。表示・状態を書き換える前に検証
         # する（タスクBU）。
-        history = self.js["index-history.js"]
+        history = self.js
         for marker in ("!Array.isArray(page.messages)",
                        "typeof (m.role==='assistant'?m.html:m.content)"
                        "!=='string'",
@@ -607,7 +602,7 @@ class ChatUxFailuresTest(unittest.TestCase):
                         history.index("clearMessages();"))
         self.assertNotIn("let s=await api('/api/status');\n"
                          "        statusCheckFailed=false;", history)
-        run = self.js["index-run.js"]
+        run = self.js
         for marker in ("created.id==null||created.id===''",
                        "新規チャットの応答を読み取れませんでした。"
                        "チャットだけ作成されている可能性があるため、"
@@ -623,7 +618,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # ユーザー一覧の応答が壊れていると「まだいません」と
         # 誤表示し、ログインコードは生の英語エラーになった。
         # 表示・状態を書き換える前に検証する（タスクBV）。
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("importedMaybe=true;",
                        "x.id==null||x.id===''",
                        "Array.isArray(x.warnings)",
@@ -631,10 +626,11 @@ class ChatUxFailuresTest(unittest.TestCase):
                        "読み込みだけ完了している可能性があります",
                        "再読み込みする前に一覧で"):
             self.assertIn(marker, handlers)
-        self.assertLess(handlers.index("チャット読み込みの応答を"
-                                       "読み取れませんでした"),
-                        handlers.index("await load(x.id)"))
-        ui = self.js["index-ui.js"]
+        checked = handlers.split("importedMaybe=true;", 1)[1].split(
+            "チャット読み込みの応答を読み取れませんでした", 1)
+        self.assertNotIn("await load(x.id)", checked[0])
+        self.assertIn("await load(x.id)", checked[1])
+        ui = self.js
         for marker in ("!Array.isArray(data.users)",
                        "typeof u.username!=='string'",
                        "!Array.isArray(data.roles)",
@@ -656,14 +652,14 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 描画応答の html が無いと回答が "undefined" に置き換わり、
         # IDE情報・GPU計測の応答が壊れていると undefined 表示や
         # 生の英語エラーになった。表示前に検証する（タスクBW）。
-        render = self.js["index-render.js"]
+        render = self.js
         for marker in ("typeof result.html!=='string'",
                        "描画の応答を読み取れませんでした",
                        "}catch{el.textContent=raw}"):
             self.assertIn(marker, render)
         self.assertLess(render.index("描画の応答を読み取れませんでした"),
                         render.index("applyHtml(el,result.html);"))
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("typeof x.title!=='string'",
                        "typeof x.record!=='boolean'",
                        "VS Code（Continue）連携の応答を"
@@ -685,7 +681,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # プロジェクト保存の応答が壊れていると新規作成で undefined の
         # プロジェクトへ切り替えて表示中のチャットを閉じてしまった。
         # 切り替える前に検証する（タスクBX）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("!p&&(x.id==null||x.id==='')",
                        "プロジェクト保存の応答を読み取れませんでした",
                        "保存だけ完了している可能性があるため",
@@ -700,7 +696,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 繰り返されたり成功扱いで復旧通知が出て監視対象が残り、
         # 接続先一覧の応答が壊れていると生の英語エラーや欄の
         # 無言消去で権限不足と区別できなかった（タスクBY）。
-        run = self.js["index-run.js"]
+        run = self.js
         for marker in ("watchedChatJobs.size&&!Array.isArray(data.jobs)",
                        "watchedChatTests.size&&!Array.isArray(data.test_runs)",
                        "watchedChatExecutions.size&&"
@@ -712,7 +708,7 @@ class ChatUxFailuresTest(unittest.TestCase):
             self.assertIn(marker, run)
         self.assertLess(run.index("完了通知の応答を読み取れませんでした"),
                         run.index("完了通知の取得が復旧しました"))
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("typeof data.can_develop!=='boolean'",
                        "!Array.isArray(data.local)",
                        "!Array.isArray(data.ssh)",
@@ -725,7 +721,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 主体情報の応答が壊れていると username 等が
         # [object Object] や undefined で表示され、権限表示も
         # 当てにならなかった。表示前に検証する（タスクBZ）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("const validAccountMe=me=>",
                        "typeof me.kind==='string'",
                        "typeof me.role==='string'",
@@ -746,7 +742,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 資料行の範囲・種別・文字数や要約済みIDが壊れていると
         # undefined / [object Object] 表示になり削除可否も誤る
         # ため、描画前に検証する（タスクCA）。
-        handlers = self.js["index-handlers.js"]
+        handlers = self.js
         for marker in ("typeof f.scope!=='string'",
                        "typeof f.kind!=='string'",
                        "f.chat_id==null",
@@ -765,8 +761,8 @@ class ChatUxFailuresTest(unittest.TestCase):
         # しました」と誤表示し、書き出しではモーダルも閉じた。
         # ファイル名の符号化が壊れると生の英語エラーになった
         # ため、保存前に確かめる（タスクCB）。
-        render = self.js["index-render.js"]
-        handlers = self.js["index-handlers.js"]
+        render = self.js
+        handlers = self.js
         for marker in ("if(!blob.size)throw Error("
                        "'ダウンロードする内容が空でした。",
                        "saveBlob(blob,name)"):
@@ -788,7 +784,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 黙って無視され、不足欄が分からなかった。権限で隠れる
         # 入口も理由が無かったため、不足欄と表示されない範囲を
         # 示す（タスクCC）。
-        ui = self.js["index-ui.js"]
+        ui = self.js
         for marker in ("if(username&&!passInput.value)",
                        "passInput.setAttribute('aria-invalid','true')",
                        "ユーザーログインにはユーザー名と"

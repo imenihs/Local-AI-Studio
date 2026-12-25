@@ -28,7 +28,7 @@ class ModelSelectionUiTest(unittest.TestCase):
             self.assertIn(f'value="{value}"', html)
 
     def test_mellum_disables_effort_and_selection_is_restored(self):
-        js = read("index-handlers.js")
+        js = read_static('index.js')
         self.assertIn("function syncEffortAvailability()", js)
         self.assertIn("modeSelect.value==='mellum'", js)
         self.assertIn("effortSelect.disabled=noThinking", js)
@@ -40,7 +40,7 @@ class ModelSelectionUiTest(unittest.TestCase):
         self.assertIn("modeSelect.onchange=()=>{syncEffortAvailability();saveModelPref()}", js)
 
     def test_vram_summary_instead_of_raw_json_only(self):
-        js = read("index-handlers.js")
+        js = read_static('index.js')
         self.assertIn("function vramSummaryText(x)", js)
         self.assertIn("VRAM使用: ", js)
         self.assertIn("読込中モデル: 不明（取得失敗）", js)

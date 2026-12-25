@@ -20,7 +20,7 @@ def read(name):
 class KeyboardShortcutsUiTest(unittest.TestCase):
     def setUp(self):
         self.html = read("index.html")
-        self.js = read("index-handlers.js")
+        self.js = read_static('index.js')
 
     def test_shortcuts_are_discoverable_in_html(self):
         # 検索欄にショートカットを aria と title の両方で示し、

@@ -18,11 +18,11 @@ def read(name):
 class UiWordingTest(unittest.TestCase):
     def test_user_term_unified(self):
         # ログイン画面だけ「ユーザ」で他画面の「ユーザー」と揺れていた。
-        for name in ("index-ui.js", "remote.js"):
+        for name in ("index.js", "remote.js"):
             text = read(name)
             for stale in ("ユーザ名", "ユーザログイン", "ユーザログアウト"):
                 self.assertNotIn(stale, text, name)
-        self.assertIn("ユーザー名（ユーザーログインの場合）", read("index-ui.js"))
+        self.assertIn("ユーザー名（ユーザーログインの場合）", read_static('index.js'))
         self.assertIn("ユーザーログイン済み", read("remote.js"))
 
     def test_english_leftovers_japanized(self):
@@ -37,7 +37,7 @@ class UiWordingTest(unittest.TestCase):
         self.assertIn("完成した候補すべて", dev)
         self.assertNotIn("モデルの thinking", dev)
         self.assertIn("モデルの思考（thinking）", dev)
-        self.assertIn("ロール（チャット利用者／開発者／管理者）", read("index-ui.js"))
+        self.assertIn("ロール（チャット利用者／開発者／管理者）", read_static('index.js'))
 
     def test_resource_grants_wording_matches_admin_gate(self):
         # 資源割当管理APIの実ゲートは個別adminセッションのみ

@@ -8,17 +8,16 @@
 import pathlib
 import unittest
 
+from tests.static_text import read_static
+
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
 
 class ErrorRecoveryUiTest(unittest.TestCase):
     def setUp(self):
-        self.core = (ROOT / "static" / "index-core.js").read_text(
-            encoding="utf-8")
-        self.run = (ROOT / "static" / "index-run.js").read_text(
-            encoding="utf-8")
-        self.history = (ROOT / "static" / "index-history.js").read_text(
-            encoding="utf-8")
+        self.core = read_static('index.js')
+        self.run = read_static('index.js')
+        self.history = read_static('index.js')
 
     def test_network_failure_is_japanese_with_next_action(self):
         # fetch自体の失敗（Failed to fetch等の生英語）を出さない。
