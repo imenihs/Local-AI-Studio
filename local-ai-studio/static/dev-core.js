@@ -133,28 +133,40 @@ function collectRanges(container,label){
     }
     return ranges;
 }
-function addPatchRow(container,file='',kind='edits',oldText='',newText=''){
+// 改名の行では「ファイル」に新しい名前を入れる。中身も直すときは、同じ
+// 新しい名前で置換の行を足す（§105）。
+function addPatchRow(container,file='',kind='edits',oldText='',newText='',from=''){
     const row=node('div',null,'fields patch-row');
     const [fl,fi]=labeledInput('ファイル','patch-file',{value:file,placeholder:'sample.py',autocapitalize:'off',autocorrect:'off',spellcheck:'false'});
     const kindLabel=node('label','編集方法');const kindSelect=document.createElement('select');kindSelect.className='patch-kind';
-    for(const[v,t]of[['edits','置換（置換前→置換後）'],['content','全文（新規ファイル）']]){const o=node('option',t);o.value=v;kindSelect.append(o)}
+    for(const[v,t]of[['edits','置換（置換前→置換後）'],['content','全文（新規ファイル）'],['rename','改名（名前を変える）']]){const o=node('option',t);o.value=v;kindSelect.append(o)}
     kindSelect.value=kind;kindLabel.append(kindSelect);
     const [ol,oi]=labeledInput('置換前','patch-old',{tag:'textarea',autocapitalize:'off',autocorrect:'off',spellcheck:'false'});oi.value=oldText;
     const [nl,ni]=labeledInput('置換後／全文','patch-new',{tag:'textarea',autocapitalize:'off',autocorrect:'off',spellcheck:'false'});ni.value=newText;
-    const sync=()=>{ol.hidden=kindSelect.value==='content'};kindSelect.onchange=sync;sync();
-    row.append(fl,kindLabel,ol,nl,removeRowButton(row,'編集'));container.append(row);return row;
+    const [ml,mi]=labeledInput('元の名前','patch-from',{value:from,autocapitalize:'off',autocorrect:'off',spellcheck:'false'});
+    const sync=()=>{const k=kindSelect.value;ol.hidden=k!=='edits';nl.hidden=k==='rename';ml.hidden=k!=='rename';fl.firstChild.textContent=k==='rename'?'新しい名前':'ファイル'};kindSelect.onchange=sync;sync();
+    row.append(kindLabel,ml,fl,ol,nl,removeRowButton(row,'編集'));container.append(row);return row;
 }
 function collectPatches(container,label){
     const patches={};
     for(const row of container.querySelectorAll('.patch-row')){
         const file=row.querySelector('.patch-file'),kind=row.querySelector('.patch-kind').value;
         const oldText=row.querySelector('.patch-old'),newText=row.querySelector('.patch-new');
-        if(!file.value.trim()&&!oldText.value&&!newText.value)continue;
-        if(!file.value.trim())fieldError(file,label+'のファイル名を入力してください');
+        const from=row.querySelector('.patch-from'),rename=kind==='rename';
+        // 隠した欄に残った文字は使わない。編集方法を変えた後の書きかけのため。
+        if(!file.value.trim()&&!(rename?from.value.trim():oldText.value||newText.value))continue;
+        if(!file.value.trim())fieldError(file,label+(rename?'の新しい名前を入力してください':'のファイル名を入力してください'));
         const name=file.value.trim();
         if(kind==='content'){
             if(patches[name])fieldError(file,label+'「'+name+'」は全文指定のため1件だけにしてください');
             patches[name]={content:newText.value};
+        }else if(rename){
+            const old=from.value.trim();
+            if(!old)fieldError(from,label+'「'+name+'」の元の名前を入力してください');
+            if(old.toLowerCase()===name.toLowerCase())fieldError(from,label+'「'+name+'」は、大文字と小文字のほかも変えてください');
+            if(patches[name]?.content!=null)fieldError(file,label+'「'+name+'」に全文と改名は混在できません');
+            if(patches[name]?.from)fieldError(file,label+'「'+name+'」の改名は1件だけにしてください');
+            patches[name]={from:old,edits:patches[name]?.edits||[]};
         }else{
             if(!oldText.value)fieldError(oldText,label+'「'+name+'」の置換前を入力してください');
             if(patches[name]?.content!=null)fieldError(file,label+'「'+name+'」に全文と置換は混在できません');
@@ -163,8 +175,16 @@ function collectPatches(container,label){
     }
     return patches;
 }
+// 改名した2つの名前を、新規と消すファイルの一覧に足す。同じ名前を2か所に
+// 書かせない。すでに書いてあれば、そのまま使う。
+function declareRenames(patches,newFiles,deleted){
+    for(const [name,p] of Object.entries(patches))if(p.from){
+        if(!newFiles.includes(name))newFiles.push(name);
+        if(!deleted.includes(p.from))deleted.push(p.from);
+    }
+}
 function setRangeRows(container,ranges){container.replaceChildren();for(const[name,r]of Object.entries(ranges||{}))addRangeRow(container,name,r.start,r.end);if(!container.children.length)addRangeRow(container)}
-function setPatchRows(container,patches){container.replaceChildren();for(const[name,p]of Object.entries(patches||{})){if(p.content!=null)addPatchRow(container,name,'content','',p.content);else for(const e of p.edits||[])addPatchRow(container,name,'edits',e.old,e.new)}if(!container.children.length)addPatchRow(container)}
+function setPatchRows(container,patches){container.replaceChildren();for(const[name,p]of Object.entries(patches||{})){if(p.content!=null)addPatchRow(container,name,'content','',p.content);else{if(p.from)addPatchRow(container,name,'rename','','',p.from);for(const e of p.edits||[])addPatchRow(container,name,'edits',e.old,e.new)}}if(!container.children.length)addPatchRow(container)}
 $('addRange').onclick=()=>addRangeRow($('rangeRows')).querySelector('.range-file').focus();
 $('addPatch').onclick=()=>addPatchRow($('patchRows')).querySelector('.patch-file').focus();
 setRangeRows($('rangeRows'),{});setPatchRows($('patchRows'),{});
@@ -238,6 +258,7 @@ function collectWorkflowRequest(){
         if(Object.keys(ranges).length)step.ranges=ranges;
         const patches=collectPatches(box.querySelector('.wf-patch-rows'),at+'の厳密な編集内容');
         const deleted=box.querySelector('.wf-deleted-files').value.split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
+        if(step.mode==='patch')declareRenames(patches,step.new_files,deleted);
         if(deleted.length)step.deleted_files=deleted;
         // 消すだけの工程には編集が無い。空のまま送り、入力漏れと区別する。
         if(Object.keys(patches).length||deleted.length&&step.mode==='patch')step.patches=patches;

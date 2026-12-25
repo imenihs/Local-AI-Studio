@@ -226,6 +226,8 @@ function jobFieldError(id,message){const el=$(id);el.setAttribute('aria-invalid'
 function validateJobForm(){
     const m=$('mode').value,goal=$('goal').value.trim(),workspace=$('workspace').value.trim();
     const files=lines('files'),newFiles=lines('newFiles'),deletedFiles=m==='patch'?lines('deletedFiles'):[];
+    const patches=m==='patch'?collectPatches($('patchRows'),'厳密な編集内容'):{};
+    declareRenames(patches,newFiles,deletedFiles);
     if(!goal)jobFieldError('goal','改修目標が空です。何をどう変えるか入力してください（空白のみは不可）');
     if(goal.length>8000)jobFieldError('goal','改修目標は8000文字以内です（現在'+goal.length+'文字）');
     if(!workspace)jobFieldError('workspace','ワークスペースが空です。self か登録済みワークスペース名を入力してください');
@@ -253,7 +255,7 @@ function validateJobForm(){
     req.ranges=m==='patch'?{}:collectRanges($('rangeRows'),'編集行範囲');
     if(m!=='patch')for(const name of Object.keys(req.ranges))
         if(!files.includes(name))jobFieldError('files','編集行範囲の「'+name+'」は既存ファイルにありません。既存ファイルへ追加するか、範囲から外してください');
-    req.patches=m==='patch'?collectPatches($('patchRows'),'厳密な編集内容'):{};
+    req.patches=patches;
     if(m==='patch'){
         const declared=[...files,...newFiles],keys=Object.keys(req.patches);
         const missing=declared.filter(n=>!keys.includes(n)),extra=keys.filter(n=>!declared.includes(n));
