@@ -548,6 +548,10 @@ v0.7.3 の `patch` モード（§1）とは別の経路である。
   `new_files` に挙げて `{"content": "..."}`。`workspace`、
   `parent_job_id`、`client_request_id`、`test_profile`、`plan`、
   `acceptance` は任意（`plan` / `acceptance` 省略時は自動補完）。
+- 返事の `project_instructions` に、その変更に効く指示書の場所と SHA-256 が入る。
+  まだ読んでいなければ `read_workspace_source` で読み、合わない所を直して出し直す。
+- チャットのAIが `submit_candidate_patch` か `git_commit` を使うときは、
+  先に指示書を渡す。画面には「未実行（先に指示書を確認）」と出て、AIが続ける。
 - `old` が1か所に決まらないときは、何も変えずにエラーを返す。
   - 何番目の編集か、見つからないのか複数あるのかを書く。
   - 同じファイルを読める接続には、近い行の番号・違う文字・今の中身も返す。

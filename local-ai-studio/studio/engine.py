@@ -26,6 +26,7 @@ from .context import ceiling as _context_ceiling, plan as _context_plan
 from .delegation import default_thinking, model_for as specialist_model, record_partial_answer, record_phase, reset_partial_answer, validate_override
 from .ide_protocol import context_cost
 from .inference import native_chat
+from .instruction_first import MAX_CHARS as RULES_MAX_CHARS, room as rules_room
 from .instruction_conflicts import detect_instruction_conflicts, format_conflicts
 from .ollama_servers import OllamaServers
 from .runtime import Incomplete, MODES, SYSTEM, URL
@@ -107,7 +108,8 @@ def install(S):
             agent=getattr(getattr(S,'dev_jobs',None),'chat_agent',None)
             agent_cfg=chat_agent_config(S.CONFIG)
             # 固定操作とユーザー確認を、このターンと認可された接続先に束縛する。
-            turn={'chat_id':p.chat_id,'user_text':p.text,'turn_id':uuid.uuid4().hex}
+            # rules_shown は、この応答でモデルに見せた指示書（§100）。
+            turn={'chat_id':p.chat_id,'user_text':p.text,'turn_id':uuid.uuid4().hex,'rules_shown':set()}
             if connection is not None:turn['development_connection']=connection
             tool_records=[]
             ssh_rules=''
@@ -330,6 +332,7 @@ def install(S):
                             # 有界化する（§74）。max_rounds/max_tool_calls は
                             # 明示設定時だけ保険として効く。
                             read_log=ReadLog()
+                            last_plan=None
                             tool_calls_done=0
                             tool_result_chars=0
                             budget_note_added=False;room_note_added=False
@@ -363,7 +366,7 @@ def install(S):
                                     stream=S.checked(h,final_model,messages,'integration' if mode in ('detail','review','code') else 'answer',final_policy,allow_length=True,generation_cap=generation_cap,**({'tools':use_tools} if use_tools else {}))
                                     async for d in stream:
                                         if d.get('progress'):
-                                            if d['progress']=='plan':yield S.event('stage',model=final_model,text=f"推論予算: ctx={d['plan']['options']['num_ctx']} / generation={d['plan']['options']['num_predict']} / attempt={d['attempt']+1}")
+                                            if d['progress']=='plan':last_plan=d['plan'];yield S.event('stage',model=final_model,text=f"推論予算: ctx={d['plan']['options']['num_ctx']} / generation={d['plan']['options']['num_predict']} / attempt={d['attempt']+1}")
                                             else:
                                                 yield S.thinking_event(final_model,d,'最終回答') if web_progress else S.event('thinking',model=final_model,chars=d['chars'])
                                             continue
@@ -400,6 +403,8 @@ def install(S):
                                 if not round_calls or not use_tools:break
                                 calls=(round_calls[:agent_cfg['max_tool_calls']-tool_calls_done]
                                        if agent_cfg['max_tool_calls'] is not None else round_calls)
+                                # 変更の前に見せる指示書は、今の会話に入る長さまで（§100）。
+                                turn['rules_tokens']=rules_room(_context_ceiling(S.CONFIG,final_model),last_plan,messages,calls)
                                 messages=messages+[{'role':'assistant','content':round_content,'tool_calls':calls}]
                                 for call in calls:
                                     tool_calls_done+=1
@@ -457,6 +462,7 @@ def install(S):
                                             if free>0:idle+=time.monotonic()-wait_started
                                     if isinstance(result,dict) and result.get('error'):status='error'
                                     elif isinstance(result,dict) and result.get('status')=='confirmation_required':status='confirmation_required'
+                                    elif isinstance(result,dict) and result.get('status')=='instructions_required':status='instructions_required'
                                     elif name in ('ssh_operation','get_execution_result') and isinstance(result,dict) and result.get('status') in ('failed','refused','not_executed','timeout','cancelled','error'):status='error'
                                     else:status='ok'
                                     record={'name':name,'status':status}
@@ -483,9 +489,9 @@ def install(S):
                                         if result.get('status') in ('promoted','already_promoted','rejected'):
                                             record['decision']=result['status']
                                     tool_records.append(record)
-                                    label={'ok':'完了','error':'失敗','confirmation_required':'本人の承認が必要'}[status]
+                                    label={'ok':'完了','error':'失敗','confirmation_required':'本人の承認が必要','instructions_required':'未実行（先に指示書を確認）'}[status]
                                     yield S.event('tool',phase=status,name=name,text=f'{name} {label}',approval_request_id=record.get('approval_request_id'),detail=json.dumps(result,ensure_ascii=False,default=str)[:2000],job_id=record.get('job_id'),job_status=record.get('job_status'),test_run_id=record.get('test_run_id'),test_status=record.get('test_status'),execution_id=record.get('execution_id'),execution_status=record.get('execution_status'))
-                                    result_text=read_log.text(signature,result,_tool_result_text(result),waited)
+                                    result_text=read_log.text(signature,result,_tool_result_text(result,2*RULES_MAX_CHARS if status=='instructions_required' else 8000),waited)
                                     tool_result_chars+=len(result_text)
                                     messages.append({'role':'tool','tool_name':name,'content':result_text})
                                     read_log.remember(signature,messages[-1])

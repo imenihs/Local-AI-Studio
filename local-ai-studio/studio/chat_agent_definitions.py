@@ -192,7 +192,9 @@ TOOL_DEFINITIONS = {
         '名前を new_files に入れ、patches を {"from": 古い名前, "edits": []}'
         'とする。parent_job_id で'
         '前候補を継承できる。検証は関係回帰のみ。confirmation_required が'
-        '返ったら未実行で、承認カードでの本人の決定を待つ。',
+        '返ったら未実行で、承認カードでの本人の決定を待つ。'
+        'instructions_required が返ったら未実行。一緒に届いた対象の指示書に'
+        '合うよう直して、もう一度呼ぶ。',
         _schema({'goal': _S, 'files': {'type': 'array', 'items': _S},
                  'new_files': {'type': 'array', 'items': _S},
                  'deleted_files': {'type': 'array', 'items': _S},

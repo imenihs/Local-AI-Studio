@@ -62,7 +62,7 @@ async function readRun(v,response){
                 // 差分・テスト結果は detail に入るため、そのままチャットに流れる。
                 // 開始行は完了後も残るため、記号と色で状態を区別し、失敗・
                 // 確認待ちは進捗表示にも出して完了と誤認させない。
-                const toolMarks={start:'▶ ',ok:'✓ ',error:'✕ ',confirmation_required:'⚠ '};
+                const toolMarks={start:'▶ ',ok:'✓ ',error:'✕ ',confirmation_required:'⚠ ',instructions_required:'・ '};
                 const toolItem=stageItem(v.stages,(toolMarks[x.phase]||'')+'ツール：'+x.text,x.detail);
                 toolItem.classList.add('toolStage','tool-'+(x.phase||'ok'));
                 setProgress(x.phase==='start'?x.text+'…':x.phase==='error'?'ツールが失敗しました。回答を生成中…':x.phase==='confirmation_required'?'承認が必要です。入力欄の上の承認カードで決めてください…':'回答を生成中…');

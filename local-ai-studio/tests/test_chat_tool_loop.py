@@ -157,6 +157,22 @@ class RepeatedReadChatTest(_ChatLoopTest):
         # 確認の後も、別の操作（差分の取得）へ進めている。
         self.assertEqual(len(self.results()), 4)
 
+    def test_rules_reach_the_model_whole_and_are_not_a_success(self):
+        # 先に渡した指示書（§100）。ふつうの結果の長さ（8000字）で切らず、
+        # 候補を作っていないことを、画面にも実行の記録にも残す。
+        rules = 'rule ' * 2000 + '終わり'
+        self.stub(lambda name, _args: {
+            'status': 'instructions_required', 'instructions': rules}
+            if name == 'submit_candidate_patch' else None)
+        events = self.plan(('submit_candidate_patch', {'goal': 'x'}))
+        self.assertIn('終わり', self.results()[0])
+        shown = [e for e in events if e['type'] == 'tool'][-1]
+        self.assertEqual(shown['phase'], 'instructions_required')
+        self.assertIn('未実行', shown['text'])
+        text = ''.join(e.get('text', '') for e in events
+                       if e['type'] == 'token')
+        self.assertIn('submit_candidate_patch: instructions_required', text)
+
     def test_every_way_of_asking_about_a_job_lets_it_run(self):
         # 差分や候補の中身を聞き続けても、順番を譲る（§98）。譲らないと、
         # 聞いているチャットのせいで、ジョブが推論を始められない。

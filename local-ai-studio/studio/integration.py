@@ -35,6 +35,7 @@ from .guard_copy import install_guard_copy
 from . import candidate_check
 from .candidate_contract import MCP
 from .edit_mismatch import explained
+from .instruction_first import with_rules
 from .jobs.paths import JobInProgress
 from .promotion import promote_candidate, rollback_candidate
 from .rest_approvals import approvable, stop_unapproved
@@ -828,7 +829,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='reject_delegation_session':result=reject_delegation_session(args.get('session_id'),args.get('category'),args.get('text'))
         elif name=='record_delegation_outcome':result=record_delegation_outcome(args.get('session_id'),args.get('outcome'),args.get('reason'))
         elif name=='submit_development_job':result=_explained(lambda:jobs.submit(args,**caller.owner),caller)
-        elif name=='submit_supervisor_patch':result=_explained(lambda:jobs.submit({**args,'mode':'deterministic_patch'},**caller.owner),caller)
+        elif name=='submit_supervisor_patch':result=with_rules(_explained(lambda:jobs.submit({**args,'mode':'deterministic_patch'},**caller.owner),caller),jobs,args,bool(caller.owner))
         elif name=='get_development_job':result=jobs.describe(args['id'],MCP)
         elif name=='get_development_diff':result=jobs.diff(args['id'],args.get('offset',0),args.get('limit',12000))
         elif name=='list_workspace_files':result=jobs.workspace_files(args.get('workspace','self'),args.get('cursor'),args.get('limit',500))

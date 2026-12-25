@@ -283,6 +283,9 @@ class ExecutionMixin:
                 raise ValueError('paths must list changed files')
             if not isinstance(message, str) or not message.strip():
                 raise ValueError('message must be a non-empty string')
+            first = self._rules_first(scope, level, turn, workspace, paths)
+            if first is not None:
+                return first
             summary['paths'] = paths
             summary['message'] = message
         elif name == 'git_push':

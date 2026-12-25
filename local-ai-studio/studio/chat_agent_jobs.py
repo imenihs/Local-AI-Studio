@@ -6,8 +6,11 @@ submit_development_job / submit_candidate_patch / retry_development_job の
 直接書き換え・auto_promote・remote は引数自体が無い（分割前と同一）。
 """
 from .capability_registry import authorize_alias
+from .chat_agent_confirmation import ApprovedTurn
 from .chat_agent_definitions import access_level, allowed_tool_names
 from .edit_mismatch import may_read
+from .instruction_first import before_change
+from .permission_status import effective_permission
 
 
 class JobSubmitMixin:
@@ -73,8 +76,8 @@ class JobSubmitMixin:
                 'コードを命令に書き写して試しても、候補を確かめたことには'
                 'ならない。' % job_id)
 
-    def _mismatch_text(self, scope, error):
-        """編集の場所が決まらない理由。中身は、今読める人にだけ見せる（§97）。"""
+    def _judge(self, scope):
+        """今、このツールを使えるかを、実行と同じ規則で判定する関数を返す。"""
         def judge(name, args):
             if name not in allowed_tool_names(scope, self.config):
                 raise ValueError('Tool not available')
@@ -87,7 +90,34 @@ class JobSubmitMixin:
             return authorize_alias(
                 self.config, name, resources, extra_known_resources=known,
                 known_error=known_error, principal_ids=principals)
-        return error.explain(may_read(error, judge, self.config))
+        return judge
+
+    def _mismatch_text(self, scope, error):
+        """編集の場所が決まらない理由。中身は、今読める人にだけ見せる（§97）。"""
+        return error.explain(may_read(error, self._judge(scope), self.config))
+
+    def _rules_first(self, scope, level, turn, workspace, paths):
+        """この応答でまだ見せていない指示書があれば、変更の前に返す（§100）。
+
+        承認済みの実行は、頼む前に見せているので通す。ソースを読めない人には
+        本文を出せないので、これまでどおり進める。
+        """
+        shown = turn.get('rules_shown') if isinstance(turn, dict) \
+            and not isinstance(turn, ApprovedTurn) else None
+        if shown is None or not effective_permission(
+                self.config.get('development', {}), 'allow_source_read'):
+            return None
+        try:
+            decision = self._judge(scope)('read_workspace_source', {
+                'workspace': workspace, 'file': 'CLAUDE.md'})
+        except ValueError:
+            return None
+        if not decision['allowed'] or decision.get('confirmation_required'):
+            return None
+        return before_change(
+            self.config, self.jobs.base, self.jobs.workspace_root(workspace),
+            paths, shown, turn.get('rules_tokens'),
+            inside_only=level == 'operator')
 
     def _submit_patch(self, scope, level, args, turn=None):
         # 候補編集は決定的パッチ経路のみ。実ソース直接書き換え・
@@ -103,6 +133,10 @@ class JobSubmitMixin:
         patches = args.get('patches')
         if not isinstance(patches, dict) or not (patches or deleted):
             raise ValueError('patches must be a non-empty object')
+        first = self._rules_first(scope, level, turn, workspace, [
+            *(files or []), *(deleted or [])])
+        if first is not None:
+            return first
         summary = {'workspace': workspace, 'goal': goal, 'files': files,
                    'new_files': new_files, 'parent_job_id': parent_id,
                    'deleted_files': deleted,
