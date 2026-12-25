@@ -36,7 +36,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
 import local_config
-from studio import (attachments_api, chats_api, engine, ide_api, local_rules_api, memory,
+from studio import (attachments_api, chats_api, engine, ide_api, local_rules_api, memory, work_plan,
                       openai_api, user_auth)
 from studio.chat_tool_loop import InferenceLock
 from studio.integration import install as install_v071
@@ -107,6 +107,7 @@ PUBLIC_PAGES = ('/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/invite', '/static/invite.js', '/static/invite.css',
                 '/assets/index-invite.js', '/assets/index-connections.js',
                 '/assets/index-local-rules.js',
+                '/assets/index-plan.js',
                 '/assets/index.css',
                 '/assets/index-components.css',
                 '/assets/index-accessibility.css',
@@ -313,6 +314,7 @@ user_auth.install(S)
 chats_api.install(S)
 engine.install(S)
 local_rules_api.install(S)
+work_plan.install(S)
 memory.install(S)
 openai_api.install(S)
 attachments_api.install(S)

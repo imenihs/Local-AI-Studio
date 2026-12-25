@@ -119,8 +119,15 @@ class RepeatedReadChatTest(_ChatLoopTest):
         p.start()
         self.addCleanup(p.stop)
 
+    # 文脈があふれたときの書き留め（§107）への返事。既定は、書けなかった場合。
+    written = 'まとめられません'
+
     def plan(self, *calls, answer='終わりました。'):
         def script(n, _messages):
+            asked = [extra for _, extra in self.calls]
+            if 'format' in asked[-1]:
+                return self.text_frames(self.written)
+            n -= sum('format' in extra for extra in asked)
             if n <= len(calls):
                 self.assertIn('tools', self.calls[-1][1], n)
                 return [self.tool_frame(*calls[n - 1]), DONE]

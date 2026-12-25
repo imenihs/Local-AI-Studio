@@ -10,6 +10,7 @@
 （所有者は開始時点のまま維持され、勝手に付け替えない）。
 """
 import asyncio
+import functools
 import inspect
 import json
 import re
@@ -33,6 +34,7 @@ from .runtime import Incomplete, MODES, SYSTEM, URL
 from .schemas import Policy
 from .storage import normalize_chat_title
 from .local_rule_tools import GUIDANCE as RULE_GUIDANCE, NAMES as RULE_TOOLS, RuleTurn
+from .work_plan import NAME as PLAN_TOOL, TOOL as PLAN_DEFINITION, PlanTurn, pin as pin_plan, place as place_plan, to_write_down
 from .local_rules_api import job_rules
 from .telemetry import current as development_trace
 from .tool_lanes import LANES, LaneBusy, NoResponse
@@ -197,7 +199,7 @@ def install(S):
                         **({'ssh_rules':ssh_rules} if ssh_rules else {})
                     ) if mode!='cloud' or policy.include_project_context else []
                     # 本人のローカルルール（§92）。どれを渡したかを、回答の控えに使う。
-                    rules=[];rule_turn=None
+                    rules=[];rule_turn=None;plan_turn=None
                     if context and external is None and p.chat_id:
                         with closing(S.db()) as c:turn['project_id']=S.get_chat(c,p.chat_id,scope)['project_id']
                         rule_text,rules=S.local_rules_for(p,scope,turn['project_id'])
@@ -318,9 +320,14 @@ def install(S):
                                         m['content']=m.get('content','')+guidance;break
                                 else:
                                     messages.insert(0,{'role':'system','content':guidance.strip()})
+                                if web_progress and persist and external is None:
+                                    # 段階の多い作業の計画。前の回答から残っていれば渡し直す（§107）。
+                                    # 道具の説明も文脈を使うので、直す計画があるときだけ渡す。
+                                    plan_turn=PlanTurn(S.plans,p.chat_id,final_model);kept=plan_turn.text()
+                                    if kept:tools=list(tools)+[PLAN_DEFINITION];pin_plan(messages,kept)
                             if instruction_file:
                                 # 読取だけの依頼では、取得済みの本文を説明する。
-                                tools=[]
+                                tools=[];plan_turn=None
                             elif web_progress and persist and external is None and final_model in agent_cfg['models']:
                                 # 開発の権限が無い人のチャットでも使う、本人だけの道具（§92）。
                                 rule_turn=S.local_rule_turn(scope,turn)
@@ -382,6 +389,18 @@ def install(S):
                                             ns=d.get('eval_duration',0);yield S.event('metrics',tps=round(d.get('eval_count',0)*1e9/ns,1) if ns else None,mode=mode,model=final_model,strategy=strategy)
                                 except (ValueError,RuntimeError,httpx.HTTPError,TimeoutError) as e:
                                     budget_error=isinstance(e,ValueError) and 'context budget insufficient' in str(e)
+                                    if budget_error and not round_content and plan_turn:
+                                        # 省く前に、読んで分かったことを計画へ書かせる（§107）。
+                                        shown=None
+                                        if to_write_down(messages):
+                                            yield S.event('stage',model=final_model,text='文脈がいっぱいになったため、分かったことを作業計画に書き留めています')
+                                            try:shown=await plan_turn.write_down(functools.partial(S.complete,h),messages,use_tools,last_plan)
+                                            except (ValueError,RuntimeError,httpx.HTTPError,TimeoutError):shown=None
+                                        if shown:
+                                            yield S.event('plan',plan=shown)
+                                            round_no-=1
+                                            continue
+                                        place_plan(messages,plan_turn.text())
                                     if budget_error and not round_content and make_room(messages):
                                         # 続きの調査で文脈があふれたら、古い結果から省いて
                                         # 同じ往復をやり直す。必要なら再取得できる。
@@ -414,6 +433,13 @@ def install(S):
                                     except Exception as e:
                                         name,args='(不正なツール呼び出し)',{};result={'error':str(e) or type(e).__name__}
                                     else:
+                                        if plan_turn is not None and name==PLAN_TOOL:
+                                            try:result,shown=await LANES.run('work',name,plan_turn.execute,args,limit=agent_cfg['tool_timeout_seconds'])
+                                            except (NoResponse,LaneBusy) as e:result,shown={'error':str(e) or '時間内に終わりませんでした'},None
+                                            if shown:yield S.event('plan',plan=shown)
+                                            result_text=json.dumps(result,ensure_ascii=False);tool_result_chars+=len(result_text)
+                                            messages.append({'role':'tool','tool_name':name,'content':result_text})
+                                            continue
                                         if rule_turn is not None and name in RULE_TOOLS:
                                             made=len(rule_turn.changes)
                                             try:result=await LANES.run('work',name,rule_turn.execute,name,args,limit=agent_cfg['tool_timeout_seconds'])

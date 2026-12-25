@@ -70,6 +70,7 @@ def install(S):
             ('index-invite.js', 'application/javascript'),
             ('index-connections.js', 'application/javascript'),
             ('index-local-rules.js', 'application/javascript'),
+            ('index-plan.js', 'application/javascript'),
             ('index-render.js', 'application/javascript'),
             ('index-handlers.js', 'application/javascript')):
         S.app.get('/assets/'+_asset)(_make_serve(_asset, _media))
@@ -352,6 +353,7 @@ def install(S):
                     ' (SELECT id FROM messages WHERE chat_id=?)',
                     'DELETE FROM attachments WHERE chat_id=?',
                     'DELETE FROM summaries WHERE chat_id=?',
+                    'DELETE FROM chat_plans WHERE chat_id=?',
                     'DELETE FROM messages WHERE chat_id=?',
                     'DELETE FROM chats WHERE id=?'):
                 c.execute(sql, (id,))

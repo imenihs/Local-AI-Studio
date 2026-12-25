@@ -77,6 +77,7 @@ async function readRun(v,response){
                 if(typeof answerNotes!=='function')break;
                 v.notes?.remove();v.notes=answerNotes(x);v.reply.append(v.notes);
                 break;
+            case 'plan':showPlan(x.plan);break;
             case 'metrics':
                 v.meta.textContent=x.model+' / '+x.mode+' / '+(x.tps??'—')+' t/s';
                 break;

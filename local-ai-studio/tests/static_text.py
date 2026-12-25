@@ -10,7 +10,7 @@ _STATIC = pathlib.Path(__file__).resolve().parents[1] / "static"
 _GROUPS = {
     "index.js": ("index-core.js", "index-history.js", "index-run.js",
                  "index-ui.js", "index-invite.js", "index-connections.js",
-                 "index-local-rules.js", "index-render.js",
+                 "index-local-rules.js", "index-plan.js", "index-render.js",
                  "index-handlers.js"),
     "dev.html": ("dev.html", "dev-core.js", "dev-jobs.js",
                  "dev-workflows.js", "dev-delegations.js"),
