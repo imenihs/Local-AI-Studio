@@ -3,6 +3,7 @@
 # 検証・状態記録だけを担う。状態は呼び出し側と共有する可変コレクション
 # （attempts・fetched_sections等）をその場で更新し、スカラーは戻り値で返す。
 """Fetch-round and validation-round helpers for the delegation loop."""
+from .delegate_commands import parse_command_request
 from .delegation_session import (CORRECTION_MAX, FETCH_MAX,
                                  compact_fetched_sections,
                                  continuation_slice, derive_coverage,
@@ -22,8 +23,12 @@ class DelegateLoopMixin:
                     fetched_sections, fetched_paths, incomplete_paths,
                     next_starts, supplied_ranges, fetched_tokens,
                     summarized_total, omitted_total, manifest_files,
-                    manifest_paths, final_status, failure_code):
+                    manifest_paths, final_status, failure_code,
+                    command_text=None):
         """追加取得要求を処理する。戻り値の先頭が次の動作。
+
+        command_text は、同じ回答で頼まれた調査コマンドの結果（§104）。
+        追加取得と同じ1往復として数え、同じ文脈の配分に収める。
 
         'continue' は再生成、'break' は確定、None は形式検証へ進む。
         """
@@ -37,18 +42,14 @@ class DelegateLoopMixin:
             sliced = continuation_slice(
                 r['path'], req_start, req_end, supplied_ranges)
             if sliced is None:
-                return ('continue', current_prompt, budget_total, extended,
-                    fetches, fetched_tokens, summarized_total,
-                    omitted_total, final_status, failure_code)
+                continue
             slice_start, slice_end, continued = sliced
             if (r['path'], slice_start, slice_end) in seen_fetch:
-                return ('continue', current_prompt, budget_total, extended,
-                    fetches, fetched_tokens, summarized_total,
-                    omitted_total, final_status, failure_code)
+                continue
             fresh.append({**r, 'start': slice_start, 'end': slice_end,
                           **({'continued_from': [req_start, req_end]}
                              if continued else {})})
-        if reqs and fresh and fetches < FETCH_MAX:
+        if (reqs and fresh or command_text) and fetches < FETCH_MAX:
             # 追加取得という進展があるのに再生成の時間が残らない場合は
             # 1回だけ延長する（初回生成が予算を使い切る実例への対策）。
             extra = progress_extension(budget, counted_total, extended)
@@ -60,6 +61,17 @@ class DelegateLoopMixin:
                                  'reason': 'fetch_progress'})
             fetches += 1
             got_sections = []
+            if command_text:
+                shown = fit_text(command_text, fetch_share(
+                    ceiling_tokens, estimate(full_prompt), fetched_tokens,
+                    len(fresh) + 1))
+                if len(shown) < len(command_text):
+                    # 後ろはさらに切られることがあるので、見出しの直後に書く。
+                    shown = shown.replace(
+                        '\n', '\n（文脈の予算のため途中まで。続きが要るなら'
+                        '命令側で絞り込む）\n', 1)
+                fetched_tokens += estimate(shown)
+                got_sections.append(shown)
             for r in fresh:
                 seen_fetch.add((r['path'], r.get('start'), r.get('end')))
                 try:
@@ -118,7 +130,8 @@ class DelegateLoopMixin:
                 except Exception as e:
                     got_sections.append(
                         f"--- {r['path']} 取得不可: {str(e)[:200]} ---")
-            attempts.append({'kind': 'fetch', 'requests': fresh})
+            if fresh:
+                attempts.append({'kind': 'fetch', 'requests': fresh})
             # 取得結果は往復ごとに積み上げる（前回分を落とさない）。
             fetched_sections.extend(got_sections)
             # fetch応答のメモを破棄せず引き継ぐ（思考破棄コストで
@@ -154,16 +167,20 @@ class DelegateLoopMixin:
                               + '\n\n'.join(fetched_sections)
                               + '\n\n上記を踏まえて依頼へ回答すること。'
                                 + ('追加取得は上限に到達したため、'
-                                   'これ以上fetch_requestsを返さず、'
+                                   'これ以上fetch_requestsや'
+                                   'command_requestsを返さず、'
                                    '取得済み範囲で回答し未確認範囲を'
                                    '明示すること。'
                                    if fetches >= FETCH_MAX else
                                    'まだ不足する場合は再度'
-                                   'fetch_requestsを含めて返すこと。'))
+                                   'fetch_requestsを含めて返すこと。')
+                              + ('コマンドの結果は、そこで分かった範囲'
+                                 'だけを根拠にすること。'
+                                 if command_text else ''))
             return ('continue', current_prompt, budget_total, extended,
                     fetches, fetched_tokens, summarized_total,
                     omitted_total, final_status, failure_code)
-        if reqs and not fresh:
+        if reqs and not fresh and not command_text:
             # 重複要求で進展しない回答を complete にしない。
             attempts.append({'kind': 'fetch', 'status': 'no_progress'})
             final_status = 'partial'
@@ -171,7 +188,8 @@ class DelegateLoopMixin:
             return ('break', current_prompt, budget_total, extended,
                     fetches, fetched_tokens, summarized_total,
                     omitted_total, final_status, failure_code)
-        if reqs and fetches >= FETCH_MAX:
+        if (reqs or parse_command_request(answer)) \
+                and fetches >= FETCH_MAX:
             attempts.append({'kind': 'fetch', 'status': 'exhausted'})
             final_status = 'partial'
             failure_code = 'fetch_exhausted'

@@ -18,7 +18,8 @@ from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure,
                          record_phase, take_inference_attempts,
                          validate_override)
 from .generation_budget import time_based_generation
-from .delegation_session import (EXTENSION_RATIO, ResourceWaitTimeout,
+from .delegation_session import (EXTENSION_RATIO, FETCH_MAX,
+                                 ResourceWaitTimeout,
                                  SessionStore, evidence_ref_checks,
                                  evidence_refs,
                                  manifest_summary,
@@ -28,6 +29,7 @@ from .project_instructions import (collect_instructions, instruction_scope,
                                    note_unresolved)
 from .budget_guidance import outcome_prompt
 from .capability_principals import current_owner_scope
+from .delegate_commands import DelegateCommandsMixin, result_name
 from .delegate_context import DelegateContextMixin
 from .delegate_loop import DelegateLoopMixin
 from .delegate_queries import DelegateQueriesMixin
@@ -38,7 +40,7 @@ from .work_session import STATUS_MAP, WorkSessionStore, evidence_from_manifest
 
 class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                       DelegateQueriesMixin, DelegateContextMixin,
-                      DelegateLoopMixin):
+                      DelegateLoopMixin, DelegateCommandsMixin):
     """ask（モデル呼び出し）と jobs（秘匿処理等）へ依存する委任実行部。"""
 
     def __init__(self, config, base, ask, jobs):
@@ -93,7 +95,8 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                          acceptance=None, output_format='prose',
                          session_id=None, parent_work_session_id=None,
                          continuation_context=None, async_mode=False,
-                         _work_claim=None):
+                         may_run=False, _work_claim=None):
+        # may_run は、頼んだ側が調査コマンドを使える接続か。入口が決める。
         if not isinstance(async_mode, bool):
             raise ValueError('async_mode must be a boolean')
         holder = {}
@@ -119,7 +122,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             purpose=purpose, acceptance=acceptance,
             output_format=output_format, session_id=session_id,
             parent_work_session_id=parent_work_session_id,
-            continuation_context=continuation_context,
+            continuation_context=continuation_context, may_run=may_run,
             _on_session_created=_on_session_created))
         holder['task'] = task
         self._track_background(task, holder, _work_claim)
@@ -201,7 +204,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                          budget_seconds=None, purpose=None, acceptance=None,
                          output_format='prose', session_id=None,
                          parent_work_session_id=None,
-                         continuation_context=None,
+                         continuation_context=None, may_run=False,
                          _on_session_created=None):
         if not isinstance(prompt, str) or not 1 <= len(prompt) <= 24000:
             raise ValueError('prompt must be 1-24000 characters')
@@ -287,7 +290,8 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 acceptance=acceptance, previous=previous,
                 session_id=session_id,
                 continuation_context=continuation_context,
-                instructions=instructions)
+                instructions=instructions,
+                commands=self.commands_refused(workspace, may_run) is None)
             session = self._sessions.create({
                 'owner_id': owner_id, 'role': role, 'model': resolved_model,
                 'thinking': thinking, 'status': 'running',
@@ -458,26 +462,12 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 # 取消入口（§31）・資源待ち取消のどちらでも到達点を
                 # 残す。最終状態が既に記録済みなら上書きしない。
                 partial, _tr = partial_answer_of(sink)
-                partial = self.jobs.events_store.clean(partial or answer)
+                partial = partial or answer
                 attempts.append(_generate_entry({'kind': 'generate', 'status': 'cancelled',
                                  'elapsed_seconds': round(
                                      time.monotonic() - attempt_started, 3),
                                  'partial_chars': len(partial)}, 'cancelled'))
-                self._sessions.update_if_status(
-                    sid, 'running', status='cancelled', phase='done',
-                    failure_code='cancelled_by_caller', attempts=attempts,
-                    partial_answer=partial[:PARTIAL_ANSWER_MAX_CHARS],
-                    continuation={'session_id': sid,
-                                  'work_session_id': wid,
-                                  'how': 'delegate_* に session_id を'
-                                         '指定して継続'})
-                self._work_sessions.update(
-                    wid, status='cancelled',
-                    checkpoint={'unconfirmed': [],
-                                'failure_code': 'cancelled_by_caller',
-                                'continuation': {
-                                    'work_session_id': wid,
-                                    'how': 'continue_work_session で継続'}})
+                self._record_cancelled(sid, wid, attempts, partial)
                 raise
             except (RuntimeError, ValueError) as e:
                 # 文脈予算不足等で生成に入れなかった場合も、例外で全損
@@ -499,6 +489,18 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                              'answer_chars': len(answer),
                              'thinking_chars': phase.get(
                                  'thinking_chars', 0)}, 'stop'))
+            # 頼まれた調査コマンドは、追加取得と同じ往復の中で動かす（§104）。
+            try:
+                command_text = (await self._requested_command(
+                    answer, workspace, may_run, sid, attempts,
+                    fetched_sections) if fetches < FETCH_MAX else None)
+            except asyncio.CancelledError:
+                # 命令は写しの上で動き、時間の上限で終わる。待たずに抜ける。
+                self._record_cancelled(sid, wid, attempts, answer)
+                raise
+            if command_text:
+                manifest_paths.add(result_name(sum(
+                    a.get('kind') == 'command' for a in attempts)))
             # 追加取得・形式検証は delegate_loop へ分割（§34）。
             # 可変コレクションは共有し、スカラーは戻り値で受け取る。
             (action, current_prompt, budget_total, extended, fetches,
@@ -510,7 +512,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 fetched_paths, incomplete_paths, next_starts,
                 supplied_ranges, fetched_tokens, summarized_total,
                 omitted_total, manifest_files, manifest_paths,
-                final_status, failure_code)
+                final_status, failure_code, command_text)
             if action == 'continue':
                 continue
             if action == 'break':
@@ -556,6 +558,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             'prompt_chars': len(full_prompt),
             'attempts': attempts, 'corrections': corrections,
             'fetch_rounds': fetches,
+            'commands': [a for a in attempts if a.get('kind') == 'command'],
             'evidence_refs': evidence_refs(answer),
             # 引用ごとの根拠種別を要点で辿れる形にする（§48）。
             'evidence_ref_checks': evidence_ref_checks(

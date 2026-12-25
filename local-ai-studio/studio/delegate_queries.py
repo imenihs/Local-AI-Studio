@@ -99,6 +99,11 @@ class DelegateQueriesMixin:
             'outcomes': [{key: row.get(key) for key in (
                 'outcome', 'reason', 'at')}
                 for row in (found.get('outcomes') or [])[-5:]],
+            # 命令と終わり方だけを出す。出力は記録に残していない（§104）。
+            'commands': [{key: a.get(key) for key in (
+                'name', 'command', 'status', 'exit_code', 'detail')}
+                for a in found.get('attempts') or []
+                if a.get('kind') == 'command'],
             'files': [{key: f.get(key) for key in (
                 'path', 'range', 'supplied', 'truncated')}
                 for f in evidence_from_manifest(manifest.get('files'))],
@@ -137,7 +142,7 @@ class DelegateQueriesMixin:
                                     budget_seconds=None, output_format='prose',
                                     previous_outcome=None,
                                     previous_outcome_reason=None,
-                                    async_mode=False):
+                                    async_mode=False, may_run=False):
         """checkpointから作業を継続する入口（第二スライス）。
 
         元の目標・受入条件・checkpointの未達条件・統合証拠参照を
@@ -216,7 +221,8 @@ class DelegateQueriesMixin:
                 output_format=output_format,
                 session_id=delegation_ids[-1] if delegation_ids else None,
                 parent_work_session_id=work_session_id,
-                continuation_context=context, async_mode=async_mode, **extra)
+                continuation_context=context, async_mode=async_mode,
+                may_run=may_run, **extra)
         except Exception:
             if claim_token is not None:
                 self._work_sessions.release_continuation_claim(

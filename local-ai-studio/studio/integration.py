@@ -282,7 +282,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         await LANES.run('control','VRAM記録',store_measurement,result)
         return result
     # 専門家委任・Web取得は studio/delegate_service.py（設計ID Rで分割）。
-    delegate_service=DelegateService(config,base,ask,jobs)
+    delegate_service=DelegateService(config,base,ask,jobs);delegate_service.agent_ids=remote.agent_resource_ids
     web_enabled=delegate_service.web_enabled
     specialist=delegate_service.specialist
     get_delegation_session=delegate_service.get_delegation_session
@@ -296,7 +296,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     web_page=delegate_service.web_page
     web_raw=delegate_service.web_raw
     _role_model_ok=delegate_service._role_model_ok
-    install_delegations(app,delegate_service,_screen,_require_capability,_require_resource,_hidden,lambda request,name:_require_grant(request,name))
+    install_delegations(app,delegate_service,_screen,_require_capability,_require_resource,_hidden,lambda request,name:_require_grant(request,name),_individual)
     # またはモデル/GPU/ドライバが一致しない場合は手動上限のままにし、
     # 未検証の上限を「検証済み」と表示しない。
     async def refresh_policy():
@@ -393,7 +393,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             if ids:_require_operation_resource('model.delegate',ids)
         if p.get('workspace') is not None:_require_grant(request,p.get('workspace'))
         elif _individual(request) is not None and p.get('files'):_require_grant(request,'self')
-        try:return await specialist(p.get('role'),p.get('prompt'),workspace=p.get('workspace'),files=p.get('files'),model=p.get('model'),thinking=p.get('thinking'),budget_class=p.get('budget_class'),budget_seconds=p.get('budget_seconds'),purpose=p.get('purpose'),acceptance=p.get('acceptance'),output_format=p.get('output_format','prose'),session_id=p.get('session_id'),async_mode=p.get('async_mode',False))
+        try:return await specialist(p.get('role'),p.get('prompt'),workspace=p.get('workspace'),files=p.get('files'),model=p.get('model'),thinking=p.get('thinking'),budget_class=p.get('budget_class'),budget_seconds=p.get('budget_seconds'),purpose=p.get('purpose'),acceptance=p.get('acceptance'),output_format=p.get('output_format','prose'),session_id=p.get('session_id'),async_mode=p.get('async_mode',False),may_run=_individual(request) is None)
         except DelegateFailure as e:raise HTTPException(400,_delegate_failure_result(e))
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/verify')
@@ -877,8 +877,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return result
     # 生成・外部取得を待つツールだけをループ上で動かす。
     async def _mcp_call(name,args,caller):
-        if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False))
-        elif name=='continue_work_session':result=await continue_work_session(args.get('work_session_id'),args.get('prompt'),role=args.get('role'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),output_format=args.get('output_format','prose'),previous_outcome=args.get('previous_outcome'),previous_outcome_reason=args.get('previous_outcome_reason'))
+        if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False),may_run=not caller.member)
+        elif name=='continue_work_session':result=await continue_work_session(args.get('work_session_id'),args.get('prompt'),role=args.get('role'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),output_format=args.get('output_format','prose'),previous_outcome=args.get('previous_outcome'),previous_outcome_reason=args.get('previous_outcome_reason'),may_run=not caller.member)
         elif name=='cancel_delegation_session':result=await cancel_delegation_session(args.get('session_id'))
         elif name=='get_vram_status':result=await gpu()
         elif name=='verify_code':result=await verify(args)

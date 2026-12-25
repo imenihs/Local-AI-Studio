@@ -3,12 +3,14 @@
 // いるかをここで見て、不要なら止められるようにする。
 const delegationRoles={planning:'計画',code:'コード作成',design:'設計',review:'レビュー',test_design:'テスト設計',general:'一般'};
 const delegationStates={running:'実行中',complete:'完了',partial:'一部だけ完了',budget_exceeded:'時間切れ',model_idle:'モデルの応答なし',waiting_resource:'GPUの空き待ちで終了',format_error:'回答の形式エラー',cancelled:'取り消し済み',failed:'失敗',interrupted:'中断',rejected:'差し戻し'};
-const delegationPhases={waiting_resource:'GPUの空き待ち',loading:'モデルの読み込み中',thinking:'考え中',generating:'回答を作成中',cancel_requested:'取り消し中'};
+const delegationPhases={waiting_resource:'GPUの空き待ち',loading:'モデルの読み込み中',thinking:'考え中',generating:'回答を作成中',running_command:'コマンドを実行中',cancel_requested:'取り消し中'};
 // 色分けは既存のジョブのバッジに合わせる。
 const delegationBadges={running:'running',complete:'completed',partial:'needs_review',cancelled:'cancelled',rejected:'cancelled',interrupted:'interrupted'};
 const delegationReasons={deadline_exceeded:'決めた時間内に終わりませんでした。',resource_wait_timeout:'GPUが空くのを待っている間に、時間切れになりました。',cancelled_by_caller:'取り消しました。',restart_interrupted:'Studioの再起動で中断しました。',start_failed:'始める前に失敗しました。',coverage_unconfirmed:'確認できていない範囲があります。',format_error:'回答が、決めた形式になりませんでした。',fetch_no_progress:'必要なファイルを読めませんでした。',fetch_exhausted:'追加で読める回数の上限に達しました。',model_idle:'モデルから一定時間、応答がありませんでした。',output_limit:'生成量の上限に達しました。',empty_response:'回答が空でした。',upstream_ended:'モデルの応答が途中で切れました。',model_error:'モデルの呼び出しに失敗しました。'};
 const delegationOutcomes={adopted:'使った',partial:'一部だけ使った',rejected:'使わなかった'};
 const delegationItems=new Map();
+// 命令の終わり方。動かしていないものを、動かしたように見せない。
+const delegationCommand=c=>(c?.name||'')+': '+(c?.status==='completed'?'終了コード '+c.exit_code:c?.status==='time_limit'?'時間の上限で停止':c?.status==='not_run'?'実行していない（'+(c.detail||'理由不明')+'）':'結果は不明')+'\n'+(c?.command||'');
 let delegationLimit=10,delegationTicket=0,delegationLoading=false,delegationReadAt=0,delegationRunning=false,delegationFailed=false;
 const delegationSeconds=v=>v<90?Math.round(v)+'秒':v<5400?Math.round(v/60)+'分':(v/3600).toFixed(1)+'時間';
 function delegationNote(message){$('delegationNote').hidden=!message;text('delegationNote',message||'')}
@@ -56,7 +58,7 @@ async function loadDelegation(item){
     if(!validDelegation(d)||!Array.isArray(d.files)||!Array.isArray(d.unconfirmed))throw Error('委任の応答を読み取れませんでした');
     // 一覧の行と同じ値を控え、次に進んだときだけ読み直す。
     item.read={status:item.row.status,partial_answer_chars:item.row.partial_answer_chars};
-    const rows=[['頼んだこと',d.goal],['受け入れ条件',d.acceptance],['渡したファイル',d.files.map(f=>f.path+(f.supplied?f.truncated?'（一部だけ）':'':'（渡せていない）')).join('\n')],['確認できていないこと',d.unconfirmed.join('\n')],['採否',(Array.isArray(d.outcomes)?d.outcomes:[]).map(o=>[Number.isFinite(o?.at)?fmtDate(o.at):null,delegationOutcomes[o?.outcome]||'不明',o?.reason].filter(Boolean).join(' / ')).join('\n')],['作業の番号',d.session_id]].filter(x=>x[1]);
+    const rows=[['頼んだこと',d.goal],['受け入れ条件',d.acceptance],['渡したファイル',d.files.map(f=>f.path+(f.supplied?f.truncated?'（一部だけ）':'':'（渡せていない）')).join('\n')],['調査コマンド',(Array.isArray(d.commands)?d.commands:[]).map(delegationCommand).join('\n')],['確認できていないこと',d.unconfirmed.join('\n')],['採否',(Array.isArray(d.outcomes)?d.outcomes:[]).map(o=>[Number.isFinite(o?.at)?fmtDate(o.at):null,delegationOutcomes[o?.outcome]||'不明',o?.reason].filter(Boolean).join(' / ')).join('\n')],['作業の番号',d.session_id]].filter(x=>x[1]);
     item.facts.replaceChildren(...rows.flatMap(([k,v])=>[node('dt',k),node('dd',v)]));
     item.after.hidden=d.status==='running';
     const answer=d.answer||d.partial_answer||'';

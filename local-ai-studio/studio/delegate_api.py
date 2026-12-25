@@ -15,10 +15,11 @@ MISSING = 'Unknown delegation session'
 
 
 def install_delegations(app, service, screen, capability, resource, hidden,
-                        grant):
+                        grant, limited):
     """screen は承認要求を作れる入口への変換、capability と resource は
     共通判定、hidden は止めた対象の行を除く関数を返す関数、grant は
-    その人に作業フォルダーが割り当てられているかの判定。"""
+    その人に作業フォルダーが割り当てられているかの判定、limited は対象を
+    割り当てられて使う人（管理者以外）かの判定。"""
 
     def judge(tool, session_id):
         # 操作の許可、本人の記録か、対象の許可の順に確かめる。
@@ -80,7 +81,8 @@ def install_delegations(app, service, screen, capability, resource, hidden,
         def start():
             # 生成は元のループの上で動かす。終わるまで待たずに受付を返す。
             result = wait_on_loop(lambda: service.continue_work_session(
-                work, p.get('prompt'), async_mode=True))
+                work, p.get('prompt'), async_mode=True,
+                may_run=not limited(request)))
             return {key: result.get(key) for key in (
                 'session_id', 'work_session_id', 'status')}
         return start

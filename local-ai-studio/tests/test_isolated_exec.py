@@ -224,6 +224,16 @@ class RequestTest(Base):
         self.assertTrue(value['source']['complete'])
         self.assertNotIn('note', value)
 
+    def test_a_zero_from_a_file_that_was_not_copied_is_not_an_answer(self):
+        # grep data/*.json | wc -l は、写していなければ「0」で正常に終わる。
+        self.runner.reply = {**self.runner.reply, 'stdout': '0\n', 'stderr':
+                             'grep: data/a.json: No such file or directory\n'}
+        note = self.exec.run('self', 'grep x data/a.json | wc -l')['note']
+        self.assertLess(note.index('「0件」「無い」と結論せず'),
+                        note.index('読ませない決まり'))
+        self.runner.reply = {**self.runner.reply, 'stderr': ''}
+        self.assertNotIn('結論せず', self.exec.run('self', 'true')['note'])
+
     def test_paths_written_from_the_mount_point_mean_the_same_place(self):
         # 実モデルは、写しの置き場所として伝えた /work をそのまま書いてくる。
         whole = self.exec.run('self', 'ls')['source']

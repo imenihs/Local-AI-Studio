@@ -444,6 +444,13 @@ class IsolatedExec:
                 '関わるときは、足りないことを回答に書く' % '、'.join(
                     '%s %d件' % item
                     for item in source['not_copied'].items()))
+            if 'No such file or directory' in value['stderr']:
+                # 数える命令は、相手が無くても「0」で正常に終わる。その 0 を
+                # 答えにしてしまうため（実モデルで確認）。
+                notes.insert(0, '命令が、写しに無いファイルを指している。'
+                             '元のフォルダには在って、写していないだけの場合が'
+                             'ある。「0件」「無い」と結論せず、確かめられな'
+                             'かったと答える')
         # 起動部の返事が無いときは、止まったことを確かめられていない。
         value['cleanup'] = 'unknown' if status == 'unknown' else 'terminated'
         if status == 'time_limit':

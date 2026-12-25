@@ -179,6 +179,23 @@ class DelegateRuntimeMixin:
                 self._record_failure(sid, error, 'background_error')
         task.add_done_callback(_done)
 
+    def _record_cancelled(self, sid, wid, attempts, partial):
+        """取り消された委任と作業に、到達点と続け方を残す。"""
+        partial = self.jobs.events_store.clean(partial)
+        self._sessions.update_if_status(
+            sid, 'running', status='cancelled', phase='done',
+            failure_code='cancelled_by_caller', attempts=attempts,
+            partial_answer=partial[:PARTIAL_ANSWER_MAX_CHARS],
+            continuation={'session_id': sid, 'work_session_id': wid,
+                          'how': 'delegate_* に session_id を指定して継続'})
+        self._work_sessions.update(
+            wid, status='cancelled',
+            checkpoint={'unconfirmed': [],
+                        'failure_code': 'cancelled_by_caller',
+                        'continuation': {
+                            'work_session_id': wid,
+                            'how': 'continue_work_session で継続'}})
+
     def _record_failure(self, sid, error, code):
         """実行中のまま終わった委任と作業を、失敗として記録する。"""
         saved = self._sessions.update_if_status(

@@ -5,6 +5,7 @@
 import json
 
 from .context import ceiling
+from .delegate_commands import GUIDANCE as COMMAND_GUIDANCE
 from .delegation_session import (FETCH_MAX, FETCH_RESERVE_TOKENS,
                                  SUMMARIZE_RESERVE_TOKENS,
                                  build_file_context, coverage_table,
@@ -32,7 +33,8 @@ class DelegateContextMixin:
                                 workspace, files, resolved_model, thinking,
                                 budget, budget_name, output_format, purpose,
                                 acceptance, previous, session_id,
-                                continuation_context, instructions):
+                                continuation_context, instructions,
+                                commands=False):
         """文脈を組み立て、生成ループが必要な材料をdictで返す。
 
         manifestは永続記録へそのまま入るdictであり、型を別に作ると
@@ -192,6 +194,8 @@ class DelegateContextMixin:
                      '供給状態の申告は不要であり、申告が無ければ未確認'
                      'として部分回答に記録される。'
                    if unscoped_partial_paths else ''))
+        if commands:
+            guidance += COMMAND_GUIDANCE
         if output_format == 'json':
             head.append('出力はJSONオブジェクトだけにすること。'
                         'カバレッジ申告は coverage オブジェクト'
