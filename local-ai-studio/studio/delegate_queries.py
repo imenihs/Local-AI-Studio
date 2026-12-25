@@ -95,6 +95,10 @@ class DelegateQueriesMixin:
             'goal': str(manifest.get('purpose') or found.get('prompt')
                         or '')[:2000],
             'acceptance': work.get('acceptance'),
+            # 採否は、頼んだ人が決めたこと。状態（status）とは別に出す（§41）。
+            'outcomes': [{key: row.get(key) for key in (
+                'outcome', 'reason', 'at')}
+                for row in (found.get('outcomes') or [])[-5:]],
             'files': [{key: f.get(key) for key in (
                 'path', 'range', 'supplied', 'truncated')}
                 for f in evidence_from_manifest(manifest.get('files'))],
@@ -132,7 +136,8 @@ class DelegateQueriesMixin:
                                     thinking=None, budget_class=None,
                                     budget_seconds=None, output_format='prose',
                                     previous_outcome=None,
-                                    previous_outcome_reason=None):
+                                    previous_outcome_reason=None,
+                                    async_mode=False):
         """checkpointから作業を継続する入口（第二スライス）。
 
         元の目標・受入条件・checkpointの未達条件・統合証拠参照を
@@ -211,7 +216,7 @@ class DelegateQueriesMixin:
                 output_format=output_format,
                 session_id=delegation_ids[-1] if delegation_ids else None,
                 parent_work_session_id=work_session_id,
-                continuation_context=context, **extra)
+                continuation_context=context, async_mode=async_mode, **extra)
         except Exception:
             if claim_token is not None:
                 self._work_sessions.release_continuation_claim(

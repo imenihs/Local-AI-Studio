@@ -16,7 +16,7 @@ const Approvals=(()=>{
     const OPEN=['pending','approved','running'];
     // まとめて許可できる期限（§93）。最初は必ず「今回だけ」で、前の選択は覚えない。
     const RANGES=[['','今回だけ'],['hour','1時間まとめて'],['today','今日のうちはまとめて']];
-    let host=null,options={},timer=null,ticket=0,failed=false,rangeBox=null,rangeTicket=0,rangeOff=false;
+    let host=null,options={},timer=null,ticket=0,failed=false,historyBox=null,historySeen='',rangeBox=null,rangeTicket=0,rangeOff=false;
     const rangeRows=new Map();
     const cards=new Map();
     const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
@@ -196,6 +196,24 @@ const Approvals=(()=>{
         rangeBox.firstChild.textContent=active?'まとめて許可している操作：'+active+'件':'終わった「まとめて」の許可';
         rangeBox.hidden=!data.ranges.length;
     }
+    // 終わった承認の記録（§103）。何を決めて、どう終わったかを後から見る。
+    // 同じ内容なら作り直さない。作り直すと、開いた欄が閉じる。
+    function paintHistory(requests){
+        if(!historyBox)return;
+        const ended=requests.filter(r=>!OPEN.includes(r.status)),seen=ended.map(r=>r.id+r.status).join();
+        historyBox.hidden=!ended.length;
+        if(seen===historySeen)return;
+        historySeen=seen;
+        const opened=new Set([...historyBox.querySelectorAll('details[open]')].map(x=>x.dataset.id));
+        historyBox.replaceChildren(historyBox.firstChild,...ended.map(r=>{
+            const one=el('details'),title=TOOL_LABELS[r.tool]||r.tool;one.dataset.id=r.id;one.open=opened.has(r.id);
+            const when=[['頼まれた',r.created],['決めた',r.decided_at],['終わった',r.finished]].filter(x=>Number.isFinite(x[1])).map(([k,v])=>k+': '+new Date(v*1000).toLocaleString('ja-JP'));
+            const body=el('pre',[...when,...rows(r).map(([k,v])=>FIELD_LABELS[k]+': '+fieldText(v)),'依頼元: '+(r.entry==='chat'?'チャット':r.entry==='mcp'?'外部のAI（MCP）':'画面のボタン・API'),r.range_id?'まとめての許可で実行':'',r.reason?'理由: '+r.reason:'',r.result!=null?'結果:\n'+JSON.stringify(r.result,null,2):''].filter(Boolean).join('\n'));
+            body.tabIndex=0;body.setAttribute('aria-label',title+'の記録（スクロール可能）');
+            one.append(el('summary',(Number.isFinite(r.created)?new Date(r.created*1000).toLocaleString('ja-JP')+' ':'')+title+' / '+r.status_label),body);
+            return one;
+        }));
+    }
     async function refresh(){
         if(!host)return;
         const mine=++ticket,chat=options.chatId?options.chatId():undefined;
@@ -212,7 +230,7 @@ const Approvals=(()=>{
             return;
         }
         if(mine!==ticket)return;
-        failed=false;
+        failed=false;paintHistory(data.requests);
         for(const record of data.requests.slice().reverse()){
             let item=cards.get(record.id);
             // 開いた時点で終わっている要求は、過去の記録なので出さない。
@@ -221,12 +239,13 @@ const Approvals=(()=>{
         }
         sync();
     }
-    function reset(){ticket++;cards.clear();clearRanges();if(host){host.replaceChildren();sync()}}
+    function reset(){ticket++;cards.clear();clearRanges();if(historyBox){historySeen='';historyBox.hidden=true;historyBox.replaceChildren(historyBox.firstChild)}if(host){host.replaceChildren();sync()}}
     function mount(target,opts){
         host=target;options={keyHeaders:()=>({}),...opts};
         // 一覧は承認待ちの隣に置く。承認待ちが無いときも見えるよう、中には入れない。
         rangeBox=el('details',null,'approvalRanges');rangeBox.append(el('summary'));rangeBox.hidden=true;rangeBox.open=!!options.always;
         (options.rangesAfter||host).after(rangeBox);
+        if(options.history){historyBox=el('details',null,'approvalRanges approvalHistory');historyBox.append(el('summary','終わった承認の記録（新しい50件まで）'));historyBox.hidden=true;rangeBox.after(historyBox)}
         timer=setInterval(()=>{for(const item of cards.values())tick(item);for(const row of rangeRows.values())rangeLeft(row)},1000);
         // 未決・実行中がある間だけ短い間隔で読む。開発画面はMCPからの
         // 要求を見つける必要があるので、常に読む（always）。

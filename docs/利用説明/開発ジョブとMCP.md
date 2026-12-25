@@ -67,9 +67,12 @@ Web UI の「開発ジョブ」および独立画面 `/dev`（チャット画面
 モデル、対象ファイル、途中ログ、終了理由、再試行、タイムアウト、差分、検証、
 候補 Git 履歴を確認できる。
 
+- `/dev` の「終わった承認の記録」で、承認・拒否した操作と結果を後から見られる（新しい50件まで）。
 - `/dev` の「AIへの委任」で、専門モデルへの委任の状態を見て取り消せる。
   - 開くと、頼んだこと・終わった理由・回答（途中までのものも）が出る。
   - 取り消しても、途中までの回答は残る。
+  - 終わった委任は、開いて「続きを頼む」で続けられる。元の目的と、確認できていないことを引き継ぐ。
+  - 結果を使ったかどうかは「採否を記録」で残す。理由は、次に頼むときモデルに伝わる。
   - ログイン中は、自分のアカウントで始めた委任だけが出る。
   - MCP（共有キー）で始めた委任は、接続キーで開くと出る。
 - 実モデルのストリーム由来イベントを SQLite へ記録する。入力・thinking・回答の本文は
@@ -251,6 +254,8 @@ set "LOCALAI_ENABLE_UNSANDBOXED_TESTS=1"
 | GET | `/api/v1/dev/delegations` | 委任の一覧（`limit` は1〜100、既定10） |
 | GET | `/api/v1/dev/delegations/{id}` | 委任の状態、終わった理由、回答 |
 | POST | `/api/v1/dev/delegations/{id}/cancel` | 実行中の委任の取り消し |
+| POST | `/api/v1/dev/delegations/{id}/continue` | 終わった委任の続き（`prompt`） |
+| POST | `/api/v1/dev/delegations/{id}/outcome` | 採否の記録（`outcome`・`reason`） |
 | POST | `/api/v1/verify` | `{name,text}` 非実行の構文検査 |
 | POST | `/api/v1/dev/jobs` | `{goal,files,new_files?,deleted_files?,workspace?,mode?,plan?,acceptance?,ranges?,patches?,local_review?,parent_job_id?,client_request_id?,test_profile?}` 開発ジョブ登録 |
 | GET | `/api/v1/dev/jobs` | ジョブ一覧（状態・検索で絞り込み、ページング） |

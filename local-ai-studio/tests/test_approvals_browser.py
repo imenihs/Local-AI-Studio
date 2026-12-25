@@ -134,7 +134,38 @@ RANGE_CHECK = r"""
 """
 
 
+# 終わった承認の記録（§103）。開発画面だけに出す。
+HISTORY_CHECK = r"""
+(async()=>{
+ const assert=(v,m)=>{if(!v)throw Error(m)},tick=(ms=40)=>new Promise(r=>setTimeout(r,ms)),host=document.getElementById('approvals');
+ try{
+ Object.assign(store[2],{created:1766500000,decided_at:1766500060,finished:1766500061,result:{pushed:'<b>x</b>'},reason:null});
+ store.unshift(record('no','chat-9',{entry:'mcp',tool:'git_commit',status:'expired',status_label:'期限切れ（未実行）',created:1766500100,reason:'<i>時間</i>'}));
+ Approvals.mount(host,{always:true,history:true,rangesAfter:document.getElementById('approvalPanel')||undefined});await tick();
+ const box=document.querySelector('.approvalHistory'),items=()=>[...box.querySelectorAll('details')];
+ assert(!box.hidden&&items().length===2,'ended ones of every chat: '+box.textContent);
+ assert(!box.textContent.includes('承認待ち'),'open ones stay in the cards');
+ assert(items()[0].querySelector('summary').textContent.includes('コミット（git commit） / 期限切れ（未実行）'),'what and how it ended');
+ assert(items()[0].textContent.includes('外部のAI（MCP）')&&items()[0].textContent.includes('<i>時間</i>')&&!box.querySelector('i'),'reason is text');
+ assert(items()[1].textContent.includes('決めた: ')&&items()[1].textContent.includes('"pushed": "<b>x</b>"')&&!box.querySelector('b'),'result is text');
+ box.open=true;items()[1].open=true;const kept=items()[1];Approvals.refresh();await tick();
+ assert(kept.isConnected&&kept.open,'refresh keeps what is open');
+ store.unshift(record('n2','chat-1',{status:'denied',status_label:'拒否した（未実行）',created:1766500200}));Approvals.refresh();await tick();
+ assert(items().length===3&&items()[2].open&&!items()[0].open,'a new one does not close it');
+ assert(document.documentElement.scrollWidth<=innerWidth,'fits the window');
+ store=[];Approvals.refresh();await tick();assert(box.hidden,'nothing to show');
+ document.body.dataset.approvalTest='PASS';
+ }catch(e){document.body.dataset.approvalTest='FAIL';document.body.append(document.createTextNode(String(e.stack||e)))}
+})();
+"""
+
+
 class ApprovalBrowserTest(unittest.TestCase):
+    def test_ended_approvals_are_listed_on_the_development_page(self):
+        for size in ('1280,900', '520,800'):
+            with self.subTest(size):
+                self.check('dev.html', size, script=HISTORY_CHECK)
+
     def check(self, page, size, boot=None, script=None):
         # ほかの画面のテストが BOOT・CHECK を差し替えるので、呼ぶ時に読む。
         # 既定の引数にすると差し替えが効かず、別の確認で合格してしまう。

@@ -113,6 +113,55 @@ class DelegateApiTest(work.WorkOwnershipTest):
         self.assertEqual(self.boss.get(f'{URL}/{sid}').json()['status'],
                          'cancelled')
 
+    def ended(self, client, sid):
+        for _ in range(100):
+            found = client.get(f'{URL}/{sid}').json()
+            if found['status'] != 'running':
+                return found
+            time.sleep(0.1)
+        self.fail(found)
+
+    def test_owner_asks_for_more_without_waiting_for_the_answer(self):
+        # 続きは元のループの上で動き、画面を離れても進む（§102）。
+        self.boss.portal = self.c.portal
+        sid = self.delegate(self.boss, '相談', purpose='調べもの').json()[
+            'session_id']
+        reply = self.boss.post(f'{URL}/{sid}/continue',
+                               json={'prompt': '残りも調べて'})
+        self.assertEqual(reply.status_code, 200, reply.text)
+        new = reply.json()['session_id']
+        self.assertNotEqual(new, sid)
+        found = self.ended(self.boss, new)
+        self.assertEqual((found['status'], found['goal']),
+                         ('complete', '調べもの'))
+        # 元の記録は変えない。
+        self.assertEqual(self.boss.get(f'{URL}/{sid}').json()['answer'],
+                         '回答1')
+        self.assertEqual(self.boss.post(f'{URL}/{sid}/continue', json={
+            'prompt': ' '}).status_code, 400)
+
+    def test_outcome_is_recorded_and_does_not_change_the_state(self):
+        sid = self.delegate(self.boss, '相談').json()['session_id']
+        reply = self.boss.post(f'{URL}/{sid}/outcome', json={
+            'outcome': 'partial', 'reason': '根拠が無い'})
+        self.assertEqual(reply.status_code, 200, reply.text)
+        found = self.boss.get(f'{URL}/{sid}').json()
+        self.assertEqual((found['status'], found['outcomes'][0]['outcome'],
+                          found['outcomes'][0]['reason']),
+                         ('complete', 'partial', '根拠が無い'))
+        self.assertEqual(self.boss.post(f'{URL}/{sid}/outcome', json={
+            'outcome': 'great'}).status_code, 400)
+
+    def test_running_and_other_peoples_work_are_refused(self):
+        sid = self.running(self.boss)
+        other = self.user('worker', 'operator')
+        for action, body in (('continue', {'prompt': '続き'}),
+                             ('outcome', {'outcome': 'adopted'})):
+            path = f'{URL}/{sid}/{action}'
+            self.assertEqual(self.boss.post(path, json=body).status_code, 409)
+            self.assertEqual(other.post(path, json=body).status_code, 404)
+        self.boss.post(f'{URL}/{sid}/cancel').raise_for_status()
+
     def test_switched_off_operations_are_refused(self):
         sid = self.delegate(self.boss, '相談').json()['session_id']
         self.dev['capability_operations'] = {'task.read': False}

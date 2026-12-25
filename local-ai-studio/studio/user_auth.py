@@ -321,11 +321,12 @@ def _family_execution_path(method, path):
     if method == 'GET' and re.fullmatch(
             r'/api/v1/dev/workspaces/[^/]+/files', path):
         return True
-    # 委任の状態と取り消し（AD-02）。本人の記録だけが対象になる（§76）。
+    # 委任の状態・取り消し・続き・採否（AD-02）。本人の記録だけが対象（§76）。
     if (method == 'GET' and re.fullmatch(
             r'/api/v1/dev/delegations(?:/[^/]+)?', path)) or (
             method == 'POST' and re.fullmatch(
-                r'/api/v1/dev/delegations/[^/]+/cancel', path)):
+                r'/api/v1/dev/delegations/[^/]+/(?:cancel|continue|outcome)',
+                path)):
         return True
     # 承認窓口（§72）。見える範囲と決定権は approvals.py が本人で判定する。
     if (method == 'GET' and re.fullmatch(

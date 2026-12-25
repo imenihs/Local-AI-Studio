@@ -435,4 +435,8 @@ video:seeking,video:buffering{cursor:progress}
 .delegation dd{margin:0;overflow-wrap:anywhere;white-space:pre-wrap}
 .delegation pre{max-height:45vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .delegation p:empty{display:none}
+.delegationAfter{display:grid;gap:8px;margin-top:12px;justify-items:start}
+.delegationAfter[hidden]{display:none}
+.delegationAfter label{display:grid;gap:4px;width:100%}
+.delegationAfter textarea,.delegationAfter input,.delegationAfter select{width:100%;box-sizing:border-box}
 @media print{.delegation pre{max-height:none;overflow:visible}}

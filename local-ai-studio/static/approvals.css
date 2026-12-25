@@ -22,4 +22,5 @@
 .approvalRanges{background:var(--panel);border:1px solid var(--border);border-radius:10px;padding:8px 12px;margin:0 0 8px;font-size:14px;max-height:45vh;overflow:auto}
 .approvalRanges[hidden],.approvalRange[hidden]{display:none}
 .approvalRangeRow{border-top:1px solid var(--border);padding:8px 0;margin-top:8px}
-.approvalRangeRow pre{max-height:30vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.approvalHistory>details{border-top:1px solid var(--border);padding:6px 0;margin-top:6px;overflow-wrap:anywhere}
+.approvalHistory pre,.approvalRangeRow pre{max-height:30vh;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}

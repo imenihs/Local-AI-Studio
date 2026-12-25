@@ -296,7 +296,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     web_page=delegate_service.web_page
     web_raw=delegate_service.web_raw
     _role_model_ok=delegate_service._role_model_ok
-    install_delegations(app,delegate_service,_screen,_require_capability,_require_resource,_hidden)
+    install_delegations(app,delegate_service,_screen,_require_capability,_require_resource,_hidden,lambda request,name:_require_grant(request,name))
     # またはモデル/GPU/ドライバが一致しない場合は手動上限のままにし、
     # 未検証の上限を「検証済み」と表示しない。
     async def refresh_policy():
