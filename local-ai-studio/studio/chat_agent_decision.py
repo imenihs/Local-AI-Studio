@@ -5,6 +5,7 @@
 却下記録を持つ mixin。承認・却下は画面の承認ボタンだけで成立する（§72）。auto_promote 経路は通らず、検証失敗候補や
 却下記録のある候補は反映しない（分割前と同一）。
 """
+from .test_evidence import latest_text
 
 
 class CandidateDecisionMixin:
@@ -84,6 +85,8 @@ class CandidateDecisionMixin:
             'verification_status': verification.get('status'),
             'regressions_status': regressions.get('status'),
             'regressions_test_count': regressions.get('test_count'),
+            # 候補ができた後に動かしたテスト。不合格なら、承認する人に伝える。
+            'later_tests': latest_text(self.jobs, row.get('id')),
             'promotion': row.get('promotion'),
             'diff_preview': preview[:4000],
         }

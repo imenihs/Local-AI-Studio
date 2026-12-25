@@ -15,7 +15,8 @@ import hashlib
 import json
 from pathlib import Path
 
-from . import candidate_check, promotion
+from . import candidate_check, promotion, test_evidence
+from .test_runner import host_execution_enabled
 
 VERSION = 1
 SCREEN, CHAT, MCP = 'screen', 'chat', 'mcp'
@@ -31,6 +32,8 @@ OPERATIONS = (
         CHAT: ('read_candidate_source',), MCP: ('read_candidate_source',)}),
     ('exec.inspect', '自分で選んだ命令で候補を確かめる', {
         CHAT: ('run_isolated_command',), MCP: ('run_isolated_command',)}),
+    ('exec.test', '候補のテストを動かす', {
+        CHAT: ('run_candidate_tests',), MCP: ('run_candidate_tests',)}),
     ('candidate.create', '候補を継承して直す', {
         CHAT: ('submit_candidate_patch', 'submit_development_job'),
         MCP: ('submit_supervisor_patch', 'submit_development_job')}),
@@ -85,6 +88,7 @@ def _verification(row):
              'requested': (row.get('request') or {}).get('verification_level'),
              'tests': outcome, 'test_count': tests.get('test_count'),
              'test_scope': tests.get('test_scope'),
+             'skipped': (tests.get('cases') or {}).get('skipped'),
              'remote': remote.get('status') if isinstance(remote, dict)
              else None}
     if checked.get('reason'):
@@ -262,6 +266,19 @@ class CandidateContractMixin:
                              + str(state['reason']))]
         return []
 
+    def _test_blockers(self, row):
+        """候補のテストを動かせない理由（§101）。"""
+        if row.get('status') not in ('needs_review', 'failed'):
+            return [_blocker('NOT_READY', '候補ができてから動かせます')]
+        found = self.blockers(row, 'candidate.read')
+        if found:
+            return found
+        if not host_execution_enabled(self.config):
+            return [_blocker(
+                'TESTS_DISABLED', 'このPCでのテストの実行が許可されていません。'
+                '必要な設定は、開発画面（/dev）の「ホスト試験実行」に出ます')]
+        return []
+
     def blockers(self, row, operation):
         """この操作が今できない理由。空なら、候補の状態としてはできる。"""
         status = row.get('status')
@@ -274,6 +291,8 @@ class CandidateContractMixin:
                 'NOT_FAILED', '失敗・中止・中断したジョブだけ再試行できます')]
         if operation == 'exec.inspect':
             return self._check_blockers(row)
+        if operation == 'exec.test':
+            return self._test_blockers(row)
         if operation in ('candidate.diff', 'candidate.read'):
             folder = _folder(self.base, row['id'])
             kept = (folder / 'changes.diff').is_file() \
@@ -353,6 +372,8 @@ class CandidateContractMixin:
             'verification': _verification(row),
             # AIが選んだ確認の記録（§96）。試験の合否とは分けて返す。
             'checks': candidate_check.history(self, id),
+            # 候補ができた後に動かしたテスト（§101）。
+            'test_runs': test_evidence.history(self, id),
             'operations': operations}
         self._explain(row, entry)
         return row

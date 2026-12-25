@@ -840,6 +840,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='list_development_jobs':result=jobs.list(args.get('limit',30),args.get('offset',0),args.get('status'),args.get('q'),owner_id=caller.only_owner,hidden=_hidden())
         elif name=='get_development_events':result=jobs.events(args['id'],args.get('after',0),args.get('limit',100))
         elif name=='read_candidate_source':result=jobs.candidate_source(args['id'],args['file'],args.get('start',1),args.get('end',120))
+        elif name=='run_candidate_tests':result=jobs.chat_agent.start_from_mcp(args,caller.owner_id)
+        elif name=='get_candidate_test_result':result=jobs.chat_agent.result_for_mcp(args)
         elif name=='retry_development_job':result=_explained(lambda:jobs.retry(args['id'],args.get('overrides')),caller)
         elif name=='get_development_health':result=health()
         elif name=='studio_status':result=control.status()

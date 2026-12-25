@@ -299,6 +299,12 @@ VS Code / Codex などの stdio MCP サーバーとして、実際の絶対パ�
   `list_development_jobs`, `get_development_job`, `get_development_events`,
   `get_development_diff`, `read_candidate_source`, `retry_development_job`,
   `cancel_development_job`, `get_development_health`
+- 候補のテスト: `run_candidate_tests` で始め、`get_candidate_test_result` で結果を読む。
+  - `tests` に、候補の中のテストの名前を並べる（例: `tests.test_x.Class.test_y`）。
+    省略すると、固定プロファイルか、変更に関係するテストを動かす。
+  - 合格は `pass` だけ。`partial` は、スキップか見つからない名前がある。
+  - 名前で選べるのは Studio 自身の候補。管理者がつないだ接続で使える。
+  - 結果は `/dev` の「検証・Git」と、正式反映の承認カードに出る。
 - ワークフロー: `submit_development_workflow`, `list_development_workflows`,
   `get_development_workflow`, `resume_development_workflow`,
   `cancel_development_workflow`

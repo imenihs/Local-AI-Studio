@@ -34,7 +34,7 @@ VARIES = {
     'submit_development_job': _PATCH, 'submit_supervisor_patch': _PATCH,
     'submit_candidate_patch': _PATCH,
     'retry_development_job': {'id', 'goal', 'overrides'},
-    'run_candidate_tests': {'id'}, 'reject_candidate_job': {'id', 'reason'},
+    'run_candidate_tests': {'id', 'tests'}, 'reject_candidate_job': {'id', 'reason'},
     'cancel_development_job': {'id'},
     'ssh_operation': {'files', 'job_id', 'base_sha'},
     'run_isolated_command': {'command', 'paths', 'timeout_seconds',

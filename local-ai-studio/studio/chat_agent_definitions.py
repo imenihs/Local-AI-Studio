@@ -73,8 +73,9 @@ SYSTEM_GUIDANCE = (
     '候補の修正は submit_candidate_patch（決定的パッチ、parent_job_id で'
     '前候補を継承）か、修正指示を goal に書いた submit_development_job'
     '（parent_job_id 付き）で行う。実ソースを直接書き換える手段は無い。'
-    'テストは run_candidate_tests（固定プロファイル名か関係回帰のみ）で'
-    '開始し、get_candidate_test_result で結果を確認する。'
+    'テストは run_candidate_tests で開始し、get_candidate_test_result で'
+    '結果を確認する。確かめたい振る舞いに合うテストを tests で選べる。'
+    'スキップ・見つからない・未実行を、合格と言わないこと。'
     '候補の承認は、まず get_development_diff で差分を確認してユーザーへ'
     '要約（変更ファイル・検証結果・未実行の検証）を提示し、ユーザーが'
     '反映を望んだら approve_candidate_job、却下・差し戻しを望んだら'
@@ -212,14 +213,20 @@ TOOL_DEFINITIONS = {
                      'additionalProperties': False}}},
                 ('goal', 'files', 'patches'))),
     'run_candidate_tests': (
-        '候補スナップショットに対してテストを開始する。test_profile は'
-        '登録済み固定プロファイル名のみ（省略時は関係回帰）。任意コマンドは'
-        '受け付けない。開始したら test_run_id を回答に含め、結果は'
+        '候補スナップショットに対してテストを開始する。省略時は関係回帰。'
+        'tests に、候補の中にある unittest の名前を並べると、それだけを動かす'
+        '（例: tests.test_x、tests.test_x.クラス.メソッド）。候補に自分で'
+        '足したテストも選べる。test_profile は登録済み固定プロファイル名。'
+        '任意コマンドは受け付けない。開始したら test_run_id を回答に含め、結果は'
         'get_candidate_test_result で確認する。confirmation_required が'
         '返ったら未実行で、承認カードでの本人の決定を待つ。',
-        _schema({'id': _S, 'test_profile': _S}, ('id',))),
+        _schema({'id': _S, 'test_profile': _S,
+                 'tests': {'type': 'array', 'items': _S}}, ('id',))),
     'get_candidate_test_result': (
-        'run_candidate_tests で開始したテスト実行の状態・結果要約を返す。',
+        'run_candidate_tests で開始したテスト実行の状態・結果要約を返す。'
+        'status は pass（全部合格）・partial（一部は確かめていない）・fail・'
+        'skipped・not_run・timeout・error。cases に、失敗とスキップの名前と'
+        '理由が入る。',
         _schema({'test_run_id': _S}, ('test_run_id',))),
     'retry_development_job': (
         '失敗・中止・中断したジョブを再試行する。goal を付けると修正指示'

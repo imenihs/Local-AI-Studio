@@ -343,7 +343,8 @@ def resource_ids_for_alias(alias, args, git_default=('project',)):
 JOB_ID_ALIASES = frozenset({
     'get_development_job', 'cancel_development_job',
     'get_development_diff', 'get_development_events',
-    'read_candidate_source', 'retry_development_job'})
+    'read_candidate_source', 'retry_development_job',
+    'run_candidate_tests', 'get_candidate_test_result'})
 # ワークフローIDだけを受け、対象が各段階の記録側にある入口（§71）。
 WORKFLOW_ID_ALIASES = frozenset({
     'get_development_workflow', 'resume_development_workflow',

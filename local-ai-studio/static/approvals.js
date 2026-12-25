@@ -10,7 +10,7 @@ const Approvals=(()=>{
         github_create_work_branch:'GitHubに作業ブランチを作成',github_create_pull_request:'GitHubにプルリクエストを作成',github_merge_pull_request:'GitHubのプルリクエストをマージ',github_delete_work_branch:'GitHubの作業ブランチを削除'};
     const FIELD_LABELS={workspace:'プロジェクト',target:'SSH対象',operation:'操作',impact:'影響',goal:'目的',files:'対象ファイル',new_files:'新規ファイル',deleted_files:'消すファイル',instruction_decisions:'指示書の判断',paths:'対象ファイル',
         patch_files:'変更するファイル',message:'メッセージ',id:'ジョブID',job_id:'ジョブID',parent_job_id:'継承元ジョブ',test_profile:'テスト',scope:'範囲',reason:'理由',
-        changed_files:'変更ファイル',diff_summary_text:'差分の規模',verification_status:'検証',regressions_status:'回帰試験',base_sha:'基準コミット',params:'指定',
+        changed_files:'変更ファイル',diff_summary_text:'差分の規模',verification_status:'検証',regressions_status:'回帰試験',later_tests:'候補ができた後のテスト',base_sha:'基準コミット',params:'指定',
         file_paths:'書き込むファイル',args:'引数',branch:'ブランチ',head:'現在のコミット',upstream:'送り先ブランチ',remote_url:'送り先',repository:'リポジトリ',
         title:'題名',paths:'コミットするファイル',commit:'コミット',source:'GitHubの登録名',sha:'コミット',pr_number:'プルリクエスト番号',agent_id:'接続先'};
     const OPEN=['pending','approved','running'];

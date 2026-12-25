@@ -117,6 +117,10 @@ _DESCRIPTORS = (
     # 隔離した環境の中だけで動く調査コマンド（実行能力設計 §3.5）。
     ('run_isolated_command', 'exec.inspect', 'execution', 'execute',
      (_R + 'allow_isolated_exec', _D + 'allow_source_read')),
+    # 候補の中のテストを、このPCで動かす（実行能力設計 §101）。
+    ('run_candidate_tests', 'exec.test', 'execution', 'execute',
+     (_D + 'allow_host_test_execution',)),
+    ('get_candidate_test_result', 'task.read', 'task', 'read', ()),
     ('list_development_jobs', 'task.read', 'task', 'read', ()),
     ('get_development_events', 'task.read', 'task', 'read', ()),
     ('read_candidate_source', 'candidate.read', 'candidate', 'read', ()),

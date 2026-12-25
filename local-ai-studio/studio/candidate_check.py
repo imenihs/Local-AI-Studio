@@ -100,6 +100,19 @@ def load(jobs, candidate_id, workspace, root):
     return content, hidden, info
 
 
+def altered(row, candidate):
+    """検証した後に中身が変わったファイル。途中で失敗した候補は確かめられない。"""
+    from .jobs.paths import digest, safe_name, source_path
+    after = (row.get('result') or {}).get('candidate_hashes')
+    found = []
+    for name, known in sorted((after if isinstance(after, dict)
+                               else {}).items()):
+        data = _read(source_path(candidate, safe_name(name)))
+        if (None if data is None else digest(data)) != known:
+            found.append(name)
+    return found
+
+
 def _unnamed(info, command):
     """変わるファイルの名前が、命令に1つも出てこないか。
 

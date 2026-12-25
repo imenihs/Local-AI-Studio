@@ -244,7 +244,7 @@ const watchedChatJobs=new Map(),watchedChatTests=new Map(),watchedChatExecutions
 let chatJobPollTimer=null,chatJobPolling=false,chatJobPollFailures=0,chatJobPollFailureNotified=false;
 const chatJobLabels={needs_review:'承認待ちになりました',failed:'失敗しました',cancelled:'中止されました',interrupted:'中断しました',running:'実行中です'};
 // テスト・実行系・検証の状態も生の英語値だけで出さず日本語化する（未知値は生値を残す）。
-const chatRunLabels={completed:'完了しました',passed:'合格しました',pass:'合格',failed:'失敗しました',fail:'不合格',cancelled:'中止されました',timeout:'時間上限を超えました',error:'エラーになりました',skipped:'未実行です',not_run:'未実行です'};
+const chatRunLabels={completed:'完了しました',passed:'合格しました',pass:'合格',failed:'失敗しました',fail:'不合格',cancelled:'中止されました',timeout:'時間上限を超えました',error:'エラーになりました',skipped:'未実行です',not_run:'未実行です',partial:'一部だけ確認しました'};
 function chatRunLabel(status){return chatRunLabels[status]||status}
 // 完了通知は通常の発言と違い、スクリーンリーダーにも届くよう live region にする。
 function notifyChat(text){const el=msg('assistant',text);el.classList.add('jobNotice');el.setAttribute('role','status');el.setAttribute('aria-live','polite');return el}

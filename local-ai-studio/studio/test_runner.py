@@ -10,6 +10,8 @@ from pathlib import Path
 from .disk_space import require_free_space
 from .job_work import current_work, in_thread, tracked_process
 from .permission_status import effective_permission
+from .test_evidence import (REPORTER, chosen_names, modules_of, read_report,
+                            settle)
 from agent.process_tree import (JobObjectError, normalize_limits,
                                 spawn_with_tree_guard)
 
@@ -193,7 +195,7 @@ def select_related_tests(candidate,changed_files,explicit=False):
         return {'test_scope':'full','selected_tests':[],'selection_reason':'関係テストを特定できない変更があるため全件実行: '+', '.join(unmapped or changed)}
     return {'test_scope':'related','selected_tests':sorted(selected),'selection_reason':'変更ファイルに関係するテストのみ実行: '+', '.join(f'{t}←{selected[t]}' for t in sorted(selected))}
 
-async def run_regressions(candidate,config,timeout=None,changed_files=None,full_regression=False,verification_level=None):
+async def run_regressions(candidate,config,timeout=None,changed_files=None,full_regression=False,verification_level=None,tests=None):
     # 検証範囲は呼び出し側 (監督AI) が指定できる。none=構文のみ、
     # related=関係テストのみ、full=全件。full_regression=true は互換のため full。
     if verification_level is not None and verification_level not in VERIFICATION_LEVELS:
@@ -203,12 +205,16 @@ async def run_regressions(candidate,config,timeout=None,changed_files=None,full_
         reason='verification_level=none 明示指定のため回帰テスト未実行 (合格ではない)。構文チェックのみ実施'
         return {'status':'not_applicable','test_count':0,'test_scope':'none','selected_tests':[],'selection_reason':reason,'verification_level':'none','detail':reason}
     selection={'test_scope':'full','selected_tests':[],'selection_reason':'全件実行 (full指定または既定の全件経路)'}
-    if level=='related' or (level is None and changed_files is not None):
+    if tests is not None:
+        # AIが選んだテスト（§101）。名前だけを受け取り、候補にあるものに限る。
+        names=chosen_names(candidate,tests);level='related'
+        selection={'test_scope':'chosen','selected_tests':names,'selection_reason':'AIが選んだテストだけを実行'}
+    elif level=='related' or (level is None and changed_files is not None):
         selection=select_related_tests(candidate,changed_files,explicit=level=='related')
         if selection['test_scope'] in ('skipped','related') and not selection['selected_tests']:
             return {'status':'not_applicable','test_count':0,**selection,'verification_level':level or 'related','detail':selection['selection_reason']}
     # 実効タイムアウトは選択範囲 (full/related) で決める。full は既定1800秒。
-    effective_timeout=regression_timeout(config,'full' if selection['test_scope']=='full' else 'related',timeout,selected_count=len(selection['selected_tests']))
+    effective_timeout=regression_timeout(config,'full' if selection['test_scope']=='full' else 'related',timeout,selected_count=modules_of(candidate,names) if tests is not None else len(selection['selected_tests']))
     if not host_execution_enabled(config):
         return {'status':'skipped','timeout_seconds':effective_timeout,**selection,'verification_level':level or ('related' if selection['test_scope']!='full' else 'full'),'detail':'Host execution requires explicit local opt-in; run in a disposable VM for untrusted changes.'}
     # Isolated database and config; no credentials in the copied environment.
@@ -218,8 +224,10 @@ async def run_regressions(candidate,config,timeout=None,changed_files=None,full_
     env['PYTHONIOENCODING']='utf-8';env['PYTHONUNBUFFERED']='1'
     env['PYTHONPATH']=str(Path(candidate).resolve())
     # The candidate is a source snapshot, but this process still has host user privileges.
-    with tempfile.TemporaryFile() as output:
-        argv=[sys.executable,'-m','unittest']+(['discover'] if selection['test_scope']=='full' else ['tests.'+t for t in selection['selected_tests']])+['-v']
+    with tempfile.TemporaryDirectory(prefix='localai-tests-',ignore_cleanup_errors=True) as box,tempfile.TemporaryFile() as output:
+        # 1件ずつの結果は、画面の出力とは別のファイルで受け取る（§101）。
+        report=Path(box)/'report.jsonl'
+        argv=[sys.executable,str(REPORTER),str(report)]+(['discover'] if selection['test_scope']=='full' else selection['selected_tests'] if tests is not None else ['tests.'+t for t in selection['selected_tests']])
         # 資源上限（Job Object / rlimit）付きで候補内だけ実行する。
         state,returncode=await in_thread(
             _run_guarded,argv,candidate,env,effective_timeout,output,
@@ -235,14 +243,20 @@ async def run_regressions(candidate,config,timeout=None,changed_files=None,full_
         prefix='\n'.join(heads+summary)
         if prefix:prefix+='\n--- log tail ---\n'
         log=(prefix+full[-(12000-len(prefix)):]) if len(full)>12000 else full
+        cases=read_report(report)
     # unittest returns 0 if it found no tests: don't report that as successful verification.
     import re
     # unittest はテスト0件でも終了コード0を返すため、件数を確認する。
     # スナップショット欠落で「何も実行せず合格」になる誤判定を防ぐ下限。
     m=re.findall(r'Ran (\d+) tests? in',log)
-    count=int(m[-1]) if m else None
-    if state=='pass' and (count is None or count<(30 if selection['test_scope']=='full' else 1)):state='fail'
-    return {'status':state,'returncode':returncode,'timeout_seconds':effective_timeout,'execution_limits':execution_limits(config),'test_count':count,'log_tail':log,'output_truncated':size>12000,'scope':'candidate Python unittest suite; host execution explicitly enabled','verification_level':level or ('related' if selection['test_scope']!='full' else 'full'),**selection}
+    count=cases['run'] if cases else int(m[-1]) if m else None
+    # 終了コードだけで合格にしない。失敗・スキップ・見つからないを分ける。
+    state,why=settle(state,cases,tests is not None)
+    floor=30 if selection['test_scope']=='full' else 1
+    if state=='pass' and (count is None or count<floor):
+        state='fail'
+        why=f'失敗したテストは無いが、動いたテストが{count or 0}件しか無い（{floor}件以上が必要）。テストを集められていない可能性がある'
+    return {'status':state,**({'detail':why} if why else {}),'cases':cases,'returncode':returncode,'timeout_seconds':effective_timeout,'execution_limits':execution_limits(config),'test_count':count,'log_tail':log,'output_truncated':size>12000,'scope':'candidate Python unittest suite; host execution explicitly enabled','verification_level':level or ('related' if selection['test_scope']!='full' else 'full'),**selection}
 
 
 # 自プロジェクトのスナップショットは既知のソースだけを写す許可リスト方式。
@@ -421,7 +435,11 @@ async def run_test_profile(candidate, config, profile, timeout=None):
         if state != 'pass':
             overall = state
             break
-    return {'status': overall, 'profile': profile['name'],
+    # 決めたコマンドの終了コードだけで判定する。何件動いたかは分からない。
+    counted = {'detail': '固定プロファイルは終了コードで判定。'
+                         'テストの件数は数えていない'} \
+        if overall == 'pass' else {}
+    return {'status': overall, 'profile': profile['name'], **counted,
             'workspace': profile['workspace'], 'commands': results,
             'log_tail': results[-1]['log_tail'] if results else '',
             'scope': 'fixed test profile commands in candidate snapshot; host execution explicitly enabled'}

@@ -374,7 +374,7 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             reg = {key: regressions.get(key) for key in (
                 'status', 'test_count', 'test_scope', 'selected_tests',
                 'selection_reason', 'detail', 'profile',
-                'verification_level') if key in regressions}
+                'verification_level', 'cases') if key in regressions}
             log = regressions.get('log_tail')
             if isinstance(log, str) and log:
                 reg['log_tail'] = log[-2000:]
