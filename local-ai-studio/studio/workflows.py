@@ -16,6 +16,7 @@ import threading
 import time
 import uuid
 from contextlib import closing
+from . import request_trace
 from .capability_resources import resource_ids_for_workflow_request
 from .jobs import safe_name
 from .project_instructions import check_decisions
@@ -130,6 +131,7 @@ class Workflows:
         if parent:self.jobs.parent(parent,self.jobs.workspace_root(workspace))
         if owner_id:request={**request,'owner_id':owner_id}
         if rules_for:request={**request,'local_rules_for':rules_for}
+        request=request_trace.stamp({**request})
         id=uuid.uuid4().hex;now=time.time()
         state={'index':0,'parent_job_id':parent,'stages':[{'status':'pending','attempts':[],'next_attempt':0} for _ in steps]}
         with admission(self._admission,'開発計画'):

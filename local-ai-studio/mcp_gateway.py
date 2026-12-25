@@ -82,7 +82,27 @@ RESPONSE_HEADERS = (
     'content-type', 'mcp-session-id', 'www-authenticate', 'x-content-type-options', 'x-frame-options',
     # 承認待ちになったことを、画面が文面ではなく符号で見分けるため（§88）。
     'x-error-code', 'x-approval-request-id',
+    # 始まった作業を探すための番号（§106）。
+    'x-request-id',
 )
+
+
+def upstream_failed(request, path, trace_id, started, status, error):
+    """Studio から返事が無いときの応答。探す番号と、次にすることを書く。
+
+    待ちきれなかった要求は、Studio の中で続いていることがある。同じ依頼を
+    出し直すと二重になるので、先に確かめてもらう。
+    """
+    print('upstream failed: id=%s status=%d method=%s path=%s seconds=%.1f error=%s' % (
+        trace_id, status, request.method, path, time.monotonic() - started,
+        type(error).__name__), file=sys.stderr, flush=True)
+    if isinstance(error, httpx.ConnectError):
+        detail = 'Studio につながりません。要求は届いていません。Studio が起動しているか確かめてください。'
+    else:
+        detail = ('Studio の返事を受け取れませんでした。処理は続いている可能性があります。'
+                  '出し直す前に、ジョブの検索か委任の一覧で、この通信番号の作業を探してください: ' + trace_id)
+    return JSONResponse({'detail': detail, 'http_request_id': trace_id}, status_code=status,
+                        headers={'Cache-Control': 'no-store', 'X-Request-Id': trace_id})
 
 
 # Web UI APIの許可判定。空要素・'.'・'..'・バックスラッシュを含む経路は正規化の隙を突くため拒否し、
@@ -238,6 +258,10 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
             body.extend(chunk)
 
         headers = {name: request.headers[name] for name in REQUEST_HEADERS if name in request.headers}
+        # 外から来た番号は使わず、ここで決める（§106）。
+        from studio.request_trace import HEADER, new_id
+        trace_id, started = new_id(), time.monotonic()
+        headers[HEADER] = trace_id
         if key is not None:
             headers['authorization'] = 'Bearer ' + key
             # 中継経由であることを署名付きで申告する。ユーザ申告が無い
@@ -265,10 +289,10 @@ def create_gateway(remote_key, studio_key, proxy_ip, web_key, studio_web_key, id
         outgoing = client.build_request(request.method, url, headers=headers, content=bytes(body))
         try:
             response = await client.send(outgoing, stream=True)
-        except httpx.TimeoutException:
-            return Response(status_code=504)
-        except httpx.RequestError:
-            return Response(status_code=502)
+        except httpx.TimeoutException as e:
+            return upstream_failed(request, path, trace_id, started, 504, e)
+        except httpx.RequestError as e:
+            return upstream_failed(request, path, trace_id, started, 502, e)
         response_headers = {
             name: response.headers[name] for name in RESPONSE_HEADERS if name in response.headers
         }

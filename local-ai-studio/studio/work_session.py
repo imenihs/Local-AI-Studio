@@ -2,6 +2,7 @@
 # 既存の委任セッションを壊さず、作業の最小記録と親子リンクを足す層。
 # 証拠は実操作結果の参照だけを登録し、モデルの生成文を証拠にしない。
 """Common work session minimal records (first slice)."""
+from . import request_trace
 from .record_store import JsonRecordStore
 import json, os, threading, time, uuid
 from pathlib import Path
@@ -49,6 +50,7 @@ class WorkSessionStore(JsonRecordStore):
             record.setdefault('work_session_id', uuid.uuid4().hex[:16])
             record.setdefault('created_at', time.time())
             record.setdefault('updated_at', record['created_at'])
+            request_trace.stamp(record)
             record.setdefault('status', 'running')
             record.setdefault('delegation_ids', [])
             record.setdefault('job_ids', [])
@@ -154,6 +156,7 @@ class WorkSessionStore(JsonRecordStore):
                 'parent_work_session_id': s.get('parent_work_session_id'),
                 'delegation_ids': s.get('delegation_ids') or [],
                 'job_ids': s.get('job_ids') or [],
+                request_trace.FIELD: s.get(request_trace.FIELD),
                 'evidence_count': len(s.get('evidence_refs') or []),
                 'created_at': s.get('created_at'),
                 'updated_at': s.get('updated_at'),

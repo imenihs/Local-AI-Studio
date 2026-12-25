@@ -53,7 +53,8 @@ _SUBMITS = frozenset({'submit_development_job', 'submit_supervisor_patch',
 _GIT_WRITES = frozenset({'git_commit', 'git_push', 'git_fetch', 'git_pull'})
 # ジョブの記録のうち、受付の後に付いた項目。やり直しの比較から外す。
 _RECORDED = frozenset({'base_hashes', 'retry_of', 'owner_id',
-                       'owner_unreserved', 'local_rules_for'})
+                       'owner_unreserved', 'local_rules_for',
+                       'http_request_id'})
 # 作業フォルダーごと消すSSHの操作。
 _SSH_REMOVES = frozenset({'remove_worktree', 'cleanup_expired_worktrees'})
 

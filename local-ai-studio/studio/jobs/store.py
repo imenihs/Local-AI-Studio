@@ -296,7 +296,7 @@ class JobStoreMixin:
             for token in search_tokens:
                 # status/modeも対象にし「failed deterministic_patch」等で絞れる。
                 # 壊れた request 1件で検索全体を落とさない(json_valid で守る)。
-                clauses.append("instr(lower(id||' '||status||' '||coalesce(stage,'')||' '||coalesce(error,'')||' '||coalesce(CASE WHEN json_valid(request) THEN json_extract(request,'$.goal') END,'')||' '||coalesce(CASE WHEN json_valid(request) THEN json_extract(request,'$.mode') END,'')),lower(?))>0");params.append(token)
+                clauses.append("instr(lower(id||' '||status||' '||coalesce(stage,'')||' '||coalesce(error,'')||' '||coalesce(CASE WHEN json_valid(request) THEN json_extract(request,'$.goal') END,'')||' '||coalesce(CASE WHEN json_valid(request) THEN json_extract(request,'$.mode') END,'')||' '||coalesce(CASE WHEN json_valid(request) THEN json_extract(request,'$.http_request_id') END,'')),lower(?))>0");params.append(token)
             if clauses:sql+=' WHERE '+' AND '.join(clauses)
             # 分類で絞る場合は LIMIT 前に分類する必要があるため全件取得してから切る。
             # 対象は needs_review 等に限られ、件数は運用規模(数百件)で問題ない。

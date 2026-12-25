@@ -58,7 +58,7 @@ async function loadDelegation(item){
     if(!validDelegation(d)||!Array.isArray(d.files)||!Array.isArray(d.unconfirmed))throw Error('委任の応答を読み取れませんでした');
     // 一覧の行と同じ値を控え、次に進んだときだけ読み直す。
     item.read={status:item.row.status,partial_answer_chars:item.row.partial_answer_chars};
-    const rows=[['頼んだこと',d.goal],['受け入れ条件',d.acceptance],['渡したファイル',d.files.map(f=>f.path+(f.supplied?f.truncated?'（一部だけ）':'':'（渡せていない）')).join('\n')],['調査コマンド',(Array.isArray(d.commands)?d.commands:[]).map(delegationCommand).join('\n')],['確認できていないこと',d.unconfirmed.join('\n')],['採否',(Array.isArray(d.outcomes)?d.outcomes:[]).map(o=>[Number.isFinite(o?.at)?fmtDate(o.at):null,delegationOutcomes[o?.outcome]||'不明',o?.reason].filter(Boolean).join(' / ')).join('\n')],['作業の番号',d.session_id]].filter(x=>x[1]);
+    const rows=[['頼んだこと',d.goal],['受け入れ条件',d.acceptance],['渡したファイル',d.files.map(f=>f.path+(f.supplied?f.truncated?'（一部だけ）':'':'（渡せていない）')).join('\n')],['調査コマンド',(Array.isArray(d.commands)?d.commands:[]).map(delegationCommand).join('\n')],['確認できていないこと',d.unconfirmed.join('\n')],['採否',(Array.isArray(d.outcomes)?d.outcomes:[]).map(o=>[Number.isFinite(o?.at)?fmtDate(o.at):null,delegationOutcomes[o?.outcome]||'不明',o?.reason].filter(Boolean).join(' / ')).join('\n')],['作業の番号',d.session_id],['通信番号',d.http_request_id]].filter(x=>x[1]);
     item.facts.replaceChildren(...rows.flatMap(([k,v])=>[node('dt',k),node('dd',v)]));
     item.after.hidden=d.status==='running';
     const answer=d.answer||d.partial_answer||'';

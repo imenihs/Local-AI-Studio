@@ -51,6 +51,7 @@ from studio.body_limit import BodyLimitMiddleware
 from studio.schemas import Chat, Policy
 from studio.storage import (initialize_chat_db, normalize_chat_title,
                               open_db)
+from studio import request_trace
 from studio.capability_principals import (reset_current_principal,
                                           set_current_principal)
 from studio.version import APP_VERSION
@@ -156,6 +157,10 @@ async def protect(request: Request, call_next):
     # ユーザセッションCookie。比較はタイミング攻撃を避ける compare_digest。
     # 応答にはキャッシュ禁止・nosniff・フレーム埋め込み禁止を付ける。
     path = request.url.path
+    # 中継が付けた番号を引き継ぐ。直接の接続では、来た番号を使わない（§106）。
+    trace_id = request_trace.accept(
+        request.headers.get(request_trace.HEADER)
+        if request.headers.get(user_auth.GATEWAY_SIG_HEADER) else None)
 
     async def run():
         # §67: 認証済みprincipalをPrincipalResolver状態へ入れ、共通
@@ -164,7 +169,8 @@ async def protect(request: Request, call_next):
         token = set_current_principal(
             getattr(request.state, 'principal', None))
         try:
-            return finish(await call_next(request))
+            with request_trace.use(trace_id):
+                return finish(await call_next(request))
         finally:
             reset_current_principal(token)
 
@@ -172,6 +178,7 @@ async def protect(request: Request, call_next):
         response.headers['Cache-Control'] = 'no-store'
         response.headers['X-Content-Type-Options'] = 'nosniff'
         response.headers['X-Frame-Options'] = 'DENY'
+        response.headers[request_trace.HEADER] = trace_id
         return response
 
     if path in PUBLIC_PAGES or (request.method, path) in AUTH_PUBLIC:

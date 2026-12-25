@@ -90,7 +90,8 @@ class DelegateQueriesMixin:
             **{key: found.get(key) for key in (
                 'session_id', 'status', 'phase', 'role', 'model',
                 'created_at', 'updated_at', 'elapsed_seconds', 'answer',
-                'partial_answer', 'error', 'work_session_id')},
+                'partial_answer', 'error', 'work_session_id',
+                'http_request_id')},
             'workspace': manifest.get('workspace'),
             'goal': str(manifest.get('purpose') or found.get('prompt')
                         or '')[:2000],

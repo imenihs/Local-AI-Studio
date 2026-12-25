@@ -24,6 +24,7 @@ import time
 import uuid
 from contextlib import closing
 
+from . import request_trace
 from .approval_context import (ApprovalError, approved_operation,
                                is_human_session)
 from .approval_ranges import (SPANS, RangeGrants, RangeMixin,
@@ -140,6 +141,10 @@ class ApprovalService(RangeMixin):
                     'PRAGMA table_info(approval_requests)')}:
                 c.execute('ALTER TABLE approval_requests'
                           ' ADD COLUMN range_id TEXT')
+            if request_trace.FIELD not in {r[1] for r in c.execute(
+                    'PRAGMA table_info(approval_requests)')}:
+                c.execute('ALTER TABLE approval_requests'
+                          ' ADD COLUMN http_request_id TEXT')
             c.execute('CREATE INDEX IF NOT EXISTS approval_requests_status'
                       ' ON approval_requests(status, created)')
             # 本文はメモリにしか無いので、前回の未実行分は実行できない。
@@ -246,7 +251,7 @@ class ApprovalService(RangeMixin):
         record = {key: row[key] for key in (
             'id', 'entry', 'chat_id', 'tool', 'operation_id', 'digest',
             'created', 'expires', 'status', 'decided_at', 'decided_by',
-            'finished', 'reason', 'range_id')}
+            'finished', 'reason', 'range_id', request_trace.FIELD)}
         record['status_label'] = STATUS_LABELS.get(
             row['status'], row['status'])
         record['resources'] = json.loads(row['resources'])
@@ -343,7 +348,8 @@ class ApprovalService(RangeMixin):
                 'state': json.dumps(current, ensure_ascii=False,
                                     default=str),
                 'revision': revision, 'created': now,
-                'expires': now + TTL_SECONDS, 'status': 'pending'}
+                'expires': now + TTL_SECONDS, 'status': 'pending',
+                request_trace.FIELD: request_trace.current()}
             self._live[row['id']] = {
                 'scope': scope, 'state': state, 'run': run,
                 'content': self._clean(content), 'range': plan,
@@ -511,7 +517,9 @@ class ApprovalService(RangeMixin):
         with self._lock:
             live = self._live.get(request_id)
         # 実行中の共通判定は、承認者ではなく要求した主体で行う。
+        # 作った記録には、承認した通信ではなく、頼んだ通信の番号を残す。
         with use_principal_ids(live['principals'] if live else []), \
+                request_trace.use(row[request_trace.FIELD]), \
                 approved_operation(row['operation_id']):
             try:
                 problem = await LANES.run(

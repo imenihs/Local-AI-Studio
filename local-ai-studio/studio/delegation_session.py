@@ -5,6 +5,7 @@
 import hashlib, json, os, re, threading, time, uuid
 from pathlib import Path
 
+from . import request_trace
 from .budget_guidance import FINISHED_STATUSES, summarize_budget_history
 from .delegation_evidence import (
     _COVERAGE_RE, _EVIDENCE_RANGE_RE, _EVIDENCE_RANGE_TOKEN_RE,
@@ -447,6 +448,7 @@ class SessionStore(JsonRecordStore):
         record.setdefault('created_at', time.time())
         record.setdefault('attempts', [])
         record.setdefault('rejections', [])
+        request_trace.stamp(record)
         with self._lock:
             sessions = self._load()
             sessions.append(record)
@@ -508,6 +510,7 @@ class SessionStore(JsonRecordStore):
                 'purpose': manifest.get('purpose'),
                 'parent_session_id': s.get('parent_session_id'),
                 'work_session_id': s.get('work_session_id'),
+                request_trace.FIELD: s.get(request_trace.FIELD),
                 'continuation': s.get('continuation'),
                 'created_at': s.get('created_at'),
                 'updated_at': s.get('updated_at'),

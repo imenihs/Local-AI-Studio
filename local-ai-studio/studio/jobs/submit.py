@@ -11,6 +11,7 @@ from ..delegation import apply_edits
 from ..edit_mismatch import EditMismatch
 from ..full_regression import is_docs_only
 from ..permission_status import effective_permission
+from .. import request_trace
 from ..project_instructions import check_decisions
 from ..test_runner import resolve_test_profile
 from ..tool_lanes import admission, can_spawn, spawn
@@ -31,7 +32,7 @@ class JobSubmitMixin:
     def retry(self,id,overrides=None):
         row=self.get(id)
         if row['status'] not in ('failed','cancelled','interrupted'):raise ValueError('Only terminal unsuccessful jobs may be retried')
-        req=self.raw_request(id);req['files']=[n for n in req['files'] if n not in req.get('new_files',[])];req.pop('base_hashes',None);req.pop('client_request_id',None)
+        req=self.raw_request(id);req['files']=[n for n in req['files'] if n not in req.get('new_files',[])];req.pop('base_hashes',None);req.pop('client_request_id',None);req.pop(request_trace.FIELD,None)
         # 持ち主は元の記録から取り、上書きを混ぜる前に外す。上書きに書いてあれば、
         # 知らない項目として submit が断る。
         owner_id=req.pop('owner_id',None);reserve=not req.pop('owner_unreserved',False);rules_for=req.pop('local_rules_for',None)
@@ -261,6 +262,7 @@ class JobSubmitMixin:
         if rules_for:request['local_rules_for']=rules_for
         reserve=reserve and owner_id is not None
         if key:request['client_request_id']=key
+        request_trace.stamp(request)
         id=uuid.uuid4().hex
         with admission(self.admission,'ジョブ'):
             # 待つ間に同じキーの投入が確定していれば、満杯より先に既存を返す。
