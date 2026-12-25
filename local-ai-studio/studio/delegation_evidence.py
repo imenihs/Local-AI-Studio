@@ -209,6 +209,8 @@ _EVIDENCE_RANGE_RE = re.compile(
     r'(?:\s*\([^)]*\)|\s*[:：#]\s*L?\d+(?:\s*[-~〜]\s*L?\d*)?'
     r'|\s+L?\d+(?:\s*[-~〜]\s*L?\d*)?\s*(?:行目?)?'
     r'|\s*[-~〜]\s*\d+\s*(?:行目?)?)\s*$')
+# パスの直後が区切りで、残りにファイル名らしい語（. や / を含む）が無い。
+_SAME_FILE_RE = re.compile(r'\s*[,、，][^./\\]*')
 
 
 def normalize_evidence_ref(ref, manifest_paths):
@@ -226,7 +228,7 @@ def normalize_evidence_ref(ref, manifest_paths):
     if stripped != text:
         candidates.append(stripped)
     for cand in list(candidates):
-        cand = cand.replace('\\', '/')
+        cand = cand.replace('\\', '/').replace('`', '')
         cand = re.sub(r'\s*/\s*', '/', cand)
         if cand.startswith('./'):
             cand = cand[2:]
@@ -241,6 +243,12 @@ def normalize_evidence_ref(ref, manifest_paths):
         for path in sorted(manifest_paths, key=len, reverse=True):
             if cand.startswith(path) and cand[len(path):len(path) + 1] \
                     in (' ', ':', '：', '#', '(', '（'):
+                return path
+            # 「path, 1-5行」「path、第3章」も同じ引用として読む（§47.1）。
+            # 後ろに別のファイル名が続く並びは、片方を確かめないまま
+            # 通すことになるので認めない。
+            if cand.startswith(path) and _SAME_FILE_RE.fullmatch(
+                    cand[len(path):]):
                 return path
     return None
 
@@ -287,6 +295,7 @@ _EVIDENCE_RANGE_TOKEN_RE = re.compile(
     r'|(?<![\w.])(?P<ps>\d+)\s*[-~〜]\s*(?P<pe>\d+)(?![\w])'
     r'|L(?P<l1>\d+)'
     r'|(?P<g1>\d+)\s*行目?'
+    r'|行\s*(?P<g2>\d+)(?![\w-])'
     r'|\((?P<b1>\d+)\)')
 
 
@@ -315,7 +324,7 @@ def parse_evidence_ref_ranges(ref, manifest_paths):
                        else start)
                 break
         if start is None:
-            for key in ('l1', 'g1', 'b1'):
+            for key in ('l1', 'g1', 'g2', 'b1'):
                 if groups[key] is not None:
                     start = end = int(groups[key])
                     break
@@ -545,7 +554,8 @@ def validate_answer(answer, output_format, manifest_paths,
         allowed = ', '.join(sorted(allowed_paths)) or '（引用可能なファイルなし。根拠参照を付けないこと）'
         return ('根拠参照が文脈manifestに存在しない: ' + ', '.join(unknown),
                 '引用できるのは次のパスだけ: ' + allowed
-                + '。それ以外は [根拠: path] を付けないこと')
+                + '。ほかの語や、見つからなかったファイルには引用を付けず、'
+                  '文章で書くこと（例: 「○○は見つからなかった」）')
     if supplied_ranges is not None:
         # 行引用は供給範囲の和集合内だけ可（§47）。部分重なりも
         # 未供給部分を根拠にしているため訂正対象とし、訂正指示に

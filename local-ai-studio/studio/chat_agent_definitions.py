@@ -126,7 +126,7 @@ _DECISIONS = {'type': 'array', 'items': {
 TOOL_DEFINITIONS = {
     'list_workspace_files': ('登録済みワークスペースのファイル一覧をカーソルでページ取得する（読み取り専用、続きは next_cursor）。',
                              _schema({'workspace': _S, 'cursor': _S, 'limit': _I})),
-    'search_workspace_text': ('登録済みワークスペースをリテラル全文検索する（読み取り専用、一致行と続きは next_cursor）。',
+    'search_workspace_text': ('登録済みワークスペースをリテラル全文検索する（読み取り専用、一致行と続きは next_cursor）。terms は1〜4個。',
                               _schema({'workspace': _S,
                                        'terms': {'type': 'array', 'items': _S},
                                        'directory': _S, 'max_hits': _I,
