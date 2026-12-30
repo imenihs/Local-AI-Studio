@@ -71,6 +71,7 @@ def install(S):
             ('index-connections.js', 'application/javascript'),
             ('index-local-rules.js', 'application/javascript'),
             ('index-plan.js', 'application/javascript'),
+            ('index-sidebar.js', 'application/javascript'),
             ('index-render.js', 'application/javascript'),
             ('index-handlers.js', 'application/javascript')):
         S.app.get('/assets/'+_asset)(_make_serve(_asset, _media))

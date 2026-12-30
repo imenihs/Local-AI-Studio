@@ -494,3 +494,16 @@ input:in-range:not([type=range]){border-color:var(--accent)}
 }
 .answerNotes{font-size:13px;color:var(--muted)}.answerNotes>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px}.answerNotes p,.localRuleRow p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.localRuleRow{border-bottom:1px solid var(--border);padding:10px 0}.localRuleRow p{margin-bottom:4px}.localRuleList{max-height:none;overflow:visible}dialog .localRuleRow textarea{min-height:84px}
 .workPlan{margin:0 0 8px;font-size:13px}.workPlan[hidden]{display:none}.workPlan details{border:1px solid var(--border);border-radius:8px;padding:6px 10px;max-height:35vh;overflow:auto}.workPlan summary{cursor:pointer}.workPlan ol{margin:6px 0;padding-left:0;list-style:none}.workPlan li{padding:2px 0;overflow-wrap:anywhere}.workPlan .plan-dropped>span:nth-child(2){text-decoration:line-through}.planState,.planResult{color:var(--muted)}.planResult{margin:0 0 0 1.4em;overflow-wrap:anywhere}
+/* 左の一覧の幅（index-sidebar.js）。狭い画面では一覧が上に重なるので、
+   境目は出さない。 */
+#sidebarResize{display:none}
+/* 列の幅を一覧に合わせる。指定しないと列が題名の長さまで広がり、題名が
+   省略されず、名前の変更と削除のボタンが右へ押し出される。 */
+#list{grid-template-columns:minmax(0,1fr)}
+@media(min-width:701px){
+aside{width:var(--sidebarWidth,245px);flex-shrink:0}
+#sidebarResize{display:block;flex:none;width:8px;margin:0 -4px;z-index:3;cursor:col-resize;touch-action:none}
+#sidebarResize:hover,#sidebarResize:focus-visible,.resizingSidebar #sidebarResize{background:var(--accent);opacity:.6;outline:0}
+.resizingSidebar{cursor:col-resize;user-select:none}
+}
+@media print{#sidebarResize{display:none!important}}
