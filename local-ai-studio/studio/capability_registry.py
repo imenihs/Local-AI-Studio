@@ -28,7 +28,8 @@ from .capability_principals import (current_principal_ids,
                                      principal_block_reasons,
                                      principal_confirm_reasons,
                                      principal_state)
-from .capability_resources import (JOB_ID_ALIASES, SESSION_ID_ALIASES,
+from .capability_resources import (EXECUTION_ID_ALIASES, JOB_ID_ALIASES,
+                                   SESSION_ID_ALIASES,
                                    confirm_reason,
                                    confirm_value,
                                    WORKFLOW_ID_ALIASES, _until_state,
@@ -41,7 +42,7 @@ from .capability_resources import (JOB_ID_ALIASES, SESSION_ID_ALIASES,
                                    workspace_names_for_root)
 from .permission_status import permission_status
 
-__all__ = ['JOB_ID_ALIASES', 'SESSION_ID_ALIASES', 'WORKFLOW_ID_ALIASES', 'authorize_alias', 'authorize_both',
+__all__ = ['EXECUTION_ID_ALIASES', 'JOB_ID_ALIASES', 'SESSION_ID_ALIASES', 'WORKFLOW_ID_ALIASES', 'authorize_alias', 'authorize_both',
            'authorize_operation', 'coverage', 'descriptors',
            'lookup_alias', 'registry_summary',
            'require_operation_switch', 'resource_ids_for_alias',
@@ -117,6 +118,10 @@ _DESCRIPTORS = (
     # 隔離した環境の中だけで動く調査コマンド（実行能力設計 §3.5）。
     ('run_isolated_command', 'exec.inspect', 'execution', 'execute',
      (_R + 'allow_isolated_exec', _D + 'allow_source_read')),
+    # 裏で動かした分の照会と取消。設定を無効に戻した後も、止められるように
+    # 実行の許可は条件にしない（実行能力設計 §3.7）。
+    ('get_isolated_command', 'task.read', 'task', 'read', ()),
+    ('cancel_isolated_command', 'task.cancel', 'task', 'write', ()),
     # 候補の中のテストを、このPCで動かす（実行能力設計 §101）。
     ('run_candidate_tests', 'exec.test', 'execution', 'execute',
      (_D + 'allow_host_test_execution',)),

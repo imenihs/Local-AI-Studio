@@ -38,7 +38,7 @@ VARIES = {
     'cancel_development_job': {'id'},
     'ssh_operation': {'files', 'job_id', 'base_sha'},
     'run_isolated_command': {'command', 'paths', 'timeout_seconds',
-                             'candidate_id'},
+                             'candidate_id', 'background'},
     'list_workspace_files': {'cursor', 'limit'},
     'search_workspace_text': {'terms', 'directory', 'max_hits', 'cursor'},
     'read_workspace_source': {'file', 'start', 'end'},

@@ -63,6 +63,7 @@ from .edit_mismatch import EditMismatch
 from .jobs.paths import JobInProgress
 from .git_targets import judge_git
 from .hidden_rows import hidden_check
+from .isolated_runs import CHAT_NOTE, wants_background, with_hint
 from .capability_registry import (authorize_both, authorize_operation,
                                   lookup_alias,
                                   resource_ids_for_alias,
@@ -142,7 +143,15 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             if found['registered'] else None
 
     def definitions(self, scope):
-        return tool_definitions(allowed_tool_names(scope, self.config))
+        return tool_definitions(self._offered(
+            scope, allowed_tool_names(scope, self.config)))
+
+    def _offered(self, scope, names):
+        """止めるものが無い間は、取消の道具を渡さない（説明も文脈を使う）。"""
+        runs = getattr(self.jobs, 'isolated_runs', None)
+        if runs is not None and runs.running(scope):
+            return names
+        return [n for n in names if n != 'cancel_isolated_command']
 
     def connection_options(self, scope):
         """選択可能な登録名だけ返す。パス、資格情報は返さない。"""
@@ -178,7 +187,7 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         if target not in self.connection_options(scope)[method]:
             raise ValueError('RESOURCE_NOT_AVAILABLE')
 
-    def connection_definitions(self, scope, connection):
+    def connection_definitions(self, scope, connection, every=False):
         self.validate_connection(scope, connection)
         method = connection['method']
         if method == 'none':
@@ -189,6 +198,8 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                     'get_development_health', 'list_development_jobs'}
         names = [n for n in allowed_tool_names(scope, self.config)
                  if (n in ssh if method == 'ssh' else n not in excluded)]
+        if not every:
+            names = self._offered(scope, names)
         definitions = json.loads(json.dumps(tool_definitions(names)))
         for definition in definitions:
             props = definition['function']['parameters']['properties']
@@ -199,7 +210,8 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
 
     def _connection_args(self, scope, level, name, args, connection):
         # モデルの指定で対象を変更させず、ID指定も同じ対象に限定する。
-        names = {d['function']['name'] for d in self.connection_definitions(scope, connection)}
+        names = {d['function']['name'] for d in self.connection_definitions(
+            scope, connection, every=True)}
         if name not in names:
             raise ValueError('選択中の接続方式ではこの操作を利用できません')
         method, target = connection['method'], connection['target']
@@ -220,7 +232,11 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                     record = self._test_runs.get(args.get('test_run_id'))
                     if not record or record.get('workspace') != target:
                         raise ValueError('選択中のプロジェクトのテストではありません')
-        if name == 'get_execution_result':
+        if name in ('get_execution_result', 'cancel_isolated_command'):
+            found = self._command_workspace(scope, args)
+            if found and (method != 'local' or found != target):
+                raise ValueError('選択中のプロジェクトの実行ではありません')
+        if name == 'get_execution_result' and not found:
             with self._execution_lock:
                 record = self._executions.get(args.get('execution_id'))
                 summary = (record or {}).get('summary') or {}
@@ -262,7 +278,13 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                               record.get('owner_id') != scope.owner_id):
                 return args, []  # 実行側が従来の非存在応答を返す
             return args, self._job_resources(record.get('job_id'))
-        if name == 'get_execution_result':
+        if name in ('get_execution_result', 'cancel_isolated_command'):
+            found = self._command_workspace(scope, args)
+            if found:
+                self._require_workspace(scope, level, found)
+                return args, ['workspace:' + found]
+            if name == 'cancel_isolated_command':
+                return args, []  # 実行側が「無い」と答える
             with self._execution_lock:
                 record = self._executions.get(args.get('execution_id')) or {}
                 summary = record.get('summary') or {}
@@ -275,6 +297,13 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             found = list(dict.fromkeys(
                 found + self._job_resources(args['candidate_id'])))
         return args, found
+
+    def _command_workspace(self, scope, args):
+        """裏で動かした調査コマンドの番号なら、その対象。ほかは None。"""
+        runs = getattr(self.jobs, 'isolated_runs', None)
+        found = runs.workspace_of(args.get('execution_id'), scope) \
+            if runs is not None else None
+        return found if isinstance(found, str) else None
 
     def _job_resources(self, job_id):
         # 未知・壊れた記録では導出せず、従来のエラー経路を変えない（§63）。
@@ -532,13 +561,20 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         if name == 'run_isolated_command':
             workspace = self._workspace(args)
             self._require_workspace(scope, level, workspace)
+            if wants_background(args):
+                return jobs.isolated_runs.start(
+                    scope, workspace, args.get('command'), args.get('paths'),
+                    args.get('timeout_seconds'), args.get('candidate_id'),
+                    note=CHAT_NOTE)
             # チャットのツールには時間の上限がある。準備と隔離の確認の分を
             # 残し、結果を返せる長さに収める。
             limit = chat_agent_config(self.config)['tool_timeout_seconds']
-            return jobs.isolated.run(
+            return with_hint(jobs.isolated.run(
                 workspace, args.get('command'), args.get('paths'),
                 args.get('timeout_seconds'), max_seconds=max(1, limit - 10),
-                candidate_id=args.get('candidate_id'))
+                candidate_id=args.get('candidate_id')))
+        if name == 'cancel_isolated_command':
+            return jobs.isolated_runs.cancel(scope, args['execution_id'])
         if name == 'read_workspace_source':
             workspace = self._workspace(args)
             self._require_workspace(scope, level, workspace)

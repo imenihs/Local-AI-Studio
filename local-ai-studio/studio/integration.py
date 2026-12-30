@@ -12,6 +12,8 @@ from fastapi.responses import JSONResponse,Response
 from .jobs import Jobs
 from .version import APP_VERSION
 from .isolated_exec import IsolatedExec
+from .isolated_runs import IsolatedRuns, wants_background, with_hint
+from .isolated_runs_api import install_isolated_runs
 from .tool_lanes import EXTERNAL_SECONDS, LANES, install as install_lanes, off_loop, refusal
 from .workflows import Workflows
 from .vram import measure,load_probe,model_identity
@@ -29,8 +31,9 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
 from .agent_server import AgentError
 from .full_regression import health_summary as full_regression_summary
 from .permission_status import effective_permission, permission_status
-from .capability_registry import JOB_ID_ALIASES, SESSION_ID_ALIASES, authorize_alias, authorize_both, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
+from .capability_registry import EXECUTION_ID_ALIASES, JOB_ID_ALIASES, SESSION_ID_ALIASES, authorize_alias, authorize_both, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
 from .hidden_rows import hidden_check
+from .access_audit import configured_retention
 from .guard_copy import install_guard_copy
 from . import candidate_check
 from .candidate_contract import MCP
@@ -70,6 +73,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     jobs=Jobs(db,base,config,ask,remote_service=remote)
     # 隔離した調査コマンド（AK）。MCP・チャット・状態表示が同じ1つを使う。
     isolated=IsolatedExec(jobs,config);jobs.isolated=isolated;remote.isolated=isolated
+    runs=IsolatedRuns(isolated,db,configured_retention(base));jobs.isolated_runs=runs
     # 秘密鍵ファイルの所在だけを列挙する（中身はここでは読まない）。
     # GitTools 側がこの一覧でコミット混入検査と出力の秘匿を行う。
     def secret_files():
@@ -161,6 +165,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             try:return resource_ids_for_workflow_request(workflows.recorded_request(args.get('id')))
             except Exception:return []
         ids=resource_ids_for_alias(alias,args,git_default=_git_default())
+        if alias in EXECUTION_ID_ALIASES:ids+=['workspace:'+name for name in [runs.workspace_of(args.get('execution_id'))] if name]
         # §86: 委任・作業の番号だけの入口は、記録にある対象でも判定する。
         if alias in SESSION_ID_ALIASES or (alias.startswith('delegate_') and args.get('session_id')):
             ids+=['workspace:'+name for name in delegate_service.recorded_workspaces(args.get('session_id'),args.get('work_session_id'))]
@@ -297,6 +302,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     web_raw=delegate_service.web_raw
     _role_model_ok=delegate_service._role_model_ok
     install_delegations(app,delegate_service,_screen,_require_capability,_require_resource,_hidden,lambda request,name:_require_grant(request,name),_individual)
+    install_isolated_runs(app,runs,_screen,_require_capability,_require_resource,_hidden)
     # またはモデル/GPU/ドライバが一致しない場合は手動上限のままにし、
     # 未検証の上限を「検証済み」と表示しない。
     async def refresh_policy():
@@ -512,6 +518,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             ('dev-jobs.js','application/javascript'),
             ('dev-workflows.js','application/javascript'),
             ('dev-delegations.js','application/javascript'),
+            ('dev-runs.js','application/javascript'),
             ('remote.css','text/css'),('remote-components.css','text/css'),
             ('remote-accessibility.css','text/css'),
             ('remote.js','application/javascript'),
@@ -834,7 +841,11 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='get_development_diff':result=jobs.diff(args['id'],args.get('offset',0),args.get('limit',12000))
         elif name=='list_workspace_files':result=jobs.workspace_files(args.get('workspace','self'),args.get('cursor'),args.get('limit',500))
         elif name=='search_workspace_text':result=jobs.search_workspace(args.get('workspace','self'),args.get('terms'),args.get('directory'),args.get('max_hits',50),args.get('cursor'))
-        elif name=='run_isolated_command':result=isolated.run(args.get('workspace','self'),args.get('command'),args.get('paths'),args.get('timeout_seconds'),candidate_id=args.get('candidate_id'))
+        elif name=='run_isolated_command':
+            wanted=(args.get('workspace','self'),args.get('command'),args.get('paths'),args.get('timeout_seconds'))
+            result=runs.start(caller.scope,*wanted,candidate_id=args.get('candidate_id')) if wants_background(args) else with_hint(isolated.run(*wanted,candidate_id=args.get('candidate_id')))
+        elif name=='get_isolated_command':result=runs.get(caller.scope,args.get('execution_id'),args.get('offset',0),args.get('stream','stdout'))
+        elif name=='cancel_isolated_command':result=runs.cancel(caller.scope,args.get('execution_id'))
         elif name=='read_workspace_source':result=jobs.read_source(args.get('workspace','self'),args.get('file'),args.get('start',1),args.get('end',120))
         elif name=='cancel_development_job':result=jobs.cancel(args['id'])
         elif name=='list_development_jobs':result=jobs.list(args.get('limit',30),args.get('offset',0),args.get('status'),args.get('q'),owner_id=caller.only_owner,hidden=_hidden())
@@ -962,7 +973,6 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         jobs.events_store.add(id,'promoted',changed=result.get('changed',[]),already_promoted=result.get('already_promoted',False),via='chat_agent')
         return result
     # 段階3の監査は SSH executor と同じ監査ログへ残す（検索APIでも引ける）。
-    from .access_audit import configured_retention
     from .audit_api import audit_log_path
     from .remote_ops import AuditLog
     from .retention import DEFAULT_AUDIT_RETENTION_DAYS

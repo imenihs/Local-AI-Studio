@@ -148,7 +148,12 @@ class ExecutionMixin:
             trimmed['data'] = data
         return trimmed
 
-    def _execution_result(self, scope, level, args):
+    def _execution_result(self, scope, level, args, brief=False):
+        if self._command_workspace(scope, args):
+            runs = self.jobs.isolated_runs
+            return runs.brief(scope, args['execution_id']) if brief else \
+                runs.get(scope, args['execution_id'], args.get('offset', 0),
+                         chat=True)
         if level != 'admin':
             raise ValueError('実行結果の確認は admin のみ実行できます')
         with self._execution_lock:

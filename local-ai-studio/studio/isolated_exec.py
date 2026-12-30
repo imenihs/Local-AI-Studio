@@ -10,6 +10,7 @@
 - 終わったこと・止めたこと・確認できないことを、結果で区別する。
 - candidate_id を渡すと、写しに候補の変更を重ねる（candidate_check.py、§96）。
 """
+import base64
 import hashlib
 import io
 import json
@@ -39,6 +40,7 @@ MAX_SOURCE_BYTES = 64 * 1024 * 1024
 _PATHS_HINT = '全体を写すなら paths を省略する。コマンドは /work で始まる'
 MAX_PARALLEL = 2
 STARTUP_SECONDS = 40  # 停止していたWSLの起動を含む
+CANCEL_SECONDS = 10   # 取り消してから、隔離した環境が終わるのを待つ長さ
 LIMITS = {'RLIMIT_AS': 1024 ** 3, 'RLIMIT_NPROC': 128, 'RLIMIT_CORE': 0}
 WORK_MB, TMP_MB = 96, 64
 
@@ -101,7 +103,8 @@ def _hidden():
 class WslRunner:
     """起動部を WSL へ送り、結果のJSONを受け取る。"""
 
-    def launch(self, payload, seconds):
+    def launch(self, payload, seconds, on_output=None, cancel=None):
+        """on_output は途中の出力を受け取る関数、cancel は取消の合図。"""
         # 内側の時間制限が効かなかったときのために、外側でも止める。
         argv = _wsl('timeout', '-s', 'KILL', str(seconds + 15), 'unshare',
                     '--user', '--map-root-user', '--mount', '--pid', '--net',
@@ -122,6 +125,18 @@ class WslRunner:
             except OSError:
                 pass  # 起動部が先に終わった。理由は出力側で分かる
 
+        def receive_lines():
+            # 1行が1つの知らせ。出力でなければ、最後の結果。
+            for line in process.stdout:
+                try:
+                    value = json.loads(line)
+                    if on_output is not None and 's' in value:
+                        on_output(value['s'], base64.b64decode(value['b']))
+                        continue
+                except (ValueError, KeyError, TypeError):
+                    pass
+                output['stdout'] = line
+
         def receive(name, limit):
             data = b''
             for chunk in iter(lambda: getattr(process, name).read1(65536),
@@ -131,13 +146,13 @@ class WslRunner:
         threads = [threading.Thread(target=send, daemon=True)] + [
             threading.Thread(target=receive, args=row, daemon=True)
             for row in (('stdout', 1_000_000), ('stderr', 20_000))]
+        if on_output is not None:
+            threads[1] = threading.Thread(target=receive_lines, daemon=True)
         for thread in threads:
             thread.start()
-        ended = True
-        try:
-            process.wait(seconds + STARTUP_SECONDS)
-        except subprocess.TimeoutExpired:
-            ended = False
+        ended, cancelled = self._wait(
+            process, seconds + STARTUP_SECONDS, cancel, threads[0])
+        if not ended:
             process.kill()  # 標準入力も閉じるので、起動部は自分で終わる
             process.wait()
         for thread in threads:
@@ -157,10 +172,38 @@ class WslRunner:
                                  else 'utf-8', 'replace').strip()
             if not ended:
                 return {'termination': 'unknown', 'exit_code': None}
+            if cancelled:
+                return {'termination': 'cancelled', 'exit_code': None}
             raise IsolationUnavailable(
                 '隔離した環境を開始できません: ' + (text[-400:] or
                 '終了コード %s' % process.returncode))
         return result
+
+    @staticmethod
+    def _wait(process, limit, cancel, sender):
+        """終わるまで待つ。戻り値は (終わったか, 取り消したか)。"""
+        until, cancelled = time.monotonic() + limit, False
+        while True:
+            left = max(0.01, until - time.monotonic())
+            try:
+                process.wait(min(0.3, left) if cancel is not None else left)
+                return True, cancelled
+            except subprocess.TimeoutExpired:
+                pass
+            if cancel is not None and cancel.is_set() and not cancelled:
+                cancelled = True
+                sender.join(5)
+                if sender.is_alive():
+                    return False, True
+                # 起動部は標準入力が閉じると終わり、子もすべて止まる。
+                # wsl.exe が終わるのを見て、止まった証拠にする。
+                try:
+                    process.stdin.close()
+                except OSError:
+                    pass
+                until = min(until, time.monotonic() + CANCEL_SECONDS)
+            if time.monotonic() >= until:
+                return False, cancelled
 
     def leftover(self, marker):
         """目印の付いた子プロセスが、隔離の外から見て残っているか。"""
@@ -274,17 +317,21 @@ class IsolatedExec:
                      detail=self._last_check['reason'])
         return self._last_check
 
-    def _launch(self, command, archive, seconds, expected_boot):
+    def _launch(self, command, archive, seconds, expected_boot,
+                output_limit=OUTPUT_LIMIT, on_output=None, cancel=None):
+        live = {} if on_output is None else {
+            'on_output': on_output, 'cancel': cancel}
         config = json.dumps({
             'command': command, 'archive_bytes': len(archive),
-            'seconds': seconds, 'output_limit': OUTPUT_LIMIT,
+            'seconds': seconds, 'output_limit': output_limit,
+            'stream': bool(live),
             'work_mb': WORK_MB, 'tmp_mb': TMP_MB,
             'expected_boot': expected_boot,
             'limits': {**LIMITS, 'RLIMIT_CPU': seconds + 1}}).encode()
         source = (Path(__file__).with_name('isolated_launch.py')).read_bytes()
         payload = b''.join((b'%08d' % len(source), source,
                             b'%08d' % len(config), config, archive))
-        result = self.runner.launch(payload, seconds)
+        result = self.runner.launch(payload, seconds, **live)
         if result.get('refused') == 'isolation_failed':
             raise IsolationUnavailable(
                 '隔離した環境を作れません: ' + str(result.get('detail')))
@@ -362,6 +409,18 @@ class IsolatedExec:
     # --- 実行 ---
     def run(self, workspace, command, paths=None, timeout_seconds=None,
             max_seconds=MAX_SECONDS, candidate_id=None):
+        """終わるまで待って、結果を返す。"""
+        if timeout_seconds is not None and (
+                type(timeout_seconds) is not int
+                or not 1 <= timeout_seconds <= MAX_SECONDS):
+            raise ValueError('timeout_seconds は1〜%dの整数で指定してください'
+                             % MAX_SECONDS)
+        seconds = min(timeout_seconds or DEFAULT_SECONDS, max_seconds)
+        return self.execute(self.prepare(
+            workspace, command, paths, candidate_id), seconds)
+
+    def prepare(self, workspace, command, paths=None, candidate_id=None):
+        """許可と引数を確かめ、渡す写しを作る。ここでは何も動かさない。"""
         if not self.enabled():
             raise ValueError('隔離した調査コマンドは無効です。システム設定の'
                              '「共通設定」で有効にしてください')
@@ -369,29 +428,34 @@ class IsolatedExec:
                 or len(command) > MAX_COMMAND_CHARS or '\0' in command:
             raise ValueError('command は1〜%d字の文字列で指定してください'
                              % MAX_COMMAND_CHARS)
-        if timeout_seconds is not None and (
-                type(timeout_seconds) is not int
-                or not 1 <= timeout_seconds <= MAX_SECONDS):
-            raise ValueError('timeout_seconds は1〜%dの整数で指定してください'
-                             % MAX_SECONDS)
-        seconds = min(timeout_seconds or DEFAULT_SECONDS, max_seconds)
         overlay = candidate = None
         if candidate_id is not None:
             overlay = candidate_check.load(self.jobs, candidate_id, workspace,
                                            self._root(workspace))
             candidate = overlay[2]
         entries, source = self._source(workspace, paths, overlay)
-        del overlay
-        archive = _archive(entries)
-        del entries
+        return {'workspace': workspace, 'command': command, 'source': source,
+                'archive': _archive(entries), 'candidate': candidate}
+
+    def execute(self, prepared, seconds, output_limit=OUTPUT_LIMIT,
+                on_output=None, cancel=None, collected=None):
+        """準備したものを動かす。collected は、途中で受け取った出力の置き場。"""
+        workspace, command = prepared['workspace'], prepared['command']
+        candidate, archive = prepared['candidate'], prepared.pop('archive')
         if not self._slots.acquire(timeout=5):
             raise ValueError('隔離した実行が%d件動いているため、開始していま'
                              'せん。終わってからやり直してください'
                              % MAX_PARALLEL)
+        started = time.monotonic()
         try:
             for _ in range(2):
                 boot = self._ensure_verified()
-                result = self._launch(command, archive, seconds, boot)
+                if cancel is not None and cancel.is_set():
+                    result = {'termination': 'cancelled', 'exit_code': None,
+                              'seconds': 0}
+                    break
+                result = self._launch(command, archive, seconds, boot,
+                                      output_limit, on_output, cancel)
                 if result.get('refused') != 'environment_changed':
                     break
                 # WSLが再起動していた。確認し直してから1回だけやり直す。
@@ -405,8 +469,15 @@ class IsolatedExec:
             raise ValueError('実行していません: ' + str(error))
         finally:
             self._slots.release()
-        return self._result(workspace, command, seconds, source, result,
-                            candidate)
+        if collected is not None:
+            for name, data in collected.items():
+                result[name] = bytes(data).decode('utf-8', 'replace')
+                result.setdefault(name + '_bytes', len(data))
+            # 途中で止めると、起動部からは長さが返らない。
+            result.setdefault('seconds',
+                              round(time.monotonic() - started, 3))
+        return self._result(workspace, command, seconds, prepared['source'],
+                            result, candidate)
 
     def _ensure_verified(self):
         with self._check_lock:
@@ -417,8 +488,8 @@ class IsolatedExec:
     def _result(self, workspace, command, seconds, source, result,
                 candidate=None):
         termination = result.get('termination')
-        status = {'exited': 'completed', 'time_limit': 'time_limit'}.get(
-            termination, 'unknown')
+        status = {'exited': 'completed', 'time_limit': 'time_limit',
+                  'cancelled': 'cancelled'}.get(termination, 'unknown')
         value = {'status': status, 'exit_code': result.get('exit_code'),
                  'time_limit_seconds': seconds,
                  'elapsed_seconds': result.get('seconds')}
@@ -455,6 +526,8 @@ class IsolatedExec:
         value['cleanup'] = 'unknown' if status == 'unknown' else 'terminated'
         if status == 'time_limit':
             notes.append('時間の上限で止めた。出力は途中まで')
+        elif status == 'cancelled':
+            notes.append('頼まれて止めた。出力は途中まで')
         elif status == 'unknown':
             notes.append('応答が無いため打ち切った。結果は分からない')
         elif value['stdout_truncated'] or value['stderr_truncated']:

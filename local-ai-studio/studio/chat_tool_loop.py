@@ -98,10 +98,13 @@ def read_signature(name, args):
 
 
 def _comparable(result):
-    # 残り秒数は内容が同じでも毎回変わるので、比較から外す。
+    # 残り秒数は内容が同じでも毎回変わるので、比較から外す。裏で動く命令の
+    # 途中の出力も外す。増えるたびに起こすと、終わりを待てない（AK-01）。
     if isinstance(result, dict):
-        result = {k: v for k, v in result.items()
-                  if k != 'expires_in_seconds'}
+        moving = {'expires_in_seconds'} | (
+            {'elapsed_seconds', 'stdout_tail', 'stderr_tail', 'stdout_bytes',
+             'stderr_bytes'} if result.get('status') == 'running' else set())
+        result = {k: v for k, v in result.items() if k not in moving}
     return json.dumps(result, sort_keys=True, ensure_ascii=False, default=str)
 
 

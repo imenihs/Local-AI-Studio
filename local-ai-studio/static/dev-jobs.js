@@ -34,7 +34,7 @@ function whyNot(operation){
 function checkLines(contract){
     if(contract?.checks===null)return '記録を読めませんでした。Studio のログを確かめてください';
     const rows=Array.isArray(contract?.checks)?contract.checks.filter(c=>c&&typeof c==='object'):[];
-    const ended={time_limit:'時間切れ',unknown:'結果不明'};
+    const ended={time_limit:'時間切れ',cancelled:'取り消し済み',unknown:'結果不明'};
     return rows.map(c=>[Number.isFinite(c.at)?fmtDate(c.at):'—',c.status==='completed'?'終了コード '+value(c.exit_code):ended[c.status]||'結果不明',typeof c.command==='string'?c.command:'—'].join(' / ')).join('\n')||'記録なし';
 }
 // 候補ができた後に動かしたテスト（§101）。確かめていない分も数で出す。

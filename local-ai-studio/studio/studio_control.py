@@ -69,6 +69,10 @@ class StudioControl:
         workflow_ids = sorted(getattr(self.workflows, 'active', {}) or {})
         return job_ids, workflow_ids
 
+    def _active_commands(self):
+        runs = getattr(self.jobs, 'isolated_runs', None)
+        return runs.running() if runs is not None else 0
+
     def _recent_errors(self, limit=5):
         # 直近の失敗・中断ジョブだけを要約する。本文やパッチは含めない。
         # エラー文は秘密を伏せてから出す。取得自体に失敗した場合は
@@ -122,6 +126,9 @@ class StudioControl:
             reasons.append(f'実行中ジョブが{len(job_ids)}件ある')
         if workflow_ids:
             reasons.append(f'実行中の開発計画が{len(workflow_ids)}件ある')
+        commands = self._active_commands()
+        if commands:
+            reasons.append(f'裏で動く調査コマンドが{commands}件ある')
         if self._restart_scheduled:
             reasons.append('再起動が既に予約されている')
         recent_errors, recent_errors_unavailable = self._recent_errors()
@@ -135,6 +142,7 @@ class StudioControl:
             'active_job_ids': job_ids,
             'active_workflows': len(workflow_ids),
             'active_workflow_ids': workflow_ids,
+            'active_isolated_commands': commands,
             'gpu_locked': (self.gpu_lock.locked()
                            if self.gpu_lock is not None else None),
             'recent_errors': recent_errors,
@@ -231,13 +239,14 @@ class StudioControl:
         if self._restart_scheduled:
             raise ValueError('Restart already scheduled')
         job_ids, workflow_ids = self._active()
-        active = len(job_ids) + len(workflow_ids)
+        commands = self._active_commands()
+        active = len(job_ids) + len(workflow_ids) + commands
         # gateway のみなら本体は維持され実行中ジョブは止まらない。
         # 中断ガードは本体を含む scope の場合だけ効かせる。
         interrupts = scope in ('app', 'all')
         if interrupts and active and not force:
             raise ValueError(
-                f'実行中のジョブ/開発計画が{active}件あるため再起動を拒否した。'
+                f'実行中のジョブ/開発計画/調査コマンドが{active}件あるため再起動を拒否した。'
                 '完了を待つか、force=true と reason を指定すること')
         if interrupts and active and force and not (reason or '').strip():
             raise ValueError('force=true で実行中ジョブを中断する場合は '
@@ -246,6 +255,7 @@ class StudioControl:
                      'force': force,
                      'reason': reason, 'active_jobs': job_ids,
                      'active_workflows': workflow_ids,
+                     'active_isolated_commands': commands,
                      'version': APP_VERSION})
         # 確認と予約の間に別の要求が入らないようにする（§73で要求は並行する）。
         with self._restart_lock:

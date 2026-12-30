@@ -345,6 +345,9 @@ JOB_ID_ALIASES = frozenset({
     'get_development_diff', 'get_development_events',
     'read_candidate_source', 'retry_development_job',
     'run_candidate_tests', 'get_candidate_test_result'})
+# 裏で動く調査コマンドの番号だけを受け、対象が記録側にある入口（AK-01）。
+EXECUTION_ID_ALIASES = frozenset({
+    'get_isolated_command', 'cancel_isolated_command'})
 # ワークフローIDだけを受け、対象が各段階の記録側にある入口（§71）。
 WORKFLOW_ID_ALIASES = frozenset({
     'get_development_workflow', 'resume_development_workflow',

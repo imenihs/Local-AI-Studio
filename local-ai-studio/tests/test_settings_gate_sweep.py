@@ -61,6 +61,8 @@ OPERATIONS = (
     r'/api/v1/dev/(read-source|workflows(/.*)?)',
     r'/api/v1/dev/jobs(/\{id\}(/(retry|source|reject))?)?',
     r'/api/v1/dev/delegations/\{session_id\}/(cancel|continue|outcome)',
+    # 本人が頼んだ調査コマンドを止める操作。
+    r'/api/v1/dev/isolated-runs/\{execution_id\}/cancel',
     r'/api/v1/remote/(ssh|github|agent)/.*',
     r'/ide/.*', r'/mcp', r'/v1/.*')
 

@@ -4,6 +4,9 @@ Windows実機でしか動かないPowerShellのため、ここでは
 「run_logged.pyラッパー経由でも起動確認・停止が成立する形か」を
 ソース上で検証する。実機確認は docs/管理/動作確認.md 側で管理する。
 """
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -77,6 +80,30 @@ class StartScriptsTest(unittest.TestCase):
         for name in ('start.bat', 'stop.bat'):
             bat = (studio / name).read_text(encoding='utf-8')
             self.assertNotRegex(bat, r'\bv[0-9]+\.[0-9]+\.[0-9]+\b', name)
+
+    @unittest.skipUnless(sys.platform == 'win32', 'PowerShell が無い')
+    def test_only_a_real_start_is_logged_with_the_version(self):
+        # 起動済みで何もしなかったのに、新しい版で起動したと記録しない。
+        with tempfile.TemporaryDirectory() as tmp:
+            tools = Path(tmp) / 'app' / 'tools'
+            (tools.parent / 'studio').mkdir(parents=True)
+            tools.mkdir()
+            (tools.parent / 'studio' / 'version.py').write_text(
+                "APP_VERSION = '9.8.7'\n", encoding='utf-8')
+            script = tools / 'show_startup_result.ps1'
+            # 記録のところまでを動かす。通知は出さない。
+            script.write_text(read(script.name).split(
+                'Write-Host $Message')[0], encoding='utf-8-sig')
+            for status in ('ok', 'running'):
+                subprocess.run([
+                    'powershell.exe', '-NoProfile', '-ExecutionPolicy',
+                    'Bypass', '-File', str(script), '-Status', status,
+                    '-Message', 'M'], check=True, capture_output=True,
+                    timeout=60)
+            lines = (Path(tmp) / 'runtime' / 'logs' / 'startup.log'
+                     ).read_text(encoding='utf-8-sig').splitlines()
+        self.assertTrue(lines[0].endswith('[ok] M (version 9.8.7)'), lines)
+        self.assertTrue(lines[1].endswith('[running] M'), lines)
 
     def test_unknown_options_and_no_pause(self):
         # 未知引数で起動/停止せず明示エラーにし、--no-pause整合を保つ。

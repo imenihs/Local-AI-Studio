@@ -323,6 +323,7 @@ VS Code / Codex などの stdio MCP サーバーとして、実際の絶対パ�
 - ソース・検査: `list_workspace_files`, `read_workspace_source`
   （ローカルで明示許可した場合のみ）, `verify_code`
 - 隔離した調査: `run_isolated_command`（許可した場合のみ。下の「隔離した調査コマンド」）
+  - 長い処理: `background: true` で始め、`get_isolated_command` と `cancel_isolated_command` で扱う
 - git: `git_status`, `git_log`, `git_diff`, `git_commit`, `git_fetch`, `git_pull`
   （§9。[外部接続.md](外部接続.md) の「MCP の git ツール」も参照）
 - Web: `read_web_page`, `summarize_web_page`（[チャットと推論.md](チャットと推論.md) 参照）
@@ -376,7 +377,14 @@ AI が自分で選んだコマンド（集計・検索・突き合わせなど�
 | 読めるもの | ソースの写しだけ。秘密ファイル・設定・`.git` は入らない |
 | できないこと | 元のファイルの変更、通信、Windows のプログラムや `.venv` の実行 |
 | 時間 | 省略時20秒、最大120秒。チャットではツールの時間上限より10秒短い |
+| 長い処理 | AIが裏で動かす。開発ジョブ1件と同じ時間（既定30分）まで。1件ずつ |
 | 結果の見方 | `status` が `completed` でも、成否は `exit_code` で見る |
+
+長い処理の様子は、`http://127.0.0.1:8765/dev` の「長い調査コマンド」で見る。
+
+- 開くと、そこまでの出力と、終わり方が出る。動いている間は「取り消し」で止められる。
+- 1件も無い間は、この欄は出ない。
+- 出力は直近の10件だけ読める。Studio を再起動すると消える。
 
 AI は、自分が作った候補も同じ環境で確かめられる。
 

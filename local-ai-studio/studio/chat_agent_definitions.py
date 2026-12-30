@@ -19,13 +19,15 @@ OPERATOR_TOOLS = (
     'run_candidate_tests', 'get_candidate_test_result',
     'retry_development_job', 'reject_candidate_job',
     'get_approval_request',
+    # 裏で動かした調査コマンドの結果と取消（AK-01）。
+    'get_execution_result', 'cancel_isolated_command',
 )
 # admin・共有資格だけに追加で開くもの（git / remote は家族限定解禁で
 # 閉じたままにするため operator には出さず、正式反映も admin のみ）。
 ADMIN_ONLY_TOOLS = ('git_status', 'git_log', 'git_diff', 'remote_status',
                     'approve_candidate_job',
                     # 段階3: 実行系は admin・共有資格のみ。
-                    'ssh_operation', 'ssh_plan', 'get_execution_result',
+                    'ssh_operation', 'ssh_plan',
                     'git_commit', 'git_fetch', 'git_pull', 'git_push')
 
 # SSH 固定操作の分類（remote_ops.protocol の READ_ONLY_OPERATIONS と一致
@@ -152,7 +154,13 @@ TOOL_DEFINITIONS = {
                                '登録名（フォルダ名ではない）。ふつうは書かない'},
                  'paths': {'type': 'array', 'items': _S, 'description':
                            '写す範囲。ふつうは書かない'},
-                 'timeout_seconds': _I}, ('command',))),
+                 'timeout_seconds': _I,
+                 'background': {'type': 'boolean', 'description':
+                                '長くかかるときだけ true。番号（execution_id）'
+                                'がすぐ返る'}}, ('command',))),
+    'cancel_isolated_command': (
+        '裏で動いている調査コマンドを止める。',
+        _schema({'execution_id': _S}, ('execution_id',))),
     'read_workspace_source': ('ワークスペース内ファイルの指定行範囲を読む（読み取り専用）。行番号は1から。1回に最大400行で、続きは next_start から読む。',
                               _schema({'workspace': _S, 'file': _S,
                                        'start': _I, 'end': _I}, ('file',))),
@@ -292,9 +300,11 @@ TOOL_DEFINITIONS = {
                  'profile': _S, 'base_sha': _S},
                 ('target', 'job_id', 'files'))),
     'get_execution_result': (
-        'ssh_operation 実行系・git 実行系の背景実行の状態・結果・'
-        '失敗理由を返す（admin のみ）。',
-        _schema({'execution_id': _S}, ('execution_id',))),
+        '裏で動くもの（調査コマンド・ssh_operation 実行系・git 実行系）の'
+        '状態・結果・失敗理由を返す。',
+        _schema({'execution_id': _S, 'offset': {
+            'type': 'integer', 'description': '長い出力の続き。next_offset の値'
+        }}, ('execution_id',))),
     'get_approval_request': (
         '承認要求の状態（承認待ち・拒否・期限切れ・実行済みなど）と実行結果を'
         '返す（読み取り専用。承認はできない）。',
@@ -395,7 +405,10 @@ def allowed_tool_names(scope, config):
     if not effective_permission(dev, 'allow_isolated_exec', (
             remote if isinstance(remote, dict) else {}).get(
                 'allow_isolated_exec', False)):
-        names = [n for n in names if n != 'run_isolated_command']
+        # 結果の照会は、admin では SSH・git の実行にも使う。
+        off = {'run_isolated_command', 'cancel_isolated_command'} | (
+            set() if level == 'admin' else {'get_execution_result'})
+        names = [n for n in names if n not in off]
     return list(names)
 
 

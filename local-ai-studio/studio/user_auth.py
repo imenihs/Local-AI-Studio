@@ -328,6 +328,12 @@ def _family_execution_path(method, path):
                 r'/api/v1/dev/delegations/[^/]+/(?:cancel|continue|outcome)',
                 path)):
         return True
+    # 裏で動く調査コマンドの状態と取り消し（AK-01）。本人の分だけが対象（§76）。
+    if (method == 'GET' and re.fullmatch(
+            r'/api/v1/dev/isolated-runs(?:/[^/]+)?', path)) or (
+            method == 'POST' and re.fullmatch(
+                r'/api/v1/dev/isolated-runs/[^/]+/cancel', path)):
+        return True
     # 承認窓口（§72）。見える範囲と決定権は approvals.py が本人で判定する。
     if (method == 'GET' and re.fullmatch(
             r'/api/v1/dev/approval-requests(?:/[^/]+)?', path)) or (

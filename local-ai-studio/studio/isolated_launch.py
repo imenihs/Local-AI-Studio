@@ -10,6 +10,7 @@ import せず、本文を標準入力で送って実行する（isolated_exec.py
 
 元のソースを見せず写しだけを渡すので、ここで何が起きても元は変わらない。
 """
+import base64
 import ctypes
 import io
 import json
@@ -125,8 +126,11 @@ def drop_privileges(libc, limits):
     check(libc, libc.prctl(PR_SET_SECCOMP, 2, ctypes.byref(program), 0, 0))
 
 
-def supervise(process, seconds, output_limit):
-    """出力を上限まで集め、終了か時間切れまで待つ。"""
+def supervise(process, seconds, output_limit, stream=False):
+    """出力を上限まで集め、終了か時間切れまで待つ。
+
+    stream では、集めた分を1行ずつすぐに送り、結果には本文を入れない。
+    """
     started = time.monotonic()
     deadline = started + seconds
     streams = {'stdout': [b'', 0], 'stderr': [b'', 0]}
@@ -152,7 +156,11 @@ def supervise(process, seconds, output_limit):
                 continue
             entry = streams[key.data]
             entry[1] += len(chunk)
-            entry[0] += chunk[:max(0, output_limit - len(entry[0]))]
+            kept = chunk[:max(0, output_limit - len(entry[0]))]
+            entry[0] += kept
+            if stream and kept:
+                reply({'s': key.data,
+                       'b': base64.b64encode(kept).decode('ascii')}, True)
     if termination == 'exited' and process.poll() is None:
         try:
             process.wait(max(0.01, deadline - time.monotonic()))
@@ -161,14 +169,15 @@ def supervise(process, seconds, output_limit):
     result = {'termination': termination, 'exit_code': process.poll(),
               'seconds': round(time.monotonic() - started, 3)}
     for name, (data, total) in streams.items():
-        result[name] = data.decode('utf-8', 'replace')
+        if not stream:
+            result[name] = data.decode('utf-8', 'replace')
         result[name + '_bytes'] = total
         result[name + '_truncated'] = total > len(data)
     return result
 
 
-def reply(value):
-    data = json.dumps(value).encode('ascii')
+def reply(value, line=False):
+    data = json.dumps(value).encode('ascii') + (b'\n' if line else b'')
     while data:
         data = data[os.write(1, data):]
 
@@ -205,7 +214,8 @@ def main():
             pass
         os._exit(98)
     threading.Thread(target=lifeline, daemon=True).start()
-    result = supervise(process, config['seconds'], config['output_limit'])
+    result = supervise(process, config['seconds'], config['output_limit'],
+                       config.get('stream', False))
     result['boot'] = boot
     result['processes_stopped'] = sum(
         1 for name in os.listdir('/proc') if name.isdigit() and int(name) > 1)

@@ -28,10 +28,19 @@ if errorlevel 1 (
   if not defined LOCALAI_HIDDEN_LAUNCH if not defined LOCALAI_NO_PAUSE pause
   exit /b 1
 )
+rem Already answering before the start means nothing was started here. Say so,
+rem and leave the version out: the running one may be older than the files.
+set "LOCALAI_WAS_RUNNING="
+curl.exe --silent --fail --max-time 5 --output nul http://127.0.0.1:8765/dev
+if not errorlevel 1 set "LOCALAI_WAS_RUNNING=1"
 call "%~dp0local-ai-studio\start.bat"
 if errorlevel 1 (
   powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0local-ai-studio\tools\show_startup_result.ps1" -Status fail -Message "[ERROR] Local AI Studio failed to start. Logs: runtime\logs"
   exit /b 1
+)
+if defined LOCALAI_WAS_RUNNING (
+  powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0local-ai-studio\tools\show_startup_result.ps1" -Status running -Message "[OK] Local AI Studio was already running and was not restarted. To apply an update, run reboot.bat."
+  exit /b 0
 )
 rem Startup complete: gateway and app both responded (checked in each script).
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File "%~dp0local-ai-studio\tools\show_startup_result.ps1" -Status ok -Message "[OK] Local AI Studio started. Web UI: http://127.0.0.1:8765/ Logs: runtime\logs"

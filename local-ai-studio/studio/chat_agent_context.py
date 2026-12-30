@@ -123,14 +123,15 @@ class ContextMixin:
             except Exception:
                 continue
         executions = []
-        if level == 'admin':
-            for execution_id in list(execution_ids or ())[:10]:
-                if not isinstance(execution_id, str):
-                    continue
-                try:
-                    executions.append(self._execution_result(
-                        scope, level, {'execution_id': execution_id}))
-                except Exception:
-                    continue
+        # admin 以外は、自分が裏で動かした調査コマンドだけが返る。
+        for execution_id in list(execution_ids or ())[:10]:
+            if not isinstance(execution_id, str):
+                continue
+            try:
+                executions.append(self._execution_result(
+                    scope, level, {'execution_id': execution_id},
+                    brief=True))
+            except Exception:
+                continue
         return {'jobs': jobs, 'test_runs': test_runs,
                 'executions': executions}

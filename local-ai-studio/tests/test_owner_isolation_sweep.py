@@ -99,6 +99,12 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
                     {'goal': MARK, 'files': ['a.py'], 'workspace': 'self',
                      'owner_id': self.owner_id}),
                  json.dumps({'diff': MARK}), time.time(), time.time()))
+            self.execution = 'run-' + uuid.uuid4().hex
+            conn.execute(
+                'INSERT INTO isolated_runs(id,owner_id,workspace,command,'
+                'status,created) VALUES(?,?,?,?,?,?)',
+                (self.execution, self.owner_id, 'self', MARK, 'completed',
+                 time.time()))
         conn.close()
 
     def value(self, path, name):
@@ -113,6 +119,7 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
         found = {'aid': self.attachment, 'run_id': self.run_id,
                  'request_id': self.job, 'job_id': self.job,
                  'session_id': self.session,
+                 'execution_id': self.execution,
                  'connection_id': self.connection, 'rule_id': self.rule,
                  'change_id': self.rule_change, 'range_id': self.range}.get(name)
         if found is None and not path.startswith(ADMIN_ONLY + AGENT_ONLY):
@@ -150,6 +157,8 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
                 '/api/v1/tasks/' + self.task, '/api/v1/dev/jobs',
                 '/api/v1/dev/jobs/' + self.job, '/api/v1/dev/delegations',
                 '/api/v1/dev/delegations/' + self.session,
+                '/api/v1/dev/isolated-runs',
+                '/api/v1/dev/isolated-runs/' + self.execution,
                 '/api/auth/connections', '/api/local-rules']
         found = {}
         for url in urls:
@@ -182,7 +191,7 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
         """IDを渡さない読取口（一覧・状態など）に、他人の内容が出ないこと。"""
         own = {self.project, self.chat, self.attachment, self.run_id,
                self.task, self.session, self.job, self.rule,
-               self.rule_change, self.range, MARK}
+               self.rule_change, self.range, self.execution, MARK}
         seen = 0
         for route in self.m.app.routes:
             path = getattr(route, 'path', '')

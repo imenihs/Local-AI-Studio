@@ -489,7 +489,7 @@ def install(S):
                                     if isinstance(result,dict) and result.get('error'):status='error'
                                     elif isinstance(result,dict) and result.get('status')=='confirmation_required':status='confirmation_required'
                                     elif isinstance(result,dict) and result.get('status')=='instructions_required':status='instructions_required'
-                                    elif name in ('ssh_operation','get_execution_result') and isinstance(result,dict) and result.get('status') in ('failed','refused','not_executed','timeout','cancelled','error'):status='error'
+                                    elif name in ('ssh_operation','get_execution_result') and isinstance(result,dict) and result.get('status') in ('failed','refused','not_executed','timeout','cancelled','error','time_limit','unknown','interrupted'):status='error'
                                     else:status='ok'
                                     record={'name':name,'status':status}
                                     if isinstance(result,dict) and result.get('approval_request_id'):
