@@ -282,7 +282,7 @@ _WORKSPACE_DEFAULT = frozenset({
 _GIT_DEFAULT = frozenset({
     'git_status', 'git_log', 'git_diff', 'git_commit', 'git_fetch',
     'git_pull', 'git_push'})
-_WORKSPACE_OPTIONAL = frozenset({'continue_work_session'})
+_WORKSPACE_OPTIONAL = frozenset({'continue_work_session', 'start_work'})
 
 
 def workspace_names_for_root(config, base, root):
@@ -348,6 +348,8 @@ JOB_ID_ALIASES = frozenset({
 # 裏で動く調査コマンドの番号だけを受け、対象が記録側にある入口（AK-01）。
 EXECUTION_ID_ALIASES = frozenset({
     'get_isolated_command', 'cancel_isolated_command'})
+# 作業の番号だけを受け、対象が中身の記録側にある入口（AD-02）。
+WORK_ID_ALIASES = frozenset({'get_work', 'cancel_work'})
 # ワークフローIDだけを受け、対象が各段階の記録側にある入口（§71）。
 WORKFLOW_ID_ALIASES = frozenset({
     'get_development_workflow', 'resume_development_workflow',

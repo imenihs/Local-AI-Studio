@@ -80,9 +80,10 @@ class CapabilityEntrypointTest(unittest.TestCase):
     def test_rest_entrypoints_use_common_decision(self):
         # REST同等入口が共通判定を通ることの棚卸し固定（§58）。
         # 対応を外す変更はここで検出される。
-        source = (Path(__file__).resolve().parents[1]
-                  / 'studio' / 'integration.py').read_text(
-                      encoding='utf-8')
+        # GitHub の入口は、別のファイルに分けてある。
+        source = ''.join((Path(__file__).resolve().parents[1] / 'studio'
+                          / name).read_text(encoding='utf-8') for name in (
+                              'integration.py', 'remote_github_api.py'))
         for alias in ('benchmark_vram', 'verify_code', 'read_workspace_source',
                       'submit_development_job', 'retry_development_job',
                       'submit_development_workflow', 'git_commit',

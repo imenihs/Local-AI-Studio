@@ -11,7 +11,7 @@ from ..delegation import apply_edits
 from ..edit_mismatch import EditMismatch
 from ..full_regression import is_docs_only
 from ..permission_status import effective_permission
-from .. import request_trace
+from .. import request_trace, work_link
 from ..project_instructions import check_decisions
 from ..test_runner import resolve_test_profile
 from ..tool_lanes import admission, can_spawn, spawn
@@ -32,7 +32,7 @@ class JobSubmitMixin:
     def retry(self,id,overrides=None):
         row=self.get(id)
         if row['status'] not in ('failed','cancelled','interrupted'):raise ValueError('Only terminal unsuccessful jobs may be retried')
-        req=self.raw_request(id);req['files']=[n for n in req['files'] if n not in req.get('new_files',[])];req.pop('base_hashes',None);req.pop('client_request_id',None);req.pop(request_trace.FIELD,None)
+        req=self.raw_request(id);req['files']=[n for n in req['files'] if n not in req.get('new_files',[])];req.pop('base_hashes',None);req.pop('client_request_id',None);req.pop(request_trace.FIELD,None);req.pop('time_limit_seconds',None)
         # 持ち主は元の記録から取り、上書きを混ぜる前に外す。上書きに書いてあれば、
         # 知らない項目として submit が断る。
         owner_id=req.pop('owner_id',None);reserve=not req.pop('owner_unreserved',False);rules_for=req.pop('local_rules_for',None)
@@ -263,6 +263,9 @@ class JobSubmitMixin:
         reserve=reserve and owner_id is not None
         if key:request['client_request_id']=key
         request_trace.stamp(request)
+        # 作業の残り時間で短くした上限（§114）。本文からは受け取らない。
+        limit=work_link.time_limit('job')
+        if limit:request['time_limit_seconds']=limit
         id=uuid.uuid4().hex
         with admission(self.admission,'ジョブ'):
             # 待つ間に同じキーの投入が確定していれば、満杯より先に既存を返す。
@@ -293,5 +296,6 @@ class JobSubmitMixin:
                     duplicate=self._duplicate_result(key,fingerprint)
                     if duplicate:return duplicate
                 raise
+            work_link.created('job',id)
             self.events_store.add(id,'queued',mode=mode,files=files+new_files,deleted_files=deleted,parent_job_id=parent_id,retry_of=request.get('retry_of'),remote=({k:remote_spec[k] for k in ('method','target','profile','base_sha')} if remote_spec else None))
             self._start(id,root,request);return {'id':id,'status':'queued'}

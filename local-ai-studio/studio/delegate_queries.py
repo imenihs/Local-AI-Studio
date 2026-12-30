@@ -133,6 +133,18 @@ class DelegateQueriesMixin:
                     found, *self._work_sessions.descendants(work_session_id)]]
         return sorted({str(name) for name in names if name})
 
+    def record(self, session_id):
+        """委任の記録そのもの。所有者は、呼ぶ側の作業（works.py）で確かめる。"""
+        found = self._sessions.get(session_id)
+        if found is None:
+            raise KeyError(session_id)
+        return found
+
+    def last_delegation(self, work_session_id):
+        """続きの元になる委任の番号。無い記録と他人の記録は None。"""
+        found = self._owned(self._work_sessions.get(work_session_id)) or {}
+        return (found.get('delegation_ids') or [None])[-1]
+
     def get_work_session(self, work_session_id):
         # 対象と子孫の実取得証拠を重複なく統合して返す（第二スライス）。
         return self._own_work(work_session_id)

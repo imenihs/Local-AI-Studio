@@ -64,6 +64,7 @@ from .jobs.paths import JobInProgress
 from .git_targets import judge_git
 from .hidden_rows import hidden_check
 from .isolated_runs import CHAT_NOTE, wants_background, with_hint
+from .works import Works
 from .capability_registry import (authorize_both, authorize_operation,
                                   lookup_alias,
                                   resource_ids_for_alias,
@@ -527,7 +528,7 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                         return self._policy_confirmation(
                             scope, turn, name, args)
             try:
-                return self._dispatch(scope, level, name, args, turn)
+                return self._begin(scope, level, name, args, turn)
             except ApprovalNeeded as needed:
                 # §85: 対象がジョブの記録やGitの実体で決まる操作は、ここで
                 # 初めて確認付きと分かる。承認済みの実行なら、本人が見た
@@ -536,7 +537,7 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                     if not approved:
                         turn['_confirm_by_policy'] = True
                     with approved_operation(needed.operation_id):
-                        return self._dispatch(scope, level, name, args, turn)
+                        return self._begin(scope, level, name, args, turn)
                 return self._policy_confirmation(scope, turn, name, args)
         except EditMismatch as e:
             return {'error': self._mismatch_text(scope, e)[:1000]}
@@ -544,6 +545,14 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             return e.reply()
         except Exception as e:  # モデルへ戻して説明・再試行させるため握る
             return {'error': (str(e) or type(e).__name__)[:1000]}
+
+    def _begin(self, scope, level, name, args, turn):
+        """始めたジョブと裏の命令を、チャットごとの「作業」に入れる（§113）。"""
+        def call(args):
+            return self._dispatch(scope, level, name, args, turn)
+        works = getattr(self.jobs, 'works', None)
+        return works.run(scope, name, args, call, turn=turn) \
+            if isinstance(works, Works) else call(args)
 
     def _dispatch(self, scope, level, name, args, turn=None):
         jobs = self.jobs

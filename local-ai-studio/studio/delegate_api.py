@@ -8,6 +8,7 @@
 """
 from fastapi import HTTPException, Request
 
+from .capability_principals import current_owner_scope
 from .tool_lanes import off_loop, wait_on_loop
 
 BASE = '/api/v1/dev/delegations'
@@ -15,11 +16,12 @@ MISSING = 'Unknown delegation session'
 
 
 def install_delegations(app, service, screen, capability, resource, hidden,
-                        grant, limited):
+                        grant, limited, works):
     """screen は承認要求を作れる入口への変換、capability と resource は
     共通判定、hidden は止めた対象の行を除く関数を返す関数、grant は
     その人に作業フォルダーが割り当てられているかの判定、limited は対象を
-    割り当てられて使う人（管理者以外）かの判定。"""
+    割り当てられて使う人（管理者以外）かの判定、works は作業の受付
+    （§113）。続きは、元の委任と同じ作業に入る。"""
 
     def judge(tool, session_id):
         # 操作の許可、本人の記録か、対象の許可の順に確かめる。
@@ -78,11 +80,16 @@ def install_delegations(app, service, screen, capability, resource, hidden,
         for name in service.recorded_workspaces(session_id, work):
             grant(request, name)
 
+        scope = current_owner_scope()
+
         def start():
             # 生成は元のループの上で動かす。終わるまで待たずに受付を返す。
-            result = wait_on_loop(lambda: service.continue_work_session(
-                work, p.get('prompt'), async_mode=True,
-                may_run=not limited(request)))
+            result = wait_on_loop(lambda: works.run_async(
+                scope, 'continue_work_session', {
+                    'work_session_id': work, 'prompt': p.get('prompt')},
+                lambda args: service.continue_work_session(
+                    **args, async_mode=True,
+                    may_run=not limited(request))))
             return {key: result.get(key) for key in (
                 'session_id', 'work_session_id', 'status')}
         return start

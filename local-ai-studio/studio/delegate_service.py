@@ -17,6 +17,7 @@ from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure,
                          partial_answer_of, progress_summary,
                          record_phase, take_inference_attempts,
                          validate_override)
+from . import work_link
 from .generation_budget import time_based_generation
 from .delegation_session import (EXTENSION_RATIO, FETCH_MAX,
                                  ResourceWaitTimeout,
@@ -103,6 +104,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
         ready = asyncio.Event()
         def _on_session_created(sid, wid):
             holder.update(session_id=sid, work_session_id=wid)
+            work_link.created('delegation', sid)
             # 作業の継続claimは、続きの記録ができた時点で結び付ける。
             # 生成の完了まで待つと、長い生成の間に期限が切れて二重に
             # 始められる（T-24）。
@@ -406,8 +408,12 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 progress_summary=progress_summary(
                     phase, partial_chars=len(partial),
                     elapsed_seconds=time.monotonic() - started),
-                elapsed_seconds=round(time.monotonic() - started, 3))
+                elapsed_seconds=round(time.monotonic() - started, 3),
+                counted_seconds=round(counted_total + phase.get(
+                    'budget_counted_seconds', 0.0), 3))
 
+        # 実際に生成に使った時間。順番待ちは含まない（§114）。
+        spent = 0.0
         while True:
             sink = new_partial_sink()
             if sid in self._active:
@@ -425,6 +431,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             generation_tokens, generation_basis = time_based_generation(
                 self._sessions.snapshot(), resolved_model, remaining,
                 0.0 if extended else EXTENSION_RATIO)
+            before = counted_total
             try:
                 answer, counted, ext = await self._run_budgeted(
                     role, current_prompt, model, thinking, remaining, sink, phase,
@@ -484,6 +491,8 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                                  'elapsed_seconds': round(time.monotonic() - attempt_started, 3)},
                                  'error'))
                 break
+            finally:
+                spent = before + phase.get('budget_counted_seconds', 0.0)
             attempts.append(_generate_entry({'kind': 'generate', 'status': 'answered',
                              'elapsed_seconds': round(time.monotonic() - attempt_started, 3),
                              'answer_chars': len(answer),
@@ -616,7 +625,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
             progress_summary=envelope['progress_summary'],
             answer=answer, manifest=manifest,
             context_summarization=envelope['context_summarization'],
-            elapsed_seconds=elapsed)
+            elapsed_seconds=elapsed, counted_seconds=round(spent, 3))
         if saved is None:
             current = self._sessions.get(sid) or {}
             envelope['status'] = current.get('status', final_status)

@@ -63,6 +63,8 @@ OPERATIONS = (
     r'/api/v1/dev/delegations/\{session_id\}/(cancel|continue|outcome)',
     # 本人が頼んだ調査コマンドを止める操作。
     r'/api/v1/dev/isolated-runs/\{execution_id\}/cancel',
+    # 本人の作業を始める・止める・続ける・時間の上限を変える操作。
+    r'/api/v1/dev/works(/\{work_id\}/(cancel|reopen|budget))?',
     r'/api/v1/remote/(ssh|github|agent)/.*',
     r'/ide/.*', r'/mcp', r'/v1/.*')
 

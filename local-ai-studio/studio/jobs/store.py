@@ -92,6 +92,7 @@ class JobStoreMixin:
         self.remote_service=remote_service
         with closing(db()) as c:
             c.executescript('''CREATE TABLE IF NOT EXISTS dev_jobs(id TEXT PRIMARY KEY,status TEXT NOT NULL,stage TEXT,request TEXT NOT NULL,result TEXT,error TEXT,created REAL,updated REAL); CREATE TABLE IF NOT EXISTS agent_steps(id INTEGER PRIMARY KEY,job_id TEXT,role TEXT,status TEXT,elapsed REAL,created REAL); CREATE TABLE IF NOT EXISTS verification_results(id INTEGER PRIMARY KEY,job_id TEXT,result TEXT,created REAL); CREATE TABLE IF NOT EXISTS vram_measurements(id INTEGER PRIMARY KEY,measurement TEXT,created REAL);''')
+            c.execute('CREATE TABLE IF NOT EXISTS dev_job_times(job_id TEXT PRIMARY KEY,started REAL NOT NULL,worked REAL)')
             c.execute('CREATE TABLE IF NOT EXISTS dev_request_ids(key TEXT PRIMARY KEY,fingerprint TEXT NOT NULL,job_id TEXT NOT NULL)')
             self._init_review_state(c)
             # 一覧 (created降順・status絞り) とステップ照会の索引。ジョブが

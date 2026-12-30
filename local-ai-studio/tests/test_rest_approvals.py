@@ -177,8 +177,9 @@ class EntryShapeTest(unittest.TestCase):
     """状態を変えるREST入口が、承認要求にも対応した形で作られているか。"""
 
     def test_changing_entries_use_the_approvable_form(self):
-        text = (Path(inspect.getfile(rest_approvals)).parent
-                / 'integration.py').read_text(encoding='utf-8')
+        text = '\n'.join((Path(inspect.getfile(rest_approvals)).parent
+                          / name).read_text(encoding='utf-8') for name in (
+                              'integration.py', 'remote_github_api.py'))
         blocks = re.split(r'\n    @app\.', text)[1:]
         missing = []
         for block in blocks:

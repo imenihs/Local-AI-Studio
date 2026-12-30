@@ -334,6 +334,11 @@ def _family_execution_path(method, path):
             method == 'POST' and re.fullmatch(
                 r'/api/v1/dev/isolated-runs/[^/]+/cancel', path)):
         return True
+    # 作業（AD-02・I-03）。見る・始める・止める・続ける。本人の分だけが対象。
+    if method in ('GET', 'POST') and re.fullmatch(
+            r'/api/v1/dev/works(?:/[^/]+(?:/(?:cancel|reopen|budget))?)?',
+            path):
+        return True
     # 承認窓口（§72）。見える範囲と決定権は approvals.py が本人で判定する。
     if (method == 'GET' and re.fullmatch(
             r'/api/v1/dev/approval-requests(?:/[^/]+)?', path)) or (

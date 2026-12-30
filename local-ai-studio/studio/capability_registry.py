@@ -32,6 +32,7 @@ from .capability_resources import (EXECUTION_ID_ALIASES, JOB_ID_ALIASES,
                                    SESSION_ID_ALIASES,
                                    confirm_reason,
                                    confirm_value,
+                                   WORK_ID_ALIASES,
                                    WORKFLOW_ID_ALIASES, _until_state,
                                    resource_block_reasons,
                                    resource_ids_for_alias,
@@ -42,7 +43,7 @@ from .capability_resources import (EXECUTION_ID_ALIASES, JOB_ID_ALIASES,
                                    workspace_names_for_root)
 from .permission_status import permission_status
 
-__all__ = ['EXECUTION_ID_ALIASES', 'JOB_ID_ALIASES', 'SESSION_ID_ALIASES', 'WORKFLOW_ID_ALIASES', 'authorize_alias', 'authorize_both',
+__all__ = ['EXECUTION_ID_ALIASES', 'JOB_ID_ALIASES', 'SESSION_ID_ALIASES', 'WORK_ID_ALIASES', 'WORKFLOW_ID_ALIASES', 'authorize_alias', 'authorize_both',
            'authorize_operation', 'coverage', 'descriptors',
            'lookup_alias', 'registry_summary',
            'require_operation_switch', 'resource_ids_for_alias',
@@ -75,6 +76,11 @@ _DESCRIPTORS = (
     ('cancel_delegation_session', 'task.cancel', 'task', 'write', ()),
     ('reject_delegation_session', 'task.reject', 'task', 'write', ()),
     ('record_delegation_outcome', 'task.continue', 'task', 'write', ()),
+    # 作業（自律作業設計 §113）。中身を始める操作は、それぞれの入口で判定する。
+    ('start_work', 'task.continue', 'task', 'write', ()),
+    ('list_works', 'task.read', 'task', 'read', ()),
+    ('get_work', 'task.read', 'task', 'read', ()),
+    ('cancel_work', 'task.cancel', 'task', 'write', ()),
     ('get_vram_status', 'model.diagnostics', 'model', 'read', ()),
     ('verify_code', 'exec.inspect', 'execution', 'read', ()),
     # mode依存ゲート（patch=監督、deterministic=決定的、auto/directは

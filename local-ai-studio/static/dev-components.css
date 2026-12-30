@@ -437,6 +437,13 @@ video:seeking,video:buffering{cursor:progress}
 .delegation p:empty{display:none}
 .delegationAfter{display:grid;gap:8px;margin-top:12px;justify-items:start}
 .delegationAfter[hidden]{display:none}
+.delegationAfter .delegationAfter{width:100%;margin-top:0}
 .delegationAfter label{display:grid;gap:4px;width:100%}
 .delegationAfter textarea,.delegationAfter input,.delegationAfter select{width:100%;box-sizing:border-box}
+.delegationAfter label.inline{display:flex;width:auto}
+.delegationAfter input[type=checkbox]{width:auto}
+.delegationAfter label.inline[hidden]{display:none}
+.workItems{display:grid;gap:8px;margin:8px 0}
+.workItem{border-top:1px solid var(--border);padding-top:8px;min-width:0;overflow-wrap:anywhere}
+.workItem p{margin:0 0 4px}
 @media print{.delegation pre{max-height:none;overflow:visible}}

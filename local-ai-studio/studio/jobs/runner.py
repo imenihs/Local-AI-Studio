@@ -97,6 +97,23 @@ class JobRunnerMixin:
         elif timeouts is None:raise ValueError('Invalid config development.step_timeout_seconds: null is not allowed')
         else:value=timeouts
         return max(5,min(1800,_config_int(value,default,'development.step_timeout_seconds')))
+    # ジョブ1件が働ける時間の上限（秒）。順番待ちは含まない。
+    def job_limit(self):
+        return max(30,min(7200,_config_int(_development_config(self.config).get('job_timeout_seconds',1800),1800,'development.job_timeout_seconds')))
+    # 働いた時間の記録（§114）。始めた印だけで終わりが無ければ、途中で本体が
+    # 止まったということ。書けなくても、ジョブは止めない。
+    def _time_started(self,id):
+        try:
+            with closing(self.db()) as c:c.execute('INSERT OR REPLACE INTO dev_job_times VALUES (?,?,NULL)',(id,time.time()));c.commit()
+        except Exception:pass
+    def _time_finished(self,id,clock):
+        try:
+            with closing(self.db()) as c:c.execute('UPDATE dev_job_times SET worked=? WHERE job_id=?',(round(clock.worked(),3),id));c.commit()
+        except Exception:pass
+    # 動き始めていなければ None。
+    def job_time(self,id):
+        with closing(self.db()) as c:row=c.execute('SELECT started,worked FROM dev_job_times WHERE job_id=?',(id,)).fetchone()
+        return {'started':row[0],'worked':row[1]} if row else None
     # モデル呼び出しの共通口。委任回数の予算・期限・ステップ記録を一元管理し、
     # 呼び出し側が個別に上限を破れないようにする。失敗も必ず記録してから伝播。
     async def call(self,id,role,text,structured=False):
@@ -139,11 +156,12 @@ class JobRunnerMixin:
         try:
             async with self.run_gate:
                 if self.get(id)['status']!='queued':return
-                limit=max(30,min(7200,_config_int(_development_config(self.config).get('job_timeout_seconds',1800),1800,'development.job_timeout_seconds')))
+                # 作業の残り時間で短くした上限は、投入時の記録にある（§114）。
+                limit=min(self.job_limit(),req.get('time_limit_seconds') or 7200)
                 # GPUの順番待ちは作業の時間に数えない。待ちの合計にも、同じ長さの上限を置く（§99）。
-                clock=WorkClock();token=current_clock.set(clock)
+                clock=WorkClock();token=current_clock.set(clock);self._time_started(id)
                 try:await within(self.run(id,root,req),clock,limit,wait_seconds=limit)
-                finally:current_clock.reset(token)
+                finally:current_clock.reset(token);self._time_finished(id,clock)
         except GpuWaitTimeout:
             # 下の時間切れと同じ理由で、cancelled からも遷移を許す。
             if self.update(id,from_statuses=('queued','running','cancelled'),status='failed',error='GPU wait limit reached',stage='timeout'):self.events_store.add(id,'gpu_wait_timeout',wait_limit_seconds=limit)

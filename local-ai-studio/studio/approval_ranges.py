@@ -26,19 +26,20 @@ PROTECTED_BRANCHES = ('main', 'master')
 
 _PATCH = frozenset({
     'goal', 'plan', 'acceptance', 'files', 'new_files', 'ranges', 'patches',
-    'parent_job_id', 'instruction_decisions', 'client_request_id'})
+    'parent_job_id', 'instruction_decisions', 'client_request_id',
+    'work_id'})
 VARIES = {
     'git_commit': {'paths', 'message'},
     'git_push': {'expected_head'},
     'git_fetch': set(), 'git_pull': set(),
     'submit_development_job': _PATCH, 'submit_supervisor_patch': _PATCH,
     'submit_candidate_patch': _PATCH,
-    'retry_development_job': {'id', 'goal', 'overrides'},
+    'retry_development_job': {'id', 'goal', 'overrides', 'work_id'},
     'run_candidate_tests': {'id', 'tests'}, 'reject_candidate_job': {'id', 'reason'},
     'cancel_development_job': {'id'},
     'ssh_operation': {'files', 'job_id', 'base_sha'},
     'run_isolated_command': {'command', 'paths', 'timeout_seconds',
-                             'candidate_id', 'background'},
+                             'candidate_id', 'background', 'work_id'},
     'list_workspace_files': {'cursor', 'limit'},
     'search_workspace_text': {'terms', 'directory', 'max_hits', 'cursor'},
     'read_workspace_source': {'file', 'start', 'end'},
@@ -54,7 +55,7 @@ _GIT_WRITES = frozenset({'git_commit', 'git_push', 'git_fetch', 'git_pull'})
 # ジョブの記録のうち、受付の後に付いた項目。やり直しの比較から外す。
 _RECORDED = frozenset({'base_hashes', 'retry_of', 'owner_id',
                        'owner_unreserved', 'local_rules_for',
-                       'http_request_id'})
+                       'http_request_id', 'time_limit_seconds'})
 # 作業フォルダーごと消すSSHの操作。
 _SSH_REMOVES = frozenset({'remove_worktree', 'cleanup_expired_worktrees'})
 

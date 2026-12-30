@@ -16,12 +16,13 @@ import threading
 import time
 import uuid
 from contextlib import closing
-from . import request_trace
+from . import request_trace, work_link
 from .capability_resources import resource_ids_for_workflow_request
 from .jobs import safe_name
 from .project_instructions import check_decisions
 from .jobs.remote_verify import normalize_remote_spec
 from .tool_lanes import admission, cancel_task, spawn
+from .works import Works
 
 # 終端状態の集合。blocked は「失敗して人間の判断待ち」であり、
 # 自動で先へ進まないことを状態名の時点で表す。
@@ -138,6 +139,7 @@ class Workflows:
           if len(self.active)>=2:raise ValueError('Workflow limit reached')
           with closing(self.db()) as c:
             c.execute('INSERT INTO dev_workflows VALUES (?,?,?,?,?,?,?,?)',(id,title,'queued',json.dumps(request,ensure_ascii=False),json.dumps(state),None,now,now));c.commit()
+          work_link.created('workflow',id)
           self._launch(id)
         return {'id':id,'status':'queued'}
 
@@ -207,6 +209,11 @@ class Workflows:
         with closing(self.db()) as c:
             cur=c.execute("UPDATE dev_workflows SET status='blocked',error=?,updated=? WHERE id=? AND status IN ('queued','running')",(error,time.time(),id));c.commit();return cur.rowcount==1
 
+    # 計画が「作業」に入っていれば、段階のジョブもその分として数える（§114）。
+    def _submit_stage(self,id,spec,submit):
+        works=getattr(self.jobs,'works',None)
+        return works.run_stage(id,spec,submit) if isinstance(works,Works) else submit(spec)
+
     def _launch(self,id):
         # 起動失敗（実行中ループなし等）でqueuedのまま詰まらせない。
         # blockedへ落としてから例外を返し、一覧・照会で発見可能にする。
@@ -249,7 +256,7 @@ class Workflows:
                     # 無期限に隠れて待ち続けると、止まった理由が見えなくなる。
                     until=time.monotonic()+60
                     while True:
-                        try:job=self.jobs.submit(main,owner_id=req.get('owner_id'),reserve=False,rules_for=req.get('local_rules_for'));break
+                        try:job=self._submit_stage(id,main,lambda spec:self.jobs.submit(spec,owner_id=req.get('owner_id'),reserve=False,rules_for=req.get('local_rules_for')));break
                         except ValueError as e:
                             if str(e)!='Development queue full' or time.monotonic()>=until:raise
                             stage['status']='waiting_queue';self._save(id,state);await asyncio.sleep(1)

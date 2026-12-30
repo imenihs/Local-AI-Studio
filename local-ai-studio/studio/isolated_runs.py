@@ -17,6 +17,7 @@ import time
 import uuid
 from contextlib import closing
 
+from . import work_link
 from .capability_principals import current_owner_scope
 from .remote_ops.masking import mask_secrets
 from .request_trace import current as current_request_number
@@ -146,6 +147,7 @@ class IsolatedRuns:
                      mask_secrets(' '.join(command.split()))[:200], 'running',
                      seconds, current_request_number(), live['started']))
                 c.commit()
+            work_link.created('command', run_id)
             # 通信番号と、頼んだ主体を、裏の実行にも引き継ぐ（§85）。
             threading.Thread(
                 target=contextvars.copy_context().run,

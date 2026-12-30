@@ -354,6 +354,10 @@ def install(S):
                     'DELETE FROM attachments WHERE chat_id=?',
                     'DELETE FROM summaries WHERE chat_id=?',
                     'DELETE FROM chat_plans WHERE chat_id=?',
+                    # 作業の入れ物だけを消す。ジョブと委任の記録は残る。
+                    'DELETE FROM work_items WHERE work_id IN'
+                    ' (SELECT id FROM works WHERE chat_id=?)',
+                    'DELETE FROM works WHERE chat_id=?',
                     'DELETE FROM messages WHERE chat_id=?',
                     'DELETE FROM chats WHERE id=?'):
                 c.execute(sql, (id,))

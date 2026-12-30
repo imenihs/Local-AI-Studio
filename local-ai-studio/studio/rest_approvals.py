@@ -123,7 +123,7 @@ def approvable(service, jobs, git_for, tool, lane='work', limit=LOCAL_SECONDS,
                 except HTTPException as e:
                     raise ValueError(str(e.detail)) from e
             state, preview = target_state(tool, args, jobs, git_for)
-            return service().request(
+            record = service().request(
                 entry='screen', scope=request_scope(kwargs['request']),
                 tool=tool, args=args, summary=_summary(args), run=run,
                 operation_id=decision['operation_id'],
@@ -131,6 +131,9 @@ def approvable(service, jobs, git_for, tool, lane='work', limit=LOCAL_SECONDS,
                 state=lambda: target_state(tool, args, jobs, git_for)[0],
                 content=readable(args) + (
                     '\n\n' + preview if preview else ''))
+            if args.get('work_id') is not None:
+                jobs.works.note_approval(tool, args, record['id'])
+            return record
 
         @functools.wraps(func)
         async def handler(**kwargs):

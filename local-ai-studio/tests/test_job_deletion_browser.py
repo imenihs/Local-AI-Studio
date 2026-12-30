@@ -38,6 +38,7 @@ CHECK = r"""
  assert(!posts().length&&el('instructionDecisions').getAttribute('aria-invalid')==='true','a decision needs its number');
  el('instructionDecisions').value='[aaaaaaaaaaaa] ： 下の階層に従う';el('jobForm').requestSubmit();await tick(200);
  assert(JSON.stringify(posts()[0]?.[1].instruction_decisions)==='[{"id":"aaaaaaaaaaaa","decision":"下の階層に従う"}]','decision is sent '+el('formStatus').textContent);
+ assert(posts()[0][1].confirm===true,'pressing the button is the confirmation');
  assert(posts().length===1&&posts()[0][1].deleted_files.join()==='a.py'&&!posts()[0][1].files.length,'sends only the deletion '+el('formStatus').textContent);
  await selectJob('a').catch(()=>{});await tick();
  assert(el('jobMeta').textContent.includes('基準コミット: 01234567'),'base commit');

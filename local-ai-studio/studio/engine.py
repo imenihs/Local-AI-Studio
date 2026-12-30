@@ -111,7 +111,7 @@ def install(S):
             agent_cfg=chat_agent_config(S.CONFIG)
             # 固定操作とユーザー確認を、このターンと認可された接続先に束縛する。
             # rules_shown は、この応答でモデルに見せた指示書（§100）。
-            turn={'chat_id':p.chat_id,'user_text':p.text,'turn_id':uuid.uuid4().hex,'rules_shown':set()}
+            turn={'chat_id':p.chat_id,'user_text':p.text,'turn_id':uuid.uuid4().hex,'started':time.time(),'rules_shown':set()}
             if connection is not None:turn['development_connection']=connection
             tool_records=[]
             ssh_rules=''

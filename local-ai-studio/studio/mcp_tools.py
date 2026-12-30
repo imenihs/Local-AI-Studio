@@ -6,6 +6,7 @@ additionalProperties=False で未知引数を拒否し、スキーマ外の項�
 権限や対象範囲を広げられないようにする。
 """
 from .tool_lanes import EXTERNAL_SECONDS, LOCAL_SECONDS
+from .works import kind_of
 
 
 
@@ -49,6 +50,10 @@ def build_mcp_tools():
     integer={'type':'integer'}
     tools.append({'name':'run_isolated_command','description':'Run a bash command chosen by you to investigate a registered local workspace. It runs in a throwaway Linux environment (WSL2 namespaces) on a read-only COPY of the readable source files in /work: no network, no access to the PC, home, drives, .git or secret files, and nothing written there survives. bash, coreutils, grep, sed, awk, git and python3 (standard library) are available; Windows-only programs and the project virtualenv are not. status is completed, time_limit or unknown; a non-zero exit_code is reported as is. Let the command do the counting (wc -l, sort | uniq -c) instead of counting listed lines yourself. source.not_copied counts files withheld by the read policy, by type: totals do not include them. Long output is cut (see *_truncated): narrow it in the command. Requires allow_isolated_exec, and is refused unless isolation is verified. The command starts in /work, the top folder of the source (e.g. find studio -name \"*.py\" | wc -l). workspace is a registered name (default: Local AI Studio itself), not a folder. Omit paths to copy everything; give relative paths only to narrow it. timeout_seconds 1-120 (default 20). For longer work set background=true: it returns an execution_id at once, runs up to development.job_timeout_seconds (default 1800; timeout_seconds may shorten it), one at a time; read it with get_isolated_command. To check a candidate you made, pass candidate_id (its job id) and omit workspace: /work is then the current source with the changes of that candidate applied, as it would be after promotion. Run the files in /work themselves (e.g. import them); code retyped into the command does not check the candidate. You choose what to check and may check again after fixing the candidate. /work is read-only; copy files to /tmp to modify them. The run is refused if the candidate no longer matches its recorded hashes, and it is recorded on the candidate (contract.checks) for the person who approves it. It is not a test result: contract.verification does not change.','inputSchema':schema({'workspace':s,'command':s,'candidate_id':s,'paths':{'type':'array','items':s},'timeout_seconds':integer,'background':{'type':'boolean'}},['command'])})
     for name,description,props,required in [
+        ('start_work','Open a work: one record that groups the delegations, jobs, plans and background commands started for one goal. It starts nothing by itself. Pass the returned work_id to delegate_*, continue_work_session, submit_development_job, submit_supervisor_patch, retry_development_job, submit_development_workflow or run_isolated_command; continuations, retries and child candidates join the same work automatically. budget_seconds (60-86400, optional) caps the total working time of everything in it: GPU waiting is not counted, the longest possible time is reserved before each start and the unused part is returned when it ends. When little is left the step gets a shorter limit (work_budget.shortened), and when nothing is left the start is refused with reason work_budget_exhausted. Only a person can raise the limit, in the Studio development page.',{'goal':s,'acceptance':s,'workspace':s,'budget_seconds':integer},['goal']),
+        ('list_works','List recent works with status, time used and number of running items.',{'limit':integer},[]),
+        ('get_work','One work: items with their ids and states, time used/reserved/remaining, and next (the session_id or parent_job_id to continue from). status is computed only from the records of the items: running, stopping, awaiting_approval, awaiting_review, ended (the last item finished normally), unfinished (the last item failed, was stopped or is partial), stopped, empty. ended does not mean the goal was met: check the result against acceptance yourself.',{'work_id':s},['work_id']),
+        ('cancel_work','Stop everything running in a work and refuse new starts in it. stopped_items reports what really stopped. Only a person can reopen a stopped work, in the Studio development page.',{'work_id':s},['work_id']),
         ('get_isolated_command','State and output of a run_isolated_command started with background=true. While running, stdout_tail and stderr_tail show the latest output. After it ends the result has the same fields as a foreground run; read long output with offset (continue from next_offset) and choose stream (stdout or stderr). status: running, completed, time_limit, cancelled, unknown, refused (never started) or interrupted (Studio stopped). output_available=false means the output is gone (only the latest 10 are kept, in memory): run it again if needed.',{'execution_id':s,'offset':integer,'stream':{'type':'string','enum':['stdout','stderr']}},['execution_id']),
         ('cancel_isolated_command','Stop a background run_isolated_command and wait until it has really ended. cancelled=false with status running means it is still stopping: check again.',{'execution_id':s},['execution_id']),
         ('list_development_jobs','List recent jobs with status and errors; page with limit/offset. status also accepts awaiting_review, outdated (source changed; cannot be promoted), rejected, integrated. q also matches http_request_id: search the number from a timed-out call before submitting again',{'limit':integer,'offset':integer,'status':s,'q':s},[]),
@@ -81,6 +86,10 @@ def build_mcp_tools():
         ('get_vram_policy','Refresh environment and measured context policy',{},[]),
         ('benchmark_vram','Explicit GPU benchmark; short or full-context stress test',{'model':s,'num_ctx':integer,'kind':{'type':'string','enum':['short','full']}},['model','num_ctx'])]:
         tools.append({'name':name,'description':description,'inputSchema':schema(props,required)})
+    # 作業につなげる番号。中身を始める入口の全部で、同じ名前にする（§113）。
+    for tool in tools:
+        if kind_of(tool['name']) and tool['name']!='resume_development_workflow':
+            tool['inputSchema']['properties']['work_id']=s
     # --- 外部プロジェクト開発方式 A/C/B のREST面 ---
     # 状態確認と許可範囲内の操作に加え、設定管理は許可ネットワーク
     # （localhost/LAN/VPN、config_allowed_networks）直接アクセス、または
@@ -99,7 +108,8 @@ CONTROL_TOOLS = frozenset({
     'cancel_delegation_session', 'list_work_sessions', 'get_work_session',
     'get_approval_request', 'get_vram_status', 'remote_status',
     'agent_list_jobs', 'agent_cancel_job',
-    'get_isolated_command', 'cancel_isolated_command'})
+    'get_isolated_command', 'cancel_isolated_command',
+    'list_works', 'get_work', 'cancel_work'})
 
 
 def mcp_lane(name):
@@ -109,5 +119,5 @@ def mcp_lane(name):
 def mcp_limit(name):
     """応答なしと判断するまでの秒数。外部コマンドを動かすものだけ長い。"""
     external = name.startswith(('git_', 'github_')) \
-        or name in ('ssh_operation', 'run_isolated_command')
+        or name in ('ssh_operation', 'run_isolated_command', 'cancel_work')
     return EXTERNAL_SECONDS if external else LOCAL_SECONDS

@@ -31,7 +31,7 @@ from .remote_settings import (RemoteSettingsStore, SettingsError,
 from .agent_server import AgentError
 from .full_regression import health_summary as full_regression_summary
 from .permission_status import effective_permission, permission_status
-from .capability_registry import EXECUTION_ID_ALIASES, JOB_ID_ALIASES, SESSION_ID_ALIASES, authorize_alias, authorize_both, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
+from .capability_registry import EXECUTION_ID_ALIASES, JOB_ID_ALIASES, SESSION_ID_ALIASES, WORK_ID_ALIASES, authorize_alias, authorize_both, authorize_operation, registry_summary as capability_registry_summary, resource_ids_for_alias, resource_ids_for_job_request, resource_ids_for_workflow_request, WORKFLOW_ID_ALIASES, workspace_names_for_root
 from .hidden_rows import hidden_check
 from .access_audit import configured_retention
 from .guard_copy import install_guard_copy
@@ -57,6 +57,10 @@ from .context import ceiling
 from .mcp_tools import build_mcp_tools, mcp_lane, mcp_limit
 from .loop_watchdog import WATCHDOG as LOOP_WATCHDOG
 from .delegate_api import install_delegations
+from .remote_github_api import install_github_routes
+from .works import WorkRefused, Works, kind_of
+from .works_api import install_works
+from .works_items import WorkItems
 from .delegate_service import DelegateService
 from .delegation import (PARTIAL_ANSWER_MAX_CHARS, DelegateFailure, ROLES as DELEGATION_ROLES, classify_delegate_failure, delegate_failure_message, model_for as delegation_model, new_partial_sink, partial_answer_of, validate_override)
 from .delegation_session import (CORRECTION_MAX, EXTENSION_RATIO, FETCH_MAX, SessionStore, build_file_context, evidence_refs, parse_fetch_requests, resolve_budget, sha256_text, validate_answer)
@@ -166,6 +170,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             except Exception:return []
         ids=resource_ids_for_alias(alias,args,git_default=_git_default())
         if alias in EXECUTION_ID_ALIASES:ids+=['workspace:'+name for name in [runs.workspace_of(args.get('execution_id'))] if name]
+        if alias in WORK_ID_ALIASES:ids+=['workspace:'+name for name in works.workspaces_of(args.get('work_id'))]
         # §86: 委任・作業の番号だけの入口は、記録にある対象でも判定する。
         if alias in SESSION_ID_ALIASES or (alias.startswith('delegate_') and args.get('session_id')):
             ids+=['workspace:'+name for name in delegate_service.recorded_workspaces(args.get('session_id'),args.get('work_session_id'))]
@@ -236,7 +241,8 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return p
     def _execution_payload(request,p):
         principal=_individual(request)
-        if principal is None:return p,None
+        # 画面のボタンは、誰が押しても確認済みの印を付けて送る。
+        if principal is None:return ({k:v for k,v in p.items() if k!='confirm'} if isinstance(p,dict) else p),None
         if not isinstance(p,dict):raise HTTPException(400,'Expected object')
         if p.get('confirm') is not True:
             raise HTTPException(400,'実行前確認が必要です（confirm=true）。実行内容: workspace=%s goal=%s mode=%s' % (p.get('workspace','self'),str(p.get('goal',''))[:120],p.get('mode','auto')))
@@ -301,8 +307,11 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     web_page=delegate_service.web_page
     web_raw=delegate_service.web_raw
     _role_model_ok=delegate_service._role_model_ok
-    install_delegations(app,delegate_service,_screen,_require_capability,_require_resource,_hidden,lambda request,name:_require_grant(request,name),_individual)
+    # 作業（§113）。どの入口から始めた分も、ここで1つの記録に入れる。
+    works=Works(db,WorkItems(jobs,workflows,delegate_service,runs,lambda:approvals),clean=jobs.events_store.clean,retention_days=configured_retention(base));jobs.works=works
+    install_delegations(app,delegate_service,_screen,_require_capability,_require_resource,_hidden,lambda request,name:_require_grant(request,name),_individual,works)
     install_isolated_runs(app,runs,_screen,_require_capability,_require_resource,_hidden)
+    install_works(app,works,_screen,_require_capability,_require_resource,_require_operation,_require_operation_resource,_hidden,lambda request,name:_require_grant(request,name))
     # またはモデル/GPU/ドライバが一致しない場合は手動上限のままにし、
     # 未検証の上限を「検証済み」と表示しない。
     async def refresh_policy():
@@ -399,7 +408,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             if ids:_require_operation_resource('model.delegate',ids)
         if p.get('workspace') is not None:_require_grant(request,p.get('workspace'))
         elif _individual(request) is not None and p.get('files'):_require_grant(request,'self')
-        try:return await specialist(p.get('role'),p.get('prompt'),workspace=p.get('workspace'),files=p.get('files'),model=p.get('model'),thinking=p.get('thinking'),budget_class=p.get('budget_class'),budget_seconds=p.get('budget_seconds'),purpose=p.get('purpose'),acceptance=p.get('acceptance'),output_format=p.get('output_format','prose'),session_id=p.get('session_id'),async_mode=p.get('async_mode',False),may_run=_individual(request) is None)
+        try:return await works.run_async(request_scope(request),'delegate_'+str(p.get('role')),p,lambda a:specialist(a.get('role'),a.get('prompt'),workspace=a.get('workspace'),files=a.get('files'),model=a.get('model'),thinking=a.get('thinking'),budget_class=a.get('budget_class'),budget_seconds=a.get('budget_seconds'),purpose=a.get('purpose'),acceptance=a.get('acceptance'),output_format=a.get('output_format','prose'),session_id=a.get('session_id'),async_mode=a.get('async_mode',False),may_run=_individual(request) is None))
         except DelegateFailure as e:raise HTTPException(400,_delegate_failure_result(e))
         except ValueError as e:raise HTTPException(400,str(e))
     @app.post('/api/v1/verify')
@@ -423,7 +432,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def submit(p:dict,request:Request):
         _require_capability('submit_development_job');_require_resource('submit_development_job',p)
         payload,owner_id=_execution_payload(request,p)
-        return lambda:_explained(lambda:jobs.submit(payload,owner_id=owner_id,rules_for=rules_for(request)))
+        return lambda:works.run(request_scope(request),'submit_development_job',payload,lambda a:_explained(lambda:jobs.submit(a,owner_id=owner_id,rules_for=rules_for(request))))
     @app.get('/api/v1/dev/jobs/{id}')
     @off_loop('control','get_development_job')
     def status(id:str,request:Request):
@@ -457,8 +466,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         if _individual(request) is not None:
             if p.get('confirm') is not True:raise HTTPException(400,'実行前確認が必要です（confirm=true）')
             if p.get('auto_promote') or p.get('remote'):raise HTTPException(403,'個別ユーザーはauto_promote/remoteを使えません')
-            p={k:v for k,v in p.items() if k!='confirm'}
-        return lambda:_explained(lambda:jobs.retry(id,p))
+        p={k:v for k,v in p.items() if k!='confirm'}
+        again={'id':id,'work_id':p.get('work_id'),'overrides':{k:v for k,v in p.items() if k!='work_id'}}
+        return lambda:works.run(request_scope(request),'retry_development_job',again,lambda a:_explained(lambda:jobs.retry(id,a['overrides'])))
     @app.post('/api/v1/dev/jobs/{id}/source')
     def candidate_source(id:str,p:dict,request:Request):
         _require_own_job(request,id);_require_capability('read_candidate_source');_require_job_resource('read_candidate_source',id)
@@ -480,7 +490,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     @_screen('submit_development_workflow')
     def submit_workflow(p:dict,request:Request):
         _require_capability('submit_development_workflow');_require_resource('submit_development_workflow',p)
-        return lambda:workflows.submit(p,rules_for=rules_for(request))
+        return lambda:works.run(request_scope(request),'submit_development_workflow',p,lambda a:workflows.submit(a,rules_for=rules_for(request)))
     @app.get('/api/v1/dev/workflows')
     @off_loop('control','list_development_workflows')
     def list_workflows(limit:int=30,offset:int=0):
@@ -497,7 +507,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     @_screen('resume_development_workflow',missing='Unknown workflow')
     def resume_workflow(id:str,request:Request):
         _require_capability('resume_development_workflow');_require_resource('resume_development_workflow',{'id':id})
-        return lambda:workflows.resume(id)
+        return lambda:works.run(request_scope(request),'resume_development_workflow',{'id':id},lambda a:workflows.resume(id))
     @app.delete('/api/v1/dev/workflows/{id}')
     @_screen('cancel_development_workflow','control',missing='Unknown workflow')
     def cancel_workflow(id:str,request:Request):
@@ -519,6 +529,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             ('dev-workflows.js','application/javascript'),
             ('dev-delegations.js','application/javascript'),
             ('dev-runs.js','application/javascript'),
+            ('dev-works.js','application/javascript'),
             ('remote.css','text/css'),('remote-components.css','text/css'),
             ('remote-accessibility.css','text/css'),
             ('remote.js','application/javascript'),
@@ -721,39 +732,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
     def remote_agent_cancel(job_id:str,request:Request):
         _require_capability('agent_cancel_job');_require_resource('agent_cancel_job',{'job_id':job_id})
         return lambda:remote.agent_cancel(job_id)
-    @app.post('/api/v1/remote/github/verify')
-    async def remote_github_verify(p:dict):
-        _require_capability('github_verify_sha');_require_resource('github_verify_sha',p)
-        try:return await LANES.run('work','github_verify',remote.github_verify,p['source'],p['sha'],p['job_id'],p.get('profile','default'),limit=EXTERNAL_SECONDS)
-        except Exception as e:raise refusal(e)
-    # B方式の出口実行REST。書き込みは allow_github_write + confirm=true が
-    # サービス側で必須（dry_run は事前条件確認のみ）。ロール分類は
-    # /api/v1/remote/ 配下として operator の remote カテゴリになる。
-    @app.post('/api/v1/remote/github/exit-status')
-    async def remote_github_exit_status(p:dict):
-        _require_capability('github_exit_status');_require_resource('github_exit_status',p)
-        try:return await LANES.run('work','github_exit_status',remote.github_exit_status,p['source'],p.get('job_id'),p.get('profile','default'),limit=EXTERNAL_SECONDS)
-        except Exception as e:raise refusal(e)
-    @app.post('/api/v1/remote/github/branch/create')
-    @_screen('github_create_work_branch',limit=EXTERNAL_SECONDS,catch=Exception)
-    def remote_github_branch_create(p:dict,request:Request):
-        _require_capability('github_create_work_branch');_require_resource('github_create_work_branch',p)
-        return lambda:remote.github_create_branch(p['source'],p['base_sha'],p['job_id'],p.get('confirm',False),p.get('dry_run',False))
-    @app.post('/api/v1/remote/github/pull-request/create')
-    @_screen('github_create_pull_request',limit=EXTERNAL_SECONDS,catch=Exception)
-    def remote_github_pr_create(p:dict,request:Request):
-        _require_capability('github_create_pull_request');_require_resource('github_create_pull_request',p)
-        return lambda:remote.github_create_pr(p['source'],p['sha'],p['job_id'],p['title'],p.get('body',''),p.get('profile','default'),p.get('confirm',False),p.get('dry_run',False))
-    @app.post('/api/v1/remote/github/pull-request/merge')
-    @_screen('github_merge_pull_request',limit=EXTERNAL_SECONDS,catch=Exception)
-    def remote_github_pr_merge(p:dict,request:Request):
-        _require_capability('github_merge_pull_request');_require_resource('github_merge_pull_request',p)
-        return lambda:remote.github_merge_pr(p['source'],p['pr_number'],p['sha'],p['job_id'],p.get('profile','default'),p.get('method','merge'),p.get('confirm',False),p.get('dry_run',False))
-    @app.post('/api/v1/remote/github/branch/delete')
-    @_screen('github_delete_work_branch',limit=EXTERNAL_SECONDS,catch=Exception)
-    def remote_github_branch_delete(p:dict,request:Request):
-        _require_capability('github_delete_work_branch');_require_resource('github_delete_work_branch',p)
-        return lambda:remote.github_delete_branch(p['source'],p.get('sha'),p.get('job_id'),p.get('confirm',False),p.get('dry_run',False))
+    install_github_routes(app,remote,_screen,_require_capability,_require_resource)
     # エージェント側からの外向きpolling用。認証はMCP共通キーと分離し、Agent単位トークンで検証する。
     # エージェント用polling面はMCP共通キーと分離し、エージェント単位の
     # トークンで認証する。結果報告はリース所有者確認付きの厳しい側を使う。
@@ -808,7 +787,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         # confirm は「うっかり実行」を防ぐ引数で、依頼側が付けても承認には
         # ならない。人が承認した後は満たされたものとして扱う。
         own_confirm=any(t['name']==name and 'confirm' in t['inputSchema'].get('properties',{}) for t in tools)
-        args={k:v for k,v in args.items() if k!='confirm'}
+        args={k:v for k,v in args.items() if k!='confirm'};works.check(caller.scope,name,args)
         async def run(_state):
             again,_,latest=await LANES.run('work',name,_mcp_authorize,name,args,caller)
             if _hard_block(latest) and not latest['allowed']:raise ValueError('共通判定で停止: '+'; '.join(latest['reasons']))
@@ -820,6 +799,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             state=lambda:target_state(name,args,jobs,git_for)[0],
             content=readable(args)+('\n\n'+preview if preview else ''),
             source=caller.source,target=lambda state:range_target(name,args,state,resources,None,jobs,git_for))
+        works.note_approval(name,args,record['id'])
         if record['status']=='approved' and record['range_id']:return {'by_range':True,'approval_request_id':record['id']}
         return {'status':'confirmation_required' if record['status'] in ('pending','approved','running') else record['status'],
                 'approval_request_id':record['id'],'approval_status':record['status'],'summary':record['summary'],
@@ -833,6 +813,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         elif name=='get_delegation_session':result=get_delegation_session(args.get('session_id'))
         elif name=='list_work_sessions':result=list_work_sessions(args.get('limit',20),args.get('status'),hidden=_hidden())
         elif name=='get_work_session':result=get_work_session(args.get('work_session_id'))
+        elif name=='start_work':result=works.start(caller.scope,args.get('goal'),args.get('acceptance'),args.get('workspace'),args.get('budget_seconds'))
+        elif name=='list_works':result=works.list(caller.scope,args.get('limit',20),hidden=_hidden())
+        elif name=='get_work':result=works.get(caller.scope,args.get('work_id'))
+        elif name=='cancel_work':result=works.cancel(caller.scope,args.get('work_id'))
         elif name=='reject_delegation_session':result=reject_delegation_session(args.get('session_id'),args.get('category'),args.get('text'))
         elif name=='record_delegation_outcome':result=record_delegation_outcome(args.get('session_id'),args.get('outcome'),args.get('reason'))
         elif name=='submit_development_job':result=_explained(lambda:jobs.submit(args,**caller.owner),caller)
@@ -888,6 +872,10 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         return result
     # 生成・外部取得を待つツールだけをループ上で動かす。
     async def _mcp_call(name,args,caller):
+        # 作業につなげられる操作は、どの作業の分かを決めてから始める（§113）。
+        if kind_of(name):return await works.run_async(caller.scope,name,args,lambda a:_mcp_perform(name,a,caller))
+        return await _mcp_perform(name,args,caller)
+    async def _mcp_perform(name,args,caller):
         if name.startswith('delegate_'):result=await specialist(name[9:],args.get('prompt'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),purpose=args.get('purpose'),acceptance=args.get('acceptance'),output_format=args.get('output_format','prose'),session_id=args.get('session_id'),async_mode=args.get('async_mode',False),may_run=not caller.member)
         elif name=='continue_work_session':result=await continue_work_session(args.get('work_session_id'),args.get('prompt'),role=args.get('role'),workspace=args.get('workspace'),files=args.get('files'),model=args.get('model'),thinking=args.get('thinking'),budget_class=args.get('budget_class'),budget_seconds=args.get('budget_seconds'),output_format=args.get('output_format','prose'),previous_outcome=args.get('previous_outcome'),previous_outcome_reason=args.get('previous_outcome_reason'),may_run=not caller.member)
         elif name=='cancel_delegation_session':result=await cancel_delegation_session(args.get('session_id'))
@@ -955,7 +943,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
             # 例外は秘匿処理（clean）を通してから返す。エラーメッセージ経由で
             # 鍵や本文が外部へ漏れる経路を塞ぎ、長さにも上限を置く。
             except DelegateFailure as e:result=_delegate_failure_result(e);error=True
-            except JobInProgress as e:result=e.reply();error=True
+            except (JobInProgress,WorkRefused) as e:result=e.reply();error=True
             except Exception as e:result={'error':jobs.events_store.clean(str(e))[:2000]};error=True
             except BaseException:
                 # 取消等で抜けるときも実行中扱いを残さない

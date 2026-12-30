@@ -74,9 +74,10 @@ class CapabilityResourceEntrypointTest(unittest.TestCase):
     def test_rest_entrypoints_wire_resource_decision(self):
         # REST同等入口が資源判定を通ることの棚卸し固定（§62）。
         # 配線を外す変更はここで検出される。
-        source = (Path(__file__).resolve().parents[1]
-                  / 'studio' / 'integration.py').read_text(
-                      encoding='utf-8')
+        # GitHub の入口は、別のファイルに分けてある。
+        source = ''.join((Path(__file__).resolve().parents[1] / 'studio'
+                          / name).read_text(encoding='utf-8') for name in (
+                              'integration.py', 'remote_github_api.py'))
         for alias in ('list_workspace_files', 'read_workspace_source',
                       'submit_development_job', 'git_status', 'git_diff',
                       'git_commit', 'ssh_plan', 'ssh_operation',

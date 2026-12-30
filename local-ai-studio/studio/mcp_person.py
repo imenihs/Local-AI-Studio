@@ -32,7 +32,8 @@ _OWN_RECORD_TOOLS = frozenset({
     'list_delegation_sessions', 'get_delegation_session',
     'cancel_delegation_session', 'reject_delegation_session',
     'record_delegation_outcome', 'list_work_sessions', 'get_work_session',
-    'list_development_jobs', 'get_approval_request'})
+    'list_development_jobs', 'get_approval_request',
+    'start_work', 'list_works', 'get_work', 'cancel_work'})
 _OPEN_TOOLS = frozenset({
     'get_development_health', 'verify_code', 'read_web_page',
     'summarize_web_page'})
@@ -124,7 +125,7 @@ class McpCaller:
             self._require_own_job(args.get('id'))
         elif name in _SOURCE_TOOLS or name in _SUBMIT_TOOLS:
             self._require_workspace(args.get('workspace', 'self'))
-        elif name in _DELEGATE_TOOLS:
+        elif name in _DELEGATE_TOOLS or name == 'start_work':
             if args.get('workspace') is not None:
                 self._require_workspace(args['workspace'])
             elif args.get('files'):

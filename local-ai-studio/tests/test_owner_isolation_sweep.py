@@ -33,6 +33,7 @@ BODIES = {
     ('POST', '/api/v1/dev/approval-requests/{request_id}/decision'):
         {'decision': 'approve', 'digest': 'x'},
     ('POST', '/api/v1/dev/approval-ranges/{range_id}'): {'range': 'hour'},
+    ('POST', '/api/v1/dev/works/{work_id}/budget'): {'budget_seconds': 60},
 }
 # 個人のデータではなく、設定や接続先を指すもの。chat・operator に開いて
 # いないこと（403）だけを確かめる。
@@ -106,6 +107,8 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
                 (self.execution, self.owner_id, 'self', MARK, 'completed',
                  time.time()))
         conn.close()
+        self.work = ok(c.post('/api/v1/dev/works', json={'goal': MARK}))[
+            'work_id']
 
     def value(self, path, name):
         """入口の引数名から、本人のデータのIDを選ぶ。"""
@@ -119,7 +122,7 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
         found = {'aid': self.attachment, 'run_id': self.run_id,
                  'request_id': self.job, 'job_id': self.job,
                  'session_id': self.session,
-                 'execution_id': self.execution,
+                 'execution_id': self.execution, 'work_id': self.work,
                  'connection_id': self.connection, 'rule_id': self.rule,
                  'change_id': self.rule_change, 'range_id': self.range}.get(name)
         if found is None and not path.startswith(ADMIN_ONLY + AGENT_ONLY):
@@ -159,6 +162,7 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
                 '/api/v1/dev/delegations/' + self.session,
                 '/api/v1/dev/isolated-runs',
                 '/api/v1/dev/isolated-runs/' + self.execution,
+                '/api/v1/dev/works', '/api/v1/dev/works/' + self.work,
                 '/api/auth/connections', '/api/local-rules']
         found = {}
         for url in urls:
@@ -191,7 +195,8 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
         """IDを渡さない読取口（一覧・状態など）に、他人の内容が出ないこと。"""
         own = {self.project, self.chat, self.attachment, self.run_id,
                self.task, self.session, self.job, self.rule,
-               self.rule_change, self.range, self.execution, MARK}
+               self.rule_change, self.range, self.execution,
+               self.work, MARK}
         seen = 0
         for route in self.m.app.routes:
             path = getattr(route, 'path', '')

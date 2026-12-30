@@ -67,6 +67,13 @@ Web UI の「開発ジョブ」および独立画面 `/dev`（チャット画面
 モデル、対象ファイル、途中ログ、終了理由、再試行、タイムアウト、差分、検証、
 候補 Git 履歴を確認できる。
 
+- `/dev` の「作業」で、1つの目的の調査と修正を、まとめて頼み、見て、止められる。
+  - 「新しい作業」で、頼むことと、最初に調べるか直すかを選ぶ。続きは、作業を開いて頼む。
+  - 「時間の合計の上限」を付けると、続きも合わせて、その時間を超えない。GPUの空き待ちは数えない。
+  - 「すべて止める」と、動いているものが止まり、新しく始められなくなる。
+    続けるときは「再開できるようにする」を押す。
+  - チャットや外部のAIから始めたものも出る。チャットは、1つのチャットが1つの作業になる。
+  - 目的を果たせたかは表示しない。回答や差分を見て確かめる。
 - 返事が途中で切れたときは、出し直す前に、エラーに出た通信番号で探す。
   - `/dev` のジョブ検索か、`list_development_jobs` の `q` に番号を入れる。
   - 委任は、`list_delegation_sessions` の `http_request_id` で見分ける。
@@ -263,6 +270,11 @@ set "LOCALAI_ENABLE_UNSANDBOXED_TESTS=1"
 | POST | `/api/v1/dev/delegations/{id}/cancel` | 実行中の委任の取り消し |
 | POST | `/api/v1/dev/delegations/{id}/continue` | 終わった委任の続き（`prompt`） |
 | POST | `/api/v1/dev/delegations/{id}/outcome` | 採否の記録（`outcome`・`reason`） |
+| GET/POST | `/api/v1/dev/works` | 作業の一覧・作成（`goal`・`acceptance`・`workspace`・`budget_seconds`） |
+| GET | `/api/v1/dev/works/{id}` | 作業の状態、つながるもの、時間の合計 |
+| POST | `/api/v1/dev/works/{id}/cancel` | 動いているものを全部止め、新しく始められなくする |
+| POST | `/api/v1/dev/works/{id}/reopen` | 止めた作業で、また頼めるようにする |
+| POST | `/api/v1/dev/works/{id}/budget` | 時間の合計の上限を変える（`budget_seconds`。`null` で外す） |
 | POST | `/api/v1/verify` | `{name,text}` 非実行の構文検査 |
 | POST | `/api/v1/dev/jobs` | `{goal,files,new_files?,deleted_files?,workspace?,mode?,plan?,acceptance?,ranges?,patches?,local_review?,parent_job_id?,client_request_id?,test_profile?}` 開発ジョブ登録 |
 | GET | `/api/v1/dev/jobs` | ジョブ一覧（状態・検索で絞り込み、ページング） |
@@ -307,6 +319,10 @@ VS Code / Codex などの stdio MCP サーバーとして、実際の絶対パ�
   （`files` の親ディレクトリ分を含む）を注入し、SHA-256 を `project_instructions` に返す。
   矛盾や読めない指示書があっても調査は続き、`project_instruction_unresolved` に出る。
   省略時は注入なし）
+- 作業: `start_work`, `list_works`, `get_work`, `cancel_work`。
+  - 返った `work_id` を、委任・ジョブ・開発計画・調査コマンドの引数に付けると、1つにまとまる。
+  - `budget_seconds` で時間の合計に上限を付けられる。残りに合わせて短くなると `work_budget` に出る。
+  - 止めた作業を戻すことと、上限を変えることは、`/dev` で本人が行う。
 - ジョブ: `submit_development_job`, `submit_supervisor_patch`（§10）,
   `list_development_jobs`, `get_development_job`, `get_development_events`,
   `get_development_diff`, `read_candidate_source`, `retry_development_job`,
