@@ -43,6 +43,7 @@ from studio.integration import install as install_v071
 from studio.runtime import (CONTINUE_TOKEN_RATIO, MODES, SYSTEM, URL,
                               Incomplete, StudioContext)
 from studio.backup_api import install_backup
+from studio.copy_cleanup import install_copy_cleanup
 from studio.audit_api import install_audit
 from studio.loop_watchdog import install as install_loop_watchdog
 from studio.mcp_person import CONNECTION_HEADER, signed_connection
@@ -343,6 +344,10 @@ S.model_updates = install_model_updates(
 # 設定は実行のたびに読み直すため、保存先変更に再起動は不要。
 S.backup_service = install_backup(
     app, BASE, lambda: local_config.load(BASE), config=CONFIG)
+
+# 判断の済んだ候補の写しを、保持日数の後に片づける（I-03）。
+S.copy_cleaner = install_copy_cleanup(
+    app, BASE, dev_jobs, lambda: local_config.load(BASE))
 
 # 監査ログ検索の管理API（担当AN）。AuditLog.search を admin 向けに露出する。
 S.audit_search = install_audit(app, BASE, CONFIG, S.user_store)

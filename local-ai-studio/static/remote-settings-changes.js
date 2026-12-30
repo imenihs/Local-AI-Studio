@@ -89,6 +89,8 @@ function settingsChanges() {
     "set-audit-retention", 14, "日", true);
   number("worktreeの保持", saved.worktree_retention_days,
     "set-worktree-retention", 7, "日", true);
+  number("判断の済んだ候補の写しの保持", saved.candidate_copy_retention_days,
+    "set-copy-retention", 14, "日", true);
   return rows;
 }
 function changeText(row) {

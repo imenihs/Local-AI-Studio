@@ -16,6 +16,7 @@ import json
 from pathlib import Path
 
 from . import candidate_check, promotion, test_evidence
+from .copy_cleanup import REMOVED_MESSAGE, copy_removed
 from .test_runner import host_execution_enabled
 
 VERSION = 1
@@ -273,6 +274,8 @@ class CandidateContractMixin:
         found = self.blockers(row, 'candidate.read')
         if found:
             return found
+        if copy_removed(self.base, row['id']):
+            return [_blocker('COPY_REMOVED', REMOVED_MESSAGE)]
         if not host_execution_enabled(self.config):
             return [_blocker(
                 'TESTS_DISABLED', 'このPCでのテストの実行が許可されていません。'

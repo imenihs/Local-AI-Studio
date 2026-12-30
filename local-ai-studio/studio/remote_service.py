@@ -41,6 +41,8 @@ class RemoteService:
         self._agent_server = None
         # 隔離した調査コマンド（AK）。integration が組み立てて束縛する。
         self.isolated = None
+        # 判断の済んだ候補の写しの片づけ（I-03）。app が組み立てて束縛する。
+        self.copies = None
 
     # --- 状態確認（秘密情報は出さない） ---
     def status(self):
@@ -70,6 +72,8 @@ class RemoteService:
         workspaces = dev.get('workspaces', {}) if isinstance(dev, dict) else {}
         result['isolated_exec'] = self.isolated.status() \
             if self.isolated is not None else None
+        result['candidate_copies'] = self.copies.status() \
+            if self.copies is not None else None
         result['descriptor_version'] = DESCRIPTOR_VERSION
         result['targets'] = build_target_descriptors(
             result, workspaces=sorted(workspaces)

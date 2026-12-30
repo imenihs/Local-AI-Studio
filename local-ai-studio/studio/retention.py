@@ -22,6 +22,8 @@ from pathlib import Path
 
 DEFAULT_AUDIT_RETENTION_DAYS = 90
 DEFAULT_WORKTREE_RETENTION_DAYS = 7
+# 判断の済んだ候補の写し（copy_cleanup.py）。バックアップの保持と同じ日数。
+DEFAULT_COPY_RETENTION_DAYS = 14
 MAX_RETENTION_DAYS = 3650
 
 

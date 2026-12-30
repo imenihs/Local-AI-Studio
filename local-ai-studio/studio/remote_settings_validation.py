@@ -9,6 +9,7 @@ import re
 
 from .github_source import GitHubSourceConfig
 from .retention import (DEFAULT_AUDIT_RETENTION_DAYS,
+                        DEFAULT_COPY_RETENTION_DAYS,
                         DEFAULT_WORKTREE_RETENTION_DAYS,
                         validate_retention_days)
 from .ssh_executor import SshTargetConfig, validate_test_profiles
@@ -20,7 +21,8 @@ _FORWARDED_HEADERS = ('x-forwarded-for', 'x-forwarded-host', 'forwarded',
                       'x-real-ip')
 _TOP_KEYS = {'allow_isolated_exec', 'allow_ssh', 'ssh_targets', 'agent', 'allow_github_source',
              'github_sources', 'config_allowed_networks',
-             'audit_retention_days', 'worktree_retention_days'}
+             'audit_retention_days', 'worktree_retention_days',
+             'candidate_copy_retention_days'}
 # 設定変更を許可する送信元の初期値。このPC自身だけ。設置先のLAN・VPNは
 # 環境ごとに違い、推測した範囲を開けると他人のPCを許可しかねないため、
 # config.local.json の development.remote.config_allowed_networks へ
@@ -310,6 +312,9 @@ def validate_remote_settings(payload):
         'worktree_retention_days': _check_retention(
             payload.get('worktree_retention_days'), 'worktree_retention_days',
             DEFAULT_WORKTREE_RETENTION_DAYS),
+        'candidate_copy_retention_days': _check_retention(
+            payload.get('candidate_copy_retention_days'),
+            'candidate_copy_retention_days', DEFAULT_COPY_RETENTION_DAYS),
         'config_allowed_networks': validate_allowed_networks(
             payload.get('config_allowed_networks')),
         'allow_isolated_exec': _check_bool(
@@ -339,4 +344,6 @@ def settings_summary(remote):
         'github_sources': sorted(remote.get('github_sources') or {}),
         'audit_retention_days': remote.get('audit_retention_days'),
         'worktree_retention_days': remote.get('worktree_retention_days'),
+        'candidate_copy_retention_days': remote.get(
+            'candidate_copy_retention_days'),
     }

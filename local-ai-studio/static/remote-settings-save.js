@@ -33,7 +33,7 @@ async function saveSettings() {
   if (!currentRemote) { showError("settings-result", new Error("設定が読み込めていません")); return; }
   // 数値欄の検証は currentRemote を書き換える前に済ませる。
   // 検証失敗でメモリ上の設定だけが壊れた値になるのを防ぐ。
-  let leaseSeconds, auditDays, worktreeDays;
+  let leaseSeconds, auditDays, worktreeDays, copyDays;
   try {
     leaseSeconds = requireIntField(
       "set-agent-lease", "エージェントのリース秒数", 10, 3600, 120);
@@ -41,6 +41,8 @@ async function saveSettings() {
       "set-audit-retention", "監査ログ保持日数", 1, 3650, 14);
     worktreeDays = requireIntField(
       "set-worktree-retention", "worktree保持日数", 1, 3650, 7);
+    copyDays = requireIntField("set-copy-retention",
+      "判断の済んだ候補の写しの保持日数", 1, 3650, 14);
   } catch (e) { showError("settings-result", e); return; }
   const changes = settingsChanges();
   currentRemote.allow_isolated_exec = $("set-allow-isolated").checked;
@@ -53,6 +55,7 @@ async function saveSettings() {
   currentRemote.allow_github_source = $("set-allow-github").checked;
   currentRemote.audit_retention_days = auditDays;
   currentRemote.worktree_retention_days = worktreeDays;
+  currentRemote.candidate_copy_retention_days = copyDays;
   // 変更点は保存ボタンの横に出している。押したことを確認とみなし、
   // 同じことをダイアログで聞き直さない（画面の配置「確認と保存の決め方」）。
   const connectionChanged = changes.some((row) => row.connection);

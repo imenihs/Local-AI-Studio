@@ -42,6 +42,8 @@ let fixtureGrants = {
  diagnostics:[{workspace:'self',state:'active'}],
  execution_available:true};
 let isolatedCheck=null;
+const fixtureCopies={retention_days:14,error:null,running:false,next_run_at:'2026-01-02T00:00:00+09:00',
+ last_run:{at:'2026-01-01T00:00:00+09:00',days:14,candidates:230,files:9,bytes:1900000000,left:2,failed:0}};
 const isolatedState=()=>({state:!fixtureRemote.allow_isolated_exec?'disabled':!isolatedCheck?'unchecked':isolatedCheck.ok?'ready':'unavailable',
  reason:isolatedCheck&&isolatedCheck.reason,last_check:isolatedCheck});
 let fixtureBackup={configured:true,destination:'D:/bk',retention_days:14,keep_min:3,max_total_gb:30,schedule_interval_hours:24,
@@ -58,7 +60,7 @@ window.fetch = async (url, opts={}) => {
  ssh_enabled:fixtureRemote.allow_ssh,ssh_targets:Object.keys(fixtureRemote.ssh_targets),
  agent_enabled:fixtureRemote.agent.enabled,agents:fixtureAgents,github_enabled:fixtureRemote.allow_github_source,
  github_sources:Object.keys(fixtureRemote.github_sources),host_test_execution_enabled:true,
- isolated_exec:isolatedState(),descriptor_version:1,targets:[{resource_id:'workspace:self',adapter_id:'local_workspace',
+ isolated_exec:isolatedState(),candidate_copies:fixtureCopies,descriptor_version:1,targets:[{resource_id:'workspace:self',adapter_id:'local_workspace',
  enabled:true,online:true,capabilities:[{operation_id:'source.read',available:true,unavailable_reason:null},
  {operation_id:'exec.inspect',available:false,unavailable_reason:'対象環境の実証が未完了'}],
  environments:[{mode:'inspect',available:true},{mode:'operational',available:false,unavailable_reason:'目的別の操作・承認・復旧契約で扱う'}]}]});
@@ -184,10 +186,16 @@ CHECK = r"""
    el('set-allow-isolated').click();input('set-audit-retention','7');await tick();
    assert(el('dirty-changes').children.length===2&&el('dirty-changes').textContent.includes('14日 → 7日')&&el('dirty-changes').textContent.includes('消えます'),'shorter retention warns');
    input('set-audit-retention','14');
+   // 候補の写しの片づけ: 前回の結果と、短くしたときの注意。
+   const copies=el('copies-state').textContent;
+   assert(copies.includes('230件・1.90 GB')&&copies.includes('ファイル2個')&&copies.includes('次回'),'copy cleanup state '+copies);
+   input('set-copy-retention','7');await tick();
+   assert(el('dirty-changes').textContent.includes('判断の済んだ候補の写しの保持: 14日 → 7日'),'copy retention change '+el('dirty-changes').textContent);
    confirmMessages.length=0;el('settings-save').click();await tick();await tick();
    assert(confirmMessages.length===0,'save asks nothing again');
    assert(el('settings-result').textContent.includes('隔離した調査コマンド: 禁止 → 許可')&&!el('settings-result').textContent.includes('次にやること'),'result names the change '+el('settings-result').textContent);
    assert(fixtureRemote.allow_isolated_exec===true,'isolated saved');
+   assert(fixtureRemote.candidate_copy_retention_days===7,'copy retention saved');
    isolatedCheck={ok:true,reason:null,checked_at:'2026-01-01T00:00:00+09:00'};
    el('isolated-check').click();await tick();
    assert(iso().includes('使えます')&&!el('isolated-check').disabled,'isolated ready '+iso());

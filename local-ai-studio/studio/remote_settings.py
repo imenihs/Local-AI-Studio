@@ -42,6 +42,7 @@ from pathlib import Path
 
 from .github_source import GitHubSourceConfig
 from .retention import (DEFAULT_AUDIT_RETENTION_DAYS,
+                        DEFAULT_COPY_RETENTION_DAYS,
                         DEFAULT_WORKTREE_RETENTION_DAYS, append_daily_jsonl,
                         validate_retention_days)
 from .ssh_executor import SshTargetConfig, validate_test_profiles
@@ -122,6 +123,8 @@ class RemoteSettingsStore:
                           DEFAULT_AUDIT_RETENTION_DAYS)
         remote.setdefault('worktree_retention_days',
                           DEFAULT_WORKTREE_RETENTION_DAYS)
+        remote.setdefault('candidate_copy_retention_days',
+                          DEFAULT_COPY_RETENTION_DAYS)
         return remote
 
     def _write_local_json(self, data):

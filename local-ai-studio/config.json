@@ -77,6 +77,7 @@
     "remote": {
       "audit_retention_days": 90,
       "worktree_retention_days": 7,
+      "candidate_copy_retention_days": 14,
       "allow_ssh": false,
       "ssh_targets": {},
       "agent": {

@@ -434,6 +434,7 @@ async function loadStatus() {
   renderTargetCapabilities(s.targets);
   renderPermissionStatus(s.permissions);
   renderIsolatedState(s.isolated_exec);
+  renderCopiesState(s.candidate_copies);
   updateStepBadges();
 }
 // 対象・環境の能力表示（委任と調査の設計 §27）。remote_statusのtargetsを
@@ -480,6 +481,25 @@ function renderIsolatedState(state) {
     (state.state === "unavailable" ? "（" + (state.reason || "理由不明") + "）" : "") +
     (check ? " / 最後の確認: " + (check.ok ? "成立" : "不成立。" + (check.reason || "")) +
       "（" + check.checked_at + "）" : "");
+}
+// 候補の写しの片づけ（自律作業設計 §5.2）。前回の結果と、次の時刻を出す。
+function renderCopiesState(state) {
+  const box = $("copies-state");
+  if (!box) return;
+  if (!isPlainObject(state)) {
+    box.textContent = "片づけの状態を取得できませんでした。「状態を更新」を押してください。";
+    return;
+  }
+  const time = (v) => new Date(v).toLocaleString("ja-JP");
+  const last = state.last_run, parts = [];
+  if (state.error) parts.push("片づけられませんでした: " + state.error);
+  if (state.running) parts.push("片づけています");
+  parts.push(last ? "前回 " + time(last.at) + ": " + last.candidates + "件・" +
+    (last.bytes / 1e9).toFixed(2) + " GB" : "前回: まだありません");
+  if (last && (last.left || last.failed)) parts.push("使用中などで消せなかったもの: ファイル" +
+    last.left + "個・候補" + last.failed + "件（次回もう一度行います）");
+  if (state.next_run_at) parts.push("次回 " + time(state.next_run_at));
+  box.textContent = parts.join(" / ");
 }
 async function checkIsolation() {
   const button = $("isolated-check");

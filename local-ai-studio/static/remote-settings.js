@@ -342,6 +342,7 @@ function renderSettings(syncFields = true) {
   $("set-allow-github").checked = !!r.allow_github_source;
   $("set-audit-retention").value = r.audit_retention_days || 90;
   $("set-worktree-retention").value = r.worktree_retention_days || 7;
+  $("set-copy-retention").value = r.candidate_copy_retention_days || 14;
   }
   const sshNames = Object.keys(r.ssh_targets || {});
   $("ssh-target-list").innerHTML = sshNames.length

@@ -14,6 +14,7 @@ import uuid
 from pathlib import Path
 
 from . import candidate_check
+from .copy_cleanup import REMOVED_MESSAGE, copy_removed
 from .test_evidence import chosen_names, record
 
 
@@ -46,6 +47,8 @@ class CandidateTestsMixin:
             raise ValueError(
                 'テスト実行は完了した候補（needs_review / failed）だけに'
                 '対して行えます。現在の状態: %s' % row.get('status'))
+        if copy_removed(self.jobs.base, row['id']):
+            raise ValueError(REMOVED_MESSAGE)
         workspace = (row.get('request') or {}).get('workspace', 'self')
         profile = args.get('test_profile')
         if profile is not None and (
@@ -97,6 +100,9 @@ class CandidateTestsMixin:
     def start_tests(self, row, profile, tests, workspace, owner_id):
         """背景で動かし始める。許可と持ち主は、呼ぶ側が確かめてある。"""
         with self._test_lock:
+            # 確かめてから始めるまでの間に、写しが片づけられることがある。
+            if copy_removed(self.jobs.base, row['id']):
+                raise ValueError(REMOVED_MESSAGE)
             running = [r for r in self._test_runs.values()
                        if r['status'] == 'running']
             if len(running) >= 2:
@@ -124,6 +130,15 @@ class CandidateTestsMixin:
                 'note': 'テストを開始した。get_candidate_test_result で'
                         '結果を確認できる。画面を開いている間は完了通知'
                         'も表示される。'}
+
+    def claim_copy(self, job_id, begin):
+        """テストが動いていなければ begin を行う。写しの片づけで使う。"""
+        with self._test_lock:
+            if any(r['job_id'] == job_id and r['status'] == 'running'
+                   for r in self._test_runs.values()):
+                return False
+            begin()
+            return True
 
     def _test_thread(self, test_run_id, row, profile, tests=None):
         started = time.time()
