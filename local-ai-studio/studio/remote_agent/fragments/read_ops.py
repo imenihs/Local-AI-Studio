@@ -208,12 +208,16 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
                 "next_offset": None, "eof": True})
         total = path.stat().st_size
         digest = hashlib.sha256()
+        # 途中から読む場合も行番号を付けられるよう、手前の改行を数える。
+        start_line, left = 1, offset
         with path.open("rb") as stream:
             while True:
                 chunk = stream.read(65536)
                 if not chunk:
                     break
                 digest.update(chunk)
+                start_line += chunk[:left].count(b"\n")
+                left -= min(left, len(chunk))
             stream.seek(offset)
             raw = stream.read(limit)
         if b"\x00" in raw:
@@ -223,13 +227,13 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
         used = len(text.encode("utf-8"))
         end_offset = offset + used
         eof = end_offset >= total
-        start_line = None
         return result("read_file_page", "succeeded", exit_code=0,
                       file_hashes={rel: digest.hexdigest()},
                       data={"path": rel, "exists": True, "content": text,
                             "sha256": digest.hexdigest(),
                             "range_sha256": hashlib.sha256(raw[:used]).hexdigest(),
                             "total_bytes": total, "offset_bytes": offset,
+                            "start_line": start_line,
                             "end_offset": end_offset,
                             "next_offset": None if eof else end_offset,
                             "eof": eof,

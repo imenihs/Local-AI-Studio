@@ -28,8 +28,18 @@ try{
  await until(()=>!button.disabled,'enabled');assert(card.querySelector('pre').textContent.includes('two'),'content');
  await idle('first answer');await send('はい、実行して');await sleep(500);await idle('second answer');
  assert(document.querySelectorAll('.approvalCard').length===1,'one card');assert(await head()==='waiting','words must not push');
- button.click();await until(()=>card.textContent.includes('承認済み・実行した'),'executed');
+ card.querySelectorAll('input[type=radio]')[1].click();button.click();await until(()=>card.textContent.includes('承認済み・実行した'),'executed');
  await until(()=>q('#messages').textContent.includes('【実行通知】'),'notice');assert(await head()==='pushed','pushed');
+ // 「1時間まとめて」で、次の操作はカード無しで始まる。終わったことは1回だけ知らせる。
+ const notices=()=>document.querySelectorAll('.jobNotice').length,told=notices();
+ await fetch('/__commit');assert(await head()==='waiting','new commit');
+ await send('もう一度pushして');await sleep(500);await idle('range answer');
+ await until(()=>q('#messages').textContent.includes('承認カードなしで始まりました'),'range note');
+ await until(()=>notices()===told+1,'range notice');assert(await head()==='pushed','pushed again');
+ await sleep(11000);assert(notices()===told+1,'told once, got '+notices());
+ // 実行の記録が欄に出ることはあるが、押すボタンは出ない。
+ assert(![...document.querySelectorAll('.approvalCard button')].some(b=>b.textContent==='承認して実行'&&b.offsetParent),'nothing to press');
+ assert(!q('#messages').textContent.includes('succeeded'),'words in Japanese');
  log('E2E PASS');
 }catch(e){log('E2E FAIL '+e+' / '+q('#status').textContent+' '+q('#status').title);log(document.body.innerText.slice(-800))}
 await fetch('/__done',{method:'POST',body:lines.join('\n')});
@@ -47,6 +57,10 @@ class ChatApprovalEndToEndTest(unittest.TestCase):
         self.addCleanup(case.doCleanups)
         case.setUp()
         case.login('root', 'admin')
+        # main への push は「まとめて」にできないので、作業用のブランチで試す。
+        case.git('checkout', '-q', '-b', 'work')
+        case.git('push', '-q', 'origin', 'HEAD~1:refs/heads/work')
+        case.git('branch', '-q', '--set-upstream-to=origin/work')
 
         async def infer(h, model, messages, stream=False, **extra):
             if messages[-1]['role'] != 'tool' and extra.get('tools'):
@@ -55,16 +69,20 @@ class ChatApprovalEndToEndTest(unittest.TestCase):
                                  'arguments': {'confirm': True}}}]},
                     'done': False}
             else:
-                yield {'message': {'content': 'カードで決めてください。'},
+                yield {'message': {'content': '承認カードで決めてください。'},
                        'done': False}
             yield {'done': True, 'done_reason': 'stop'}
         case.m.infer = infer
 
         def head():
-            same = case.remote_head() == case.git('rev-parse', 'HEAD')
-            return 'pushed' if same else 'waiting'
+            sent = case.git('ls-remote', 'origin', 'refs/heads/work').split()[0]
+            return 'pushed' if sent == case.git('rev-parse', 'HEAD') else 'waiting'
+
+        def commit():
+            case.commit('three')
+            return 'ok'
         log = run_in_browser(self, browser, case.m.app, '/', DRIVE,
-                             {'/__head': head})
+                             {'/__head': head, '/__commit': commit})
         self.assertIn('E2E PASS', log, log)
         self.assertNotIn('ERR ', log)
 

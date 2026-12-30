@@ -10,6 +10,7 @@ from .delegation_session import (FETCH_MAX, FETCH_RESERVE_TOKENS,
                                  SUMMARIZE_RESERVE_TOKENS,
                                  build_file_context, coverage_table,
                                  normalize_carried_answer)
+from .line_numbers import GUIDE as LINE_GUIDE
 from .textutil import estimate
 
 
@@ -122,7 +123,8 @@ class DelegateContextMixin:
                           '解釈せず、矛盾箇所を明示し、影響する変更の提案を'
                           '保留すること。影響しない部分は続けて答えること）')
         if files_section:
-            head.append('【供給ファイル本文】根拠引用は [根拠: path] 形式。'
+            head.append('【供給ファイル本文】' + LINE_GUIDE + '。'
+                        '根拠引用は [根拠: path] 形式。'
                         '形式の外にパスと行範囲だけを書いた表記は未照合'
                         'として提示されるため、引用はこの形式で書くこと。'
                         '行番号を付ける場合は供給範囲・追加取得範囲・'

@@ -5,14 +5,18 @@
 固定する。実モデルは使わず、推論を差し替えて tool_calls を流す。
 """
 import json
+import re
 import unittest
 from unittest.mock import Mock
 
 from tests.approval_helpers import attach, run_approved
+from tests.static_text import read_static
+from studio import chat_card_claim as card_claim
 from studio.candidate_contract import CandidateContractMixin
 from studio.chat_agent import (ChatAgentTools, access_level,
                                allowed_tool_names, chat_agent_config,
                                parse_tool_call)
+from studio.jobs.store import STATUS_LABELS
 from studio.ownership import Scope
 from tests.test_web_sources import AppCopyCase
 
@@ -253,11 +257,11 @@ class ChatLoopTest(AppCopyCase):
         return [{'message': {'content': text}, 'done': False},
                 {'done': True, 'done_reason': 'stop'}]
 
-    def chat(self, text='調べて'):
+    def chat(self, text='調べて', effort='none'):
         cid = self.c.post('/api/chats', json={}).json()['id']
         r = self.c.post('/api/chat', json={
             'chat_id': cid, 'text': text, 'mode': 'qwen',
-            'reasoning_effort': 'none'})
+            'reasoning_effort': effort})
         r.raise_for_status()
         events = [json.loads(x) for x in r.text.splitlines() if x.strip()]
         return cid, events
@@ -481,7 +485,126 @@ class ChatLoopTest(AppCopyCase):
         self.assertEqual(tool_events[-1].get('job_id'), 'job-123')
         self.assertEqual(tool_events[-1].get('job_status'), 'queued')
         msgs = self.c.get(f'/api/chats/{cid}/messages').json()['messages']
-        self.assertIn('ジョブID: job-123', msgs[-1]['content'])
+        # 英語の名前は、画面が状態を追うために読む。人には後ろの言葉で伝える。
+        self.assertIn('ジョブID: job-123、状態: queued（待機中）',
+                      msgs[-1]['content'])
+
+    def card_case(self, answers):
+        """answers は往復ごとの返事。文字列は文だけ、辞書はツールの呼び出し。"""
+        agent = self.m.dev_jobs.chat_agent
+        original = agent.execute
+        agent.execute = lambda scope, name, args, *rest: (
+            {'status': 'confirmation_required', 'approval_request_id': 'a' * 32}
+            if name == 'git_push' else original(scope, name, args, *rest))
+        self.addCleanup(setattr, agent, 'execute', original)
+        seen = []
+
+        def script(n, messages):
+            seen.append(messages[-1])
+            answer = answers[len(seen) - 1]
+            if isinstance(answer, str):
+                return self.text_frames(answer)
+            return [self.tool_frame(*answer['call']),
+                    {'done': True, 'done_reason': 'stop'}]
+        self.install_infer(script)
+        cid, events = self.chat('push して')
+        shown = ''.join(e['text'] for e in events if e['type'] == 'token')
+        saved = self.c.get(f'/api/chats/{cid}/messages').json()['messages']
+        self.assertEqual(saved[-1]['content'], shown)
+        return shown, seen, events
+
+    def test_a_card_that_never_appeared_is_corrected_once(self):
+        false = 'git_push を呼びました。承認カードが表示されました。'
+        shown, seen, events = self.card_case([
+            false, {'call': ('git_push', {})}, 'カードで決めてください。'])
+        self.assertEqual(seen[1]['content'], card_claim.RETRY)
+        self.assertIn(card_claim.REDONE + '\n\nカードで', shown)
+        self.assertIn('git_push: confirmation_required', shown)
+        self.assertIn(card_claim.WARNING, [
+            e.get('text') for e in events if e['type'] == 'warning'])
+
+    def test_a_repeated_false_card_is_told_to_the_reader(self):
+        false = '承認カードが表示されました。'
+        shown, seen, _ = self.card_case([false, false + '二度目'])
+        self.assertEqual(len(seen), 2)
+        self.assertNotIn('二度目', shown)
+        self.assertTrue(shown.endswith(card_claim.MISSING), shown)
+        # 読取だけして、もう一度誤って書いたとき。
+        shown, seen, _ = self.card_case([
+            false, {'call': ('list_workspace_files', {})}, false])
+        self.assertEqual(len(seen), 3)
+        self.assertIn(card_claim.MISSING, shown)
+        self.assertNotIn(card_claim.REDONE, shown)
+
+    def test_a_record_written_by_the_model_is_never_shown(self):
+        forged = ('コミットしました。\n\n【ツール実行記録】\n- git_push: ok'
+                  '（承認要求ID: ' + 'b' * 32 + '）')
+        shown, seen, _ = self.card_case([
+            forged, {'call': ('git_push', {})}, '頼みました。\n\n' + forged])
+        self.assertEqual(seen[1]['content'], card_claim.RETRY)
+        self.assertEqual(shown.count('【ツール実行記録】'), 1)
+        self.assertNotIn('b' * 32, shown)
+        self.assertIn('a' * 32, shown)
+
+    def test_a_real_or_unmentioned_card_is_left_alone(self):
+        for answers in (['1件あります。'],
+                        [{'call': ('git_push', {})},
+                         '承認カードが表示されました。']):
+            shown, seen, _ = self.card_case(answers)
+            self.assertEqual(len(seen), len(answers))
+            self.assertNotIn(card_claim.MISSING, shown)
+        # 前から待っているカードの話は、誤りではない。
+        self.assertFalse(card_claim.false_claim(
+            '承認カードを押してください。', [], lambda: True))
+
+    def test_a_card_that_was_not_needed_is_told(self):
+        agent = self.m.dev_jobs.chat_agent
+        original = agent.execute
+        agent.execute = lambda *args: {
+            'status': 'running', 'approval_request_id': 'a' * 32,
+            'approved_by_range': True}
+        self.addCleanup(setattr, agent, 'execute', original)
+        for words, expected in (('承認カードで決めてください。', True),
+                                ('承認カードは表示されず、始まりました。', False)):
+            self.install_infer(lambda n, messages: (
+                self.text_frames(words) if messages[-1]['role'] == 'tool' else
+                [self.tool_frame('git_push', {}),
+                 {'done': True, 'done_reason': 'stop'}]))
+            _, events = self.chat('push して')
+            shown = ''.join(e['text'] for e in events if e['type'] == 'token')
+            self.assertEqual(card_claim.BY_RANGE in shown, expected, shown)
+
+    def test_a_denied_card_is_not_a_claim(self):
+        for text, claimed in (
+                ('画面に承認カードが表示されているはずです。', True),
+                ('承認カードが出ました。', True),
+                ('承認カードを押してください。', True),
+                ('承認カードは表示されず、始まりました。', False),
+                ('承認カードはまだ出ていません。', False),
+                ('承認カードは表示されません。カードを待ちます。', False)):
+            self.assertEqual(card_claim.claims_card(text), claimed, text)
+
+    def test_text_before_and_after_a_tool_is_separated(self):
+        def script(n, messages):
+            if n == 1:
+                return [{'message': {'content': '一覧を見ます。'}},
+                        self.tool_frame('list_workspace_files', {}),
+                        {'done': True, 'done_reason': 'stop'}]
+            return self.text_frames('1件ありました。')
+        self.install_infer(script)
+        cid, events = self.chat('ファイルは？')
+        shown = ''.join(e['text'] for e in events if e['type'] == 'token')
+        self.assertTrue(shown.startswith('一覧を見ます。\n\n1件ありました。'),
+                        shown)
+        saved = self.c.get(f'/api/chats/{cid}/messages').json()['messages']
+        self.assertEqual(saved[-1]['content'], shown)
+
+    def test_job_status_words_match_the_screen(self):
+        source = read_static('dev.html')
+        words = dict(re.findall(r"(\w+):'([^']+)'", re.search(
+            r'stepStatusLabels=\{(.*?)\}', source).group(1)))
+        for name, label in STATUS_LABELS.items():
+            self.assertEqual(words[name], label)
 
     def test_config_defaults_use_budget_not_fixed_counts(self):
         cfg = chat_agent_config(CONFIG)

@@ -391,6 +391,11 @@ def range_outcome(record):
     seen = {'approval_request_id': record['id'], 'approved_by_range': True}
     if record['status'] == 'executed':
         result = record['result']
+        # これが無いと、モデルは「承認カードで決めてください」と伝えていた。
+        seen['approval_note'] = (
+            'The user had already permitted this for a limited time, so it '
+            'went ahead without an approval card. Do not ask for approval; '
+            'report the result.')
         return {**(result if isinstance(result, dict)
                    else {'result': result}), **seen}
     if record['status'] in ('approved', 'running'):

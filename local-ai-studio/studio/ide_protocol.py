@@ -17,7 +17,7 @@ def ide_cost(value):
     return estimate(str(value))
 
 # メッセージ・ツール定義・スキーマ・画像を分けて数え、予算不足時の内訳表示に使える形にする。
-# 画像は実寸でなく固定費として見積もる（過小評価より安全側）。
+# 画像は固定費として見積もる。モデルごとの実寸は engine_inference が vision_input で数え直す。
 def context_cost(messages,tools=None,format_schema=None):
     return {'messages':sum(ide_cost({k:v for k,v in m.items() if k!='images'})+12 for m in messages)+32,
             'tools':ide_cost(tools) if tools else 0,'schema':ide_cost(format_schema),

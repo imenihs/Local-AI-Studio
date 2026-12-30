@@ -163,7 +163,7 @@ class ChatUxTest(unittest.TestCase):
         # ジョブ/テスト/実行の完了通知は live region で読み上げられ、
         # 状態は生の英語値だけで出さない（タスクN）。
         run = self.js
-        self.assertIn("function notifyChat(text)", run)
+        self.assertIn("function notifyChat(text,id)", run)
         self.assertIn("el.setAttribute('aria-live','polite')", run)
         self.assertIn("function chatRunLabel(status)", run)
         for marker in ("notifyChat('【ジョブ通知】",

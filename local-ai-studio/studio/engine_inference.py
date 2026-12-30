@@ -5,6 +5,7 @@
 接続、ストリーム検品、クラウド送信、専門モデル呼び出しの土台を
 S へ載せる install だけを提供する。
 """
+import asyncio
 import json
 
 import httpx
@@ -14,12 +15,14 @@ from .delegation import (count_inference_frame, finish_inference_attempt,
                          record_partial_answer, record_phase,
                          record_thinking, reset_partial_answer,
                          start_inference_attempt)
+from .gpu_fit import LayerFit
 from .ide_protocol import context_cost
 from .inference import native_chat
 from .ollama_servers import OllamaServers
 from .runtime import Incomplete, URL
 from .schemas import Policy
 from .telemetry import current as development_trace
+from .vision_input import for_model, images_cost
 from .web_sources import sources_for as web_sources_for
 
 
@@ -33,8 +36,15 @@ def install(S):
     def context_ceiling(model):
         return _context_ceiling(S.CONFIG,model)
 
+    # 画像は、このモデルへ渡す大きさで数える（AC-01）。
+    def cost_for(model):
+        tag=(S.CONFIG.get('models') or {}).get(model)
+        def cost(messages,tools=None,format_schema=None):
+            return {**context_cost(messages,tools,format_schema),'images':images_cost(messages,tag)}
+        return cost
+
     def policy_for(model,messages,stage='answer',request=None,attempt=0,tools=None,generation_cap=None,format_schema=None,fit_generation=False):
-        return _context_plan(S.CONFIG,model,messages,stage,request or Policy(),context_cost,attempt,tools,generation_cap,format_schema,fit_generation)
+        return _context_plan(S.CONFIG,model,messages,stage,request or Policy(),cost_for(model),attempt,tools,generation_cap,format_schema,fit_generation)
 
     # reasoning_effort を thinking 有無／予算へ変換する。明示指定があれば上書きせず、未知の値は黙って無視せずエラーにする。
     def request_policy(p):
@@ -49,6 +59,14 @@ def install(S):
 
     S.SERVERS=OllamaServers(S.CONFIG,URL)  # Qwen runs on its own q8_0-KV Ollama (config.json ollama_servers)
 
+    S.LAYER_FIT=LayerFit(S.CONFIG)  # ほかのアプリが使う分をよけて層数を決める（§116）
+
+    async def fit_layers(h,model,plan):
+        tag=(S.CONFIG.get('models') or {}).get(model)
+        if S.LAYER_FIT.rule(model,tag) is None:return plan
+        layers=await S.LAYER_FIT.choose(h,S.SERVERS.url_for(model),model,tag,plan['options']['num_ctx'])
+        return plan if layers is None else {**plan,'options':{**plan['options'],'num_gpu':layers}}
+
     # モデルごとの Ollama へ振り分ける。送信前に make_room で必要な VRAM を空ける。
     async def infer(h,model,messages,stream=False,**extra):
         await S.SERVERS.make_room(h,model)
@@ -62,12 +80,16 @@ def install(S):
         # Retry only before user-visible answer content or tool calls have escaped.
         request=request or Policy()
         last_length=None
+        # 小さい画像は、読み間違えない大きさに拡大した写しを渡す（AC-01）。
+        if any(m.get('images') for m in messages):
+            messages=await asyncio.to_thread(for_model,messages,(S.CONFIG.get('models') or {}).get(model))
         for attempt in range(3 if request.auto_retry else 1):
             try:plan=resolved_plan if resolved_plan is not None else S.policy_for(model,messages,stage,request,attempt,extra.get('tools'),generation_cap,extra.get('format'))
             except ValueError:
                 if allow_length and last_length is not None:
                     yield last_length;return
                 raise
+            plan=await fit_layers(h,model,plan)
             opts={k:v for k,v in plan.items() if k in ('options','think','keep_alive')}
             if model not in S.CONFIG.get('thinking_models',['qwen','gemma']):opts.pop('think',None)
             trace=development_trace.get()
@@ -156,7 +178,7 @@ def install(S):
                     current=current.model_copy(update={'thinking':False,'thinking_budget':0})
                 else:
                     cap=min(S.context_ceiling(model),current.num_ctx or 131072)
-                    available=cap-sum(context_cost(fitted,tools).values())-256
+                    available=cap-sum(cost_for(model)(fitted,tools).values())-256
                     if available<512 and stage=='integration':
                         # Only shorten the generated reference, never the original user request or rules.
                         from .textutil import fit_text, estimate

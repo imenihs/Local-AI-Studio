@@ -212,6 +212,12 @@ class JobWorkspaceMixin:
         root=self.workspace_root(workspace)
         if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source reading disabled; enable locally')
         path=source_path(root,name)
+        if not path.is_file():
+            # フォルダ名を落とした指定が多い。探し直さずに済むよう、読める中から
+            # 同じ名前の場所を返す（読ませないファイルの名前は出さない）。
+            last=name.rsplit('/',1)[-1].lower()
+            same=[n for n in self._all_workspace_files(root)[0] if n.rsplit('/',1)[-1].lower()==last][:5]
+            if same:raise ValueError('File not found: '+name+' (a file with this name exists in this workspace at: '+', '.join(same)+' — read that path)')
         require_editable_file(path,name)
         start,end=line_range(start,end)
         lines=path.read_text(encoding='utf-8').splitlines(keepends=True)

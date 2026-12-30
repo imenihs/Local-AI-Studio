@@ -325,7 +325,8 @@ ide_api.install(S)
 
 # 開発管理 API（候補ジョブ・開発計画など）。専門モデル呼び出しと計測プローブを渡す。
 dev_jobs = install_v071(app, db, BASE, CONFIG, S.ask_specialist,
-                        S.SERVERS.urls(), S.benchmark_probe, lock)
+                        S.SERVERS.urls(), S.benchmark_probe, lock,
+                        layer_fit=S.LAYER_FIT.status)
 S.dev_jobs = dev_jobs
 
 # モデル更新確認・ワンクリック更新（担当F）。対象は config 定義済み

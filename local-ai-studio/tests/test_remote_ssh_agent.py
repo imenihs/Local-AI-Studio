@@ -159,6 +159,10 @@ class RemoteAgentEndToEndTest(unittest.TestCase):
         page2 = ex.read_file_page(
             'big.py', offset_bytes=page1.data['next_offset'],
             limit_bytes=100000 if False else 65536)
+        # 途中から読んでも、実際の行番号が分かる（§115）。
+        self.assertEqual(page1.data['start_line'], 1)
+        self.assertEqual(page2.data['start_line'],
+                         1 + page1.data['content'].count(chr(10)))
         self.assertTrue(page2.data['eof'])
         self.assertIsNone(page2.data['next_offset'])
         found = ex.search_text(['target_word'], max_hits=10)

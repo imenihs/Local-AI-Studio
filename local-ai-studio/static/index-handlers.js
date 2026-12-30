@@ -309,6 +309,7 @@ function vramSummaryText(x){
         if(x.loaded_models.length)for(const m of x.loaded_models)lines.push('読込中: '+m.name+(m.ps_report_incomplete?'（VRAM 不明: Ollama の報告が不完全。実使用量は上の VRAM使用を参照）':m.size_vram!=null?'（VRAM '+Math.round(m.size_vram/1048576)+' MiB）':'')+(m.context_length?'、コンテキスト '+m.context_length:''));
         else lines.push('読込中モデル: なし');
     }else lines.push('読込中モデル: 不明（取得失敗）');
+    for(const m of Array.isArray(x&&x.reduced_models)?x.reduced_models:[])lines.push('速さ: '+m.model+' は、画面表示・他のアプリの使用分（'+m.others_mib+' MiB）をよけて動かしています。GPUを使うアプリを閉じ、5分おいてから使うと速くなります');
     if(x&&x.errors&&x.errors.length)lines.push('エラー: '+x.errors.join(' / '));
     if(x&&x.measured_at)lines.push('測定時刻: '+new Date(x.measured_at*1000).toLocaleTimeString());
     return lines.join('\n');

@@ -22,7 +22,7 @@ window.fetch=async(url,opts={})=>{
  if(/outcome$/.test(path)){sent.push(JSON.parse(opts.body));outcomes.push({outcome:'partial',reason:'<u>根拠</u>',at:now});return reply(200,{})}
  if(/cancel$/.test(path)){rows[0]={...rows[0],status:'cancelled',elapsed_seconds:201};return reply(200,{session_id:'r1',status:'cancelled',cancelled:true})}
  const id=/delegations\/(\w+)$/.exec(path)?.[1];
- if(id){const r=rows.find(x=>x.session_id===id);return reply(200,{...r,goal:'目的 '+id,outcomes:id==='d1'?outcomes:[],acceptance:null,answer:'',partial_answer:'<i>途中</i>',error:null,failure_code:id==='d1'?'deadline_exceeded':r.status==='cancelled'?'cancelled_by_caller':null,unconfirmed:id==='d1'?['a.py: 未確認申告']:[],files:[{path:'a.py',range:null,supplied:true,truncated:true}]})}
+ if(id){const r=rows.find(x=>x.session_id===id);return reply(200,{...r,goal:'目的 '+id,prompt:id==='d1'?'<b>今回</b>の文':'目的 '+id,outcomes:id==='d1'?outcomes:[],acceptance:null,answer:'',partial_answer:'<i>途中</i>',error:null,failure_code:id==='d1'?'deadline_exceeded':r.status==='cancelled'?'cancelled_by_caller':null,unconfirmed:id==='d1'?['a.py: 未確認申告']:[],files:[{path:'a.py',range:null,supplied:true,truncated:true}]})}
  return reply(200,{sessions:rows,total:12});
 };
 """
@@ -42,6 +42,7 @@ CHECK = r"""
  assert(!el('moreDelegations').hidden,'more rows exist');
  second.open=true;await tick(200);
  assert(second.textContent.includes('決めた時間内に終わりませんでした。 途中までの回答です。'),'reason '+second.textContent);
+ assert(second.textContent.includes('この回の依頼<b>今回</b>の文'),'what this turn asked');
  assert(second.textContent.includes('a.py（一部だけ）')&&second.textContent.includes('a.py: 未確認申告'),'files');
  assert(second.querySelector('pre').textContent==='<i>途中</i>'&&!second.querySelector('i'),'answer is not HTML');
  assert(document.documentElement.scrollWidth<=innerWidth,'fits the window');

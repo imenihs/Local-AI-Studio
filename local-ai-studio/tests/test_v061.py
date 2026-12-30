@@ -2,10 +2,11 @@ import importlib.util,sys,tempfile,shutil,unittest,json,asyncio,sqlite3
 from contextlib import closing
 from pathlib import Path
 from fastapi.testclient import TestClient
+from tests.temp_dir import TempDir
 
 class TestV061(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory(); self.base=Path(self.tmp.name)
+        self.tmp=TempDir(); self.base=Path(self.tmp.name)
         for name in ('app.py','config.json'):shutil.copy(Path(__file__).parents[1]/name,self.base/name)
         with closing(sqlite3.connect(self.base/'chats.sqlite3')) as db:
             db.execute('CREATE TABLE chats(id TEXT PRIMARY KEY,title TEXT,updated TEXT DEFAULT CURRENT_TIMESTAMP)')

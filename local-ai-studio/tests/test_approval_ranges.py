@@ -310,6 +310,7 @@ class ChatRangeTest(unittest.TestCase):
         self.assertEqual(len(self.jobs.submitted), 1)
         settled = asyncio.run(self.tools.settle(self.who, result, 30))
         self.assertEqual(settled['id'], 'new-job')
+        self.assertIn('without an approval card', settled['approval_note'])
         self.assertEqual([p['goal'] for p, _ in self.jobs.submitted],
                          ['one', 'two'])
         self.assertEqual(self.ask('three', 'chat-2')['status'],

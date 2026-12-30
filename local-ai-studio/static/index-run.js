@@ -159,6 +159,8 @@ async function runChat(v,open,text){
         updateSendButton();
         $('stop').disabled=true;$('stop').title='生成中のみ停止できます';
         finishWatch();
+        // カード無しで始まった操作（まとめての許可）も、ここで監視に入れる。
+        scanChatJobIds();
     }
 }
 // 監視を止めるだけ。サーバ側の生成は継続し、回答は保存される。
@@ -245,10 +247,14 @@ const watchedChatJobs=new Map(),watchedChatTests=new Map(),watchedChatExecutions
 let chatJobPollTimer=null,chatJobPolling=false,chatJobPollFailures=0,chatJobPollFailureNotified=false;
 const chatJobLabels={needs_review:'承認待ちになりました',failed:'失敗しました',cancelled:'中止されました',interrupted:'中断しました',running:'実行中です'};
 // テスト・実行系・検証の状態も生の英語値だけで出さず日本語化する（未知値は生値を残す）。
-const chatRunLabels={completed:'完了しました',passed:'合格しました',pass:'合格',failed:'失敗しました',fail:'不合格',cancelled:'中止されました',timeout:'時間上限を超えました',error:'エラーになりました',skipped:'未実行です',not_run:'未実行です',partial:'一部だけ確認しました',time_limit:'時間の上限で止まりました',refused:'実行できませんでした',interrupted:'Studioが止まったため中断しました',unknown:'結果は不明です'};
+const chatRunLabels={completed:'完了しました',succeeded:'成功しました',passed:'合格しました',pass:'合格',failed:'失敗しました',fail:'不合格',cancelled:'中止されました',timeout:'時間上限を超えました',error:'エラーになりました',skipped:'未実行です',not_run:'未実行です',partial:'一部だけ確認しました',time_limit:'時間の上限で止まりました',refused:'実行できませんでした',interrupted:'Studioが止まったため中断しました',unknown:'結果は不明です'};
 function chatRunLabel(status){return chatRunLabels[status]||status}
 // 完了通知は通常の発言と違い、スクリーンリーダーにも届くよう live region にする。
-function notifyChat(text){const el=msg('assistant',text);el.classList.add('jobNotice');el.setAttribute('role','status');el.setAttribute('aria-live','polite');return el}
+// id を付けた通知は1件につき1回だけ出す。記録の文は「状態: running」の
+// まま画面に残るため、印が無いと、次の走査で拾い直して5秒ごとに通知が増える。
+const chatNoticeUnavailable=new Set();
+function chatNoticeTold(id){return chatNoticeUnavailable.has(id)||!!$('messages')?.querySelector?.('[data-notice="'+id+'"]')}
+function notifyChat(text,id){const el=msg('assistant',text);if(id)el.dataset.notice=id;el.classList.add('jobNotice');el.setAttribute('role','status');el.setAttribute('aria-live','polite');return el}
 function watchChatJob(id,status){
     if(!id||watchedChatJobs.has(id))return;
     watchedChatJobs.set(id,status||null);startChatJobPolling();
@@ -264,10 +270,13 @@ function watchChatExecution(id,status){
 function scanChatJobIds(){
     const text=$('messages')?.textContent||'';
     for(const m of text.matchAll(/ジョブID: ([0-9a-f]{32})、状態: ([a-z_]+)/g)){
-        if(m[2]==='queued'||m[2]==='running')watchChatJob(m[1],m[2]);
+        if((m[2]==='queued'||m[2]==='running')&&!chatNoticeTold(m[1]))watchChatJob(m[1],m[2]);
     }
-    for(const m of text.matchAll(/実行ID: ([0-9a-f]{32})、状態: ([a-z_]+)/g)){
-        if(m[2]==='running')watchChatExecution(m[1],m[2]);
+    for(const m of text.matchAll(/テスト実行ID: ([0-9a-f]{32})、状態: ([a-z_]+)/g)){
+        if(m[2]==='running'&&!chatNoticeTold(m[1]))watchChatTest(m[1],m[2]);
+    }
+    for(const m of text.matchAll(/(?<!テスト)実行ID: ([0-9a-f]{32})、状態: ([a-z_]+)/g)){
+        if(m[2]==='running'&&!chatNoticeTold(m[1]))watchChatExecution(m[1],m[2]);
     }
 }
 function startChatJobPolling(){
@@ -327,11 +336,11 @@ async function pollChatJobs(){
         if(before===job.status&&!promoted)continue;
         const verification=job.verification?`検証: ${chatRunLabel(job.verification.status)}（回帰: ${job.verification.regressions?.status?chatRunLabel(job.verification.regressions.status):'—'}）`:'';
         const changed=job.changed_files?.length?'変更: '+job.changed_files.join(', '):'';
-        notifyChat('【ジョブ通知】ジョブ '+job.id.slice(0,8)+' が'+(promoted?'正式反映済みです':(chatJobLabels[job.status]||job.status))+'。'+[changed,verification,job.error?'エラー: '+job.error:''].filter(Boolean).join(' ')+' 差分・詳細は「差分を見せて」と聞くか開発画面で確認できます。');
+        notifyChat('【ジョブ通知】ジョブ '+job.id.slice(0,8)+' が'+(promoted?'正式反映済みです':(chatJobLabels[job.status]||job.status))+'。'+[changed,verification,job.error?'エラー: '+job.error:''].filter(Boolean).join(' ')+' 差分・詳細は「差分を見せて」と聞くか開発画面で確認できます。',job.id);
     }
-    // 権限外・未知で返らなかった監視対象は溜め込まない。
+    // 権限外・未知で返らなかった監視対象は溜め込まず、拾い直しもしない。
     if(data.jobs)for(const id of [...watchedChatJobs.keys()]){
-        if(!data.jobs.some(j=>j.id===id))watchedChatJobs.delete(id);
+        if(!data.jobs.some(j=>j.id===id)){watchedChatJobs.delete(id);chatNoticeUnavailable.add(id)}
     }
     for(const run of data.test_runs||[]){
         const before=watchedChatTests.get(run.test_run_id);
@@ -340,10 +349,10 @@ async function pollChatJobs(){
         watchedChatTests.delete(run.test_run_id);
         if(before===run.status)continue;
         const result=run.result||{};
-        notifyChat('【テスト通知】テスト実行 '+run.test_run_id.slice(0,8)+'（ジョブ '+String(run.id||'').slice(0,8)+'）: '+chatRunLabel(run.status)+(result.test_count!=null?'（'+result.test_count+'件）':'')+(result.detail?' '+result.detail:''));
+        notifyChat('【テスト通知】テスト実行 '+run.test_run_id.slice(0,8)+'（ジョブ '+String(run.id||'').slice(0,8)+'）: '+chatRunLabel(run.status)+(result.test_count!=null?'（'+result.test_count+'件）':'')+(result.detail?' '+result.detail:''),run.test_run_id);
     }
     if(data.test_runs)for(const id of [...watchedChatTests.keys()]){
-        if(!data.test_runs.some(r=>r.test_run_id===id))watchedChatTests.delete(id);
+        if(!data.test_runs.some(r=>r.test_run_id===id)){watchedChatTests.delete(id);chatNoticeUnavailable.add(id)}
     }
     for(const run of data.executions||[]){
         const before=watchedChatExecutions.get(run.execution_id);
@@ -352,12 +361,10 @@ async function pollChatJobs(){
         watchedChatExecutions.delete(run.execution_id);
         if(before===run.status)continue;
         const detail=run.error||run.result?.error_message||run.result?.error||'';
-        notifyChat('【実行通知】'+(run.label||run.kind||'実行系')+'（実行ID '+run.execution_id.slice(0,8)+'）: '+chatRunLabel(run.status)+(detail?' '+detail:'')+(run.audit_error?' 監査記録エラー: '+run.audit_error:''));
+        notifyChat('【実行通知】'+(run.label||run.kind||'実行系')+'（実行ID '+run.execution_id.slice(0,8)+'）: '+chatRunLabel(run.status)+(detail?' '+detail:'')+(run.audit_error?' 監査記録エラー: '+run.audit_error:''),run.execution_id);
     }
     if(data.executions)for(const id of [...watchedChatExecutions.keys()]){
-        if(!data.executions.some(r=>r.execution_id===id))watchedChatExecutions.delete(id);
+        if(!data.executions.some(r=>r.execution_id===id)){watchedChatExecutions.delete(id);chatNoticeUnavailable.add(id)}
     }
     }finally{chatJobPolling=false}
 }
-// 履歴表示直後から実行中ジョブを拾えるよう、起動後にも一度走査する。
-setTimeout(()=>{scanChatJobIds()},3000);

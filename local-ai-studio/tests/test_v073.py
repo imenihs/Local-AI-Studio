@@ -4,6 +4,7 @@ from pathlib import Path
 from contextlib import closing
 from unittest.mock import patch, AsyncMock
 from fastapi.testclient import TestClient
+from tests.temp_dir import TempDir
 from studio.context import plan, ceiling
 from studio.vram_policy import select_verified_context
 from studio.telemetry import Events, Trace, current, redact
@@ -15,7 +16,7 @@ import release_guard
 
 class TestIntegrated(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.base=Path(self.tmp.name);src=Path(__file__).parents[1]
+        self.tmp=TempDir();self.base=Path(self.tmp.name);src=Path(__file__).parents[1]
         for f in ('app.py','config.json'):shutil.copy2(src/f,self.base/f)
         (self.base/'sample.py').write_text('def value():\n    return 1\n',encoding='utf-8')
         spec=importlib.util.spec_from_file_location('v073_test_'+str(time.time_ns()),self.base/'app.py');self.m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=self.m;spec.loader.exec_module(self.m)

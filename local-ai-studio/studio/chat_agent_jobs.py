@@ -57,7 +57,8 @@ class JobSubmitMixin:
             payload, owner_id=owner_id, rules_for=self._rules_for(scope, turn))
         return {**result, 'workspace': workspace,
                 'parent_job_id': parent_id,
-                'note': '候補ジョブを投入した。完了後は get_development_job / '
+                'note': '候補ジョブを投入した。いまは作っている途中で、承認待ちでは'
+                        'ない。完了後は get_development_job / '
                         'get_development_diff で状態と差分を確認できる。'
                         '正式反映は承認が必要で、このツールでは行わない。'
                         + self._how_to_check(result.get('id'))}

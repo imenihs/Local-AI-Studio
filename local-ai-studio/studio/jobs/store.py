@@ -45,6 +45,15 @@ CATEGORY_LABELS={'awaiting_review':'承認待ち（真）','integrated':'統合�
                  'outdated':'古い候補（反映不可）','rejected':'却下済み',
                  'recovery_required':'要復旧（反映が途中）',
                  'active':'実行中・待機','failed':'失敗','closed':'中止・中断'}
+# 状態の名前。画面（dev-core.js の stepStatusLabels）と同じ言葉にする。
+STATUS_LABELS={'queued':'待機中','running':'実行中','completed':'完了','needs_review':'承認待ち',
+               'failed':'失敗','cancelled':'中止','interrupted':'中断','timeout':'時間上限超過'}
+
+def status_text(status):
+    """チャットの記録に残す状態。英語の名前は、画面が状態を追うために残す。"""
+    label=STATUS_LABELS.get(status)
+    return f'{status}（{label}）' if label else str(status)
+
 # 対応不要・破棄可として表示してよい分類。削除機能は作らず表示のみ。
 DISPOSABLE_CATEGORIES=('integrated','rejected','failed','closed')
 # needs_review の内訳を示す疑似状態。状態の絞り込みにも使う。

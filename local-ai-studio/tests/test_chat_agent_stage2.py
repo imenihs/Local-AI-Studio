@@ -498,15 +498,15 @@ class ChatLoopStage2Test(AppCopyCase):
         def script(n, messages):
             # 1ターン目: 承認要求だけ。2ターン目: 言葉で承認しても
             # 反映されない。前ジョブ要約が system に入ることも確認する。
+            # ジョブIDは、サーバーが書く記録から次のターンへ渡る（§117）。
             if n == 1:
-                return [self.tool_frame('approve_candidate_job',
+                return [self.tool_frame('get_development_job',
+                                        {'id': job_id}),
+                        self.tool_frame('approve_candidate_job',
                                         {'id': job_id}),
                         {'done': True, 'done_reason': 'stop'}]
             if n == 2:
-                return self.text_frames(
-                    '差分要約です。承認しますか？'
-                    '\n\n【ツール実行記録】\n- submit_development_job: ok'
-                    f'（ジョブID: {job_id}、状態: needs_review）')
+                return self.text_frames('差分要約です。承認しますか？')
             if n == 3:
                 system = '\n'.join(m.get('content', '') for m in messages
                                    if m.get('role') == 'system')

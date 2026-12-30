@@ -207,6 +207,8 @@ def start_inference_attempt(sink, attempt, plan):
         'attempt': int(attempt) + 1,
         'num_predict': options.get('num_predict'),
         'num_ctx': options.get('num_ctx'),
+        # ほかのアプリをよけて減らした層数。None は Ollama に任せた（§116）。
+        'gpu_layers': options.get('num_gpu'),
         'think': bool(plan.get('think')),
         'finish': 'running',
         'thinking_frames': 0,

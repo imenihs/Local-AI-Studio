@@ -106,7 +106,30 @@
     "min_free_mib": 256,
     "measurement_max_age_seconds": 2592000,
     "min_generation_tps": 0.0,
-    "benchmark_timeout_seconds": 300
+    "benchmark_timeout_seconds": 300,
+    "layer_fit": {
+      "qwen": {
+        "tag": "qwen3.5:9b",
+        "auto_mib": 6523,
+        "layer_mib": 135,
+        "fixed_mib": 1400,
+        "max_layers": 32
+      },
+      "gemma": {
+        "tag": "gemma4:12b",
+        "auto_mib": 6972,
+        "layer_mib": 142,
+        "fixed_mib": 1700,
+        "max_layers": 48
+      },
+      "mellum": {
+        "tag": "hf.co/JetBrains/Mellum2.1-12B-A2.5B-Instruct-GGUF:Q4_K_M",
+        "auto_mib": 6293,
+        "layer_mib": 265,
+        "fixed_mib": 600,
+        "max_layers": 28
+      }
+    }
   },
   "auto_delegate": {
     "enabled": true

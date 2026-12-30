@@ -95,6 +95,9 @@ class DelegateQueriesMixin:
             'workspace': manifest.get('workspace'),
             'goal': str(manifest.get('purpose') or found.get('prompt')
                         or '')[:2000],
+            # 続きを頼むと、目的（purpose）は元のまま。その回に頼んだ文も出す。
+            'prompt': (str(found.get('prompt') or '')[:2000]
+                       if manifest.get('purpose') else None),
             'acceptance': work.get('acceptance'),
             # 採否は、頼んだ人が決めたこと。状態（status）とは別に出す（§41）。
             'outcomes': [{key: row.get(key) for key in (

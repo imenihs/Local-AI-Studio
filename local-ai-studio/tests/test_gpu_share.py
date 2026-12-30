@@ -7,7 +7,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from studio import gpu_share, vram
+from studio import gpu_fit, gpu_share, vram
 from studio.delegation import (finish_inference_attempt,
                                start_inference_attempt,
                                take_inference_attempts)
@@ -87,7 +87,7 @@ class VramBreakdownTest(unittest.TestCase):
         async def spawn(*args, **kwargs):
             return Proc()
         with patch.object(vram, 'ollama_vram_mib', return_value=ollama_mib), \
-                patch.object(vram.shutil, 'which', return_value='nvidia-smi'), \
+                patch.object(gpu_fit.shutil, 'which', return_value='nvidia-smi'), \
                 patch.object(asyncio, 'create_subprocess_exec', spawn):
             return asyncio.run(vram.measure([]))['gpu']
 

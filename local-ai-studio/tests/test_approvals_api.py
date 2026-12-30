@@ -170,6 +170,17 @@ class ApprovalEntryTest(unittest.TestCase):
                          'invalidated')
         self.assertEqual(self.remote_head(), before)
 
+    def test_operation_disabled_by_settings_makes_no_request(self):
+        # 設定で止めてある操作は、承認を求めずに断る（MCP・画面・チャット）。
+        self.grant('git.commit')
+        admin = self.login('root', 'admin')
+        args = {'workspace': 'project', 'paths': ['a.txt'], 'message': 'x'}
+        error, body = self.call('git_commit', args)
+        self.assertTrue(error, body)
+        self.assertGreaterEqual(admin.post(
+            '/api/v1/dev/git/commit', json=args).status_code, 400)
+        self.assertEqual(admin.get(URL).json(), {'requests': []})
+
     def test_failed_run_is_reported_and_stays_readable(self):
         self.grant('git.push')
         self.call('git_push')

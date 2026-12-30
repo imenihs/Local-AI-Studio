@@ -5,6 +5,7 @@
 """Evidence citation, coverage and fetch-request format validation."""
 import json, re
 
+from .line_numbers import plain_lines
 from .textutil import fit_text
 
 
@@ -268,7 +269,9 @@ def summarize_fetched_section(section, token_budget=400):
         title = f'{path} ({m.group(2)}-{m.group(3)}行)'
     else:
         path, start, title = '', 1, header.strip('- ')[:80]
-    outline = _outline('\n'.join(lines[1:]), start, max_entries=60,
+    # 渡した本文には行番号が付いている。索引は元の行から作る（§115）。
+    body = ''.join(section.splitlines(keepends=True)[1:])
+    outline = _outline(plain_lines(body), start, max_entries=60,
                        path=path)
     body = ['【要約（原文ではない）】' + title]
     if outline:

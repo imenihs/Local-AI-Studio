@@ -3,6 +3,7 @@ import asyncio, importlib.util, json, os, shutil, sqlite3, tempfile, time, unitt
 from pathlib import Path
 from unittest.mock import patch, AsyncMock
 from fastapi.testclient import TestClient
+from tests.temp_dir import TempDir
 from studio.delegation import apply_edits,model_for
 from studio.jobs import safe_name
 from studio.verification import verify_text
@@ -11,7 +12,7 @@ import release_guard
 
 class TestV071(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();self.base=Path(self.tmp.name);src=Path(__file__).parents[1]
+        self.tmp=TempDir();self.base=Path(self.tmp.name);src=Path(__file__).parents[1]
         for f in ('app.py','config.json'):shutil.copy2(src/f,self.base/f)
         self.source=self.base/'sample.py';self.source.write_text('def value():\n    return 1\n',encoding='utf-8')
         spec=importlib.util.spec_from_file_location('v071_test_'+str(time.time_ns()),self.base/'app.py');self.m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=self.m;spec.loader.exec_module(self.m)

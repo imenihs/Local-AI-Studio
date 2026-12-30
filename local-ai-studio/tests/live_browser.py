@@ -84,6 +84,11 @@ def run_in_browser(case, browser, app, page, drive, replies=None,
         finished = done.wait(timeout)
     finally:
         process.terminate()
-        process.wait(10)
+        try:
+            process.wait(10)
+        except subprocess.TimeoutExpired:
+            # PC が重いと、10秒では終わらない。結果は受け取っているので、止めて進む。
+            process.kill()
+            process.wait(30)
     case.assertTrue(finished, 'ブラウザから結果が返らない')
     return result['log']

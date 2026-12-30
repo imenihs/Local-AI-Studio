@@ -12,7 +12,7 @@ from contextlib import closing
 from pathlib import Path
 from unittest import mock
 
-from studio import vram
+from studio import gpu_fit, vram
 from studio.jobs import Jobs
 from studio.storage import open_db
 from studio.test_runner import select_related_tests
@@ -143,7 +143,7 @@ class VramMeasureParallelTest(unittest.TestCase):
 
         async def run():
             with mock.patch.object(vram.httpx, 'AsyncClient', Client), \
-                    mock.patch.object(vram.shutil, 'which',
+                    mock.patch.object(gpu_fit.shutil, 'which',
                                       return_value='nvidia-smi'), \
                     mock.patch.object(vram, 'ollama_vram_mib', return_value=1), \
                     mock.patch('studio.vram.asyncio.create_subprocess_exec',
@@ -177,7 +177,7 @@ class VramMeasureParallelTest(unittest.TestCase):
 
         async def run():
             with mock.patch.object(vram.httpx, 'AsyncClient', Client), \
-                    mock.patch.object(vram.shutil, 'which',
+                    mock.patch.object(gpu_fit.shutil, 'which',
                                       return_value=None):
                 return await vram.measure('http://a')
 

@@ -43,6 +43,8 @@ class ModelSelectionUiTest(unittest.TestCase):
         js = read_static('index.js')
         self.assertIn("function vramSummaryText(x)", js)
         self.assertIn("VRAM使用: ", js)
+        # 層を減らして動かしているときは、速くする方法を出す（§116）。
+        self.assertIn("GPUを使うアプリを閉じ、5分おいてから使うと速くなります", js)
         self.assertIn("読込中モデル: 不明（取得失敗）", js)
         self.assertIn("function benchmarkSummaryText(x)", js)
         self.assertIn("VRAMピーク: ", js)

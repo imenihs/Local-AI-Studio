@@ -61,6 +61,8 @@ from . import candidate_check
 from .candidate_contract import CHAT
 from .edit_mismatch import EditMismatch
 from .jobs.paths import JobInProgress
+from .line_numbers import clean_arguments
+from .tool_pages import fit as fit_page
 from .git_targets import judge_git
 from .hidden_rows import hidden_check
 from .isolated_runs import CHAT_NOTE, wants_background, with_hint
@@ -448,6 +450,11 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         return summary
 
     def execute(self, scope, name, args, turn=None):
+        """ツールを1件実行し、モデルへ渡せる長さの結果 dict を返す（§115）。"""
+        return fit_page(name, args if isinstance(args, dict) else {},
+                        self._execute(scope, name, args, turn))
+
+    def _execute(self, scope, name, args, turn=None):
         """ツールを1件実行し、結果 dict を返す。失敗も {'error': ...} で返す。
 
         turn は engine が渡す {'chat_id', 'user_text', 'turn_id'}。
@@ -475,6 +482,9 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             # モデルが付けた confirm は判定に使わない（§72）。過去の会話を
             # まねて付けてくることがあるため、エラーにはせず取り除く。
             args = {k: v for k, v in args.items() if k != 'confirm'}
+            # 読取の結果に付けた行番号が、編集に写っていれば外す（§115）。
+            # 承認の画面と記録にも、外した後の内容を使う。
+            args = clean_arguments(name, args)
             connection = turn.get('development_connection') \
                 if isinstance(turn, dict) else None
             args, resources = self._resolve_target(

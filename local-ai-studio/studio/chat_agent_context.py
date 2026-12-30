@@ -7,6 +7,7 @@
 import re
 
 from .chat_agent_definitions import access_level, allowed_tool_names
+from .chat_records import for_model as records_for_model
 
 
 class ContextMixin:
@@ -68,14 +69,9 @@ class ContextMixin:
                 'get_development_job で確認すること。\n'
                 + '\n'.join(lines))
 
-    def approval_summary(self, scope, messages):
-        """履歴の承認要求の現在状態を次ターン用に組み立てる（§72）。
-
-        承認後の実行は会話の外で進むため、結果をモデルへ渡さないと
-        「まだ承認待ち」と誤って答える。本人の要求だけを引く。
-        """
-        if self.approvals is None or access_level(scope) is None:
-            return ''
+    @staticmethod
+    def extract_approval_ids(messages):
+        """履歴中のツール実行記録から承認要求IDを新しい順に抜く。"""
         found = []
         for message in reversed(messages or []):
             content = message.get('content') if isinstance(message, dict) \
@@ -85,8 +81,41 @@ class ContextMixin:
                         r'承認要求ID: ([0-9a-f]{32})', content)):
                     if request_id not in found:
                         found.append(request_id)
+        return found
+
+    def history_for_model(self, scope, messages):
+        """過去の記録を、モデルの発言から分けて渡す（§117）。"""
+        def find(request_id):
+            if self.approvals is None or access_level(scope) is None:
+                return None
+            try:
+                return self.approvals.get(request_id, scope)
+            except ValueError:
+                return None
+        return records_for_model(messages, find)
+
+    def approval_waiting(self, scope, messages):
+        """このチャットに、本人の決定を待っているカードがあるか（§117）。"""
+        if self.approvals is None or access_level(scope) is None:
+            return False
+        for request_id in self.extract_approval_ids(messages)[:3]:
+            try:
+                if self.approvals.get(request_id, scope)['status'] == 'pending':
+                    return True
+            except ValueError:
+                continue
+        return False
+
+    def approval_summary(self, scope, messages):
+        """履歴の承認要求の現在状態を次ターン用に組み立てる（§72）。
+
+        承認後の実行は会話の外で進むため、結果をモデルへ渡さないと
+        「まだ承認待ち」と誤って答える。本人の要求だけを引く。
+        """
+        if self.approvals is None or access_level(scope) is None:
+            return ''
         lines = []
-        for request_id in found[:3]:
+        for request_id in self.extract_approval_ids(messages)[:3]:
             try:
                 record = self.approvals.get(request_id, scope)
             except ValueError:
@@ -97,7 +126,8 @@ class ContextMixin:
         if not lines:
             return ''
         return ('\n【承認要求の現在状態】実行結果の詳細は '
-                'get_approval_request で確認すること。\n'
+                'get_approval_request で確認すること。これは前の依頼の記録で、'
+                '新しく頼まれた操作のカードは、ツールを呼ぶまで出ない。\n'
                 + '\n'.join(lines))
 
     def job_statuses(self, scope, job_ids, test_run_ids=(),

@@ -11,6 +11,7 @@ from .delegation_session import (CORRECTION_MAX, FETCH_MAX,
                                  parse_fetch_requests,
                                  progress_extension, sha256_text,
                                  validate_answer)
+from .line_numbers import number_lines
 from .textutil import estimate, fit_text
 
 
@@ -90,8 +91,9 @@ class DelegateLoopMixin:
                     share = fetch_share(
                         ceiling_tokens, estimate(full_prompt),
                         fetched_tokens, len(fresh))
-                    section_text = fit_text(got['text'], share)
-                    truncated_fetch = len(section_text) < len(got['text'])
+                    numbered = number_lines(got['text'], start)
+                    section_text = fit_text(numbered, share)
+                    truncated_fetch = len(section_text) < len(numbered)
                     if truncated_fetch and section_text \
                             and not section_text.endswith('\n') \
                             and '\n' in section_text:

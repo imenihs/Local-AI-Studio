@@ -77,6 +77,15 @@ class CommandTest(_Base):
         self.assertEqual(shown['commands'], [{
             'name': 'コマンドの結果1', 'command': 'ls | wc -l',
             'status': 'completed', 'exit_code': 0, 'detail': None}])
+        self.assertIsNone(shown['prompt'])
+
+    def test_a_later_turn_shows_what_it_asked(self):
+        self.answers = ['3件です [根拠: コマンドの結果1]'] * 4
+        first = self.delegate(purpose='ファイルを数える')
+        shown = self.client.get(
+            '/api/v1/dev/delegations/' + first['session_id']).json()
+        self.assertEqual((shown['goal'], shown['prompt']),
+                         ('ファイルを数える', '数えて'))
 
     def test_a_reader_without_the_permission_never_gets_it(self):
         # 設定が無効、承認が要る、本人に開いていない接続の3つ。

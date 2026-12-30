@@ -199,6 +199,8 @@ async function showHistory(query=''){
         if(ticket!==historyRequest)return;
         if(query)$('scroll').scrollTop=0;
         else bottom();
+        // 開いた履歴に実行中の記録があれば、終わったことを知らせる。
+        if(typeof scanChatJobIds==='function')scanChatJobIds();
     }finally{
         if(ticket===historyRequest){loadingHistory=false;historyControls()}
     }

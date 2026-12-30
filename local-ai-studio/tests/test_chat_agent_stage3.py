@@ -40,6 +40,14 @@ class FakeGit:
         self.fail = None
         self.block = None
         self.head = 'a' * 40
+        self.disabled = set()
+
+    def require(self, commit=False, pull=False, push=False):
+        # 本物（git_tools.py）と同じ区分で、設定の許可を確かめる。
+        for name, wanted in (('commit', commit), ('pull', pull),
+                             ('push', push)):
+            if wanted and name in self.disabled:
+                raise ValueError('Git %s is disabled' % name)
 
     def approval_state(self, operation, paths=None):
         return {'head': self.head}, ''
@@ -286,6 +294,17 @@ class Stage3GitTest(unittest.TestCase):
         self.assertEqual(git.calls[0][1], (['a.py'], 'fix: x'))
         # コミットメッセージ本文は監査へ残さない。
         self.assertNotIn('fix: x', str(audit.entries))
+
+    def test_disabled_git_operations_do_not_ask_for_approval(self):
+        tools, git, _, _ = make_tools()
+        git.disabled = {'commit', 'pull', 'push'}
+        for name, args in (('git_commit', {'paths': ['a.py'],
+                                           'message': 'x'}),
+                           ('git_push', {}), ('git_pull', {}),
+                           ('git_fetch', {})):
+            result = tools.execute(ADMIN, name, args, turn=turn('t1'))
+            self.assertIn('disabled', result.get('error', ''), name)
+        self.assertEqual(git.calls, [])
 
     def test_git_push_has_no_force_path(self):
         tools, git, _, _ = make_tools()

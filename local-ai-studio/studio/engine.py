@@ -21,11 +21,14 @@ from contextlib import closing
 import httpx
 from fastapi import HTTPException
 
+from . import chat_card_claim as card_claim
 from .chat_agent import SYSTEM_GUIDANCE, chat_agent_config, parse_tool_call
+from .chat_records import MARK as RECORD_MARK, RecordGuard
 from .chat_tool_loop import InferenceTurn, ReadLog, make_room, moves_by_itself, read_signature, should_wait, watch
 from .context import ceiling as _context_ceiling, plan as _context_plan
 from .delegation import default_thinking, model_for as specialist_model, record_partial_answer, record_phase, reset_partial_answer, validate_override
 from .ide_protocol import context_cost
+from .jobs.store import status_text
 from .inference import native_chat
 from .instruction_first import MAX_CHARS as RULES_MAX_CHARS, room as rules_room
 from .instruction_conflicts import detect_instruction_conflicts, format_conflicts
@@ -38,13 +41,14 @@ from .work_plan import NAME as PLAN_TOOL, TOOL as PLAN_DEFINITION, PlanTurn, pin
 from .local_rules_api import job_rules
 from .telemetry import current as development_trace
 from .tool_lanes import LANES, LaneBusy, NoResponse
+from .tool_pages import RESULT_CHARS
 from .engine_inference import install as install_inference
 from .web_sources import sources_for as web_sources_for  # noqa: F401 互換再輸出
 
 
 # ツール結果をモデルへ戻す際の文字数上限。切り詰めた事実を明記し、
 # モデルが範囲を絞って再取得できるようにする（黙って欠落させない）。
-def _tool_result_text(result,cap=8000):
+def _tool_result_text(result,cap=RESULT_CHARS):
     text=json.dumps(result,ensure_ascii=False,default=str)
     if len(text)<=cap:return text
     return text[:cap]+f'\n…（ツール結果を{cap}文字で切り詰めました。全{len(text)}文字。範囲を絞って再取得してください）'
@@ -315,6 +319,10 @@ def install(S):
                                 else:
                                     try:guidance=SYSTEM_GUIDANCE+agent.context_summary(scope,messages)+agent.approval_summary(scope,messages)
                                     except Exception:guidance=SYSTEM_GUIDANCE
+                                if hasattr(agent,'history_for_model'):
+                                    before=len(messages)
+                                    messages,records=agent.history_for_model(scope,messages)
+                                    guidance+=records;history_count+=len(messages)-before
                                 for m in messages:
                                     if m.get('role')=='system':
                                         m['content']=m.get('content','')+guidance;break
@@ -343,6 +351,8 @@ def install(S):
                             tool_calls_done=0
                             tool_result_chars=0
                             budget_note_added=False;room_note_added=False
+                            # カードが出たという誤りを直す往復の間は、文を画面へ出さない（§117）。
+                            card_retried=False;holding=False
                             loop_started=time.monotonic()
                             # 進行中のものを待った時間。AIの作業時間から外す（§98）。
                             idle=0
@@ -363,7 +373,7 @@ def install(S):
                                     budget_note_added=True
                                     messages.append({'role':'user','content':exhausted+'。これまでの結果で最終回答を作り、未確認事項は未確認と明記してください。'})
                                     yield S.event('warning',text=exhausted+'。ツールなしで最終回答を生成します。')
-                                round_content='';round_calls=[];seen_calls=set()
+                                round_content='';round_thought='';round_calls=[];seen_calls=set();guard=RecordGuard()
                                 try:
                                     if staged_web and not tool_calls_done:
                                         fitted,adjusted=S.fit_stage(final_model,messages,'integration',final_policy,history_count,use_tools or None)
@@ -373,13 +383,19 @@ def install(S):
                                     stream=S.checked(h,final_model,messages,'integration' if mode in ('detail','review','code') else 'answer',final_policy,allow_length=True,generation_cap=generation_cap,**({'tools':use_tools} if use_tools else {}))
                                     async for d in stream:
                                         if d.get('progress'):
-                                            if d['progress']=='plan':last_plan=d['plan'];yield S.event('stage',model=final_model,text=f"推論予算: ctx={d['plan']['options']['num_ctx']} / generation={d['plan']['options']['num_predict']} / attempt={d['attempt']+1}")
+                                            if d['progress']=='plan':last_plan=d['plan'];round_thought='';yield S.event('stage',model=final_model,text=f"推論予算: ctx={d['plan']['options']['num_ctx']} / generation={d['plan']['options']['num_predict']} / attempt={d['attempt']+1}")
                                             else:
+                                                round_thought+=d.get('text') or ''
                                                 yield S.thinking_event(final_model,d,'最終回答') if web_progress else S.event('thinking',model=final_model,chars=d['chars'])
                                             continue
                                         msg=d.get('message',{})
-                                        chunk=msg.get('content','') or '';round_content+=chunk;answer+=chunk
-                                        if chunk:yield S.event('token',text=chunk)
+                                        chunk=guard.feed(msg.get('content','') or '')+(guard.rest() if d.get('done') or msg.get('tool_calls') else '')
+                                        # ツールを使う前の文と、使った後の文を、段落で分ける。
+                                        gap='\n\n' if chunk.strip() and round_no and not round_content.strip() and answer.strip() and not answer.endswith('\n\n') else ''
+                                        round_content+=chunk
+                                        if holding:chunk=gap=''
+                                        answer+=gap+chunk
+                                        if chunk:yield S.event('token',text=gap+chunk)
                                         for call in msg.get('tool_calls') or []:
                                             # 同一呼び出しの重複フレームで二重実行しない。
                                             key=json.dumps(call,sort_keys=True,ensure_ascii=False,default=str)
@@ -401,12 +417,19 @@ def install(S):
                                             round_no-=1
                                             continue
                                         place_plan(messages,plan_turn.text())
-                                    if budget_error and not round_content and make_room(messages):
+                                    if budget_error and not round_content and make_room(messages,bool(tool_calls_done)):
                                         # 続きの調査で文脈があふれたら、古い結果から省いて
                                         # 同じ往復をやり直す。必要なら再取得できる。
                                         if not room_note_added:
                                             room_note_added=True
                                             yield S.event('warning',text='文脈の容量に合わせて、古いツール結果を省略しながら続けます。')
+                                        round_no-=1
+                                        continue
+                                    if budget_error and not round_content and final_policy.thinking is not False:
+                                        # 思考の分の場所取りより、道具と、読んだ結果を残す（§117）。
+                                        final_policy=final_policy.model_copy(update={'thinking':False,'thinking_budget':0})
+                                        for m in messages:m.pop('thinking',None)
+                                        yield S.event('warning',text='文脈の容量に合わせて、思考を省いて続けます。')
                                         round_no-=1
                                         continue
                                     if use_tools and not round_content and budget_error and (not tool_records or (staged_web and not tool_calls_done)):
@@ -419,12 +442,28 @@ def install(S):
                                         raise
                                     partial=True
                                     break
+                                called=bool(round_calls and use_tools)
+                                false_card=not called and (holding or (tools and agent is not None and card_claim.false_claim(round_content,tool_records,lambda:agent.approval_waiting(scope,final_context),guard.forged)))
+                                holding=False
+                                if false_card and use_tools and not card_retried:
+                                    card_retried=holding=True
+                                    messages=messages+[{'role':'assistant','content':round_content},{'role':'user','content':card_claim.RETRY}]
+                                    yield S.event('warning',text=card_claim.WARNING)
+                                    continue
+                                if false_card:
+                                    note='\n\n'+card_claim.MISSING
+                                    answer+=note;yield S.event('token',text=note)
+                                elif not called and card_claim.needless_claim(round_content,tool_records,lambda:agent.approval_waiting(scope,final_context)):
+                                    note='\n\n'+card_claim.BY_RANGE
+                                    answer+=note;yield S.event('token',text=note)
                                 if not round_calls or not use_tools:break
                                 calls=(round_calls[:agent_cfg['max_tool_calls']-tool_calls_done]
                                        if agent_cfg['max_tool_calls'] is not None else round_calls)
                                 # 変更の前に見せる指示書は、今の会話に入る長さまで（§100）。
                                 turn['rules_tokens']=rules_room(_context_ceiling(S.CONFIG,final_model),last_plan,messages,calls)
-                                messages=messages+[{'role':'assistant','content':round_content,'tool_calls':calls}]
+                                # 道具を呼ぶ前の思考も、この回答の間だけ渡し返す。無いと、gemma が
+                                # 空の思考を繰り返し、上限まで返事が出なくなる（§117）。
+                                messages=messages+[{'role':'assistant','content':round_content,**({'thinking':round_thought} if round_thought.strip() else {}),'tool_calls':calls}]
                                 for call in calls:
                                     tool_calls_done+=1
                                     signature=None;waited=0
@@ -494,6 +533,7 @@ def install(S):
                                     record={'name':name,'status':status}
                                     if isinstance(result,dict) and result.get('approval_request_id'):
                                         record['approval_request_id']=result['approval_request_id']
+                                        record['approved_by_range']=bool(result.get('approved_by_range'))
                                     if isinstance(result,dict) and result.get('id'):
                                         record['job_id']=result['id'];record['job_status']=result.get('status')
                                     if isinstance(result,dict) and result.get('test_run_id'):
@@ -515,9 +555,12 @@ def install(S):
                                         if result.get('status') in ('promoted','already_promoted','rejected'):
                                             record['decision']=result['status']
                                     tool_records.append(record)
+                                    if card_retried and record.get('approval_request_id') and card_claim.REDONE not in answer:
+                                        note='\n\n'+card_claim.REDONE
+                                        answer+=note;yield S.event('token',text=note)
                                     label={'ok':'完了','error':'失敗','confirmation_required':'本人の承認が必要','instructions_required':'未実行（先に指示書を確認）'}[status]
                                     yield S.event('tool',phase=status,name=name,text=f'{name} {label}',approval_request_id=record.get('approval_request_id'),detail=json.dumps(result,ensure_ascii=False,default=str)[:2000],job_id=record.get('job_id'),job_status=record.get('job_status'),test_run_id=record.get('test_run_id'),test_status=record.get('test_status'),execution_id=record.get('execution_id'),execution_status=record.get('execution_status'))
-                                    result_text=read_log.text(signature,result,_tool_result_text(result,2*RULES_MAX_CHARS if status=='instructions_required' else 8000),waited)
+                                    result_text=read_log.text(signature,result,_tool_result_text(result,2*RULES_MAX_CHARS if status=='instructions_required' else RESULT_CHARS),waited)
                                     tool_result_chars+=len(result_text)
                                     messages.append({'role':'tool','tool_name':name,'content':result_text})
                                     read_log.remember(signature,messages[-1])
@@ -539,8 +582,8 @@ def install(S):
                                     line=f"- {record['name']}: {record['status']}"
                                     details=[]
                                     if record.get('approval_request_id'):details.append('承認要求ID: '+record['approval_request_id'])
-                                    if record.get('job_id'):details.append(f"ジョブID: {record['job_id']}、状態: {record.get('job_status')}")
-                                    if record.get('test_run_id'):details.append(f"テスト実行ID: {record['test_run_id']}、状態: {record.get('test_status')}")
+                                    if record.get('job_id'):details.append(f"ジョブID: {record['job_id']}、状態: {status_text(record.get('job_status'))}")
+                                    if record.get('test_run_id'):details.append(f"テスト実行ID: {record['test_run_id']}、状態: {status_text(record.get('test_status'))}")
                                     if record.get('execution_id'):details.append(f"実行ID: {record['execution_id']}、状態: {record.get('execution_status')}、対象: {record.get('execution_label')}")
                                     if record.get('changed_files'):details.append('変更: '+', '.join(record['changed_files']))
                                     if record.get('verification'):details.append('検証: '+record['verification'])
@@ -548,7 +591,7 @@ def install(S):
                                     if record.get('decision'):details.append('決定: '+record['decision'])
                                     if details:line+='（'+'、'.join(details)+'）'
                                     lines.append(line)
-                                footer='\n\n【ツール実行記録】\n'+'\n'.join(lines)
+                                footer='\n\n'+RECORD_MARK+'\n'+'\n'.join(lines)
                                 answer+=footer;yield S.event('token',text=footer)
                         if not answer.strip() and finish!='length':raise RuntimeError('モデルの回答が空です')
                     changes=rule_turn.changes if rule_turn else []

@@ -71,7 +71,7 @@ from fastapi.responses import FileResponse
 # アプリ起動時に一度だけ呼ばれ、各サブシステムを生成してルートを登録する。
 # ask はモデル呼び出し、probe/gpu_lock はVRAM計測用で、未提供なら
 # 該当機能は503で明示的に無効化される（黙って動いたふりをしない）。
-def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
+def install(app,db,base,config,ask,url,probe=None,gpu_lock=None,layer_fit=None):
     install_lanes(app)
     remote=RemoteService(base,config)
     jobs=Jobs(db,base,config,ask,remote_service=remote)
@@ -291,7 +291,9 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None):
         vm=config.get('vram_management',{})
         result=await measure(url,vm.get('gpu_index',0) if isinstance(vm,dict) else 0)
         await LANES.run('control','VRAM記録',store_measurement,result)
-        return result
+        # ほかのアプリをよけて、GPU に載せる分を減らしているモデル（§116）。
+        loaded=[m.get('name') for m in result.get('loaded_models') or []]
+        return {**result,'reduced_models':layer_fit(loaded) if layer_fit else []}
     # 専門家委任・Web取得は studio/delegate_service.py（設計ID Rで分割）。
     delegate_service=DelegateService(config,base,ask,jobs);delegate_service.agent_ids=remote.agent_resource_ids
     web_enabled=delegate_service.web_enabled

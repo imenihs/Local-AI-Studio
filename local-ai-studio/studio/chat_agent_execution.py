@@ -279,6 +279,12 @@ class ExecutionMixin:
         if level != 'admin':
             raise ValueError('git実行系は admin のみ実行できます')
         workspace = self._workspace(args)
+        # 設定で止めてある操作は、承認カードを出す前に断る。押してから
+        # 「無効です」と返すと、本人の決定が無駄になる。
+        git = self.git_for(workspace)
+        git.require(commit=name == 'git_commit',
+                    pull=name in ('git_fetch', 'git_pull'),
+                    push=name == 'git_push')
         summary = {'workspace': workspace, 'operation': name}
         if name == 'git_commit':
             paths = args.get('paths')
@@ -305,7 +311,6 @@ class ExecutionMixin:
             scope, level, name, args, turn, summary)
         if pending is not None:
             return pending
-        git = self.git_for(workspace)
         # 既存 git_tools 経由のみ。force・remote・ref の引数は存在しない。
         if name == 'git_commit':
             fn = lambda: git.commit(args['paths'], args['message'])

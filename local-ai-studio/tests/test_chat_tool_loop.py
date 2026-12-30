@@ -95,6 +95,19 @@ class ReadLogTest(unittest.TestCase):
         self.assertEqual(messages[0]['content'], 'q' * 500)
         self.assertEqual(messages[2]['content'], 'c' * 500)
 
+    def test_a_past_call_is_dropped_before_anything_is_read(self):
+        # 前の会話の呼び出し（§117）は、読み終えているので最後の1件でも空ける。
+        messages = [{'role': 'user', 'content': '前'},
+                    {'role': 'assistant', 'content': '', 'tool_calls': ['a']},
+                    {'role': 'tool', 'content': '短い'},
+                    {'role': 'assistant', 'content': '前の回答'},
+                    {'role': 'user', 'content': '今'}]
+        self.assertFalse(make_room(list(messages)))
+        self.assertTrue(make_room(messages, unread=False))
+        self.assertEqual([m['content'] for m in messages],
+                         ['前', '前の回答', '今'])
+        self.assertFalse(make_room(messages, unread=False))
+
 
 class RepeatedReadChatTest(_ChatLoopTest):
     """実アプリのチャット経路。モデルの応答だけを模擬する。"""
@@ -122,7 +135,7 @@ class RepeatedReadChatTest(_ChatLoopTest):
     # 文脈があふれたときの書き留め（§107）への返事。既定は、書けなかった場合。
     written = 'まとめられません'
 
-    def plan(self, *calls, answer='終わりました。'):
+    def plan(self, *calls, answer='終わりました。', effort='none'):
         def script(n, _messages):
             asked = [extra for _, extra in self.calls]
             if 'format' in asked[-1]:
@@ -133,13 +146,53 @@ class RepeatedReadChatTest(_ChatLoopTest):
                 return [self.tool_frame(*calls[n - 1]), DONE]
             return self.text_frames(answer)
         self.install_infer(script)
-        _, events = self.chat()
+        _, events = self.chat(effort=effort)
         self.assertEqual(events[-1]['type'], 'done', events[-1])
         return events
 
     def results(self):
         return [m['content'] for m in self.calls[-1][0]
                 if m.get('role') == 'tool']
+
+    def test_thinking_gives_way_before_tools_and_unread_results(self):
+        # 上限が16,384のモデルでは、道具の説明と思考の分でほぼ埋まる。
+        # 前は、少し読んだだけで容量不足のエラーになり、回答が終わっていた。
+        self.m.CONFIG.update(max_context=16384, model_context_limits={})
+        self.stub(lambda name, args: {'text': 'あ' * 2500})
+        events = self.plan(('list_workspace_files', {}), effort=None)
+        self.assertIn('あ' * 2000, self.results()[-1])
+        self.assertIn('tools', self.calls[-1][1])
+        said = [e['text'] for e in events if e['type'] == 'warning']
+        self.assertEqual(sum('思考を省いて' in t for t in said), 1, said)
+        self.assertFalse([t for t in said if 'ツールなしで' in t], said)
+
+    def test_the_thought_before_a_call_goes_back_in_the_same_answer(self):
+        # 渡し返さないと、gemma が空の思考を繰り返して返事が出なくなる。
+        self.stub(lambda name, args: {'text': '結果'})
+
+        def script(n, _messages):
+            if n == 1:
+                return [{'message': {'thinking': '一覧を'}},
+                        {'message': {'thinking': '見る。'}},
+                        self.tool_frame('list_workspace_files', {}), DONE]
+            return self.text_frames('終わりました。')
+        self.install_infer(script)
+        cid, events = self.chat(effort=None)
+        called = [m for m in self.calls[-1][0] if m.get('tool_calls')]
+        self.assertEqual([m['thinking'] for m in called], ['一覧を見る。'])
+        # 次の質問には持ち越さない。保存もしない。
+        shown = ''.join(e['text'] for e in events if e['type'] == 'token')
+        self.assertNotIn('一覧を見る', shown)
+        self.c.post('/api/chat', json={
+            'chat_id': cid, 'text': '次', 'mode': 'qwen'})
+        self.assertNotIn('一覧を見る', str(self.calls[-1][0]))
+
+    def test_thinking_stays_while_there_is_room(self):
+        self.m.CONFIG.update(max_context=32768, model_context_limits={})
+        self.stub(lambda name, args: {'text': 'あ' * 2500})
+        events = self.plan(('list_workspace_files', {}), effort=None)
+        self.assertFalse([e for e in events if e['type'] == 'warning'
+                          and '思考を省いて' in e['text']])
 
     def test_job_that_needs_the_model_finishes_while_the_chat_waits(self):
         state = {'id': 'j1', 'status': 'queued'}

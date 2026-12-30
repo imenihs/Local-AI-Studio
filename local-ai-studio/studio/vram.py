@@ -1,9 +1,10 @@
 # GPU・ロード済みモデルの読み取り専用計測。num_ctxやGPU割当そのものは変更しない。
 # 計測失敗は例外で全体を落とさず、errorsに種類だけを残して部分結果を返す。
 """Read-only hardware measurements. Never changes num_ctx or GPU allocation."""
-import asyncio, json, shutil, time
+import asyncio, json, time
 import httpx
 
+from .gpu_fit import gpu_memory
 from .gpu_share import ollama_vram_mib
 
 def _urls(url):
@@ -56,20 +57,7 @@ async def measure(url, gpu_index=0):
                     m['file_size_bytes']=file_size;m['ps_report_incomplete']=True;m['non_gpu_bytes_estimate']=None
                 else:m['non_gpu_bytes_estimate']=max(0,m['size']-m['size_vram'])
             return models,errors,ok
-    async def _gpu():
-        exe=shutil.which('nvidia-smi')
-        if not exe:raise FileNotFoundError('nvidia-smi unavailable')
-        proc=None
-        try:
-            proc=await asyncio.create_subprocess_exec(exe,'-i',str(int(gpu_index)),'--query-gpu=name,uuid,memory.total,memory.used,memory.free,driver_version','--format=csv,noheader,nounits',stdout=asyncio.subprocess.PIPE,stderr=asyncio.subprocess.PIPE)
-            stdout,_=await asyncio.wait_for(proc.communicate(),5)
-            if proc.returncode:raise RuntimeError('nvidia-smi failed')
-            # GPU名にカンマが含まれても壊れないよう右側5項目だけを切り分ける。
-            name,uuid,total,used,free,driver=[x.strip() for x in stdout.decode().strip().rsplit(',',5)]
-            return {'name':name,'uuid':uuid,'total_mib':int(total),'used_mib':int(used),'free_mib':int(free),'driver':driver}
-        finally:
-            if proc and proc.returncode is None:proc.kill();await proc.wait()
-    ollama,gpu,ollama_mib=await asyncio.gather(_ollama(),_gpu(),asyncio.to_thread(ollama_vram_mib),return_exceptions=True)
+    ollama,gpu,ollama_mib=await asyncio.gather(_ollama(),gpu_memory(gpu_index),asyncio.to_thread(ollama_vram_mib),return_exceptions=True)
     for _r in (ollama,gpu,ollama_mib):
         if isinstance(_r,asyncio.CancelledError):raise _r
     if isinstance(ollama,BaseException):out['errors'].append('Ollama /api/ps: '+type(ollama).__name__)

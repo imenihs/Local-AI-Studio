@@ -18,6 +18,7 @@ from .delegation_evidence import (
     parse_evidence_ref_ranges, parse_fetch_requests,
     summarize_fetched_section, validate_answer, validate_coverage)
 from .record_store import JsonRecordStore
+from .line_numbers import number_lines
 from .textutil import estimate, fit_text
 
 # 予算クラス（秒）。役割固定deadlineの廃止に伴う初期値で、実測で見直す。
@@ -242,6 +243,8 @@ def build_file_context(reader, files, token_budget):
         digest = sha256_text(text)
         got_start = got.get('start', start)
         got_end = got.get('end', got_start + text.count('\n'))
+        # 番号を付けた形で渡す（§115）。
+        shown = number_lines(text, got_start)
         entry = {'path': path, 'supplied': True, 'sha256': digest,
                  'chars_total': len(text), 'tokens_total': estimate(text),
                  'total_lines': got.get('total_lines'),
@@ -261,15 +264,19 @@ def build_file_context(reader, files, token_budget):
                 outside.append([got_end + 1, total_lines])
         entry['partial_range'] = bool(outside)
         entry['outside_ranges'] = outside
-        if estimate(text) <= remaining:
+        # 番号の分だけで、全部渡せる本文を半分に減らさない。予算は文脈の6割なので、
+        # 1割までのはみ出しは残りの分に収まる。
+        if estimate(shown) <= remaining or (
+                estimate(text) <= remaining
+                and estimate(shown) <= remaining * 1.1):
             entry.update({'chars_supplied': len(text),
-                          'tokens_supplied': estimate(text),
+                          'tokens_supplied': estimate(shown),
                           'truncated': False,
                           'supplied_range': [got_start, got_end],
                           'next_start': None})
             sections.append(
-                f'--- {path} ({got_start}-{got_end}行, sha256:{digest[:12]}) ---\n{text}')
-            remaining -= estimate(text)
+                f'--- {path} ({got_start}-{got_end}行, sha256:{digest[:12]}) ---\n{shown}')
+            remaining = max(0, remaining - estimate(shown))
         elif remaining > 0:
             # 索引に予算の最大1/4を使い、残りを先頭本文に充てる。
             outline = _outline(text, got_start, path=path)
@@ -290,7 +297,7 @@ def build_file_context(reader, files, token_budget):
             if files_left > 1:
                 body_budget = min(body_budget,
                                   max(200, remaining // files_left))
-            body = fit_text(text, body_budget) if body_budget else ''
+            body = fit_text(shown, body_budget) if body_budget else ''
             # 続き位置を行単位で正確に示すため、行の途中で切らない。
             if body and not body.endswith('\n') and '\n' in body:
                 body = body.rsplit('\n', 1)[0] + '\n'

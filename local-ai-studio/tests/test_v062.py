@@ -1,10 +1,11 @@
 import importlib.util,sys,tempfile,shutil,unittest,json
 from pathlib import Path
 from fastapi.testclient import TestClient
+from tests.temp_dir import TempDir
 
 class TestV062(unittest.TestCase):
     def setUp(self):
-        self.tmp=tempfile.TemporaryDirectory();base=Path(self.tmp.name)
+        self.tmp=TempDir();base=Path(self.tmp.name)
         for name in ('app.py','config.json'):shutil.copy(Path(__file__).parents[1]/name,base/name)
         spec=importlib.util.spec_from_file_location('studio_v062_test',base/'app.py');self.m=importlib.util.module_from_spec(spec);sys.modules[spec.name]=self.m;spec.loader.exec_module(self.m)
         self.m.CONFIG.update(ide_memory_tokens=0,max_context=32768,model_context_limits={'qwen':32768,'gemma':16384,'mellum':16384})

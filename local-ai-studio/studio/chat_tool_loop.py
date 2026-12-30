@@ -187,21 +187,27 @@ async def watch(log, signature, result, read, seconds):
             return result, True
 
 
-def make_room(messages):
+def make_room(messages, unread=True):
     """文脈を空ける。古いツール結果の本文から省き、尽きたら古い往復を外す。
 
-    最後の1件は残す。モデルがまだ読んでいない結果だから。空けられなければ
-    False。messages はその場で書き換える。
+    最後の1件は残す。モデルがまだ読んでいない結果だから。この回答でまだ
+    ツールを使っていなければ（unread が偽）、あるのは前の会話の分だけなので、
+    最後の1件も空ける。空けられなければ False。messages はその場で書き換える。
     """
     tools = [m for m in messages if m.get('role') == 'tool']
-    for message in tools[:-1]:
+    for message in tools[:-1] if unread else tools:
         if len(message.get('content') or '') > len(OMITTED):
             message['content'] = OMITTED
             return True
     rounds = [i for i, m in enumerate(messages) if m.get('tool_calls')]
-    if len(rounds) < 2:
+    if len(rounds) < (2 if unread else 1):
         return False
-    for message in messages[rounds[0]:rounds[1]]:
+    # 外すのは呼び出しと結果だけ。前の会話の呼び出し（§117）との間には、
+    # 今の質問が挟まる。
+    end = rounds[0] + 1
+    while end < len(messages) and messages[end].get('role') == 'tool':
+        end += 1
+    for message in messages[rounds[0]:end]:
         message['content'] = OMITTED  # 参照先が消えたことを ReadLog に伝える
-    del messages[rounds[0]:rounds[1]]
+    del messages[rounds[0]:end]
     return True
