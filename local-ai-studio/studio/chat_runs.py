@@ -40,6 +40,14 @@ class ChatRun:
         return {'id': self.id, 'chat_id': self.chat_id, 'text': self.text, 'created': self.created,
                 'done': self.finished is not None}
 
+    def kept(self):
+        """途中で終わった回答が会話に入っていれば、質問と回答の番号。"""
+        for line in reversed(self.events[-3:]):
+            event = json.loads(line)
+            if event['type'] == 'kept':
+                return {k: event[k] for k in ('user_id', 'assistant_id')}
+        return None
+
 
 class ChatRuns:
     def __init__(self):

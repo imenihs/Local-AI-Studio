@@ -9,6 +9,7 @@ Scope を作り、get_chat / get_project の関所を通す。個別ユーザは
 本人のデータだけが見え、他人の ID は存在しない場合と同じ 404 になる。
 共有保守資格（APIキー等）の従来互換は別工程で整理する。
 """
+import asyncio
 import json
 import uuid
 from contextlib import closing
@@ -447,12 +448,17 @@ def install(S):
             headers={'X-Accel-Buffering': 'no'})
 
     @S.app.delete('/api/chat/runs/{run_id}')
-    def chat_run_cancel(run_id: str, request: Request):
+    async def chat_run_cancel(run_id: str, request: Request):
         scope = request_scope(request)
         run = S.CHAT_RUNS.get(run_id)
         if not run or not scope.can_access_run(run):
             raise HTTPException(404, 'Run not found')
-        return {'cancelled': S.CHAT_RUNS.cancel(run_id)}
+        cancelled = S.CHAT_RUNS.cancel(run_id)
+        if cancelled:
+            # 途中までの回答を会話に残し終えてから答える（§118）。DB の
+            # 書込待ち（5秒）より長く待つ。待ち切れなくても、停止は進む。
+            await asyncio.wait({run.task}, timeout=10)
+        return {'cancelled': cancelled, 'kept': run.kept()}
 
     # プロジェクト・リンク・全体ルールは chats_projects_api へ分離。
     install_projects(S)

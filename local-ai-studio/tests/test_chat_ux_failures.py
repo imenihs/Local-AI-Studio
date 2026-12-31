@@ -291,7 +291,7 @@ class ChatUxFailuresTest(unittest.TestCase):
                        "再送信は不要です。ページを再読み込みするか、"
                        "検索欄を操作して一覧を更新してください。",
                        "回答は保存済みです。表示の後処理に失敗しました: ",
-                       "if(text&&!completed&&!stopRequested&&"
+                       "if(text&&!completed&&!v.kept&&!stopFailed&&"
                        "!$('input').value)$('input').value=text;"):
             self.assertIn(marker, run)
         # 一覧更新は成功経路の内側で個別に受ける（外側catchへ落とさない）。
@@ -323,7 +323,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         run = self.js
         for marker in ("if(!id)throw Error('生成ランのIDを"
                        "確認できませんでした');",
-                       "await api('/api/chat/runs/'+id,{method:'DELETE'});",
+                       "await api('/api/chat/runs/'+id,{method:'DELETE'})",
                        "停止要求を送れませんでした: "):
             self.assertIn(marker, run)
         self.assertNotIn("if(id)await api('/api/chat/runs/'+id,"

@@ -331,7 +331,7 @@ class ChatUxTest(unittest.TestCase):
         # プロジェクト切替は切替中の再切替と未処理失敗を防ぎ、
         # 切替完了後の一覧更新失敗を切替失敗と区別する（タスクW）。
         run = self.js
-        for marker in ("let runId=null,stopRequested=false,stopFailed=null,stopping=false",
+        for marker in ("let runId=null,stopRequested=false,stopFailed=null,stopKept=null,stopping=false",
                        "if(!busy||stopping)return;",
                        "stopping=true;stopRequested=true;$('stop').disabled=true;",
                        "停止要求を送れませんでした: ",

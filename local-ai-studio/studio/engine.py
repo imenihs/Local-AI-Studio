@@ -21,14 +21,13 @@ from contextlib import closing
 import httpx
 from fastapi import HTTPException
 
-from . import chat_card_claim as card_claim
+from . import chat_card_claim as card_claim, chat_partial
 from .chat_agent import SYSTEM_GUIDANCE, chat_agent_config, parse_tool_call
-from .chat_records import MARK as RECORD_MARK, RecordGuard
+from .chat_records import RecordGuard
 from .chat_tool_loop import InferenceTurn, ReadLog, make_room, moves_by_itself, read_signature, should_wait, watch
 from .context import ceiling as _context_ceiling, plan as _context_plan
 from .delegation import default_thinking, model_for as specialist_model, record_partial_answer, record_phase, reset_partial_answer, validate_override
 from .ide_protocol import context_cost
-from .jobs.store import status_text
 from .inference import native_chat
 from .instruction_first import MAX_CHARS as RULES_MAX_CHARS, room as rules_room
 from .instruction_conflicts import detect_instruction_conflicts, format_conflicts
@@ -100,11 +99,15 @@ def _with_guidance(messages, text):
     return [{'role': 'system', 'content': text.strip()}] + messages
 
 
+# チャットの持ち主を、まだ確かめていない印。
+_UNREAD=object()
+
+
 def install(S):
     # 推論配線（検品・クラウド・文脈計画接続）は engine_inference へ分離。
     install_inference(S)    # チャット生成の本体。Web 取得→文脈構築→モード振り分け（auto 分類／detail・review・code の専門分担）→最終回答→保存。
     # 異常時は error イベントで通知し、CancelledError だけは握りつぶさず伝播させる（停止操作を効かせるため）。
-    # 保存は回答完成後。生成上限到達時は未完了である旨を付けて残す。
+    # 保存は回答完成後。途中で終わったときは、その旨を付けて残す。
     async def run_engine(p, external=None, persist=True, generation_cap=None, web_progress=False, scope=None):
             selected_connection=getattr(p,'development_connection',None)
             connection=selected_connection.model_dump() if selected_connection is not None else None
@@ -168,15 +171,28 @@ def install(S):
                 for s in web:
                     if 'text' in s:yield S.event('stage',model='web',text='ページ取得: '+s['url']+f"（{len(s['text'])}文字）")
                     else:yield S.event('warning',text='ページ取得失敗: '+s['url']+'（'+s['error']+'）')
+            def store(text,owner,changes,used):
+                """質問と回答を会話に残し、2つの番号を返す。"""
+                with closing(S.db()) as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    # 背景生成の完了時再確認。所有者が変わっていたら
+                    # 他人のチャットへ回答を書き込まずエラーにする。
+                    if S.get_chat(c,p.chat_id,scope)['owner_id']!=owner:raise ValueError('所有者が変更されたため回答を保存しません')
+                    mid=c.execute('INSERT INTO messages(chat_id,role,content) VALUES (?,?,?)',(p.chat_id,'user',p.text)).lastrowid
+                    rows,ids=S.selected(c,p,scope)
+                    c.executemany('INSERT INTO message_files VALUES (?,?,?,?)',[(mid,r['id'],r['name'],r['kind']) for r in rows if r['id'] in ids])
+                    reply_id=c.execute('INSERT INTO messages(chat_id,role,content) VALUES (?,?,?)',(p.chat_id,'assistant',text)).lastrowid
+                    if changes or used:S.local_rules.note(c,reply_id,changes,used)
+                    c.execute("UPDATE chats SET title=CASE WHEN title='新規チャット' THEN ? ELSE title END,updated=CURRENT_TIMESTAMP WHERE id=?",(normalize_chat_title(p.text,36),p.chat_id));c.commit()
+                return mid,reply_id
             async with InferenceTurn(S.lock) as inference_turn:
-                answer='';mode=p.mode;finish='stop'
+                answer='';mode=p.mode;finish='stop';mid=None;chat_owner=_UNREAD;rule_turn=None;running=None
                 if instruction_file and mode in ('auto','detail','review','code'):
                     # 読取前に別モデルの分類や推測を挟まない。
                     mode='normal'
                 try:
                     # 入口の再確認。chat_id を受ける全経路（Web UI／
                     # OpenAI互換／タスク／IDEチームモード）がここを通る。
-                    chat_owner=None
                     if p.chat_id:
                         with closing(S.db()) as c:
                             chat_owner=S.get_chat(c,p.chat_id,scope)['owner_id']
@@ -506,7 +522,9 @@ def install(S):
                                             except NoResponse:
                                                 return {'error':f"ツール実行が{agent_cfg['tool_timeout_seconds']}秒でタイムアウトしました（処理自体は継続している可能性があり、結果は破棄しました）。変更を伴う操作は、対象の状態を確認してからやり直してください"}
                                             except LaneBusy as e:return {'error':str(e)}
-                                        result=await read()
+                                        # 待っている間に止まっても、始めたものの番号を残す（§118）。
+                                        running=[name,None]
+                                        result=running[1]=await read()
                                         # 同じ読取も毎回実行する。進行中のまま変わらなければ、
                                         # 推論の順番を譲って変化を待つ（§74）。
                                         budget_left=agent_cfg['tool_budget_seconds']-(time.monotonic()-loop_started-idle)
@@ -525,36 +543,8 @@ def install(S):
                                                     waited=time.monotonic()-wait_started
                                             # 順番が戻るまでの時間も、待ちに含める。
                                             if free>0:idle+=time.monotonic()-wait_started
-                                    if isinstance(result,dict) and result.get('error'):status='error'
-                                    elif isinstance(result,dict) and result.get('status')=='confirmation_required':status='confirmation_required'
-                                    elif isinstance(result,dict) and result.get('status')=='instructions_required':status='instructions_required'
-                                    elif name in ('ssh_operation','get_execution_result') and isinstance(result,dict) and result.get('status') in ('failed','refused','not_executed','timeout','cancelled','error','time_limit','unknown','interrupted'):status='error'
-                                    else:status='ok'
-                                    record={'name':name,'status':status}
-                                    if isinstance(result,dict) and result.get('approval_request_id'):
-                                        record['approval_request_id']=result['approval_request_id']
-                                        record['approved_by_range']=bool(result.get('approved_by_range'))
-                                    if isinstance(result,dict) and result.get('id'):
-                                        record['job_id']=result['id'];record['job_status']=result.get('status')
-                                    if isinstance(result,dict) and result.get('test_run_id'):
-                                        record['test_run_id']=result['test_run_id'];record['test_status']=result.get('status')
-                                    if isinstance(result,dict) and result.get('execution_id'):
-                                        record['execution_id']=result['execution_id'];record['execution_status']=result.get('status');record['execution_label']=result.get('label')
-                                    # 差分・検証・決定事項を履歴へ残し、次ターンの
-                                    # 文脈引き継ぎ（前ジョブ要約）の材料にする。
-                                    if isinstance(result,dict):
-                                        summary=result.get('summary') if isinstance(result.get('summary'),dict) else result
-                                        if summary.get('changed_files'):record['changed_files']=summary['changed_files']
-                                        if summary.get('diff_hash'):record['diff_hash']=summary['diff_hash']
-                                        verification=summary.get('verification') if isinstance(summary.get('verification'),dict) else None
-                                        if verification:
-                                            regressions=verification.get('regressions') or {}
-                                            record['verification']=f"{verification.get('status')}/回帰:{regressions.get('status')}"
-                                        elif summary.get('verification_status'):
-                                            record['verification']=f"{summary.get('verification_status')}/回帰:{summary.get('regressions_status')}"
-                                        if result.get('status') in ('promoted','already_promoted','rejected'):
-                                            record['decision']=result['status']
-                                    tool_records.append(record)
+                                    record=chat_partial.tool_record(name,result);status=record['status']
+                                    tool_records.append(record);running=None
                                     if card_retried and record.get('approval_request_id') and card_claim.REDONE not in answer:
                                         note='\n\n'+card_claim.REDONE
                                         answer+=note;yield S.event('token',text=note)
@@ -577,39 +567,14 @@ def install(S):
                             if tool_records and answer.strip():
                                 # 実行記録を確定文として残し、保存済み履歴と
                                 # 会話要約を通じて次ターンへジョブID等を引き継ぐ。
-                                lines=[]
-                                for record in tool_records:
-                                    line=f"- {record['name']}: {record['status']}"
-                                    details=[]
-                                    if record.get('approval_request_id'):details.append('承認要求ID: '+record['approval_request_id'])
-                                    if record.get('job_id'):details.append(f"ジョブID: {record['job_id']}、状態: {status_text(record.get('job_status'))}")
-                                    if record.get('test_run_id'):details.append(f"テスト実行ID: {record['test_run_id']}、状態: {status_text(record.get('test_status'))}")
-                                    if record.get('execution_id'):details.append(f"実行ID: {record['execution_id']}、状態: {record.get('execution_status')}、対象: {record.get('execution_label')}")
-                                    if record.get('changed_files'):details.append('変更: '+', '.join(record['changed_files']))
-                                    if record.get('verification'):details.append('検証: '+record['verification'])
-                                    if record.get('diff_hash'):details.append('diff_hash: '+record['diff_hash'][:12])
-                                    if record.get('decision'):details.append('決定: '+record['decision'])
-                                    if details:line+='（'+'、'.join(details)+'）'
-                                    lines.append(line)
-                                footer='\n\n'+RECORD_MARK+'\n'+'\n'.join(lines)
+                                footer=chat_partial.footer(tool_records)
                                 answer+=footer;yield S.event('token',text=footer)
                         if not answer.strip() and finish!='length':raise RuntimeError('モデルの回答が空です')
                     changes=rule_turn.changes if rule_turn else []
                     used=S.local_rules.used_chats(scope.owner_id,p.chat_id,rules,rule_turn.opened if rule_turn else [],answer) if rules else []
                     if finish=='length':yield S.event('warning',text='生成上限に到達しました。回答は途中までです。')
                     if persist:
-                      with closing(S.db()) as c:
-                        c.execute('BEGIN IMMEDIATE')
-                        # 背景生成の完了時再確認。所有者が変わっていたら
-                        # 他人のチャットへ回答を書き込まずエラーにする。
-                        current=S.get_chat(c,p.chat_id,scope)
-                        if current['owner_id']!=chat_owner:raise ValueError('所有者が変更されたため回答を保存しません')
-                        mid=c.execute('INSERT INTO messages(chat_id,role,content) VALUES (?,?,?)',(p.chat_id,'user',p.text)).lastrowid
-                        rows,ids=S.selected(c,p,scope)
-                        c.executemany('INSERT INTO message_files VALUES (?,?,?,?)',[(mid,r['id'],r['name'],r['kind']) for r in rows if r['id'] in ids])
-                        reply_id=c.execute('INSERT INTO messages(chat_id,role,content) VALUES (?,?,?)',(p.chat_id,'assistant',answer+('\n\n【生成上限に到達：回答未完了】' if finish=='length' else ''))).lastrowid
-                        if changes or used:S.local_rules.note(c,reply_id,changes,used)
-                        c.execute("UPDATE chats SET title=CASE WHEN title='新規チャット' THEN ? ELSE title END,updated=CURRENT_TIMESTAMP WHERE id=?",(normalize_chat_title(p.text,36),p.chat_id));c.commit()
+                      mid,reply_id=store(answer+('\n\n【生成上限に到達：回答未完了】' if finish=='length' else ''),chat_owner,changes,used)
                     if persist:
                         try:
                             if S.summary_due(p.chat_id,scope):
@@ -621,8 +586,18 @@ def install(S):
                         with closing(S.db()) as c:yield S.event('notes',**S.local_rules.expand(c,scope.owner_id,changes,used))
                     message_ids={'user_id':mid,'assistant_id':reply_id} if web_progress and persist else {}
                     yield S.event('done',finish_reason=finish,**message_ids)
-                except asyncio.CancelledError:raise
-                except Exception as e:yield S.event('error',text=str(e) or type(e).__name__)
+                except (asyncio.CancelledError,Exception) as e:
+                    # 途中で終わっても、始めた操作と読めた分を会話に残す（§118）。
+                    stopped=isinstance(e,asyncio.CancelledError)
+                    if persist and chat_owner is not _UNREAD and mid is None and (stopped or answer.strip() or tool_records or running):
+                        rest=chat_partial.unfinished(answer,tool_records,running,chat_partial.STOPPED if stopped else chat_partial.FAILED)
+                        try:mid,reply_id=store(answer+rest,chat_owner,rule_turn.changes if rule_turn else [],[])
+                        except Exception:pass  # 残せなくても、元の理由の方を伝える
+                        else:
+                            yield S.event('token',text=rest)
+                            yield S.event('kept',user_id=mid,assistant_id=reply_id)
+                    if stopped:raise
+                    yield S.event('error',text=str(e) or type(e).__name__)
 
     def output_tokens():return max(256,min(int(S.CONFIG.get('max_output_tokens',1024)),S.CONFIG['num_ctx']//2))
 

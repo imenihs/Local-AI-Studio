@@ -4,7 +4,7 @@
 // A reply is a background run on the server (studio/chat_runs.py). The page only watches
 // it: if the connection drops (phone in background, reload, another page) the server keeps
 // generating and saves the answer, and the page reconnects and replays the run.
-let runId=null,stopRequested=false,stopFailed=null,stopping=false,streamCtl=null,detached=false,watching=Promise.resolve();
+let runId=null,stopRequested=false,stopFailed=null,stopKept=null,stopping=false,streamCtl=null,detached=false,watching=Promise.resolve();
 // ストリーミング中の暫定表示（思考・段階・回答・メタ情報）。確定後はサーバ描画 HTML へ置き換える。
 function liveView(text){
     const v={userMsg:text===null?null:msg('user',text),reply:document.createElement('div')};
@@ -17,6 +17,12 @@ function liveView(text){
     };
     v.reset();$('messages').append(v.reply);trimMessages();bottom();
     return v;
+}
+// 途中で終わった回答が、質問と一緒に会話へ入ったとき（§118）。
+function keep(v,ids){
+    v.kept=true;
+    if(v.userMsg)v.userMsg.dataset.id=ids.user_id;
+    v.reply.dataset.id=ids.assistant_id;
 }
 function fatal(message){const e=Error(message);e.fatal=true;return e}
 // NDJSON ストリームの読み取り。正常終了と切断を区別して返し、切断時は再接続判断に回す。
@@ -84,6 +90,7 @@ async function readRun(v,response){
             case 'warning':
                 v.meta.append(document.createTextNode((v.meta.textContent?' / ':'')+x.text));
                 break;
+            case 'kept':keep(v,x);break;
             case 'error':throw fatal(x.text);
             case 'cancelled':throw fatal(x.text);
             case 'done':
@@ -128,7 +135,7 @@ async function watchRun(v,open,chat){
 // 送信 1 回分のライフサイクル管理。失敗時は入力文を入力欄へ戻し、未保存の可能性を明示する。
 async function runChat(v,open,text){
     let finishWatch;watching=new Promise(r=>finishWatch=r);
-    busy=true;stopRequested=false;stopFailed=null;stopping=false;runId=null;
+    busy=true;stopRequested=false;stopFailed=null;stopKept=null;stopping=false;runId=null;
     const chat=current;
     historyControls();
     updateSendButton();
@@ -148,9 +155,16 @@ async function runChat(v,open,text){
         }
     }catch(err){
         if(!detached){
-            v.meta.textContent=stopRequested?(stopFailed?'停止要求を送れませんでした: '+stopFailed.message+'。表示の監視は止めましたが、サーバ側では生成が続いて回答が保存される可能性があります。チャットを開き直して確認してください。':'停止しました'):completed?'回答は保存済みです。表示の後処理に失敗しました: '+err.message+'。再送信は不要です。チャットを開き直して確認してください。':err.message+'（未保存の可能性あり）';
-            if(text&&!completed&&!stopRequested&&!$('input').value)$('input').value=text;
+            v.meta.textContent=stopRequested?(stopFailed?'停止要求を送れませんでした: '+stopFailed.message+'。表示の監視は止めましたが、サーバ側では生成が続いて回答が保存される可能性があります。チャットを開き直して確認してください。':'停止しました'):completed?'回答は保存済みです。表示の後処理に失敗しました: '+err.message+'。再送信は不要です。チャットを開き直して確認してください。':err.message+(v.kept?'':'（未保存の可能性あり）');
+            // 会話に入らなかった質問だけを、入力欄へ戻す。止められなかったときは、
+            // サーバーで続いているかもしれないので戻さない。
+            if(stopRequested&&!stopFailed&&stopKept)keep(v,stopKept);
+            if(text&&!completed&&!v.kept&&!stopFailed&&!$('input').value)$('input').value=text;
             saveDraft();
+            if(v.kept){
+                attached=[];drawChips();
+                try{await render(v.out,v.answer.data);await refresh()}catch{}
+            }
         }
     }finally{
         setProgress('');
@@ -230,7 +244,7 @@ async function stopChat(){
         // 続いていても「停止しました」と誤表示する。停止要求を送れて
         // いないものとして扱い、開き直して確認する案内へ回す（タスクBE）。
         if(!id)throw Error('生成ランのIDを確認できませんでした');
-        await api('/api/chat/runs/'+id,{method:'DELETE'});
+        stopKept=(await api('/api/chat/runs/'+id,{method:'DELETE'}))?.kept||null;
     }catch(e){stopFailed=e}
     streamCtl?.abort();
 }
