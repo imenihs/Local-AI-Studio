@@ -117,6 +117,7 @@ function focusChatListButton(chatId,action){
     (target||$('new')).focus({preventScroll:true});
 }
 function drawChatList(){
+    if(typeof syncChatTitle==='function')syncChatTitle();
     const query=($('chatSearch')?.value||'').trim();
     const rows=allChats.filter(x=>(x.project_id||'')===projectId);
     const other=allChats.length-rows.length;

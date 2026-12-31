@@ -28,8 +28,9 @@ CHECK = r"""
  const select=(id,value)=>{$(id).value=value;$(id).dispatchEvent(new Event('change'))};
  try{
   await refreshRemoteLink();await tick();
-  const area=$('developmentConnection'), header=document.querySelector('main > header');
-  assert(area.parentElement===header && !$('developmentConnection').hidden,'admin selector in header');
+  const area=$('developmentConnection'), bar=document.querySelector('.composerBar'), note=()=>$('connectionNotice').textContent;
+  assert(area.parentElement===bar && !area.hidden,'admin selector under the input');
+  assert(note()==='','nothing to do, nothing said: '+note());
   assert(!$('accountHeader') && $('sidebar').contains($('accountArea')),'account only in sidebar');
   const item=document.createElement('div'), button=document.createElement('button');
   item.className='chatitem';button.textContent='1件のチャット';item.append(button);$('list').append(item);
@@ -46,12 +47,13 @@ CHECK = r"""
   assert([...$('connectionTarget').options].map(x=>x.value).join(',')===',ssh-project-a,ssh-project-b','SSH list');
   let refused=false;try{selectedDevelopmentConnection()}catch(e){refused=true}
   assert(refused,'target required');
+  assert(note().includes('選択するまで送信できません'),'what to do is said: '+note());
   select('connectionTarget','ssh-project-a');
   assert(selectedDevelopmentConnection().target==='ssh-project-a','first SSH selection');
+  assert(note()===''&&$('connectionTarget').title.includes('「ssh-project-a」のルート指示書'),'the rest is a hint: '+note()+'/'+$('connectionTarget').title);
   select('connectionTarget','ssh-project-b');
   assert(JSON.stringify(selectedDevelopmentConnection())===JSON.stringify({method:'ssh',target:'ssh-project-b'}),'second SSH selection');
-  assert(area.getBoundingClientRect().right<=header.getBoundingClientRect().right,'header width');
-  assert($('connectionTarget').getBoundingClientRect().right<=header.getBoundingClientRect().right,'target fits header');
+  for(const el of bar.querySelectorAll('button,select'))assert(el.getBoundingClientRect().right<=bar.getBoundingClientRect().right+1,'fits: '+el.id);
   busy=true;updateSendButton();assert($('connectionMethod').disabled&&$('connectionTarget').disabled,'busy lock');
   busy=false;updateSendButton();
   current='chat2';updateSendButton();assert($('connectionMethod').value==='none','new chat none');

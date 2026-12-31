@@ -199,6 +199,7 @@ $('form').onsubmit=async e=>{
     try{
         developmentConnection=selectedDevelopmentConnection();
         if(cloud&&developmentConnection.method!=='none')throw Error('クラウドモードでは開発接続できません。チャットのみを選んでください。');
+        $('connectionNotice').textContent='';
     }catch(err){$('connectionNotice').textContent='送信できませんでした: '+err.message+'。接続先を確認してください。';return}
     if(cloud&&!confirm('入力した文章'+(attached.length?'と添付ファイル（'+attached.map(x=>x.name).join(', ')+'）':'')+'をOpenAIへ送信します。機密情報がないことを確認してください。続行しますか？'))return;
     // チャット作成・履歴読み直しの間も busy にして二重送信を防ぐ

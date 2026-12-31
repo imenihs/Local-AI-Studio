@@ -304,9 +304,12 @@ function formatSessionRemaining(seconds){
 }
 function renderSessionExpiry(){
     const el=$('sessionExpiry');if(!el)return;
+    // 期限までの時刻はアカウント設定で見られる。ここには、することができたとき（30分前から）だけ出す。
     if(!sessionExpiresAt){el.hidden=true;el.textContent='';el.classList.remove('warn');return}
     const seconds=(sessionExpiresAt-Date.now())/1000;
-    el.hidden=false;
+    const warn=seconds<=30*60;
+    el.hidden=!warn;
+    if(!warn){el.textContent='';el.classList.remove('warn');return}
     if(seconds<=0){
         el.textContent='セッション期限切れ。再度ログインしてください';
         el.classList.add('warn');
@@ -314,11 +317,8 @@ function renderSessionExpiry(){
         return;
     }
     const until=new Date(sessionExpiresAt).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
-    const warn=seconds<=30*60;
-    el.classList.toggle('warn',warn);
-    const text=warn
-        ?'まもなくセッション期限切れ '+until+'（'+formatSessionRemaining(seconds)+'）。再ログインで延長できます'
-        :'セッション期限 '+until+'（'+formatSessionRemaining(seconds)+'）';
+    el.classList.add('warn');
+    const text='まもなくセッション期限切れ '+until+'（'+formatSessionRemaining(seconds)+'）。再ログインで延長できます';
     if(el.textContent!==text)el.textContent=text;
     el.title='セッション期限: '+new Date(sessionExpiresAt).toLocaleString('ja-JP');
 }
@@ -346,7 +346,7 @@ function showDevelopmentTargets(){
         opt(target,'','対象プロジェクトを選択');
         for(const name of connectionOptions[method]||[])opt(target,name,name);
     }
-    target.hidden=$('connectionTargetLabel').hidden=method==='none';
+    target.hidden=method==='none';
 }
 function syncDevelopmentConnection(blockedReason=null){
     const method=$('connectionMethod'),target=$('connectionTarget');
@@ -358,14 +358,15 @@ function syncDevelopmentConnection(blockedReason=null){
         method.value=[...method.options].some(o=>o.value===saved.method)?saved.method:'none';
         showDevelopmentTargets();
         target.value=[...target.options].some(o=>o.value===saved.target)?saved.target:'';
-        if(saved.method!=='none'&&(method.value!==saved.method||!target.value)){
-            $('connectionNotice').textContent='以前の接続先を利用できません。接続先またはチャットのみを選び直してください。';
-        }
+        // 前のチャットで出した案内を残さない。
+        $('connectionNotice').textContent=saved.method!=='none'&&(method.value!==saved.method||!target.value)
+            ?'以前の接続先を利用できません。接続先またはチャットのみを選び直してください。'
+            :developmentConnectionProblem(method.value,target.value);
     }
     const reason=blockedReason||(connectionLoading?'接続先を取得中です':null);
     method.disabled=!!reason;
     target.disabled=!!reason||method.value==='none';
-    method.title=reason||'開発接続方式を選択';
+    method.title=reason||'開発接続: AIに読ませる・作業させる場所の選び方';
     // 方式だけ選んで対象が未選択の間は送信できない。aria-invalid と
     // title で対象欄を明示し、「次の送信から適用」と誤認させない
     // （タスクBA）。
@@ -374,17 +375,17 @@ function syncDevelopmentConnection(blockedReason=null){
     else target.removeAttribute('aria-invalid');
     target.title=reason||(targetMissing
         ?'対象プロジェクトを選択してください。未選択の間は送信できません'
-        :'接続先プロジェクトを選択');
+        :developmentConnectionHint(method.value,target.value));
     const area=$('developmentConnection');
     if(area){if(connectionLoading)area.setAttribute('aria-busy','true');
         else area.removeAttribute('aria-busy')}
 }
-// SSHでは送信ごとに対象プロジェクトのルート指示書を自動取得し、
-// 確認できないターンは中断する。選択直後にその前提を
-// 示し、送信して初めて中断理由に気付く形にしない（タスクBF）。
-function developmentConnectionNotice(method,target){
-    if(method!=='none'&&!target)
-        return '対象プロジェクトを選択してください。選択するまで送信できません。';
+// することがあるときだけ、入力欄の下に文を出す。
+function developmentConnectionProblem(method,target){
+    return method!=='none'&&!target?'対象プロジェクトを選択してください。選択するまで送信できません。':'';
+}
+// 選んだ対象の説明は、対象の欄に重ねたときのヒントで出す。
+function developmentConnectionHint(method,target){
     if(method==='ssh')
         return '選択した対象だけ操作します。次の送信から適用。送信ごとに「'+target+'」のルート指示書を自動取得し、確認できない場合はそのターンを中断します。';
     return '選択した対象だけ操作します。次の送信から適用。';
@@ -393,9 +394,10 @@ function rememberDevelopmentConnection(){
     const method=$('connectionMethod').value,target=$('connectionTarget').value;
     connectionByChat.set(developmentChatKey(),{method,target});
     // 対象未選択ではまだ送信できないため、適用済みと案内しない。
-    $('connectionNotice').textContent=developmentConnectionNotice(method,target);
+    $('connectionNotice').textContent=developmentConnectionProblem(method,target);
+    syncDevelopmentConnection();
 }
-$('connectionMethod').onchange=()=>{showDevelopmentTargets();rememberDevelopmentConnection();syncDevelopmentConnection();
+$('connectionMethod').onchange=()=>{showDevelopmentTargets();rememberDevelopmentConnection();
     // 方式を選んだら次の入力である対象欄へ移し、未選択のまま
     // 送信して初めて気付く経路を減らす（タスクBA）。
     if($('connectionMethod').value!=='none')$('connectionTarget').focus()};
@@ -439,7 +441,6 @@ async function refreshDevelopmentConnections(me){
         area.hidden=true;connectionLoading=false;connectionByChat.clear();connectionOptions={local:[],ssh:[]};connectionKey=null;return;
     }
     area.hidden=false;connectionLoading=true;
-    $('connectionNotice').textContent='利用可能な接続先を取得中…';
     syncDevelopmentConnection();
     try{
         const data=await api('/api/chats/development-targets');
@@ -455,10 +456,6 @@ async function refreshDevelopmentConnections(me){
         connectionLoading=false;
         if(!data.can_develop){area.hidden=true;connectionByChat.clear();connectionOptions={local:[],ssh:[]};return}
         setConnectionChoices(data);
-        // 復元できなかった接続先の警告は、通常の適用案内で上書きしない。
-        if(!$('connectionNotice').textContent.startsWith('以前の接続先'))
-            $('connectionNotice').textContent=developmentConnectionNotice(
-                $('connectionMethod').value,$('connectionTarget').value);
     }catch(err){
         if(ticket!==connectionTicket)return;
         connectionLoading=false;

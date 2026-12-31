@@ -326,18 +326,18 @@ class ChatUxFailuresTest(unittest.TestCase):
 
 
     def test_ssh_connection_notice_explains_instruction_autoload(self):
-        # SSH選択時は、送信ごとにルート指示書を自動取得し確認できない
-        # ターンは中断する前提を選択直後と一覧再取得後に示す。
-        # 復元できなかった接続先の警告は適用案内で上書きしない（タスクBF）。
+        # SSHの前提は、対象の欄のヒントに出す。入力欄の下に出すのは、
+        # 対象を選ぶまで送れない・前の接続先が使えない、のように
+        # することがあるときだけ（画面の配置）。
         ui = self.js
-        for marker in ("function developmentConnectionNotice(method,target){",
+        for marker in ("function developmentConnectionHint(method,target){",
+                       "function developmentConnectionProblem(method,target){",
                        "if(method==='ssh')",
                        "のルート指示書を自動取得し、確認できない場合は"
                        "そのターンを中断します。",
                        "$('connectionNotice').textContent="
-                       "developmentConnectionNotice(method,target);",
-                       "if(!$('connectionNotice').textContent."
-                       "startsWith('以前の接続先'))"):
+                       "developmentConnectionProblem(method,target);",
+                       "以前の接続先を利用できません。"):
             self.assertIn(marker, ui)
 
     def test_ide_action_and_record_failure_give_next_action(self):

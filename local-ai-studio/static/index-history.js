@@ -50,6 +50,7 @@ function updateSendButton(){
         :loadingHistory?'履歴を読み込み中は使えません'
         :deletingProject?'プロジェクトを削除中は使えません':null;
     if(typeof syncDevelopmentConnection==='function')syncDevelopmentConnection(blockedReason);
+    if(typeof syncChatHeader==='function')syncChatHeader(blockedReason);
     const chatActions=[['editChat','チャットを整理'],
         ['exportChat','チャットを書き出し'],
         ['links','関連チャットを参照'],
@@ -253,7 +254,8 @@ async function check(){
     // 新しい接続状態を上書きしないようにする。確認中であることも示す。
     if(statusChecking)return;
     statusChecking=true;
-    $('status').textContent='接続確認中…';
+    // つながっている間は何も出さない。15秒ごとの確認で、文字をちらつかせない。
+    if(statusCheckFailed)$('status').textContent='接続確認中…';
     $('status').setAttribute('aria-busy','true');
     try{
         let s=await api('/api/status');
@@ -263,8 +265,8 @@ async function check(){
             ||(s.version!=null&&typeof s.version!=='string'))
             throw Error('接続状態の応答を読み取れませんでした');
         statusCheckFailed=false;
-        $('status').textContent=s.online?'Ollama 接続中':'Ollama 未接続';
-        $('status').title=JSON.stringify(s.installed);
+        $('status').textContent=s.online?'':'Ollama 未接続';
+        $('status').title=s.online?'':'AIを動かすOllamaにつながりません。設置したPCで start.bat を起動し直してください';
         // 成功時は再試行ボタン化を解き、初期表示と同じ role=status へ
         // 戻す（消したままだと以後の状態変化が読み上げられない）。
         // 再試行欄にフォーカスがあった場合は、tabindex を外すと

@@ -16,8 +16,8 @@ Web UI・CLI・既存 `/v1` は従来通り。IDEゲートウェイはチャッ�
 ### 設定手順
 
 1. Studio を `start.bat` で起動する（更新時は既存データと設定をバックアップする）。
-2. Web UIで対象プロジェクトを開き、VS Code用のチャット（例：ファームウェア実装）を作る。必要な仕様チャットを「参照」で紐付ける。
-3. 対象チャットを開いて上部の「VS Code」を押す。①「Continue 設定をダウンロード」で全アプリ共通の `local-ai-studio.yaml`（接続先 `https://<公開ホスト>/local-ai-studio/ide/auto/v1`、IDE 接続用キー入り）を取得する。PCごとに1回でよい。
+2. Web UIで対象プロジェクトを開き、VS Code用のチャット（例：ファームウェア実装）を作る。必要な仕様チャットを右上の「⋯」の「参照」で紐付ける。
+3. 対象チャットを開いて右上の「⋯」の「VS Code」を押す。①「Continue 設定をダウンロード」で全アプリ共通の `local-ai-studio.yaml`（接続先 `https://<公開ホスト>/local-ai-studio/ide/auto/v1`、IDE 接続用キー入り）を取得する。PCごとに1回でよい。
 4. ②「ルールファイルをダウンロード」で `local-ai-studio.md` を取得し、アプリのフォルダの `.continue/rules/local-ai-studio.md` に置く。Studio はこのファイルの `LocalAI-Chat:` でチャットを選ぶ。アプリごとに1回でよい。中継の認証・経路制限は [外部接続.md](外部接続.md) を参照。
 5. 必要なら「Continue の最終回答をこのチャットに保存」をONにして保存する（既定OFF）。これをONにすると入力のコードなどが自宅PCのDBへ保存され得る。
 6. `local-ai-studio.yaml` を `%USERPROFILE%\.continue\configs\` に置き、Continue の設定切り替えで「Local AI Studio」を選ぶ。既存の `config.yaml` は変えない。鍵入りのため Git や共有フォルダへ登録しない。

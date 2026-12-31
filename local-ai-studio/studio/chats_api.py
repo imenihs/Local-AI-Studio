@@ -74,6 +74,7 @@ def install(S):
             ('index-local-rules.js', 'application/javascript'),
             ('index-plan.js', 'application/javascript'),
             ('index-sidebar.js', 'application/javascript'),
+            ('index-header.js', 'application/javascript'),
             ('index-compose.js', 'application/javascript'),
             ('index-render.js', 'application/javascript'),
             ('index-handlers.js', 'application/javascript')):

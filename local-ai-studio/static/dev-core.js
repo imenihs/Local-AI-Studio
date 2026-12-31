@@ -60,7 +60,8 @@ function renderAccountBadge(){
     const until=new Date(accountExpiresAt).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
     const warn=seconds<=30*60;
     el.classList.toggle('warn',warn);
-    const label=accountLabel+' / '+(warn?'まもなくセッション期限切れ ':'セッション期限 ')+until+'（'+accountRemaining(seconds)+'）'+(warn?'。再ログインで延長できます':'');
+    // 期限は、することができたとき（30分前から）だけ出す。
+    const label=accountLabel+(warn?' / まもなくセッション期限切れ '+until+'（'+accountRemaining(seconds)+'）。再ログインで延長できます':'');
     if(el.textContent!==label)el.textContent=label;
     el.title='セッション期限: '+new Date(accountExpiresAt).toLocaleString('ja-JP');
 }
@@ -75,7 +76,6 @@ function setAccountBadge(me){
     else if(typeof at==='number'&&Number.isFinite(at)&&at>0)accountExpiresAt=at*1000;
     else accountExpiresAt=null;
     $('signIn').hidden=!!me;
-    if(!accountExpiresAt&&me)accountLabel+=' / セッション期限: 表示なし（中継のため）';
     if(accountTimer){clearInterval(accountTimer);accountTimer=null}
     renderAccountBadge();
     if(accountExpiresAt)accountTimer=setInterval(renderAccountBadge,1000);

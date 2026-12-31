@@ -500,9 +500,25 @@ input:in-range:not([type=range]){border-color:var(--accent)}
 #input{min-height:34px;border:0;resize:none}
 #input:focus-visible{outline:0}
 @supports not (field-sizing:content){#input{min-height:70px;resize:vertical}}
-.composerBar{display:flex;gap:8px;align-items:center;margin-top:6px}
+.composerBar{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:6px}
 .composerBar button,.composerBar select{height:36px;padding-block:0;font-size:14px;border-color:var(--border)}
-#uploadStatus{flex:1;min-width:0;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+/* 選んでいる値の長さに合わせる。一番長い候補の幅だと、1段に収まらない。 */
+.composerBar select{field-sizing:content;max-width:min(220px,100%);text-overflow:ellipsis;padding-inline:8px}
+#stop{margin-left:auto}
+#uploadStatus{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#connectionNotice{font-size:12px;color:#f5c542;overflow-wrap:anywhere}#connectionNotice:not(:empty){margin-top:6px}
+@media(prefers-color-scheme:light){#connectionNotice{color:#92400e}}
+/* チャットの上の帯（index-header.js）。 */
+main>header{padding-block:8px;min-height:53px}
+#chatTitle{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#chatMenu{position:relative;flex:none}
+#chatMenu>summary{list-style:none;cursor:pointer;width:40px;height:36px;display:grid;place-items:center;border-radius:8px;font-size:20px}
+#chatMenu>summary::-webkit-details-marker{display:none}
+#chatMenu>summary:hover,#chatMenu[open]>summary{background:#8883}
+.chatMenuItems{position:absolute;top:100%;right:0;z-index:3;margin-top:4px;min-width:220px;display:grid;gap:4px;padding:8px;background:var(--side);border:1px solid var(--border);border-radius:10px;box-shadow:0 6px 24px #0006}
+.chatMenuItems button{text-align:left;background:none;border-color:transparent}.chatMenuItems button:hover:not(:disabled){background:#8883}
+#chatMenuNote{margin:0 4px;text-align:left}#chatMenuNote:empty{display:none}
+@media(max-width:700px){.composerBar button,.composerBar select{height:44px}#chatMenu>summary{width:44px;height:44px}}
 #chips:empty{display:none}
 #editBar{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--accent);padding:0 4px 6px}
 #editBar[hidden]{display:none}#editText{flex:1}
