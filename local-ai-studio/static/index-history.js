@@ -99,16 +99,14 @@ function updateSendButton(){
     if(modeSelectEl){modeSelectEl.disabled=busy;
         modeSelectEl.title=busy?'生成中はモデルを変更できません。停止するか完了を待ってください':'処理モード、または使うモデルを直接選ぶ'}
     if(typeof syncEffortAvailability==='function')syncEffortAvailability();
-    // システム設定・グローバルルール・GPU計測も同じ理由で止める。
-    // 従来は生成・添付中でも押せ、画面遷移で未送信の下書きが消えたり
-    // GPU計測が生成と競合したりした（タスクBB）。
+    // システム設定・グローバルルールも同じ理由で止める。従来は生成・添付中
+    // でも押せ、画面遷移で未送信の下書きが消えた（タスクBB）。
     for(const [id,label] of [['accountSettings','アカウント設定'],
         ['accountUsers','ユーザー管理'],
         ['accountSystem','システム設定（他PC設定）'],
         ['localRules','ローカルルール'],
         ['rules','グローバルルール'],
-        ['gpuInfo','GPU計測'],
-        ['login','ログイン方式・アカウント切替'],
+        ['login','ログイン'],
         ['accountLogout','ログアウト']]){
         const b=$(id);if(!b)continue;
         const reason=busy?'生成中は使えません。停止するか完了を待ってください'
@@ -121,6 +119,7 @@ function updateSendButton(){
     syncHistoryNavButtons();
     if(typeof syncProjectButtons==='function')syncProjectButtons();
     if(typeof syncChatListButtons==='function')syncChatListButtons();
+    if(typeof syncSentTools==='function')syncSentTools();
 }
 // 前の発言／次の発言／最新に戻るも、表示対象が切り替わる遷移中は
 // 理由付きで止める。従来は生成・履歴読込中だけ無効化され、理由も
@@ -187,7 +186,10 @@ async function showHistory(query=''){
             el.className='msg '+m.role;
             el.dataset.id=m.id;
             if(m.role==='assistant')applyHtml(el,m.html);
-            else el.textContent=m.content+(m.attachments?.length?'\n添付: '+m.attachments.map(x=>x.name).join(', '):'');
+            else{
+                el.textContent=m.content+(m.attachments?.length?'\n添付: '+m.attachments.map(x=>x.name).join(', '):'');
+                if(typeof sentMessage==='function')sentMessage(el,{text:m.content,attachments:m.attachments||[],versions:m.versions});
+            }
             if(m.notes&&typeof answerNotes==='function')el.append(answerNotes(m.notes));
             fragment.append(el);
         }

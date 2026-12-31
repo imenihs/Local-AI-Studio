@@ -197,10 +197,10 @@ class RelayAllowsAuto(unittest.TestCase):
         self.assertEqual(self.c.get(f'{P}/ide/other/v1/models', headers=ide).status_code, 404)
         self.assertEqual(self.c.get(f'{P}/ide/auto/v1/models').status_code, 401)
         web = {'Authorization': 'Bearer web-ui-key'}
-        self.assertEqual(self.c.get(f'{P}/api/continue-config', headers=web).status_code, 200)
+        # 接続キーが入った設定は、画面のキーでも渡さない（設置PCで本人が受け取る）。
+        self.assertEqual(self.c.get(f'{P}/api/continue-config', headers=web).status_code, 401)
         self.assertEqual(self.c.get(f'{P}/api/continue-config', headers=ide).status_code, 401)
-        self.assertEqual(self.paths, [('/ide/auto/v1/models', 'Bearer studio-main'),
-                                      ('/api/continue-config', 'Bearer studio-main')])
+        self.assertEqual(self.paths, [('/ide/auto/v1/models', 'Bearer studio-main')])
 
 
 if __name__ == '__main__':

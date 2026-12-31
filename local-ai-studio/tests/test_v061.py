@@ -123,6 +123,22 @@ class TestV061(unittest.TestCase):
         self.assertIn('最終回答未完了',saved)
         self.assertEqual(saved.count('途中の本文'),1)
 
+    def test_direct_failure_tells_the_real_reason(self):
+        # 下準備の工程を通らない答え方で失敗しても、内部エラーにせず元の理由を伝える。
+        calls=[]
+        async def infer(h,model,messages,stream=False,**extra):
+            calls.append(model)
+            if len(calls)==1:
+                yield {'message':{'content':'{"mode":"detail","strategy":"direct"}'}}
+                yield {'done':True,'done_reason':'stop'}
+                return
+            raise RuntimeError('offline')
+        self.m.infer=infer
+        r=self.c.post('/api/chat',json={'chat_id':self.id,'mode':'auto','text':'今回の依頼'})
+        events=[json.loads(line) for line in r.text.splitlines()]
+        self.assertGreater(len(calls),1)
+        self.assertEqual((events[-1]['type'],events[-1]['text']),('error','offline'))
+
     def test_stage_final_reference_fitted(self):
         saved=self.staged_chat(3400,fail='huge')
         self.assertEqual(saved,'最終回答の内容')

@@ -73,31 +73,8 @@ function requireResultObject(value, label) {
 // 公開パス配下（中継経由）でも動くよう、API は画面の場所を基準にする。
 const appBase = new URL(".", location.href).pathname;
 const appPath = (path) => appBase + path.replace(/^\//, "");
-const remoteWeb = appBase !== "/";
-// ブラウザ認証: 直接アクセスでは '/' や '/dev' と同じ localai_key を使う。
-// 中継経由（remoteWeb）では Bearer キーを送らず、ユーザーログイン
-// セッションに任せる（設定変更は admin ロールの場合だけサーバーが許可）。
-// 直接アクセスでキーが無い・失効している場合は 401 を受けて一度だけ
-// 入力を求め、sessionStorage に保持して再試行する。
-let apiKey = remoteWeb ? "" : (sessionStorage.getItem("localai_key") ||
-  localStorage.getItem("localai_key") || "");
-let keyPrompt = null;
-
-function askKey() {
-  // 状態取得と設定取得が同時に401になっても入力は1回だけにする。
-  if (!keyPrompt) {
-    keyPrompt = Promise.resolve().then(() => {
-      const entered = remoteWeb ? "" : (prompt(
-        "Local AI Studio の APIキー（api-key.txt の値）を入力してください。ユーザーログイン済みの場合はキャンセルして、トップ画面（/）でログインしてください") || "").trim();
-      if (entered) {
-        apiKey = entered;
-        sessionStorage.setItem("localai_key", entered);
-      }
-      return entered;
-    }).finally(() => { keyPrompt = null; });
-  }
-  return keyPrompt;
-}
+// 本人かどうかは、ログインのセッションだけで確かめる。設定変更は admin ロールの
+// 場合だけサーバーが許可する。
 
 // detailは文字列とは限らない（入力検証エラーは[{loc,msg}]）。
 // そのままErrorへ渡すと「[object Object]」になるため項目名付きで整える。
@@ -121,7 +98,7 @@ function detailText(detail) {
 // 等の生表示にせず確認先を示す。HTTP番号は残し、次アクション判定
 // （nextAction の 403 等）も効くようにする（タスクBP）。
 function httpErrorText(status) {
-  if (status === 401) return "認証が必要です。ログインとAPIキーを確認してください。（HTTP 401）";
+  if (status === 401) return "認証が必要です。チャットの画面でログインしてから、「状態を更新」を押してください。（HTTP 401）";
   if (status === 403) return "この操作を行う権限がありません。ログイン中のアカウントと権限を確認してください。（HTTP 403）";
   if (status === 404) return "対象が見つかりませんでした。削除済みか、表示が古い可能性があります。「状態を更新」で確認してください。（HTTP 404）";
   if (status === 409) return "ほかの操作と競合しました。「状態を更新」で現在の状態を確認してからもう一度お試しください。（HTTP 409）";
@@ -129,12 +106,10 @@ function httpErrorText(status) {
   if (status >= 500) return "サーバー側でエラーが発生しました。時間をおいてもう一度お試しください。（HTTP " + status + "）";
   return "通信エラー（HTTP " + status + "）";
 }
-async function api(path, options = {}, retried = false) {
-  const headers = { ...(options.headers || {}),
-    ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}) };
+async function api(path, options = {}) {
   let res;
   try {
-    res = await fetch(appPath(path), { ...options, headers });
+    res = await fetch(appPath(path), options);
   } catch (e) {
     // 再起動中・停止中・ネットワーク切断では fetch 自体が失敗する。
     // 生の "Failed to fetch" では原因も次の行動も分からないため言い換える。
@@ -143,9 +118,6 @@ async function api(path, options = {}, retried = false) {
       "可能性があります（" + (e && e.message ? e.message : e) + "）");
     err.connection = true;
     throw err;
-  }
-  if (res.status === 401 && !retried && await askKey()) {
-    return api(path, options, true);
   }
   if (res.status === 204) return {};
   let body;
@@ -244,14 +216,10 @@ function renderAccountBadge() {
 }
 function setAccountBadge(me) {
   const individual = !!me && (me.kind === "user" || me.kind === "gateway_user") && !!me.username;
-  const shared = !!me && ["api_key", "gateway_key", "mcp_key"].includes(me.kind);
   if (individual) {
     accountLabel = me.username + " / " +
       (me.kind === "gateway_user" ? "中継ユーザー" : "直接ユーザー") + " / " +
       accountRoleLabel(me.role) + " (" + me.role + ")";
-  } else if (shared) {
-    accountLabel = "共有キー接続 / 個別アカウントではありません / " +
-      accountRoleLabel(me.role) + "相当 (" + me.role + ")";
   } else if (me) {
     accountLabel = "認証方式不明 / 権限を確認できません";
   } else {
@@ -267,7 +235,7 @@ function setAccountBadge(me) {
     accountExpiresAt = null;
   }
   if (!accountExpiresAt && me) {
-    accountLabel += " / セッション期限: 表示なし（中継・共有キーのため）";
+    accountLabel += " / セッション期限: 表示なし（中継のため）";
   }
   if (accountTimer) { clearInterval(accountTimer); accountTimer = null; }
   renderAccountBadge();
@@ -308,7 +276,7 @@ function nextAction(message) {
   const m = String(message || "");
   const rules = [
     [/サーバーに接続できませんでした|HTTP 50[234]/, "数十秒待ってから「状態を更新」などで再確認してください。作成・保存などの操作は、実行されたかどうかを状態表示で確認してから再実行してください（届いていた場合の二重実行を避けるため）。戻らない場合はアプリが起動しているか確認してください。"],
-    [/401|Unauthorized|APIキー/, "トップ画面（/）でログインし直すか、APIキー設定を確認してください。"],
+    [/401|Unauthorized/, "チャットの画面（/）でログインし直してください。"],
     [/403|Forbidden|許可ネットワーク|admin/, "設定変更は許可ネットワーク（localhost/LAN/VPN）直接アクセスか、adminロールでのログインが必要です。トップ画面でadminログインしてから開き直してください。"],
     [/無効です|有効化/, "該当方式の「有効化」チェックを入れて「設定を保存」を押してから、もう一度実行してください。"],
     [/未登録|登録されていません|not found|見つかりません/i, "手順1で登録して「一覧へ追加」→手順2で保存まで済んでいるか確認してください。"],

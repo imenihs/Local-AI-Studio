@@ -372,46 +372,36 @@ class RelayAuditTest(Case):
             headers={'Authorization': 'Bearer ' + bearer} if bearer else {})
 
     def test_each_way_in_is_recorded(self):
+        # キーやコードは入口として見ないので、試しても記録にならない。
+        self.assertEqual(self.session('web-ui-key').status_code, 401)
         self.assertEqual(self.session('wrong-key').status_code, 401)
-        self.assertEqual(self.session('00000000').status_code, 401)
         self.assertEqual(self.session(
             username='alice', password='nope').status_code, 401)
         self.assertEqual(self.session(
             username='alice', password='alice-password').status_code, 204)
         self.assertEqual(self.c.delete(self.p + '/session').status_code, 204)
-        self.assertEqual(self.session('web-ui-key').status_code, 204)
-        code = self.c.get(self.p + '/session/code').json()['code']
-        self.assertEqual(self.session(code).status_code, 204)
         self.assertEqual(self.rows()[1:], [
-            ('login', 'refused', None, None),
-            ('login', 'refused', None, None),
             ('login', 'refused', 'alice', 'alice'),
             ('login', 'succeeded', 'alice', 'alice'),
-            ('logout', 'succeeded', 'alice', 'alice'),
-            ('login', 'succeeded', '共有キー', '共有キー'),
-            ('login_code_issued', 'succeeded', '共有キー', '共有キー'),
-            ('login', 'succeeded', '共有キー', '共有キー')])
+            ('logout', 'succeeded', 'alice', 'alice')])
         rows = self.store.audit.rows(100)
         self.assertEqual({(r['via'], r['client']) for r in rows[:-1]},
                          {('公開URL', '198.51.100.7')})
         stored = json.dumps(rows, ensure_ascii=False)
-        for secret in (code, 'web-ui-key', 'wrong-key', 'alice-password'):
+        for secret in ('web-ui-key', 'wrong-key', 'alice-password'):
             self.assertNotIn(secret, stored)
 
     def test_login_without_a_record_does_not_open(self):
-        self.assertEqual(self.session('web-ui-key').status_code, 204)
+        alice = {'username': 'alice', 'password': 'alice-password'}
+        self.assertEqual(self.session(**alice).status_code, 204)
         self.run_sql(BLOCK)
         with contextlib.redirect_stderr(io.StringIO()):
-            self.assertEqual(
-                self.c.get(self.p + '/session/code').status_code, 503)
             # ログアウトは、記録できなくても通す。
             r = self.c.delete(self.p + '/session')
             self.assertEqual(r.status_code, 204)
-            for body in ({'bearer': 'web-ui-key'},
-                         {'username': 'alice', 'password': 'alice-password'}):
-                r = self.session(**body)
-                self.assertEqual(r.status_code, 503)
-                self.assertNotIn('set-cookie', r.headers)
+            r = self.session(**alice)
+            self.assertEqual(r.status_code, 503)
+            self.assertNotIn('set-cookie', r.headers)
 
     def approve(self, key):
         redirect = 'https://chatgpt.com/connector_platform_oauth_redirect'

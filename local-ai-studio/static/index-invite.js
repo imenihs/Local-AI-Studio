@@ -50,3 +50,26 @@ async function accountInvites(data){
     try{await refresh()}catch(e){notice.textContent='招待の一覧を表示できませんでした: '+e.message+'。'}
     return box;
 }
+// 持ち主の無いチャットとプロジェクトを引き継ぐ（§123）。無ければ出さない。
+function accountUnowned(data){
+    const {chats=0,projects=0}=data.unowned||{},people=data.users.filter(u=>!u.disabled);
+    if(!chats&&!projects||!people.length)return null;
+    const what=[chats&&'チャット'+chats+'件',projects&&'プロジェクト'+projects+'件'].filter(Boolean).join('と');
+    const box=document.createElement('section'),title=document.createElement('h3'),notice=accountText('');
+    title.textContent='持ち主の無いデータ';box.className='accountUnowned';notice.setAttribute('role','alert');
+    const [label,who]=field('引き継ぐ人','select','');
+    for(const u of people)opt(who,u.username,u.username);
+    const take=accountButton('引き継ぐ',async()=>{
+        if(modalSaving||take.disabled||!confirm(what+'を '+who.value+' に引き継ぎますか？ 引き継ぐと、読めるのはその人だけになります。'))return;
+        const name=who.value;
+        take.disabled=true;setModalActionBusy(true);
+        try{await api('/api/auth/users/'+encodeURIComponent(name)+'/unowned',{method:'POST',body:JSON.stringify({confirm:true})})}
+        catch(e){take.disabled=false;notice.textContent='引き継げませんでした: '+e.message+'。';return}
+        finally{setModalActionBusy(false)}
+        $('modal').close();
+        await refresh();
+        if(await openAccountUsers())$('accountNotice').textContent=what+'を '+name+' に引き継ぎました。';
+    });
+    box.append(title,accountText(what+'は、作ったときの持ち主が記録されていないため、だれの画面にも出ません。'),label,take,notice);
+    return box;
+}

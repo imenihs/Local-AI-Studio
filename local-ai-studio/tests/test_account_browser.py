@@ -67,9 +67,6 @@ CHECK = r"""
  await refreshRemoteLink();
  assert($('accountUsers').hidden&&$('accountSystem').hidden,'non-admin');
  assert($('accountName').textContent==='bob','switch name');
- fixture={kind:'gateway_key',username:null,role:'admin',categories:['admin','settings','chat']};
- await refreshRemoteLink();
- assert($('accountName').textContent==='共有キー接続'&&$('accountUsers').hidden,'shared not individual');
  assert($('accountLogout').hidden===false,'logout entry');
  document.body.dataset.accountTest='PASS';
  }catch(e){document.body.dataset.accountTest='FAIL';document.body.append(document.createTextNode(String(e.stack||e)))}

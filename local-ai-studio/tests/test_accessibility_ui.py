@@ -125,17 +125,13 @@ class AccessibilityUiTest(unittest.TestCase):
                       "'。一覧を更新して状態を確認してください。", dev)
 
 
-    def test_dev_connect_submit_diagnostic_double_guard(self):
-        # dev画面の接続・ジョブ投入は実行中の二重実行を防ぎ、投入
+    def test_dev_submit_diagnostic_double_guard(self):
+        # dev画面のジョブ投入は実行中の二重実行を防ぎ、投入
         # 成功後の詳細表示失敗を投入失敗と混同させない（再投入で
         # ジョブが重複する）。診断・Git差分は古い応答で新しい表示を
         # 上書きせず、失敗は対象名と再試行方法を示す（タスクU）。
         dev = read_static("dev.html")
-        for marker in ("let connecting=false",
-                       "if(connecting)return;",
-                       "接続キーを入力してください",
-                       "接続できませんでした: ",
-                       "let jobSubmitting=false",
+        for marker in ("let jobSubmitting=false",
                        "if(jobSubmitting)return;",
                        "ジョブは投入済みです（ID: ",
                        "再投入は不要です。",
@@ -303,10 +299,6 @@ class AccessibilityUiTest(unittest.TestCase):
                        '<button id="saveEvents" disabled title="イベントを取得すると保存できます">表示ログを保存</button>',
                        "$('saveEvents').disabled=eventsReloading||!events.length;",
                        "$('reloadEvents').disabled=eventsReloading||!selected;",
-                       "for(const id of ['connect','key','refresh'])$(id).disabled=true;",
-                       "$('healthText').setAttribute('aria-busy','true');",
-                       "$('key').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)",
-                       "$('refresh').onclick=()=>{if(connecting)return;",
                        "function setJobFormDisabled(v){",
                        "querySelectorAll('input,select,textarea,button')",
                        "jobSubmitting=true;setJobFormDisabled(true);",
@@ -466,16 +458,12 @@ class AccessibilityUiTest(unittest.TestCase):
                        "tr.append(node('td',eventTime),node('td'))"):
             self.assertIn(marker, dev)
 
-    def test_dev_connect_failure_restores_previous_key(self):
-        # 直接接続の確認前に差し替えた未確認キーを失敗後も残すと、
-        # 自動更新まで誤ったキーで失敗し続ける。以前のキーへ戻し、
-        # キー欄のEnterはIME変換中には発火させない（タスクAO）。
+    def test_dev_page_has_no_key_login(self):
+        # 開発管理の画面に、名無しで全部の権限を持つ入口を戻さない（§123）。
         dev = read_static("dev.html")
-        for marker in ("const previousKey=key;",
-                       "if(!remoteWeb)key=previousKey;",
-                       "以前の接続キーに戻しました",
-                       "e.key==='Enter'&&!e.isComposing"):
-            self.assertIn(marker, dev)
+        for marker in ('id="key"', 'id="connect"', "接続キーを入力",
+                       "'Authorization'"):
+            self.assertNotIn(marker, dev)
 
     def test_dev_search_waits_for_ime_composition(self):
         # ジョブ検索はIME変換中の未確定文字列では発火せず、確定後に
@@ -560,7 +548,6 @@ class AccessibilityUiTest(unittest.TestCase):
         dev = read_static("dev.html")
         for marker in ("function syncHeaderButtons(){",
                        "refreshing?'更新中です'",
-                       "connecting?'接続中です'",
                        "submitting?'ジョブを投入中です。",
                        "wfBusy?'開発計画を操作中です'",
                        "wfLoading?'開発計画を読み込み中です'",

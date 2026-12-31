@@ -35,6 +35,9 @@ class Scope:
     owner_id: str | None = None
     username: str | None = None
     role: str | None = None
+    # 持ち主の無い記録にも触れてよいか。開発の記録を読む管理者だけに付ける
+    # （§123）。チャットとプロジェクトの範囲（request_scope）には付けない。
+    unowned: bool = False
 
     @property
     def unrestricted(self):
@@ -45,8 +48,9 @@ class Scope:
         """その所有者のデータに触れてよいか。所有者なしは個別ユーザ不可。"""
         if self.unrestricted:
             return True
-        return (self.kind == 'user' and self.owner_id is not None
-                and owner_id is not None and owner_id == self.owner_id)
+        if self.kind != 'user' or self.owner_id is None:
+            return False
+        return self.unowned if owner_id is None else owner_id == self.owner_id
 
     def can_access_run(self, run):
         """生成ラン購読／キャンセル可否。開始者か所有チャットの所有者だけ。
@@ -249,6 +253,14 @@ def assign_owner(db_factory, username, chat_ids=(), project_ids=(), by=None):
             raise
         c.commit()
     return {'username': username, **result}
+
+
+def count_unowned(db_factory):
+    """持ち主の無いチャットとプロジェクトの件数。題名は返さない（M-02）。"""
+    with closing(db_factory()) as c:
+        return {name: c.execute('SELECT count(*) FROM ' + name
+                                + ' WHERE owner_id IS NULL').fetchone()[0]
+                for name in ('chats', 'projects')}
 
 
 def assign_unowned(db_factory, username, *, chats=False, projects=False,

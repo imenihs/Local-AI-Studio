@@ -74,6 +74,12 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
         run = c.post('/api/chat', json={'chat_id': self.chat, 'text': MARK,
                                         'mode': 'normal'})
         self.run_id = json.loads(run.text.splitlines()[0])['id']
+        first = ok(c.get(f'/api/chats/{self.chat}/messages'))['messages'][0]
+        c.post('/api/chat', json={'chat_id': self.chat, 'text': MARK,
+                                  'mode': 'normal',
+                                  'edit_message_id': first['id']})
+        self.version = ok(c.get(f'/api/chats/{self.chat}/messages'))[
+            'messages'][0]['versions']['previous']
         self.task = ok(c.post('/api/v1/tasks', json={
             **CHAT_BODY, 'chat_id': self.chat}))['id']
         self.session = ok(self.delegate(c, MARK))['session_id']
@@ -124,6 +130,7 @@ class OwnerIsolationSweepTest(work.WorkOwnershipTest):
                  'session_id': self.session,
                  'execution_id': self.execution, 'work_id': self.work,
                  'connection_id': self.connection, 'rule_id': self.rule,
+                 'version': self.version,
                  'change_id': self.rule_change, 'range_id': self.range}.get(name)
         if found is None and not path.startswith(ADMIN_ONLY + AGENT_ONLY):
             self.fail(f'{path} の {name} に渡すIDを value() に足すこと')

@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """同じ読取を繰り返しても作業を続けられること（§74、C-02・T-16）。"""
 import asyncio
+import json
 import unittest
 from unittest.mock import patch
 
@@ -71,6 +72,18 @@ class ReadLogTest(unittest.TestCase):
         self.assertIn('same_as_call',
                       self.read(log, {'v': 1}, long)['content'])
 
+    def test_repeated_search_says_how_to_go_on(self):
+        log, long = ReadLog(), 'x' * 2000
+        for result, word in (({'v': 1}, '何度読んでも変わらない'),
+                             ({'v': 2, 'next_cursor': 'a.py:3'}, 'cursor'),
+                             ({'v': 3, 'status': 'running'}, None)):
+            self.read(log, result, long)
+            again = json.loads(self.read(log, result, long)['content'])
+            self.assertEqual('何度読んでも変わらない' in again['note'],
+                             word == '何度読んでも変わらない')
+            self.assertEqual(again.get('next_cursor'),
+                             result.get('next_cursor'))
+
     def test_repeated_error_keeps_its_reason(self):
         log = ReadLog()
         text = '{"error": "%s"}' % ('接続できません' * 100)
@@ -94,6 +107,38 @@ class ReadLogTest(unittest.TestCase):
                          ['user', 'assistant', 'tool'])
         self.assertEqual(messages[0]['content'], 'q' * 500)
         self.assertEqual(messages[2]['content'], 'c' * 500)
+
+    @staticmethod
+    def calls(name, *texts):
+        return [{'role': 'assistant', 'content': '', 'tool_calls': [
+            {'function': {'name': name, 'arguments': {'n': i}}}
+            for i in range(len(texts))]},
+            *({'role': 'tool', 'content': t} for t in texts)]
+
+    def test_unread_reads_are_taken_back_and_the_list_is_kept(self):
+        # 一覧を無くすと、モデルが無いファイル名を作って読みに行く。
+        read = 'read_workspace_source'
+        messages = self.calls('list_workspace_files', '一覧' * 100) \
+            + self.calls(read, 'a' * 4000) \
+            + self.calls(read, 'b' * 4000, 'c' * 4000, 'd' * 4000)
+        for shown in (['一覧' * 100, OMITTED, 'b' * 4000, 'c' * 4000,
+                       'd' * 4000],
+                      ['一覧' * 100, OMITTED, 'b' * 4000, 'c' * 4000],
+                      ['一覧' * 100, OMITTED, 'b' * 4000],
+                      [OMITTED, OMITTED, 'b' * 4000]):
+            self.assertTrue(make_room(messages))
+            self.assertEqual([m['content'] for m in messages
+                              if m['role'] == 'tool'], shown)
+            asked = [c for m in messages for c in m.get('tool_calls') or []]
+            self.assertEqual(len(asked), len(shown))
+
+    def test_a_call_that_changes_something_is_never_taken_back(self):
+        messages = self.calls('git_commit', 'x' * 4000, 'y' * 4000)
+        self.assertTrue(make_room(messages))
+        self.assertEqual([m['content'] for m in messages[1:]],
+                         [OMITTED, 'y' * 4000])
+        self.assertEqual(len(messages[0]['tool_calls']), 2)
+        self.assertFalse(make_room(messages))
 
     def test_a_past_call_is_dropped_before_anything_is_read(self):
         # 前の会話の呼び出し（§117）は、読み終えているので最後の1件でも空ける。
@@ -153,6 +198,26 @@ class RepeatedReadChatTest(_ChatLoopTest):
     def results(self):
         return [m['content'] for m in self.calls[-1][0]
                 if m.get('role') == 'tool']
+
+    def test_a_failure_after_a_tool_tells_the_real_reason(self):
+        # ツールの結果を、専門モデルの下書きと取り違えない。
+        def script(n, _messages):
+            if n == 1:
+                return self.text_frames('{"mode":"detail","strategy":"direct"}')
+            if n == 2:
+                return [self.tool_frame('list_workspace_files', {}), DONE]
+            raise RuntimeError('offline')
+        self.install_infer(script)
+        chat = self.c.post('/api/chats', json={}).json()['id']
+        r = self.c.post('/api/chat', json={
+            'chat_id': chat, 'text': '調べて', 'mode': 'auto'})
+        events = [json.loads(x) for x in r.text.splitlines()]
+        self.assertGreater(len(self.calls), 2)
+        self.assertEqual((events[-1]['type'], events[-1]['text']),
+                         ('error', 'offline'))
+        saved = self.c.get('/api/chats/' + chat).json()[-1]['content']
+        self.assertIn('list_workspace_files', saved)
+        self.assertNotIn('専門処理', saved)
 
     def test_thinking_gives_way_before_tools_and_unread_results(self):
         # 上限が16,384のモデルでは、道具の説明と思考の分でほぼ埋まる。

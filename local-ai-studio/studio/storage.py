@@ -3,6 +3,8 @@
 import sqlite3
 from contextlib import closing
 
+from . import chat_versions
+
 
 def open_db(base):
     # 行を辞書風に読める Row 形式で返し、ロック競合時は短時間待ってから
@@ -54,6 +56,7 @@ def initialize_chat_db(db):
         _ensure_column(c, 'projects', 'owner_id', 'TEXT')
         c.execute('CREATE INDEX IF NOT EXISTS messages_chat_id_id'
                   ' ON messages(chat_id, id)')
+        chat_versions.prepare(c)
         c.execute('CREATE INDEX IF NOT EXISTS chats_owner_id'
                   ' ON chats(owner_id)')
         c.execute('CREATE INDEX IF NOT EXISTS projects_owner_id'

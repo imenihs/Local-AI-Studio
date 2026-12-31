@@ -20,15 +20,12 @@ const Approvals=(()=>{
     const rangeRows=new Map();
     const cards=new Map();
     const el=(tag,text,cls)=>{const n=document.createElement(tag);if(text!=null)n.textContent=text;if(cls)n.className=cls;return n};
-    // 決定はログインのセッションで送る。接続キーを付けると共有キー扱いになり、
-    // 本人の操作と確認できないため、付けずに送る。未ログイン時の表示だけは
-    // 接続キーで読み直す（決定はできない）。
-    async function call(path,opts={},withKey=false,base='approval-requests'){
+    // だれの決定かは、ログインのセッションで確かめる。
+    async function call(path,opts={},base='approval-requests'){
         let response;
-        try{response=await fetch(appPath('/api/v1/dev/'+base+path),{...opts,cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json',...(withKey?options.keyHeaders():{})}})}
+        try{response=await fetch(appPath('/api/v1/dev/'+base+path),{...opts,cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json'}})}
         catch(err){throw Error(navigator.onLine===false?'オフラインです。接続が戻ったらもう一度お試しください。':'サーバーに接続できませんでした。')}
         let body=null;try{body=await response.json()}catch{}
-        if(response.status===401&&!opts.method&&!withKey&&Object.keys(options.keyHeaders()).length)return call(path,opts,true,base);
         if(!response.ok){
             const e=Error(response.status===401?'承認にはログインが必要です。ユーザー名とパスワードでログインしてから、もう一度押してください。':typeof body?.detail==='string'?body.detail:'承認の要求に失敗しました（HTTP '+response.status+'）');
             e.status=response.status;throw e;
@@ -134,7 +131,7 @@ const Approvals=(()=>{
     }
     function sync(){if(host)host.hidden=![...cards.values()].some(item=>!item.closed);options.onChange?.([...cards.values()].filter(i=>i.record.status==='pending').length)}
     // --- まとめて許可している操作の一覧（§93） ---
-    const rangeCall=(path,opts)=>call(path,opts,false,'approval-ranges');
+    const rangeCall=(path,opts)=>call(path,opts,'approval-ranges');
     function rangeLeft(row){
         const r=row.range,left=Math.max(0,Math.ceil((row.until-Date.now())/60000));
         row.state.textContent=(r.active?left>=60?'あと'+Math.floor(left/60)+'時間'+left%60+'分':'あと'+left+'分':r.reason)+'・'+r.uses+'回使用';
@@ -241,7 +238,7 @@ const Approvals=(()=>{
     }
     function reset(){ticket++;cards.clear();clearRanges();if(historyBox){historySeen='';historyBox.hidden=true;historyBox.replaceChildren(historyBox.firstChild)}if(host){host.replaceChildren();sync()}}
     function mount(target,opts){
-        host=target;options={keyHeaders:()=>({}),...opts};
+        host=target;options={...opts};
         // 一覧は承認待ちの隣に置く。承認待ちが無いときも見えるよう、中には入れない。
         rangeBox=el('details',null,'approvalRanges');rangeBox.append(el('summary'));rangeBox.hidden=true;rangeBox.open=!!options.always;
         (options.rangesAfter||host).after(rangeBox);

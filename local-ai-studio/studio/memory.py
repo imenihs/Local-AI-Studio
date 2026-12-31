@@ -17,7 +17,7 @@ from fastapi import HTTPException, Request
 
 from .capability_registry import require_operation_switch
 from .ownership import request_scope
-from .retrieval import retrieve as retrieve_scoped, summary_cursor, summary_text
+from .retrieval import LAST, retrieve as retrieve_scoped, summary_cursor, summary_text
 from .runtime import SYSTEM
 from .schemas import Rules
 from .textutil import estimate, fit_text
@@ -38,8 +38,11 @@ def install(S):
                 for link in c.execute('SELECT chats.id,chats.title,chats.updated FROM links JOIN chats ON chats.id=links.source WHERE target=? AND chats.project_id=? AND chats.owner_id IS ? ORDER BY chats.updated DESC',(p.chat_id,row['project_id'],row['owner_id'])):
                     rows=c.execute('SELECT role,content FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 4',(link['id'],)).fetchall()
                     refs.append({'chat_id':link['id'],'title':link['title'],'updated':str(link['updated'])[:10],'summary':summary_text(c,link['id']),'messages':[dict(x) for x in reversed(rows)]})
-                hist=[dict(x) for x in reversed(c.execute('SELECT role,content FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 12',(p.chat_id,)).fetchall())]
-                memory=summary_text(c,p.chat_id)
+                edited=p.edit_message_id;memory=summary_text(c,p.chat_id);recent=12
+                # 質問を直したときは、その前までを渡す（§119）。直す前の質問まで
+                # 含む要約は使えないので、代わりに会話の本文を多めに渡す。
+                if edited is not None and memory and summary_cursor(c,p.chat_id)>=edited:memory='';recent=60
+                hist=[dict(x) for x in reversed(c.execute('SELECT role,content FROM messages WHERE chat_id=? AND id<? ORDER BY id DESC LIMIT ?',(p.chat_id,LAST if edited is None else edited,recent)).fetchall())]
             else:memory='' 
         # Conservative approximate input budgeting. Exact token counts depend on model tokenizer.
         system=SYSTEM+'\n【グローバルルール】\n'+global_rules

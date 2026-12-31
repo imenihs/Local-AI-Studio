@@ -98,6 +98,24 @@ class WorkPlanTest(_Loop):
         self.assertFalse(any('省略しながら' in e.get('text', '')
                              for e in events))
 
+    def test_written_facts_are_not_cut(self):
+        # 前は300字で黙って切り、結論に要る条件だけが消えていた（§107）。
+        self.m.CONFIG.update(max_context=32768,
+                             model_context_limits={'qwen': 32768})
+        self.stub(lambda name, args: {'log': str(args['limit']) + '漢' * 7000}
+                  if name == 'git_log' else None)
+        fact = 'あ' * 900 + '条件はcanWriteだけ'
+        self.written = json.dumps(steps(('履歴を読む', 'done', fact)),
+                                  ensure_ascii=False)
+        self.plan(*[('git_log', {'limit': n}) for n in range(1, 9)])
+        self.assertIn('条件はcanWriteだけ', self.system())
+
+    def test_a_too_long_plan_is_refused_with_the_reason(self):
+        self.plan((TOOL, steps(('読む', 'done', '字' * 1200))),
+                  (TOOL, steps(('読む', 'done', '字' * 400))))
+        self.assertIn('長すぎます', self.results()[0])
+        self.assertEqual(json.loads(self.results()[1])['revision'], 1)
+
     def test_an_open_plan_is_given_to_the_next_answer_of_the_same_chat(self):
         chat_id = self.planned(SECOND)
         self.answer(self.text_frames('続きです'), chat_id=chat_id)
@@ -141,6 +159,105 @@ class WorkPlanTest(_Loop):
         self.assertEqual(
             self.c.delete('/api/chats/' + chat_id).status_code, 200)
         self.assertIsNone(self.m.S.plans.get(chat_id))
+
+
+def read(name, *lines, start=1):
+    """読取の結果。本文の各行に番号が付いている。"""
+    text = ''.join('%d│%s\n' % (n, t) for n, t in enumerate(lines, start))
+    return [{'role': 'assistant', 'tool_calls': [{}]},
+            {'role': 'tool', 'content': json.dumps(
+                {'file': name, 'text': text}, ensure_ascii=False)}]
+
+
+class KeptLinesTest(unittest.TestCase):
+    """文脈が一杯のとき、モデルの言葉でなく原文の行を残す（§120）。"""
+
+    def keep(self, messages, *ranges):
+        return work_plan.excerpts(messages, [
+            {'file': name, 'lines': list(range(first, last + 1))}
+            for name, first, last in ranges])
+
+    def test_chosen_lines_stay_as_they_were_written(self):
+        messages = read('a.php', '@if ($canWrite)', '<a>記録</a>', '@endif',
+                        '<p>', start=168)
+        self.assertEqual(self.keep(messages, ('a.php', 168, 170)),
+                         '■ a.php\n168│@if ($canWrite)\n'
+                         '169│<a>記録</a>\n170│@endif')
+
+    def test_lines_that_were_never_read_are_not_made_up(self):
+        messages = read('a.php', 'x')
+        self.assertEqual(self.keep(messages, ('b.php', 1, 9),
+                                   ('a.php', 5, 9)), '')
+        for broken in (None, 'x', [None], [{'file': 'a.php'}],
+                       [{'file': [], 'lines': [1]}],
+                       [{'file': 'a.php', 'lines': [None, '1', True]}]):
+            self.assertEqual(work_plan.excerpts(messages, broken), '')
+
+    def test_ssh_reads_can_be_kept_too(self):
+        messages = [{'role': 'tool', 'content': json.dumps({'data': data})}
+                    for data in (
+                        {'path': 'p.md', 'content': '3│page\n'},
+                        {'files': [{'path': 'f.md', 'content': '1│file\n'}]},
+                        {'matches': [{'path': 'm.md', 'line': 7,
+                                      'excerpt': 'hit'}]})]
+        kept = self.keep(messages, ('p.md', 1, 9), ('f.md', 1, 9),
+                         ('m.md', 1, 9))
+        for line in ('3│page', '1│file', '7│hit'):
+            self.assertIn(line, kept)
+
+    def test_kept_lines_survive_the_next_cut(self):
+        messages = read('a.php', '条件', *['長い本文' * 9] * 40) + read('b', 'y')
+        work_plan.drop_written(messages, self.keep(messages, ('a.php', 1, 1)))
+        self.assertEqual(messages[1]['content'], OMITTED)
+        self.assertIn('1│条件', messages[2]['content'])
+        messages += read('c', 'z')
+        kept = self.keep(messages, ('b', 1, 1))  # 前の行は挙げなくても残る
+        work_plan.drop_written(messages, kept)
+        shown = [m['content'] for m in messages if m['role'] == 'user']
+        self.assertEqual(len(shown), 1)
+        self.assertIn('1│条件', shown[0])
+        self.assertIn('1│y', shown[0])
+
+    def test_the_conditions_around_a_line_come_with_it(self):
+        messages = read(
+            'a.php', '<table>', '  @if ($canWrite)', '    <td>', '',
+            '      <a>記録</a>', '    </td>', '  @endif')
+        self.assertEqual(self.keep(messages, ('a.php', 5, 5)),
+                         '■ a.php\n1│<table>\n2│  @if ($canWrite)\n'
+                         '3│    <td>\n5│      <a>記録</a>')
+        messages = read('b.py', 'x = 1', 'def f(a):', '    if a:',
+                        '        return 1', '    else:', '        return 2')
+        self.assertEqual(self.keep(messages, ('b.py', 6, 6)),
+                         '■ b.py\n2│def f(a):\n3│    if a:\n5│    else:\n'
+                         '6│        return 2')
+
+    def test_short_results_stay_after_writing_down(self):
+        messages = read('files', 'a.py b.py') + read(
+            'a.py', *['長い本文' * 20] * 60) + read('b.py', 'y')
+        work_plan.drop_written(messages, '')
+        shown = [m['content'] for m in messages if m['role'] == 'tool']
+        self.assertIn('a.py b.py', shown[0])
+        self.assertEqual(shown[1], OMITTED)
+
+    def test_the_oldest_file_goes_first_when_it_is_too_much(self):
+        messages = [m for name in 'abc'
+                    for m in read(name, *['x' * 900] * 4)]
+        kept = self.keep(messages, ('a', 1, 4), ('b', 1, 4), ('c', 1, 4))
+        self.assertNotIn('■ a', kept)
+        self.assertEqual(kept.count('│'), 8)
+        self.assertIn('省いた分がある: a。', kept)
+        kept = self.keep(read('d', *['x' * 900] * 20), ('d', 1, 20))
+        self.assertIn('■ d\n1│', kept)
+        self.assertIn('省いた分がある: d。', kept)
+        self.assertLess(len(kept), work_plan.KEPT_CHARS + 200)
+
+    def test_nothing_is_asked_when_it_would_free_nothing(self):
+        listed = read('files', 'a.py b.py')
+        self.assertIsNone(work_plan.to_write_down(listed + read('b', 'y')))
+        long = read('a', *['長い本文' * 20] * 60)
+        self.assertIsNone(work_plan.to_write_down(long))  # まだ読んでいない
+        asked = work_plan.to_write_down(long + read('b', 'y'))
+        self.assertEqual(asked[:-1], long)
 
 
 class PinTest(unittest.TestCase):

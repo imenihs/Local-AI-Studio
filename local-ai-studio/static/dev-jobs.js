@@ -142,13 +142,9 @@ try{await loadEvents();await loadJobs()}catch(e){if(gen!==generation)return;thro
 // 実行中フラグは後方で宣言されるものを含むため、呼び出しは初期化後に限る
 // （タスクAT）。
 function syncHeaderButtons(){
-    const refreshReason=connecting?'接続中です':refreshing?'更新中です':null;
+    const refreshReason=refreshing?'更新中です':null;
     $('refresh').disabled=!!refreshReason;
     $('refresh').title=refreshReason||'稼働状況とジョブ一覧を更新';
-    $('connect').disabled=connecting;
-    $('connect').title=connecting?'接続中です':'接続';
-    $('key').disabled=connecting;
-    $('key').title=connecting?'接続中は変更できません':'接続キー（Enterで接続）';
     const submitting=typeof jobSubmitting!=='undefined'&&jobSubmitting;
     $('newJob').disabled=submitting;
     $('newJob').title=submitting?'ジョブを投入中です。完了してから開き直してください':'新しい開発ジョブを作成';
@@ -167,28 +163,8 @@ function syncHeaderButtons(){
     }
 }
 async function refresh(){if(refreshing||!signedIn)return;refreshing=true;syncHeaderButtons();let stage='稼働状況';try{await loadHealth();stage='ジョブ一覧';await loadJobs();if(selected){let id=selected,gen=generation;stage='ジョブ詳細';let r=await api(apiBase+'/jobs/'+id);if(gen===generation&&id===selected){if(!validJobDetail(r))throw Error('ジョブ詳細の応答を読み取れませんでした');renderDetail(r);stage='イベント履歴';await loadEvents()}}if(!$('workflowPanel').hidden){stage='開発計画';await loadWorkflows()}error(null)}catch(e){if(e.status===401){signedIn=false;setAccountBadge(null)}if(e.status===401)text('healthText','認証が必要');else if(stage==='稼働状況')text('healthText','取得失敗');error(new Error(stage+'を更新できませんでした: '+e.message+'。'+(stage==='稼働状況'?'接続と権限を確認して、「更新」をもう一度押してください。':'稼働状況の表示は更新済みです。「更新」を押してください。')))}finally{refreshing=false;syncHeaderButtons()}}
-// 接続。中継経由はセッションを確立してキー欄を空にし、自宅直接接続は sessionStorage にだけ保持する。
-let connecting=false;
-$('connect').onclick=async()=>{
-    if(connecting)return;
-    const entered=$('key').value.trim();
-    if(!entered){error(new Error('接続キーを入力してください（中継経由はWeb UI接続用キー、自宅直接接続は api-key.txt の値）。'));$('key').focus();return}
-    // 直接接続の確認前に key を差し替えるため、失敗したら以前の
-    // 接続キーへ戻す。未確認のキーを残すと自動更新まで誤ったキーで
-    // 失敗し続け、保存済みのキーまで使えなくなる（タスクAO）。
-    const previousKey=key;
-    connecting=true;for(const id of ['connect','key','refresh'])$(id).disabled=true;syncHeaderButtons();$('healthText').setAttribute('aria-busy','true');text('healthText','接続中…');
-    try{
-        if(remoteWeb){
-            await api('/session',{method:'POST',headers:{Authorization:'Bearer '+entered}});
-            $('key').value='';
-        }else{
-            key=entered;await api(apiBase+'/health');sessionStorage.setItem(keySlot,key);
-        }
-        signedIn=true;await refresh();await loadAccountBadge();
-    }catch(e){if(!remoteWeb)key=previousKey;error(new Error('接続できませんでした: '+e.message+'。キーが正しいか確認して、もう一度「接続」を押してください。'+(!remoteWeb&&previousKey?'以前の接続キーに戻しました。':'')));text('healthText',!remoteWeb&&previousKey?'接続失敗（以前のキーに戻しました）':'認証が必要')}
-    finally{connecting=false;for(const id of ['connect','key','refresh'])$(id).disabled=false;syncHeaderButtons();$('healthText').removeAttribute('aria-busy')}
-};$('key').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();$('connect').click()}};$('refresh').onclick=()=>{if(connecting)return;loadAccountBadge();refresh()};
+// ログインし直した後は、「更新」で読み込みを再開する。
+$('refresh').onclick=()=>{signedIn=true;loadAccountBadge();refresh()};
 // IME変換中の未確定文字列では検索せず、確定後に検索する（タスクAP）。
 let searchTimer;const scheduleJobSearch=()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{offset=0;loadJobs(true).catch(showJobsLoadError)},300)};$('search').oninput=e=>{if(!e.isComposing)scheduleJobSearch()};$('search').addEventListener('compositionend',scheduleJobSearch);$('filter').onchange=()=>{offset=0;loadJobs(true).catch(showJobsLoadError)};
 // ページ移動は成功するまで確定させない。失敗したら表示中のページへ
@@ -351,8 +327,3 @@ let diffTicket=0,diffLoadPromise=null,diffLoadingFor=null;
 let diffIsFinal=false;
 function loadDiff(){if(!selected){syncDiffButtons();text('diffNote','ジョブを選んでから「差分を取得」を押してください。');return Promise.resolve()}let id=selected;if(diffLoadPromise&&diffLoadingFor===id)return diffLoadPromise;const ticket=++diffTicket;diffLoadingFor=id;$('diffText').setAttribute('aria-busy','true');text('diffNote','差分を取得中…');diffLoadPromise=(async()=>{try{let out='',off=0,p;do{p=await api(apiBase+'/jobs/'+id+'/diff?offset='+off);if(!p||typeof p.text!=='string'||!(p.next_offset===null||(Number.isFinite(p.next_offset)&&p.next_offset>off)))throw Error('差分の応答を読み取れませんでした');out+=p.text;off=p.next_offset;if(out.length>15000000)throw Error('差分が表示上限を超えている')}while(off!==null);if(selected!==id||ticket!==diffTicket)return;diff=out;diffLoadedFor=id;diffIsFinal=p.complete===true;renderDiff(out);const making=['queued','running'].includes(p.status);text('diffNote',making&&!out?'候補を作っている途中です。終わってから「差分を取得」を押してください。':(p.complete?'完了候補':making?'作成中の途中経過':'途中チェックポイント')+'（'+diffSummary(out)+'）'+(out?'':' / 差分なし'))}catch(e){if(ticket===diffTicket)text('diffNote','差分を取得できませんでした: '+e.message+'。「差分を取得」で再試行してください。')}finally{if(ticket===diffTicket){diffLoadPromise=null;diffLoadingFor=null;syncDiffButtons();$('diffText').removeAttribute('aria-busy')}}})();syncDiffButtons();return diffLoadPromise}
 $('loadDiff').onclick=()=>loadDiff();$('saveDiff').onclick=()=>{if(diffLoadedFor!==selected||!diff){text('diffNote','保存する差分がありません。「差分を取得」で取得してから保存してください。');return}const name=(selected||'job')+'.diff';try{save(name,diff);text('diffNote','全差分を保存しました: '+name+'（'+diffSummary(diff)+'）')}catch(e){text('diffNote','全差分を保存できませんでした: '+e.message+'。')}};
-// 診断応答が壊れていると "null" 等を結果として表示してしまう。
-// 表示前に検証し、取得失敗として再試行案内へ回す（タスクBX）。
-let diagnosticTicket=0;
-const diagnosticButtons=['vram','policy','vramHistory','ide'];
-for(const [id,path,label] of [['vram','/api/v1/vram','GPU実測'],['policy','/api/v1/vram/policy','コンテキスト評価'],['vramHistory','/api/v1/vram/history','測定履歴'],['ide',apiBase+'/ide-diagnostics','IDE履歴']]){$(id).onclick=async()=>{const ticket=++diagnosticTicket;for(const b of diagnosticButtons)$(b).disabled=true;for(const b of diagnosticButtons)$(b).title=label+'を取得中です';$('diagnostic').setAttribute('aria-busy','true');text('diagnostic',label+'を取得中…');try{const result=await api(path);if(ticket!==diagnosticTicket)return;if(!result||typeof result!=='object')throw Error(label+'の応答を読み取れませんでした');text('diagnostic',pretty(result))}catch(e){if(ticket===diagnosticTicket)text('diagnostic',label+'を取得できませんでした: '+e.message+'。接続と権限を確認して、もう一度「'+label+'」を押してください。')}finally{for(const b of diagnosticButtons)$(b).disabled=false;for(const [b,,l] of [['vram',,'GPU実測'],['policy',,'コンテキスト評価'],['vramHistory',,'測定履歴'],['ide',,'IDE履歴']])$(b).title=l+'を取得';$('diagnostic').removeAttribute('aria-busy')}}}

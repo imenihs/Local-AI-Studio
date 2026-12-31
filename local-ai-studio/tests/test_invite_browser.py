@@ -6,6 +6,7 @@ httpのため、中継が見る Origin だけを公開URLのものへ読み替�
 """
 import shutil
 import unittest
+from contextlib import closing
 from pathlib import Path
 
 import mcp_gateway
@@ -54,6 +55,21 @@ report(async()=>{
  await until(()=>!body.querySelector('[role=alert]').hidden,'reload');throw Error(body.textContent);
 });
 """
+TAKE = HEAD + r"""
+let asked='';window.confirm=t=>{asked=t;return true};
+report(async()=>{
+ await until(()=>!el('accountUsers').hidden&&!el('accountUsers').disabled,'menu');
+ el('accountUsers').click();
+ await until(()=>document.querySelector('.accountUnowned'),'section');
+ const box=document.querySelector('.accountUnowned');
+ must(box.textContent.includes('チャット1件とプロジェクト1件'),'count '+box.textContent);
+ must(!box.textContent.includes('昔の'),'no titles');
+ box.querySelector('select').value='second';
+ box.querySelector('button').click();
+ await until(()=>el('accountNotice').textContent.includes('second に引き継ぎました'),'done '+el('accountNotice').textContent);
+ must(asked.includes('second')&&el('modal').open&&!document.querySelector('.accountUnowned'),'section is gone');
+});
+"""
 INVITE = HEAD + r"""
 report(async()=>{
  await until(()=>!el('form').hidden,'form '+el('lead').textContent);
@@ -100,6 +116,22 @@ class InviteBrowserTest(AppCopyCase):
                                       'headers': headers}, receive, send)
             return await self.m.app(scope, receive, send)
         return app
+
+    def test_ownerless_data_is_taken_over_from_the_screen(self):
+        with closing(self.m.S.db()) as c:
+            c.execute("INSERT INTO chats(id,title,owner_id)"
+                      " VALUES ('old','昔の話',NULL)")
+            c.execute("INSERT INTO projects(id,name,owner_id)"
+                      " VALUES ('p','昔の束',NULL)")
+            c.commit()
+        self.assertEqual(run_in_browser(
+            self, browser_path(), self.relay(), '/', TAKE), 'PASS')
+        with closing(self.m.S.db()) as c:
+            owner = c.execute('SELECT user_id FROM auth_users WHERE'
+                              " username='second'").fetchone()[0]
+            self.assertEqual([r[0] for r in c.execute(
+                'SELECT owner_id FROM chats UNION ALL'
+                ' SELECT owner_id FROM projects')], [owner, owner])
 
     def test_invite_from_the_screen_and_register(self):
         browser = browser_path()

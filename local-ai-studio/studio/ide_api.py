@@ -17,6 +17,7 @@
 import asyncio
 import hashlib
 import json
+import sqlite3
 import time
 import uuid
 from contextlib import closing
@@ -27,6 +28,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 import local_config
+from .access_audit import WRITE_FAILED, request_by
 from .capability_registry import require_operation_switch
 from .delegation import model_for
 from .ownership import request_scope
@@ -66,7 +68,7 @@ def install(S):
 
     # Continue 設定ファイルの生成。IDE 接続キーを含むため no-store で返し、キー／公開 URL が無ければ理由付き 404。
     @S.app.get('/api/continue-config')
-    def continue_config():
+    def continue_config(request:Request):
         # One profile for every app; the chat comes from each folder's rule file (ide_workspace_chat).
         path=S.ide_key_file()
         if not path.is_file():raise HTTPException(404,'IDE 接続用キー（runtime/keys/ide-connection-key.txt）がないため、Continue 設定を作れません')
@@ -89,6 +91,9 @@ def install(S):
                            'defaultCompletionOptions':{'contextLength':S.continue_context_length(cap,system_tokens,max_tokens),'maxTokens':max_tokens}})
         # JSON is a subset of YAML; Continue reads it as a .yaml profile.
         body=json.dumps({'name':'Local AI Studio','version':'1.0.0','schema':'v1','models':models},ensure_ascii=False,indent=2)
+        # 接続キーを含むので、だれが受け取ったかを残す。残せなければ渡さない。
+        try:S.user_store.audit.record('ide_config_issued',by=request_by(request),target='VS Code')
+        except sqlite3.Error:raise HTTPException(503,WRITE_FAILED)
         return Response(body+'\n',media_type='text/yaml; charset=utf-8',
                         headers={'Content-Disposition':'attachment; filename="local-ai-studio.yaml"','Cache-Control':'no-store'})
 
@@ -98,23 +103,6 @@ def install(S):
         with closing(S.db()) as c:ch=S.get_chat(c,id,request_scope(request))
         return Response(S.ide_rule_text(id,normalize_chat_title(ch['title'])),media_type='text/markdown; charset=utf-8',
                         headers={'Content-Disposition':'attachment; filename="local-ai-studio.md"','Cache-Control':'no-store'})
-
-    # ログインコードは中継（リレー）が発行・照合する。自宅 PC 側だけが取得でき、コード自体はここで作らない。
-    @S.app.get('/api/remote-login-code')
-    async def remote_login_code():
-        # Home-PC only: the relay does not forward this path. The relay issues and checks the
-        # one-time codes (login_code.py), so Studio asks it for one through the public URL.
-        cfg=S.CONFIG.get('remote_login',{})
-        path=Path(cfg.get('key_file') or S.BASE.parent/'runtime'/'keys'/'web-ui-connection-key.txt')
-        url=S.public_url()
-        if not url:raise HTTPException(404,'公開 URL（config.local.json の remote.public_url）が未設定のため、外部接続用のログインコードを作れません')
-        if not path.is_file():raise HTTPException(404,'Web UI 接続用キー（runtime/keys/web-ui-connection-key.txt）がないため、ログインコードを作れません')
-        try:
-            async with httpx.AsyncClient(timeout=15,trust_env=False) as client:
-                r=await client.get(url.rstrip('/')+'/session/code',headers={'Authorization':'Bearer '+path.read_text(encoding='utf-8').strip()})
-        except httpx.HTTPError as e:raise HTTPException(502,f'中継（{url}）に接続できないため、ログインコードを作れません: {type(e).__name__}')
-        if r.status_code!=200:raise HTTPException(502,f'中継がログインコードを発行しませんでした（HTTP {r.status_code}）')
-        data=r.json();return {'code':data['code'],'expires':data['expires'],'url':data.get('url',url)}
 
     @S.app.get('/api/chats/{id}/ide')
     def get_ide(id:str,request:Request):
@@ -437,7 +425,6 @@ def install(S):
     S.ide_key_file = ide_key_file
     S.continue_config = continue_config
     S.continue_rule = continue_rule
-    S.remote_login_code = remote_login_code
     S.get_ide = get_ide
     S.put_ide = put_ide
     S.ide_workspace_chat = ide_workspace_chat

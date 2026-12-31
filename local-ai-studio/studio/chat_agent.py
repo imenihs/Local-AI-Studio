@@ -57,7 +57,7 @@ from .chat_agent_definitions import (ADMIN_ONLY_TOOLS, ALL_TOOLS,
 from .chat_agent_execution import ExecutionMixin
 from .chat_agent_jobs import JobSubmitMixin
 from .chat_agent_tests import CandidateTestsMixin
-from . import candidate_check
+from . import candidate_check, chat_ssh_tools
 from .candidate_contract import CHAT
 from .edit_mismatch import EditMismatch
 from .jobs.paths import JobInProgress
@@ -204,6 +204,8 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         if not every:
             names = self._offered(scope, names)
         definitions = json.loads(json.dumps(tool_definitions(names)))
+        if method == 'ssh':
+            definitions = chat_ssh_tools.offer(definitions)
         for definition in definitions:
             props = definition['function']['parameters']['properties']
             for key in ('workspace', 'target'):
@@ -374,7 +376,8 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
         unknown = set(args) - allowed
         if unknown:
             raise ValueError(
-                'Unknown argument for %s: %s' % (name, ', '.join(sorted(unknown))))
+                'Unknown argument for %s: %s（使える引数: %s）' % (
+                    name, ', '.join(sorted(unknown)), ', '.join(sorted(allowed))))
         required = TOOL_DEFINITIONS[name][1]['required']
         missing = [key for key in required if args.get(key) is None]
         if missing:
@@ -479,14 +482,24 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             # （unrestricted）はResolver状態のservice主体を使う。
             # §71: 判定の前に接続先・既定値・記録から対象を確定する。
             level = access_level(scope)
+            connection = turn.get('development_connection') \
+                if isinstance(turn, dict) else None
+            if chat_ssh_tools.is_view(name, connection):
+                # 読む道具は、SSHの固定操作に置き換えて、下と同じ判定を通す（§120）。
+                target = connection['target']
+                return chat_ssh_tools.execute(
+                    name, args, target, lambda operation, params: self._execute(
+                        scope, 'ssh_operation', {
+                            'target': target, 'operation': operation,
+                            'params': params}, turn))
+            if name == 'ssh_operation':
+                args = chat_ssh_tools.flatten(args, SSH_PARAM_KEYS)
             # モデルが付けた confirm は判定に使わない（§72）。過去の会話を
             # まねて付けてくることがあるため、エラーにはせず取り除く。
             args = {k: v for k, v in args.items() if k != 'confirm'}
             # 読取の結果に付けた行番号が、編集に写っていれば外す（§115）。
             # 承認の画面と記録にも、外した後の内容を使う。
             args = clean_arguments(name, args)
-            connection = turn.get('development_connection') \
-                if isinstance(turn, dict) else None
             args, resources = self._resolve_target(
                 scope, level, name, args, connection)
             known, error = self._agent_known()
@@ -576,7 +589,7 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             self._require_workspace(scope, level, workspace)
             return jobs.search_workspace(
                 workspace, args.get('terms'), args.get('directory'),
-                args.get('max_hits', 50), args.get('cursor'))
+                args.get('max_hits', 40), args.get('cursor'))
         if name == 'run_isolated_command':
             workspace = self._workspace(args)
             self._require_workspace(scope, level, workspace)

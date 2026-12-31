@@ -12,12 +12,14 @@
 """
 import asyncio
 import json
+import re
 import time
 from contextlib import closing
 
 from fastapi import HTTPException, Request
 
-from .chat_tool_loop import OMITTED
+from . import chat_versions
+from .chat_tool_loop import OMITTED, removable
 from .delegation import parse_object
 from .ownership import request_scope
 from .remote_ops.masking import mask_secrets
@@ -59,8 +61,13 @@ class PlanError(ValueError):
     pass
 
 
-def _clean(args):
-    """モデルの引数を確かめて、残す形にする。"""
+def _clean(args, written=False):
+    """モデルの引数を確かめて、残す形にする。
+
+    分かったことは、長くても切らない。切ると、読んだ結果を消した後に、要る事実だけが
+    残っていないことになる。長すぎれば理由を返す。written は書き留めさせた計画で、
+    長さは生成の上限で決まっている。
+    """
     steps = args.get('steps')
     if not isinstance(steps, list) or not 1 <= len(steps) <= MAX_STEPS:
         raise PlanError('steps は1〜%d件で書いてください' % MAX_STEPS)
@@ -75,8 +82,12 @@ def _clean(args):
         result = step.get('result')
         out.append({'title': ' '.join(title.split())[:MAX_TITLE],
                     'state': step['state'],
-                    'result': ' '.join(result.split())[:MAX_RESULT]
+                    'result': ' '.join(result.split())
                     if isinstance(result, str) else ''})
+    if not written and estimate(
+            ''.join(s['result'] for s in out)) > MAX_WRITTEN:
+        raise PlanError('分かったこと（result）が長すぎます。1段階を%d字までに'
+                        'してください' % MAX_RESULT)
     reason = args.get('reason')
     return out, ' '.join(reason.split())[:MAX_RESULT] \
         if isinstance(reason, str) else ''
@@ -90,7 +101,13 @@ class PlanStore:
                 'CREATE TABLE IF NOT EXISTS chat_plans('
                 ' chat_id TEXT NOT NULL, revision INTEGER NOT NULL,'
                 ' steps TEXT NOT NULL, reason TEXT, model TEXT,'
-                ' created REAL NOT NULL, PRIMARY KEY(chat_id, revision))')
+                ' created REAL NOT NULL, base INTEGER,'
+                ' PRIMARY KEY(chat_id, revision))')
+            # base は、書いた時の会話の最後の発言。質問を直したとき、どちらの
+            # やり取りの計画かを分ける（§119）。前の版の計画は空のまま。
+            if 'base' not in {r[1] for r in c.execute(
+                    'PRAGMA table_info(chat_plans)')}:
+                c.execute('ALTER TABLE chat_plans ADD COLUMN base INTEGER')
             c.commit()
 
     def get(self, chat_id):
@@ -109,8 +126,10 @@ class PlanStore:
                 'model': row[3], 'updated': row[4],
                 'open': any(s.get('state') in OPEN for s in steps)}
 
-    def save(self, chat_id, args, model=None):
-        steps, reason = _clean(args)
+    def save(self, chat_id, args, model=None, written=False, edited=None):
+        """edited は直している質問の番号。答えができるまで、別の名札で持つ。"""
+        name = chat_id if edited is None else chat_versions.editing(chat_id)
+        steps, reason = _clean(args, written)
         for step in steps:
             step['title'] = self.clean(step['title'])
             step['result'] = self.clean(step['result'])
@@ -121,21 +140,25 @@ class PlanStore:
                 raise PlanError('チャットが見つかりません')
             last = c.execute(
                 'SELECT revision,steps FROM chat_plans WHERE chat_id=?'
-                ' ORDER BY revision DESC LIMIT 1', (chat_id,)).fetchone()
+                ' ORDER BY revision DESC LIMIT 1', (name,)).fetchone()
             text = json.dumps(steps, ensure_ascii=False)
             if last is None or last[1] != text:
                 revision = (last[0] if last else 0) + 1
-                c.execute('INSERT INTO chat_plans VALUES (?,?,?,?,?,?)', (
-                    chat_id, revision, text, self.clean(reason), model,
-                    time.time()))
+                c.execute(
+                    'INSERT INTO chat_plans(chat_id,revision,steps,reason,'
+                    'model,created,base) VALUES (?,?,?,?,?,?,?)', (
+                        name, revision, text, self.clean(reason), model,
+                        time.time(),
+                        chat_versions.before(c, chat_id, edited)))
                 c.execute('DELETE FROM chat_plans WHERE chat_id=?'
-                          ' AND revision<=?', (chat_id, revision - KEEP))
+                          ' AND revision<=?', (name, revision - KEEP))
             c.commit()
-        return self.get(chat_id)
+        return self.get(name)
 
     def clear(self, chat_id):
         with closing(self.db()) as c:
-            c.execute('DELETE FROM chat_plans WHERE chat_id=?', (chat_id,))
+            c.execute('DELETE FROM chat_plans WHERE chat_id IN (?,?)',
+                      (chat_id, chat_versions.editing(chat_id)))
             c.commit()
 
 
@@ -193,47 +216,185 @@ def place(messages, text):
 
 
 ASK = (
-    '文脈がいっぱいになったため、これより前のツール結果の本文は、この後消える。'
-    '依頼に答えるために要ることを、作業計画として書き残すこと。\n'
-    '- 終わった段階は done にし、読んで分かった事実（名前・値・ファイルと行）を'
-    ' result に全部書く。依頼が複数の物を対象にしているなら、1つを1段階にする。\n'
-    '- まだの段階は todo で残す。対象の名前を省かない。\n'
-    '- 読んでいないことは書かない。前の計画に書いた事実は引き継ぐ。')
+    '文脈がいっぱいになったため、これより前の長いツール結果の本文は、この後消える。'
+    '依頼に答えるために要るものを残すこと。\n'
+    '- needs: 依頼に答えるには、何と何が分かればよいかを短く並べる。値が複数ある'
+    'ときは、どれを使うかを決めているものも入れる。\n'
+    '- keep: 読んだファイルごとに、needs のそれぞれに答える行の番号を lines に'
+    '並べる。値・名前・条件を決めている行を挙げ、関係の無い行は入れない。その行の'
+    '原文と、それを囲む if や関数の頭だけが、そのまま残る。読んだファイルは1つも'
+    '落とさない。前に残した行は、挙げなくても残る。\n'
+    '- steps: 終わった段階は done、まだの段階は todo。result には、行では残せない'
+    'こと（コマンドやジョブの結果など）だけを書く。読んだ結果の解釈や結論は'
+    '書かない。')
+_SHAPE = TOOL['function']['parameters']
+# 範囲でなく行の番号で選ばせる。範囲だと、離れた値を拾うのに間の行まで残り、
+# 容量を使い切って、後のファイルの値が消える（§120）。
+KEEP_SHAPE = {
+    **_SHAPE, 'required': ['needs', 'keep', 'steps'], 'properties': {
+        # 先に書かせると、値だけを残して、どれを使うかの行を落とすことが減る。
+        'needs': {'type': 'array', 'maxItems': 6, 'items': _S},
+        'keep': {'type': 'array', 'maxItems': 30, 'items': {
+            'type': 'object', 'additionalProperties': False,
+            'required': ['file', 'lines'], 'properties': {
+                'file': _S, 'lines': {
+                    'type': 'array', 'maxItems': 40,
+                    'items': {'type': 'integer'}}}}},
+        **_SHAPE['properties']}}
+_BRANCH = re.compile(r'\W*(else|elif|elseif|except|catch|finally)\b')
+KEPT_CHARS = 8000  # 残す原文の合計。ツール結果1件分と同じ
+_KEPT = '\n<<残した原文>>\n'
+
+
+def _numbered(text):
+    """「番号│本文」の行だけを、{番号: 本文} にする。"""
+    lines = {}
+    for line in text.splitlines():
+        number, mark, body = line.partition('│')
+        if mark and number.isdecimal():
+            lines[int(number)] = body
+    return lines
+
+
+def _kept_before(messages):
+    """前に残した原文。{ファイル: {行番号: 本文}}、古い順。"""
+    kept = {}
+    for message in messages:
+        text = message.get('content') or ''
+        if message.get('role') == 'user' and text.startswith(_KEPT):
+            for part in text.split('\n■ ')[1:]:
+                kept[part.partition('\n')[0]] = _numbered(part)
+    return kept
+
+
+def _seen_lines(messages):
+    """ツールの結果としてモデルに渡した原文。{ファイル: {行番号: 本文}}。"""
+    seen = {}
+    for message in messages:
+        text = message.get('content') or ''
+        if message.get('role') != 'tool':
+            continue
+        try:
+            result = json.loads(text)
+        except ValueError:
+            continue
+        if not isinstance(result, dict):
+            continue
+        data = result.get('data')
+        data = data if isinstance(data, dict) else {}
+        read = [(result.get('file'), result.get('text')),
+                (data.get('path'), data.get('content'))] + [
+            (item.get('path'), item.get('content'))
+            for item in data.get('files') or [] if isinstance(item, dict)]
+        for name, body in read:
+            if isinstance(name, str) and isinstance(body, str):
+                seen.setdefault(name, {}).update(_numbered(body))
+        for hit in (result.get('matches') or []) + (data.get('matches') or []):
+            if isinstance(hit, dict) and type(hit.get('line')) is int:
+                # 検索の抜粋は行の一部のことがある。読んだ本文を優先する。
+                seen.setdefault(hit.get('path'), {}).setdefault(
+                    hit['line'], hit.get('excerpt') or '')
+    return seen
+
+
+def _with_heads(lines, chosen):
+    """選んだ行と、それを囲む行（if や関数の頭）。字下げで見分ける。
+
+    モデルに任せると、値やボタンの行だけを挙げ、条件の行を落とすことがある。
+    """
+    numbers = set(chosen)
+    for start in chosen:
+        text = lines[start].expandtabs(4)
+        depth, number = len(text) - len(text.lstrip()), start - 1
+        while depth > 0 and number in lines:
+            text = lines[number].expandtabs(4)
+            indent = len(text) - len(text.lstrip())
+            if text.strip() and indent < depth:
+                numbers.add(number)
+                # else の側なら、同じ深さの if まで見る。
+                depth = indent + bool(_BRANCH.match(text))
+            number -= 1
+    return {n: lines[n] for n in numbers}
+
+
+def excerpts(messages, keep):
+    """残す行の原文。渡していない行は、選ばれても出さない（§120）。
+
+    モデルの言葉で書き残すと、間違えた解釈が事実として残る。前に残した行は、
+    選び直させずに残す。選び直すたびに、要る行が落ちていく。
+    """
+    seen, kept = _seen_lines(messages), _kept_before(messages)
+    for item in keep if isinstance(keep, list) else []:
+        if not isinstance(item, dict) or not isinstance(item.get('file'), str) \
+                or not isinstance(item.get('lines'), list):
+            continue
+        name = item['file']
+        lines = seen.get(name) or {}
+        chosen = _with_heads(lines, [
+            n for n in item['lines'] if type(n) is int and n in lines])
+        if chosen:  # 選んだファイルを新しい方へ移す。
+            kept[name] = {**kept.pop(name, {}), **chosen}
+    parts = {name: ['%d│%s' % (n, lines[n]) for n in sorted(lines)]
+             for name, lines in kept.items()}
+    size, dropped = sum(len(t) for p in parts.values() for t in p), []
+    while size > KEPT_CHARS and len(parts) > 1:  # 古いファイルから省く。
+        dropped.append(next(iter(parts)))
+        size -= sum(map(len, parts.pop(dropped[-1])))
+    if size > KEPT_CHARS:  # 1つで超えるときは、後ろの行を省く。
+        (name, lines), = parts.items()
+        dropped.append(name)
+        while size > KEPT_CHARS:
+            size -= len(lines.pop())
+    out = [line for name, lines in parts.items()
+           for line in ['■ ' + name, *lines]]
+    if dropped:
+        out.append('（容量のため省いた分がある: %s。使うなら読み直す）'
+                   % '、'.join(dropped))
+    return '\n'.join(out)
 
 
 def to_write_down(messages):
-    """消す前に書き留めさせる会話。読み終えた結果が無ければ None。
+    """消す前に書き留めさせる会話。頼む意味が無ければ None。
 
-    最後の往復は、モデルがまだ読んでいないので含めない。
+    最後の往復は、モデルがまだ読んでいないので含めない。消して空く量が、
+    書き留める量より少ないときも頼まない（ファイルの一覧だけのときなど）。
     """
     rounds = [i for i, m in enumerate(messages) if m.get('tool_calls')]
-    if not rounds or not any(
-            m.get('role') == 'tool' and len(m.get('content') or '')
-            > len(OMITTED) for m in messages[:rounds[-1]]):
+    if not rounds or sum(
+            estimate(m['content']) for m in messages[:rounds[-1]]
+            if removable(m)) <= MAX_WRITTEN:
         return None
     return messages[:rounds[-1]] + [{'role': 'user', 'content': ASK}]
 
 
-def drop_written(messages):
-    """書き留めた分の結果を、まとめて省く。"""
+def drop_written(messages, kept):
+    """書き留めた分の結果を、まとめて省き、残す原文と入れ替える。"""
+    messages[:] = [m for m in messages if not (
+        m.get('role') == 'user'
+        and (m.get('content') or '').startswith(_KEPT))]
     last = max(i for i, m in enumerate(messages) if m.get('tool_calls'))
     for message in messages[:last]:
-        if message.get('role') == 'tool' \
-                and len(message.get('content') or '') > len(OMITTED):
+        if removable(message):
             message['content'] = OMITTED
+    if kept:
+        messages.insert(last, {'role': 'user', 'content': (
+            _KEPT + '前に読んだ原文のうち、根拠になる行。\n' + kept)})
 
 
 class PlanTurn:
     """1回の回答の間の受付。"""
 
-    def __init__(self, store, chat_id, model):
+    def __init__(self, store, chat_id, model, edited=None):
         self.store, self.chat_id, self.model = store, chat_id, model
+        self.edited = edited
 
     def text(self):
-        return describe(self.store.get(self.chat_id))
+        return describe(self.store.get(
+            self.chat_id if self.edited is None
+            else chat_versions.editing(self.chat_id)))
 
     async def write_down(self, complete, messages, tools, before):
-        """読み終えた結果を計画へ書かせる。書けたら計画、だめなら None。
+        """読み終えた結果を、残す行と計画にさせる。書けたら計画、だめなら None。
 
         before は直前の推論の予算。同じ道具と同じ文脈の大きさで頼む。変えると、
         モデルの読み込みか、会話の読み直しからになる。
@@ -244,23 +405,26 @@ class PlanTurn:
             return None
         written = parse_object(await complete(
             self.model, asked, 'summary', tools=tools,
-            format=TOOL['function']['parameters'], resolved_plan={
+            format=KEEP_SHAPE, resolved_plan={
                 **before, 'think': False, 'options': {
                     **before['options'], 'num_predict': max(256, min(
                         MAX_WRITTEN, before['options']['num_predict']
                         - estimate(ASK)))}}))
-        _, plan = await asyncio.to_thread(
-            self.execute, written if isinstance(written, dict) else {})
+        written = written if isinstance(written, dict) else {}
+        written.pop('needs', None)
+        kept = excerpts(asked, written.pop('keep', None))
+        _, plan = await asyncio.to_thread(self.execute, written, True)
         if plan is not None:
-            drop_written(messages)
+            drop_written(messages, kept)
             # 全部済みでも渡す。回答に使う事実が、ここにしか残っていない。
             place(messages, describe(plan, finished=True))
         return plan
 
-    def execute(self, args):
+    def execute(self, args, written=False):
         """(モデルへ返す結果, 画面へ出す計画)。直せる失敗は理由を返す。"""
         try:
-            plan = self.store.save(self.chat_id, args, self.model)
+            plan = self.store.save(self.chat_id, args, self.model, written,
+                                   self.edited)
         except PlanError as e:
             return {'error': str(e)}, None
         return {'revision': plan['revision'], 'remaining': sum(

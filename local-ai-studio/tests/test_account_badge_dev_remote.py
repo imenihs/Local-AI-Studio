@@ -18,8 +18,6 @@ SHARED_MARKERS = (
     '主体を確認中…',
     '中継ユーザー',
     '直接ユーザー',
-    '共有キー接続',
-    '個別アカウントではありません',
     '認証方式不明',
     '権限を確認できません',
     '未ログイン / 認証が必要',
@@ -27,11 +25,9 @@ SHARED_MARKERS = (
     '管理者',
     '開発者',
     'チャット利用者',
-    '相当',
     'セッション期限切れ。再度ログインしてください',
     'まもなくセッション期限切れ',
     '再ログインで延長できます',
-    'セッション期限: 表示なし（中継・共有キーのため）',
     'session_expires_in_seconds',
     'session_expires_at',
     '30*60',
@@ -74,12 +70,10 @@ class AccountBadgeDevRemoteTest(unittest.TestCase):
             self.assertIn('el.textContent', js)
 
     def test_dev_wiring(self):
-        # 初期表示・接続成功後・手動更新で取得し、2秒自動更新では
+        # 初期表示・手動更新で取得し、2秒自動更新では
         # /me を叩かない（カウントダウンはローカルタイマー）。
         self.assertIn('loadAccountBadge();if(signedIn)refresh();', self.dev)
-        self.assertIn('signedIn=true;await refresh();await loadAccountBadge();',
-                      self.dev)
-        self.assertIn("$('refresh').onclick=()=>{if(connecting)return;loadAccountBadge();refresh()};",
+        self.assertIn("$('refresh').onclick=()=>{signedIn=true;loadAccountBadge();refresh()};",
                       self.dev)
         # refresh 本体の401でも前主体を残さない。
         self.assertIn('if(e.status===401){signedIn=false;setAccountBadge(null)}',

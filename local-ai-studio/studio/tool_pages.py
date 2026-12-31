@@ -104,6 +104,46 @@ def _list(result, key, cursor=None):
     return result
 
 
+def around(lines, start, end, want=120):
+    """頼まれた行の前後を、1回で渡せる分まで足した範囲（§120）。
+
+    狭く読むと、条件を決めている行を見落とす。lines はファイルの全部の行。
+    """
+    limit = RESULT_CHARS - ROOM * 2
+    end = min(end, len(lines))
+
+    def size(number):
+        return _size('%d│%s' % (number, lines[number - 1])) - 2
+
+    used = sum(size(n) for n in range(start, end + 1))
+    grown = True
+    while grown and end - start + 1 < want:
+        grown = False
+        if start > 1 and used + size(start - 1) <= limit:
+            start -= 1
+            used += size(start)
+            grown = True
+        if end < len(lines) and end - start + 1 < want \
+                and used + size(end + 1) <= limit:
+            end += 1
+            used += size(end)
+            grown = True
+    return start, end
+
+
+def fit_matches(result):
+    """検索の結果。関係の深い順なので、続きは「何件目から」で示す。"""
+    offset = result.get('offset')
+    if type(offset) is not int:
+        # 常駐エージェントの検索は、ファイル名とバイトの位置で続ける。
+        return _list(result, 'matches', lambda m: '%s:%d' % (
+            m['path'], m['byte_offset']))
+    cut = _list(result, 'matches', lambda m: None)
+    if cut is result:
+        return result
+    return {**cut, 'next_cursor': str(offset + len(cut['matches']))}
+
+
 def _command(result):
     """調査コマンドの出力。続きを読む道具は無いので、絞り込みを促す。"""
     text = result.get('stdout')
@@ -194,8 +234,7 @@ def _remote(result, operation):
     elif operation == 'read_files':
         data = _remote_files({**pad, **data})
     elif operation == 'search_text':
-        data = _list({**pad, **data}, 'matches', lambda m: '%s:%d' % (
-            m['path'], m['byte_offset']))
+        data = fit_matches({**pad, **data})
     elif operation == 'list_files':
         data = _list({**pad, **data}, 'files')
     return {**result, 'data': {
@@ -213,8 +252,7 @@ def fit(name, args, result):
     if name == 'list_workspace_files':
         return _list(result, 'files', lambda item: item)
     if name == 'search_workspace_text':
-        return _list(result, 'matches', lambda m: '%s:%d' % (
-            m['path'], m['line']))
+        return fit_matches(result)
     if name == 'run_isolated_command':
         return _command(result)
     if name == 'ssh_operation':

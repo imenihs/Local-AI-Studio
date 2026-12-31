@@ -35,6 +35,16 @@ IN_PROGRESS = frozenset({'queued', 'running', 'pending', 'approved'})
 # 待つ間の確認間隔。本体のDB・メモリを1件読むだけで、外部へは問い合わせない。
 POLL_SECONDS = 1.0
 OMITTED = '（文脈の容量のため結果の本文を省略。必要なら同じ操作で再取得できる）'
+# これより短い結果は、後回しにして省く。省いても文脈の1%ほどしか空かず、
+# ファイルの一覧のように、無くすと次に読む先が分からなくなるものがある。
+SHORT_RESULT = 1000
+
+
+def removable(message, longer_than=SHORT_RESULT):
+    """本文を省く意味のあるツール結果か。"""
+    text = message.get('content') or ''
+    return message.get('role') == 'tool' and len(text) > max(
+        longer_than, len(OMITTED))
 
 
 class InferenceLock(asyncio.Lock):
@@ -149,6 +159,11 @@ class ReadLog:
                 'times_read': entry['times'],
                 'note': '再取得したが、内容は same_as_call 回目のツール'
                         '呼び出しの結果と同じ。'}
+        if isinstance(result, dict) and result.get('next_cursor'):
+            note['note'] += '続きは cursor に next_cursor を入れて読む。'
+            note['next_cursor'] = result['next_cursor']
+        elif isinstance(result, dict) and not result.get('status'):
+            note['note'] += '同じ引数では、何度読んでも変わらない。'
         if isinstance(result, dict) and result.get('status'):
             note['status'] = result['status']
         if waited:
@@ -187,19 +202,63 @@ async def watch(log, signature, result, read, seconds):
             return result, True
 
 
-def make_room(messages, unread=True):
-    """文脈を空ける。古いツール結果の本文から省き、尽きたら古い往復を外す。
+def _take_back(messages, last, longer_than):
+    """最後の往復から、まだ読ませていない読取を1つ、呼び出しごと外す。
 
-    最後の1件は残す。モデルがまだ読んでいない結果だから。この回答でまだ
-    ツールを使っていなければ（unread が偽）、あるのは前の会話の分だけなので、
-    最後の1件も空ける。空けられなければ False。messages はその場で書き換える。
+    「入り切らなかった」と書いて残すと、モデルが失敗と取り違え、理由を考え
+    続けて時間を使い切る。外せば、頼んだ分は全部読めたと見え、残りを続けて
+    読む。先に受け取った分から読ませるため、後ろから外し、最初の1件は残す。
+    読取だけが対象。操作を外すと、もう一度実行されかねない。
     """
-    tools = [m for m in messages if m.get('role') == 'tool']
-    for message in tools[:-1] if unread else tools:
-        if len(message.get('content') or '') > len(OMITTED):
-            message['content'] = OMITTED
+    calls, results = messages[last]['tool_calls'], messages[last + 1:]
+    if len(results) != len(calls) or any(
+            m.get('role') != 'tool' for m in results):
+        return False
+    for i in range(len(calls) - 1, 0, -1):
+        call = calls[i].get('function') or {} \
+            if isinstance(calls[i], dict) else {}
+        args = call.get('arguments')
+        if isinstance(args, str):
+            try:
+                args = json.loads(args)
+            except ValueError:
+                args = None
+        if removable(results[i], longer_than) \
+                and read_signature(call.get('name'), args):
+            results[i]['content'] = OMITTED  # 渡していないと ReadLog に伝える
+            messages[last] = {**messages[last],
+                              'tool_calls': calls[:i] + calls[i + 1:]}
+            del messages[last + 1 + i]
             return True
+    return False
+
+
+def make_room(messages, unread=True):
+    """文脈を空ける。ツール結果の本文から省き、尽きたら古い往復を外す。
+
+    読み終えた長い結果を、古い順に省く。次は、最後の往復で受け取ったまだ
+    読んでいない読取を外す。短い結果は、その後。この回答でまだツールを
+    使っていなければ（unread が偽）、あるのは前の会話の分だけなので、全部が
+    読み終えた結果になる。
+    空けられなければ False。messages はその場で書き換える。
+    """
     rounds = [i for i, m in enumerate(messages) if m.get('tool_calls')]
+    last = rounds[-1] if rounds and unread else len(messages)
+
+    def omit(group, longer_than):
+        for message in group:
+            if removable(message, longer_than):
+                message['content'] = OMITTED
+                return True
+        return False
+    for longer_than in (SHORT_RESULT, 0):
+        if omit(messages[:last], longer_than) or (
+                last < len(messages)
+                and _take_back(messages, last, longer_than)):
+            return True
+    # 操作の結果は外せないので、最後の1件を残して、本文だけを省く。
+    if omit([m for m in messages[last:] if m.get('role') == 'tool'][:-1], 0):
+        return True
     if len(rounds) < (2 if unread else 1):
         return False
     # 外すのは呼び出しと結果だけ。前の会話の呼び出し（§117）との間には、

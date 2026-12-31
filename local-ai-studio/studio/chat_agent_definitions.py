@@ -125,12 +125,19 @@ _B = {'type': 'boolean'}
 _DECISIONS = {'type': 'array', 'items': {
     'type': 'object', 'properties': {'id': _S, 'decision': _S},
     'required': ['id', 'decision'], 'additionalProperties': False}}
+# 手元の検索と、SSHでつないだ対象の検索に使う説明（§120）。単語に分けて探すと、
+# よくある言葉ばかりになり、画面の文言がある行が後ろへ回る。
+SEARCH_HOW = (
+    '言葉が書かれた行を探す（読み取り専用）。ファイル名と行番号が返る。'
+    'terms は1〜4個で、どれかに一致した行が、多くの語を含む順に出る。'
+    '画面の文言や名前は、単語に分けず、書かれているとおりの続きで1個に入れる'
+    '（例: "保存しました"）。続きは next_cursor。')
 # Ollama ネイティブ形式のツール定義。説明はモデル向けに簡潔にし、
 # 権限・上限の実判定は実行側で行う（説明文は安全境界ではない）。
 TOOL_DEFINITIONS = {
     'list_workspace_files': ('登録済みワークスペースのファイル一覧をカーソルでページ取得する（読み取り専用、続きは next_cursor）。',
                              _schema({'workspace': _S, 'cursor': _S, 'limit': _I})),
-    'search_workspace_text': ('登録済みワークスペースをリテラル全文検索する（読み取り専用、一致行と続きは next_cursor）。terms は1〜4個。',
+    'search_workspace_text': ('登録済みワークスペースのソースと文書から、' + SEARCH_HOW,
                               _schema({'workspace': _S,
                                        'terms': {'type': 'array', 'items': _S},
                                        'directory': _S, 'max_hits': _I,

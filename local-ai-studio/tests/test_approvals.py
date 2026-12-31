@@ -180,6 +180,21 @@ class DecisionTest(unittest.TestCase):
         self.assertEqual(record['status'], 'invalidated')
         self.assertEqual(self.git.calls, [])
 
+    def test_withdrawn_request_cannot_be_approved(self):
+        rid = self.ask()
+        self.service.withdraw('other-chat', '別のチャット')
+        row = self.service._row(rid)
+        self.assertEqual(row['status'], 'pending')
+        self.service.withdraw(row['chat_id'], '質問を直したため取り下げました')
+        self.assertEqual(self.service._row(rid)['reason'],
+                         '質問を直したため取り下げました')
+        try:
+            approve(self.service, rid, session(ADMIN))
+        except ApprovalError:
+            pass
+        self.assertEqual(self.service._row(rid)['status'], 'cancelled')
+        self.assertEqual(self.git.calls, [])
+
     def test_deleted_chat_cancels(self):
         rid = self.ask()
         with closing(self.service.db()) as c:

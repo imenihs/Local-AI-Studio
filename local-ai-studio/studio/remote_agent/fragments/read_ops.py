@@ -255,82 +255,67 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
         max_hits = params.get("max_hits", MAX_SEARCH_HITS)
         if type(max_hits) is not int or not 1 <= max_hits <= MAX_SEARCH_HITS:
             raise Refused("Invalid max_hits", "validation")
-        cursor = params.get("cursor")
-        cur_path, cur_offset = None, -1
-        if cursor:
-            cur_path, _, cur_off = str(cursor).rpartition(":")
-            try:
-                cur_offset = int(cur_off)
-            except ValueError:
-                raise Refused("Invalid cursor", "validation")
+        # 続きは、並べた順の何件目からか。前の返事の next_cursor がそのまま入る。
+        cursor = str(params.get("cursor") or "0")
+        if not cursor.isdecimal():
+            raise Refused("Invalid cursor", "validation")
+        offset = int(cursor)
         sub = params.get("directory")
         base = resolve_within(self.root, sub) if sub else self.root
         if not base.is_dir():
             raise Refused("Directory does not exist", "validation")
-        matches, scanned, total, skipped = [], 0, 0, 0
         ignored = DENY_PARTS | {"vendor", "dist", "build", "storage", "coverage", ".next"}
-        truncated = False
+        files = []
         for dirname, dirs, names in os.walk(base, followlinks=False):
-            dirs[:] = sorted(d for d in dirs if d.lower() not in ignored
-                             and not d.startswith(".") and not (Path(dirname) / d).is_symlink())
-            for name in sorted(names):
+            dirs[:] = [d for d in dirs if d.lower() not in ignored
+                       and not d.startswith(".") and not (Path(dirname) / d).is_symlink()]
+            for name in names:
                 path = Path(dirname) / name
                 rel = path.relative_to(self.root).as_posix()
-                if (path.suffix.lower() not in {".php", ".html", ".vue", ".ts", ".js", ".jsx", ".tsx",
+                if (path.suffix.lower() in {".php", ".html", ".vue", ".ts", ".js", ".jsx", ".tsx",
                         ".svelte", ".py", ".rb", ".erb", ".go", ".java", ".cs", ".razor", ".md", ".twig"}
-                        or is_secret_path(rel) or path.is_symlink() or name.endswith(".min.js")):
-                    continue
-                if scanned >= 4000 or total >= 24000000:
-                    truncated = True
-                    break
-                scanned += 1
+                        and not is_secret_path(rel) and not path.is_symlink()
+                        and not name.endswith(".min.js")):
+                    files.append(rel)
+        files.sort()
+        count = {"scanned": 0, "bytes": 0, "skipped": 0}
+
+        def read(rel):
+            source = resolve_within(self.root, rel)
+            if not source.is_file() or source.stat().st_size > MAX_FILE_BYTES:
+                raise OSError
+            return source.read_bytes()
+
+        def bodies():
+            for rel in files:
+                if count["scanned"] >= 4000 or count["bytes"] >= 24000000:
+                    return
+                count["scanned"] += 1
                 try:
-                    source = resolve_within(self.root, rel)
-                    if not source.is_file() or source.stat().st_size > MAX_FILE_BYTES:
-                        skipped += 1
-                        continue
-                    raw = source.read_bytes()
-                    total += len(raw)
-                    body = raw.decode("utf-8")
+                    raw = read(rel)
+                    text = raw.decode("utf-8")
                 except (OSError, UnicodeError, Refused):
-                    skipped += 1
+                    count["skipped"] += 1
                     continue
-                for term in terms:
-                    pos = 0
-                    while True:
-                        idx = body.find(term, pos)
-                        if idx < 0:
-                            break
-                        byte_offset = len(body[:idx].encode("utf-8"))
-                        pos = idx + len(term)
-                        if cur_path is not None and (rel < cur_path or
-                                (rel == cur_path and byte_offset <= cur_offset)):
-                            continue
-                        line = body.count("\n", 0, idx) + 1
-                        line_start = body.rfind("\n", 0, idx) + 1
-                        line_end = body.find("\n", idx)
-                        excerpt = body[line_start:line_end if line_end >= 0 else len(body)][:300]
-                        matches.append({"path": rel, "line": line,
-                                        "byte_offset": byte_offset,
-                                        "term": term, "excerpt": mask(excerpt)})
-                        if len(matches) >= max_hits:
-                            truncated = True
-                            break
-                    if truncated:
-                        break
-                if truncated:
-                    break
-            if truncated:
-                break
-        matches.sort(key=lambda m: (m["path"], m["byte_offset"]))
-        next_cursor = None
-        if truncated and matches:
-            last = matches[-1]
-            next_cursor = "%s:%d" % (last["path"], last["byte_offset"])
+                count["bytes"] += len(raw)
+                yield rel, text.split("\n")
+
+        matches, total = search_lines(bodies(), terms, offset, max_hits, mask)
+        for m in matches:
+            # ページ読みは、行の頭のバイト位置から始められる。
+            try:
+                m["byte_offset"] = len(b"\n".join(
+                    read(m["path"]).split(b"\n")[:m["line"] - 1])) + (m["line"] > 1)
+            except (OSError, Refused):
+                pass
+        more = offset + len(matches) < total
         return result("search_text", "succeeded", exit_code=0, data={
-            "matches": matches, "scanned_files": scanned,
-            "scanned_bytes": total, "skipped": skipped,
-            "truncated": truncated, "next_cursor": next_cursor})
+            "matches": matches, "offset": offset, "total_matches": total,
+            "scanned_files": count["scanned"], "scanned_bytes": count["bytes"],
+            "skipped": count["skipped"],
+            "scan_truncated": count["scanned"] < len(files),
+            "truncated": more or count["scanned"] < len(files),
+            "next_cursor": str(offset + len(matches)) if more else None})
 
 
 '''

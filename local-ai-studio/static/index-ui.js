@@ -1,4 +1,4 @@
-// モーダル・プロジェクト管理・初期化とログイン（APIキー／ログインコード）。
+// モーダル・プロジェクト管理・初期化とログイン。
 // 読み込み順は index.html の <script> 並びで固定（core→history→run→ui→render→handlers）。
 // 全ファイルでトップレベルの宣言（const/let/関数）を共有するため、defer/async は付けない。
 // モーダル共通処理。保存失敗時は閉じずにエラーを表示し、入力を失わせない。
@@ -174,7 +174,7 @@ async function loadProjects(){
 function draftKey(){return current||'new:'+projectId}
 function saveDraft(){const value=$('input').value;if(value)drafts.set(draftKey(),value);else drafts.delete(draftKey())}
 function restoreDraft(){$('input').value=drafts.get(draftKey())||'';updateSendButton()}
-function resetChat(){Approvals.reset();saveDraft();showPlan(null);historyRequest++;loadingHistory=false;older=newer=null;current=null;attached=[];drawChips();clearMessages();$('input').value='';historyControls()}
+function resetChat(){Approvals.reset();if(typeof cancelEdit==='function')cancelEdit(true);saveDraft();showPlan(null);historyRequest++;loadingHistory=false;older=newer=null;current=null;attached=[];drawChips();clearMessages();$('input').value='';historyControls()}
 // プロジェクト切替。切替中の再切替を防ぎ、失敗時は選択表示を
 // 元へ戻す。切替自体は完了して一覧だけ更新できない場合は区別する。
 let switchingProject=false;
@@ -288,7 +288,7 @@ function accountText(text){const p=document.createElement('p');p.textContent=tex
 function accountReadonly(title,fields){show(title,fields,async()=>{});$('modalForm').querySelector('button[type=submit]').hidden=true}
 // セッション期限のカウントダウン表示（担当AK）。期限は /api/auth/me と
 // パスワード変更応答の session_expires_at / 残り秒数から受け取る。
-// APIキー・中継セッションでは期限が null のため表示しない。残り秒数
+// 中継セッションでは期限が null のため表示しない。残り秒数
 // （session_expires_in_seconds / session_ttl_seconds）を優先し、
 // ブラウザとサーバの時計ずれで残り時間がずれないようにする。
 // aria-live は off（毎分の更新を読み上げさせない。警告は色と文言で示す）。
@@ -475,32 +475,30 @@ function renderAccount(me,notice=''){
     const individual=accountIndividual(me),admin=individual&&me.role==='admin';
     const categories=Array.isArray(me?.categories)?me.categories:[];
     const kind=me?.kind;
-    const knownShared=['api_key','gateway_key','mcp_key'].includes(kind);
-    const name=individual?me.username:knownShared?'共有キー接続':me?'認証方式不明':'未ログイン';
+    const name=individual?me.username:me?'認証方式不明':'未ログイン';
     $('accountName').textContent=name;
-    $('accountKind').textContent=individual?(kind==='gateway_user'?'中継ユーザー':'直接ユーザー')+' / '+accountRoleLabel(me.role):knownShared?'個別アカウントではありません':me?'権限を確認できません':'ログインしてください';
+    $('accountKind').textContent=individual?(kind==='gateway_user'?'中継ユーザー':'直接ユーザー')+' / '+accountRoleLabel(me.role):me?'権限を確認できません':'ログインしてください';
     $('accountPermissions').replaceChildren();
-    if(individual||knownShared)for(const k of categories){if(!accountPermissionLabels[k])continue;const span=document.createElement('span');span.textContent=accountPermissionLabels[k];$('accountPermissions').append(span)}
+    if(individual)for(const k of categories){if(!accountPermissionLabels[k])continue;const span=document.createElement('span');span.textContent=accountPermissionLabels[k];$('accountPermissions').append(span)}
     if(me?.primary_problem){const warn=document.createElement('p');warn.setAttribute('role','alert');warn.textContent=me.primary_problem;$('accountPermissions').append(warn)}
-    $('accountPermissions').hidden=!me?.primary_problem&&(!categories.length||!(individual||knownShared));
-    $('accountSettings').hidden=!(individual||knownShared);
+    $('accountPermissions').hidden=!me?.primary_problem&&(!categories.length||!individual);
+    $('accountSettings').hidden=!individual;
     $('accountUsers').hidden=!admin;
-    // 本人だけの一覧なので、共有キーには出さない（§92）。
     $('localRules').hidden=!individual||!categories.includes('chat')||typeof localRulesDialog!=='function';
     // /remote への入口はこのアカウントメニュー内ボタン1つだけ（分類は
     // docs/設計/確定設計/画面の配置.md）。旧サイドバー「他PC設定」は管理者・開発者の
     // 両方に出ていたため、統合後も開発者が入口を失わない条件にする。
     const canRemote=individual&&categories.includes('remote');
     $('accountSystem').hidden=!canRemote;
-    $('accountLogout').hidden=!(individual||knownShared);
-    $('login').textContent=me?'ログイン方式・アカウント切替':'ログイン';
+    // 別の人に替わるときは、ログアウトするとログイン画面が開く。入口を2つにしない。
+    $('accountLogout').hidden=!individual;
+    $('login').hidden=individual;
     // 権限で隠れる入口は、無いことだけでは理由が分からないため、
-    // チャット利用者・共有キーでは表示されない範囲と依頼先を示す
+    // チャット利用者では表示されない範囲と依頼先を示す
     // （タスクCC）。
     const permissionNotice=individual&&me.role==='chat'
         ?'チャット利用者のため、開発接続・システム設定・ユーザー管理は表示されません。必要な場合は管理者にロール変更を依頼してください。'
-        :accountWithoutChat(me)?'開発専用のアカウントです。チャットは使えません。必要な場合は管理者にロール変更を依頼してください。'
-        :knownShared?'共有キー接続のため、システム設定・ユーザー管理は表示されません。個別アカウント（開発者／管理者）でログインすると表示されます。':'';
+        :accountWithoutChat(me)?'開発専用のアカウントです。チャットは使えません。必要な場合は管理者にロール変更を依頼してください。':'';
     $('accountNotice').textContent=notice||(admin&&kind==='gateway_user'?'ユーザー管理は直接接続で操作できます。':permissionNotice);
     updateSessionExpiry(me);
 }
@@ -550,7 +548,7 @@ $('accountSettings').onclick=async()=>{
     try{
         const me=await refreshRemoteLink();
         if(!modalOpenCurrent(ticket))return;
-        const detail=[accountText(accountIndividual(me)?'ユーザー：'+me.username+' / '+accountRoleLabel(me.role):'共有キー接続（個別アカウントではありません）'),
+        const detail=[accountText('ユーザー：'+me.username+' / '+accountRoleLabel(me.role)),
             accountText('権限カテゴリ：'+(me.categories||[]).map(k=>accountPermissionLabels[k]||k).join('、')),
             accountText('権限カテゴリがあっても、資源割当や接続方式によって操作は制限されます。')];
         if(typeof me.session_expires_at==='number')detail.push(accountText('セッション期限：'+new Date(me.session_expires_at*1000).toLocaleString('ja-JP')));
@@ -575,9 +573,7 @@ $('accountLogout').onclick=async()=>{
     try{
         if(remoteWeb){const r=await directFetch(appPath('/session'),{method:'DELETE'});if(!r.ok)throw await responseError(r)}
         else{
-            // キーとCookieの両方を消す。旧主体のキャッシュは再読込で破棄する。
-            const r=await directFetch(appPath('/api/auth/logout'),{method:'POST',headers:bearer()});if(!r.ok)throw await responseError(r);
-            localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot);key='';
+            const r=await directFetch(appPath('/api/auth/logout'),{method:'POST'});if(!r.ok)throw await responseError(r);
         }
         location.reload();
     }catch(e){delete $('accountLogout').dataset.accountBusy;if(typeof updateSendButton==='function')updateSendButton();else $('accountLogout').disabled=false;$('accountNotice').textContent='ログアウトできませんでした: '+e.message+'。'}
@@ -663,6 +659,7 @@ async function openAccountUsers(deletedName='',savedName=''){
         const fields=[accountText('登録済みユーザーとロール'),list,registerUser];
         if(data.primary?.reason){const warn=accountText(data.primary.reason);warn.setAttribute('role','alert');fields.unshift(warn)}
         if(data.primary&&typeof accountInvites==='function')fields.push(await accountInvites(data));
+        const unowned=typeof accountUnowned==='function'&&accountUnowned(data);if(unowned)fields.splice(-1,0,unowned);
         if(!modalOpenCurrent(ticket))return;
         accountReadonly('ユーザー管理',fields);
         // 保存直後は対象ユーザーの行へフォーカスを移し、結果をその場で
@@ -674,125 +671,24 @@ async function openAccountUsers(deletedName='',savedName=''){
 $('accountUsers').onclick=openAccountUsers;
 $('login').onclick=()=>{
     if(busy||uploading)return;
-    const [label,input]=field(remoteWeb?'Web UI 接続用キー または ログインコード':'自宅PCの api-key.txt の値','input',key);
-    input.type='password';input.autocomplete='current-password';input.enterKeyHint='go';
-    const [userLabel,userInput]=field('ユーザー名（ユーザーログインの場合）','input','');
-    userInput.autocomplete='username';userInput.enterKeyHint='next';userInput.autocapitalize='off';userInput.setAttribute('autocorrect','off');userInput.spellcheck=false;userInput.setAttribute('aria-describedby','loginUserHint');
-    const [passLabel,passInput]=field('パスワード（ユーザーログインの場合）','input','');
-    passInput.type='password';passInput.autocomplete='current-password';passInput.enterKeyHint='go';passInput.setAttribute('aria-describedby','loginUserHint');
-    const userHint=document.createElement('small');userHint.id='loginUserHint';
-    userHint.textContent='ユーザー名とパスワードを入れた場合はユーザーログインになり、ロール（チャット利用者／開発者／管理者）の範囲で使えます。キー欄は空で構いません。';
-    const fields=[label,userLabel,passLabel,userHint];
-    if(remoteWeb){
-        const keyHint=document.createElement('small');keyHint.id='loginKeyHint';input.setAttribute('aria-describedby','loginKeyHint');
-        keyHint.textContent='設置PCの runtime/keys/web-ui-connection-key.txt の内容か、自宅PCの「APIキー設定」で表示した8桁のログインコードを入力してください。';
-        fields.push(keyHint);
-    }
-    if((!remoteWeb&&key&&!accountIndividual(accountMe))||(remoteWeb&&signedIn&&accountMe?.kind==='gateway_key')){
-        // Phone login without pasting the key: show a short-lived 8-digit code (login_code.py).
-        // Home PC asks Studio; a browser signed in through the home server asks the relay.
-        const phone=document.createElement('button');
-        phone.type='button';phone.textContent='スマホ用ログインコードを表示';
-        const out=document.createElement('p');out.hidden=true;
-        phone.onclick=async()=>{
-            if(phone.disabled||modalSaving)return;
-            phone.disabled=true;setModalActionBusy(true);
-            try{
-                let r;
-                if(remoteWeb){
-                    const response=await directFetch(appPath('/session/code'));
-                    if(!response.ok)throw await responseError(response);
-                    r=await response.json();
-                }else r=await api('/api/remote-login-code');
-                // 応答が壊れていると r.code.slice で生の英語エラーに
-                // なった。コードだけ発行済みの可能性も示す（タスクBV）。
-                if(!r||typeof r.code!=='string'||r.code.length<8||!Number.isFinite(r.expires)||typeof r.url!=='string')throw Error('ログインコードの応答を読み取れませんでした。コードだけ発行されている可能性があるため、もう一度押して新しいコードを表示してください');
-                const until=new Date(r.expires*1000).toLocaleTimeString('ja-JP',{hour:'2-digit',minute:'2-digit'});
-                out.textContent='ログインコード: '+r.code.slice(0,4)+' '+r.code.slice(4)+'（'+until+' まで有効・1回限り。押すたびに新しいコードになる）。ログインしたい端末で '+r.url+' を開き、「APIキー設定」に入力してください。';
-            }catch(err){out.textContent='ログインコードを表示できませんでした: '+err.message+'。'}finally{phone.disabled=false;setModalActionBusy(false)}
-            out.hidden=false;
-        };
-        fields.push(phone,out);
-        if(!remoteWeb){
-            const forget=document.createElement('button');
-            forget.type='button';forget.textContent='このPCに記憶したキーを消す';
-            forget.onclick=()=>{if(modalSaving)return;localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot);key='';location.reload()};
-            fields.push(forget);
-        }
-    }
-    if(remoteWeb&&signedIn){
-        const logout=document.createElement('button');
-        logout.type='button';logout.textContent='ログアウト';
-        logout.onclick=async()=>{
-            // ログアウト中はログイン送信・ログインコード表示と重ねない。
-            // 成功時は再読込までロックを解かず、失敗時だけ戻す。
-            if(logout.disabled||modalSaving)return;
-            logout.disabled=true;setModalActionBusy(true);
-            const submit=$('modalForm').querySelector('button[type=submit]');
-            if(submit)submit.disabled=true;
-            try{
-                const response=await directFetch(appPath('/session'),{method:'DELETE'});
-                if(!response.ok)throw await responseError(response);
-                location.reload();
-            }catch(err){
-                logout.disabled=false;setModalActionBusy(false);
-                if(submit)submit.disabled=false;
-                const feedback=$('modalBody').querySelector('[role=alert]');
-                feedback.textContent='ログアウトできませんでした: '+err.message+'。';feedback.hidden=false;
-            }
-        };
-        fields.push(logout);
-    }
-    if(!remoteWeb&&signedIn&&!key){
-        const logout=document.createElement('button');
-        logout.type='button';logout.textContent='ユーザーログアウト';
-        logout.onclick=async()=>{
-            if(logout.disabled||modalSaving)return;
-            logout.disabled=true;setModalActionBusy(true);
-            const submit=$('modalForm').querySelector('button[type=submit]');
-            if(submit)submit.disabled=true;
-            try{
-                const response=await directFetch('/api/auth/logout',{method:'POST'});
-                if(!response.ok)throw await responseError(response);
-                location.reload();
-            }catch(err){logout.disabled=false;setModalActionBusy(false);if(submit)submit.disabled=false;alert('ログアウトできませんでした: '+err.message+'。')}
-        };
-        fields.push(logout);
-    }
-    for(const el of [input,userInput,passInput])el.addEventListener('input',()=>el.removeAttribute('aria-invalid'));
-    show('ログイン・接続方式の切替',fields,async()=>{
+    const [userLabel,userInput]=field('ユーザー名','input','');
+    userInput.autocomplete='username';userInput.enterKeyHint='next';userInput.autocapitalize='off';userInput.setAttribute('autocorrect','off');userInput.spellcheck=false;
+    const [passLabel,passInput]=field('パスワード','input','');
+    passInput.type='password';passInput.autocomplete='current-password';passInput.enterKeyHint='go';
+    // 利用者がまだいないときと、パスワードを忘れたときの出口はここだけ（§90・§123）。
+    const hint=document.createElement('small');hint.id='loginHint';passInput.setAttribute('aria-describedby','loginHint');
+    hint.textContent='はじめて使うときと、パスワードを忘れたときは、設置PCのフォルダーにある reset-admin.bat を開いてください。';
+    for(const el of [userInput,passInput])el.addEventListener('input',()=>el.removeAttribute('aria-invalid'));
+    show('ログイン',[userLabel,passLabel,hint],async()=>{
         const username=userInput.value.trim();
-        // 片方だけの入力をサーバーへ送ったり、パスワードだけを
-        // 黙って無視してキー接続へ進めたりせず、不足欄を示す
-        // （タスクCC）。モーダル共通処理が凍結解除後に
-        // aria-invalid の欄へフォーカスを戻す。
-        for(const el of [input,userInput,passInput])el.removeAttribute('aria-invalid');
-        if(username&&!passInput.value){passInput.setAttribute('aria-invalid','true');throw Error('パスワードを入力してください。ユーザーログインにはユーザー名とパスワードの両方が必要です。')}
-        if(!username&&passInput.value){userInput.setAttribute('aria-invalid','true');throw Error('ユーザー名を入力してください。パスワードだけではログインできません（キー接続の場合はパスワード欄を空にしてください）。')}
-        if(username){
-            // ユーザーログイン。直接接続は Studio の /api/auth/login、中継経由は
-            // 中継の /session へ JSON で送る。どちらも Cookie セッションになる。
-            const url=remoteWeb?appPath('/session'):'/api/auth/login';
-            const response=await directFetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password:passInput.value})});
-            if(!response.ok)throw await responseError(response);
-            if(!remoteWeb){key='';localStorage.removeItem(keySlot);sessionStorage.removeItem(keySlot)}
-            passInput.value='';$('input').value='';drafts.clear();resetChat();location.reload();
-            return;
-        }
-        const raw=input.value.trim();
-        if(!raw){input.setAttribute('aria-invalid','true');throw Error('APIキーか、ユーザー名とパスワードを入力してください。')}
-        // A login code may be typed with spaces, hyphens or full-width digits ("１２３４ ５６７８").
-        const folded=raw.normalize('NFKC');
-        const entered=remoteWeb&&/^[0-9\s-]+$/.test(folded)?folded.replace(/[\s-]/g,''):raw;
-        if(remoteWeb){
-            const response=await directFetch(appPath('/session'),{method:'POST',headers:{Authorization:'Bearer '+entered}});
-            if(!response.ok)throw await responseError(response);
-        }else{
-            const previous=key;key=entered;
-            try{await api('/api/chats')}
-            catch(err){key=previous;throw err}
-            localStorage.setItem(keySlot,key);sessionStorage.removeItem(keySlot);
-        }
-        input.value='';$('input').value='';drafts.clear();resetChat();location.reload();
+        // 片方だけの入力をサーバーへ送らず、不足欄を示す（タスクCC）。モーダル共通処理が
+        // 凍結解除後に aria-invalid の欄へフォーカスを戻す。
+        for(const el of [userInput,passInput])el.removeAttribute('aria-invalid');
+        if(!username){userInput.setAttribute('aria-invalid','true');throw Error('ユーザー名を入力してください。')}
+        if(!passInput.value){passInput.setAttribute('aria-invalid','true');throw Error('パスワードを入力してください。')}
+        // 直接接続は Studio の /api/auth/login、中継経由は中継の /session へ送る。どちらも Cookie セッションになる。
+        const response=await directFetch(remoteWeb?appPath('/session'):'/api/auth/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username,password:passInput.value})});
+        if(!response.ok)throw await responseError(response);
+        passInput.value='';$('input').value='';drafts.clear();resetChat();location.reload();
     },{submitLabel:'ログイン'});
 };

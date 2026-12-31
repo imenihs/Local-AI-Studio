@@ -494,6 +494,26 @@ input:in-range:not([type=range]){border-color:var(--accent)}
 }
 .answerNotes{font-size:13px;color:var(--muted)}.answerNotes>div{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:6px}.answerNotes p,.localRuleRow p{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}.localRuleRow{border-bottom:1px solid var(--border);padding:10px 0}.localRuleRow p{margin-bottom:4px}.localRuleList{max-height:none;overflow:visible}dialog .localRuleRow textarea{min-height:84px}
 .workPlan{margin:0 0 8px;font-size:13px}.workPlan[hidden]{display:none}.workPlan details{border:1px solid var(--border);border-radius:8px;padding:6px 10px;max-height:35vh;overflow:auto}.workPlan summary{cursor:pointer}.workPlan ol{margin:6px 0;padding-left:0;list-style:none}.workPlan li{padding:2px 0;overflow-wrap:anywhere}.workPlan .plan-dropped>span:nth-child(2){text-decoration:line-through}.planState,.planResult{color:var(--muted)}.planResult{margin:0 0 0 1.4em;overflow-wrap:anywhere}
+/* 入力欄（index-compose.js）。文の長さに合わせて伸び、ボタンは1段に同じ高さで並べる。
+   必須・確定を示す共通の枠線は、枠の無いこの欄では縦の破線だけが残るので出さない。 */
+.composer form{padding:8px 10px;border-radius:16px}
+#input{min-height:34px;border:0;resize:none}
+#input:focus-visible{outline:0}
+@supports not (field-sizing:content){#input{min-height:70px;resize:vertical}}
+.composerBar{display:flex;gap:8px;align-items:center;margin-top:6px}
+.composerBar button,.composerBar select{height:36px;padding-block:0;font-size:14px;border-color:var(--border)}
+#uploadStatus{flex:1;min-width:0;font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#chips:empty{display:none}
+#editBar{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--accent);padding:0 4px 6px}
+#editBar[hidden]{display:none}#editText{flex:1}
+/* 送った質問の下の、コピー・編集・前後の切り替え。 */
+.user{position:relative;margin-bottom:12px}
+.sentTools{position:absolute;top:100%;right:6px;display:flex;gap:2px;align-items:center;white-space:nowrap;font-size:12px;color:var(--muted);padding-top:3px}
+.sentTools button{background:none;border:0;padding:3px 7px;font-size:12px;color:var(--muted)}
+.sentTools [data-version]{font-size:18px;line-height:1;padding:2px 8px}
+.sentTools button:hover:not(:disabled),.sentTools button:focus-visible{color:inherit;background:#8883}
+@media(pointer:coarse),(max-width:700px){.user{margin-bottom:28px}}
+@media print{.sentTools{display:none}}
 /* 左の一覧の幅（index-sidebar.js）。狭い画面では一覧が上に重なるので、
    境目は出さない。 */
 #sidebarResize{display:none}

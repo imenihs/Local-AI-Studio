@@ -13,7 +13,10 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from studio.capability_principals import use_principal_ids
+from studio.capability_principals import (current_owner_scope,
+                                          reset_current_principal,
+                                          set_current_principal,
+                                          use_principal_ids)
 from studio.delegate_service import DelegateService
 from tests.test_web_sources import AppCopyCase
 
@@ -87,6 +90,33 @@ class WorkOwnershipTest(AppCopyCase):
         shared = self.delegate(self.c, '共有の相談').raise_for_status().json()
         self.assertEqual(self.delegate(
             owner, '続き', session_id=shared['session_id']).status_code, 400)
+        # 管理者のログインは見て使える。本人の持ち物になった記録は見えない（§123）。
+        admin = self.user('manager', 'admin')
+        listed = [s['session_id'] for s in admin.get(
+            '/api/v1/dev/delegations').raise_for_status().json()['sessions']]
+        self.assertIn(shared['session_id'], listed)
+        self.assertNotIn(sid, listed)
+        self.assertNotIn(shared['session_id'], str(owner.get(
+            '/api/v1/dev/delegations').json()))
+
+    def test_only_an_admin_login_reaches_ownerless_records(self):
+        person = {'user_id': 'u1', 'role': 'admin'}
+        for kind, role, seen in (
+                ('user', 'admin', True), ('gateway_user', 'admin', True),
+                ('user', 'operator', False), ('connected_ai', 'admin', False)):
+            with self.subTest(kind=kind, role=role):
+                token = set_current_principal(
+                    {**person, 'kind': kind, 'role': role})
+                try:
+                    scope = current_owner_scope()
+                    # 承認後の実行は、要求した主体の範囲だけで動く。
+                    with use_principal_ids(['user:u1']):
+                        self.assertFalse(
+                            current_owner_scope().can_access(None))
+                finally:
+                    reset_current_principal(token)
+                self.assertEqual(scope.can_access(None), seen)
+                self.assertFalse(scope.can_access('u2'))
 
 class ServiceOwnershipTest(unittest.TestCase):
     """参照・取消・却下はMCPだけにあり、個別ユーザには閉じている。

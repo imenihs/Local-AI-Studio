@@ -4,6 +4,9 @@
 import math
 from contextlib import closing
 from .textutil import terms
+
+# どの発言より後ろの番号（SQLite の整数の上限）。
+LAST=2**63-1
 # 資料を重なり付きの小片に割り、語の一致度で順位付けする。明示選択された資料は加点する。
 # 検索範囲は自チャットと同一プロジェクト・同一所有者のリンク先に限り、
 # 他プロジェクト・他人の内容を混ぜない。owner_scope は所有者分離の
@@ -24,7 +27,7 @@ def retrieve(p,db,selected,get_chat,owner_scope=None):
             # Search only own chat and explicitly linked chats in the same project.
             ch=get_chat(c,p.chat_id,owner_scope);linked=[(r[0],f'別のチャット「{r[1]}」（最終更新 {str(r[2])[:10]}）') for r in c.execute('SELECT chats.id,chats.title,chats.updated FROM links JOIN chats ON chats.id=links.source WHERE target=? AND chats.project_id=? AND chats.owner_id IS ?',(p.chat_id,ch['project_id'],ch['owner_id']))]
             for cid,name in [(p.chat_id,'このチャット')]+linked:
-                for row in c.execute('SELECT id,role,content FROM messages WHERE chat_id=? ORDER BY id DESC LIMIT 400',(cid,)):
+                for row in c.execute('SELECT id,role,content FROM messages WHERE chat_id=? AND id<? ORDER BY id DESC LIMIT 400',(cid,p.edit_message_id or LAST if cid==p.chat_id else LAST)):
                     part=row['content'];
                     for i in range(0,min(len(part),30000),650):
                         chunk=part[i:i+850];t=terms(chunk);score=sum(min(t[k],3)*(1+math.log(1+v)) for k,v in query.items())/math.sqrt(max(1,sum(t.values())))

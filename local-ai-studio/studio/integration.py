@@ -528,6 +528,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None,layer_fit=None):
             ('approvals.js','application/javascript'),('approvals.css','text/css'),
             ('dev-core.js','application/javascript'),
             ('dev-jobs.js','application/javascript'),
+            ('dev-gpu.js','application/javascript'),
             ('dev-workflows.js','application/javascript'),
             ('dev-delegations.js','application/javascript'),
             ('dev-runs.js','application/javascript'),

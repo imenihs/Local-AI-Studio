@@ -173,12 +173,38 @@ class RemoteAgentEndToEndTest(unittest.TestCase):
         self.assertEqual(found.data['matches'][0]['line'], 1)
         rest = ex.search_text(['target_word'], max_hits=50,
                               cursor=found.data['next_cursor'])
-        self.assertGreater(rest.data['matches'][0]['byte_offset'],
-                           found.data['matches'][-1]['byte_offset'])
+        self.assertEqual(rest.data['matches'][0]['line'], 11)
+        self.assertEqual(rest.data['total_matches'], 200)
+        # 見つけた行の頭から、ページ読みを始められる。
+        hit = rest.data['matches'][0]
+        page = ex.read_file_page('big.py', offset_bytes=hit['byte_offset'],
+                                 limit_bytes=100)
+        self.assertEqual(page.data['start_line'], hit['line'])
+        self.assertTrue(page.data['content'].startswith('line10 '))
         # 型拒否: bool を int として渡さない。
         with self.assertRaises(Exception):
             OpRequest(Operation.READ_FILE_PAGE,
                       params={'path': 'big.py', 'offset_bytes': True}).validate()
+
+    def test_search_pages_cover_every_file_once(self):
+        # 下のフォルダーと、同じ階層のファイルの順が違っても、続きで飛ばさない。
+        for rel in ('zz.py', 'src/z.py', 'src/deep/a.py', 'src/deep/b.py'):
+            path = self.root / rel
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('second first\nfirst\nsecond\n')
+        want = {(rel, line) for line in (1, 2, 3) for rel in (
+            'zz.py', 'src/z.py', 'src/deep/a.py', 'src/deep/b.py')}
+        seen, cursor = [], None
+        for _ in range(20):
+            page = self.executor.search_text(
+                ['first', 'second'], max_hits=3, cursor=cursor)
+            self.assertTrue(page.succeeded, page.error_message)
+            seen += [(m['path'], m['line']) for m in page.data['matches']]
+            cursor = page.data['next_cursor']
+            if cursor is None:
+                break
+        self.assertEqual(set(seen), want)
+        self.assertEqual(len(seen), len(want))
 
     def test_agent_refuses_secrets_escape_and_unknown_ops(self):
         ex = self.executor

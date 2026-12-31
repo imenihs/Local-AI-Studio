@@ -9,6 +9,7 @@
 - 中継: ユーザログイン、ロールで止まる中継、署名付きユーザ申告、
   ログインコード発行の admin 限定
 """
+import hmac
 import importlib.util
 import shutil
 import sqlite3
@@ -79,7 +80,6 @@ class HashAndClassificationTest(unittest.TestCase):
             '/api/settings/rules': 'settings',
             '/api/auth/users': 'settings',
             '/api/continue-config': 'settings',
-            '/api/remote-login-code': 'settings',
             '/api/auth/me': 'chat', '/api/auth/password': 'chat',
             '/mcp': 'admin', '/api/unknown-new-api': 'admin',
             '/api/../api/chats': 'admin',
@@ -666,15 +666,10 @@ class GatewayUserLoginTest(unittest.TestCase):
         self.assertEqual(self.c.get(
             self.prefix + '/api/continue-config', headers=self.origin).status_code, 403)
         self.assertEqual(len(self.upstream), before)
-        # ログインコード（全権限セッションになる）は chat ユーザに発行しない
-        self.assertEqual(self.c.get(
-            self.prefix + '/session/code', headers=self.origin).status_code, 401)
 
     def test_remote_screen_and_settings_relayed_by_role(self):
         # /remote 画面と設定APIは中継を通る。admin は設定APIまで届き、
         # operator は他PC操作（status）のみ、chat は remote 自体が403。
-        # キーセッションは中継マーカー付きで届く（Studio 側で設定変更は
-        # admin ユーザセッションでないため拒否される）。
         self.store.create_user('ops', 'ops-password', 'operator')
         self.assertEqual(self.c.get(
             self.prefix + '/remote', headers=self.origin).status_code, 200)
@@ -710,36 +705,39 @@ class GatewayUserLoginTest(unittest.TestCase):
             'studio-main', sent.headers['x-localai-gateway-ts'],
             sent.headers['x-localai-gateway-sig']))
 
-        # キーセッション: ユーザ申告は無く、中継マーカーだけが付く。
-        r = self.c.post(self.prefix + '/session',
-                        headers={**self.origin,
-                                 'Authorization': 'Bearer web-ui-key'})
-        self.assertEqual(r.status_code, 204)
+    def test_keys_and_codes_do_not_open_a_session(self):
+        # 画面へのログインは、利用者名とパスワードだけ（マルチユーザー設計 §123）。
+        for bearer in ('web-ui-key', 'mcp-remote', '12345678'):
+            r = self.c.post(self.prefix + '/session', headers={
+                **self.origin, 'Authorization': 'Bearer ' + bearer})
+            self.assertEqual(r.status_code, 401)
+            self.assertNotIn('set-cookie', r.headers)
+            # 鍵を付けて直接呼んでも、中継しない。
+            self.assertEqual(self.c.get(
+                self.prefix + '/api/chats', headers={
+                    **self.origin, 'Authorization': 'Bearer ' + bearer,
+                }).status_code, 401)
+        self.assertEqual(self.upstream, [])
+        # ログインコードの発行口も無い。
+        self.assertEqual(self.login('root', 'root-password').status_code, 204)
         self.assertEqual(self.c.get(
-            self.prefix + '/api/v1/remote/settings',
-            headers=self.origin).status_code, 200)
-        sent = self.upstream[-1]
-        self.assertNotIn('x-localai-user', sent.headers)
-        self.assertTrue(user_auth.verify_gateway_header(
-            'studio-main', sent.headers['x-localai-gateway-ts'],
-            sent.headers['x-localai-gateway-sig']))
+            self.prefix + '/session/code', headers=self.origin).status_code, 404)
 
-    def test_admin_user_and_key_session_still_work(self):
-        # 家族限定解禁: admin個別ユーザはジョブ一覧可、ログインコード発行は不可。
-        # 共有保守資格（Web UIキーセッション）は従来どおり使える。
+    def test_session_left_from_a_key_login_is_refused(self):
+        # 前の版がキーのログインに配ったCookie。署名は正しいが、名前が無い。
+        stamp = '%d-%s' % (int(time.time()) + 3600, 'n' * 22)
+        secret = hmac.digest(b'studio-main', b'web-ui-key', 'sha256')
+        proof = hmac.new(secret, stamp.encode(), 'sha256').hexdigest()
+        self.c.cookies.set(mcp_gateway.WEB_SESSION, stamp + '.' + proof)
+        self.assertEqual(self.c.get(
+            self.prefix + '/api/chats', headers=self.origin).status_code, 401)
+        self.assertEqual(self.upstream, [])
+
+    def test_admin_reaches_development_by_name(self):
         self.assertEqual(self.login('root', 'root-password').status_code, 204)
         self.assertEqual(self.c.get(
             self.prefix + '/api/v1/dev/jobs', headers=self.origin).status_code, 200)
-        self.assertEqual(self.c.get(
-            self.prefix + '/session/code', headers=self.origin).status_code, 401)
-        # 従来の Web UI キーセッションもそのまま使える
-        r = self.c.post(self.prefix + '/session',
-                        headers={**self.origin,
-                                 'Authorization': 'Bearer web-ui-key'})
-        self.assertEqual(r.status_code, 204)
-        self.assertEqual(self.c.get(
-            self.prefix + '/api/v1/dev/jobs', headers=self.origin).status_code, 200)
-        self.assertNotIn('x-localai-user', self.upstream[-1].headers)
+        self.assertEqual(self.upstream[-1].headers['x-localai-user'], 'root')
 
 
 if __name__ == '__main__':

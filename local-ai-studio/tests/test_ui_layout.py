@@ -48,10 +48,10 @@ class UiLayoutTest(unittest.TestCase):
         self.assertIn("$('accountSystem').hidden=!canRemote", self.js)
 
     def test_low_frequency_settings_live_in_account_menu(self):
-        # グローバルルール・GPU計測は低頻度の設定／診断のため
-        # サイドバー常時表示ではなくアカウント・設定内に置く。
+        # グローバルルールは低頻度の設定のため、サイドバー常時表示では
+        # なくアカウント・設定内に置く。GPUの診断は開発管理に置く。
         account_at = self.html.index('id="accountArea"')
-        for button_id in ('rules', 'gpuInfo', 'accountSettings',
+        for button_id in ('rules', 'accountSettings',
                           'accountUsers', 'login', 'accountLogout'):
             self.assertGreater(self.html.index(f'id="{button_id}"'), account_at,
                                button_id)
@@ -77,8 +77,8 @@ class UiLayoutTest(unittest.TestCase):
         self.assertIn('← 概要へ戻る', remote)
 
     def test_modal_submit_label_matches_action(self):
-        # 保存でない画面に「保存」と出さない: GPU計測は送信ボタン非表示、
-        # ログインは「ログイン」、資料選択は「選択を反映」。
+        # 保存でない画面に「保存」と出さない: 閲覧だけの画面は送信ボタン
+        # 非表示、ログインは「ログイン」、資料選択は「選択を反映」。
         handlers = read_static('index.js')
         self.assertIn('submitHidden:true', handlers)
         self.assertIn("submitLabel:'選択を反映'", handlers)

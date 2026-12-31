@@ -2,14 +2,14 @@
 // 読み込み順は index.html の <script> 並びで固定（core→history→run→ui→render→handlers）。
 // 全ファイルでトップレベルの宣言（const/let/関数）を共有するため、defer/async は付けない。
 // Local AI Studio チャット画面。サーバ API（app.py）との通信と表示だけを担い、生成・保存はサーバ側で行う。
-// remoteWeb（中継経由）ではキーをブラウザに保持せずセッションに任せ、自宅直接接続時のみ Bearer キーを送る。
+// 本人かどうかは、ログインのセッション（Cookie）だけで確かめる。画面は接続キーを受け取らず、送らない。
 // ユーザー／モデル由来の文字列は原則 textContent で入れ、innerHTML はサーバ側で無害化済みの描画結果だけに使う。
-const appBase=new URL('.',location.href).pathname;const appPath=path=>appBase+path.replace(/^\//,'');const remoteWeb=appBase!=='/';const keySlot='localai_key';if(remoteWeb)sessionStorage.removeItem('localai_key:'+appBase);const $=id=>document.getElementById(id);let attached=[],uploading=false,importingChat=false,deletingProject=false;let current=null,busy=false,controller=null,projectId='',projects=[],allChats=[];const drafts=new Map(); // 未送信下書きはメモリ内のみ保持する（共有PCへ残さない）。キーはチャットID、新規チャット分は 'new:'+projectId。
-let key=remoteWeb?'':localStorage.getItem(keySlot)||sessionStorage.getItem(keySlot)||'';let signedIn=false;
-// 認証ヘッダ生成。中継経由では送らない（セッション認証済みのため、キーを露出させない）。
-function bearer(){return remoteWeb||!key?{}:{Authorization:'Bearer '+key}}
-function auth(){return {...bearer(),'Content-Type':'application/json'}}
-// エラー応答を日本語メッセージ化する。401 はキー確認を促し、status を保持して呼び出し側で分岐できるようにする。
+const appBase=new URL('.',location.href).pathname;const appPath=path=>appBase+path.replace(/^\//,'');const remoteWeb=appBase!=='/';const $=id=>document.getElementById(id);let attached=[],uploading=false,importingChat=false,deletingProject=false;let current=null,busy=false,controller=null,projectId='',projects=[],allChats=[];const drafts=new Map(); // 未送信下書きはメモリ内のみ保持する（共有PCへ残さない）。キーはチャットID、新規チャット分は 'new:'+projectId。
+let signedIn=false;
+// 前の版がこのブラウザに覚えさせた接続キーを消す。使わないまま残すと、漏れる元になる。
+for(const store of [localStorage,sessionStorage])for(const name of ['localai_key','localai_key:'+appBase])store.removeItem(name);
+function auth(){return {'Content-Type':'application/json'}}
+// エラー応答を日本語メッセージ化する。401 はログインを促し、status を保持して呼び出し側で分岐できるようにする。
 // detail は文字列とは限らない（入力検証エラーは [{loc,msg}] の配列で返る）。
 // 配列・オブジェクトのまま Error へ渡すと「[object Object]」や汎用文言になり、
 // どの入力が悪いか分からなくなるため、項目名付きで読み取れる形へ整える。
@@ -31,7 +31,7 @@ async function responseError(response){
     try{detail=(await response.json()).detail}catch{}
     // detailが無い応答（中継・プロキシ等）でも権限不足・対象なし・競合を
     // 「通信エラー」と誤認させず、確認先を示す（タスクBP）。
-    const fallback=response.status===401?'APIキーを確認してください。':response.status===403?'この操作を行う権限がありません。ログイン中のアカウントと権限を確認してください。（HTTP 403）':response.status===404?'対象が見つかりませんでした。削除済みか、表示が古い可能性があります。ページを再読み込みして確認してください。（HTTP 404）':response.status===409?'ほかの操作と競合しました。表示を再読み込みして、現在の状態を確認してからもう一度お試しください。（HTTP 409）':response.status===429?'混み合っています。時間をおいてもう一度お試しください。（HTTP 429）':response.status>=500?'サーバー側でエラーが発生しました。時間をおいてもう一度お試しください。（HTTP '+response.status+'）':'通信エラー（HTTP '+response.status+'）';
+    const fallback=response.status===401?'ログインしてください。':response.status===403?'この操作を行う権限がありません。ログイン中のアカウントと権限を確認してください。（HTTP 403）':response.status===404?'対象が見つかりませんでした。削除済みか、表示が古い可能性があります。ページを再読み込みして確認してください。（HTTP 404）':response.status===409?'ほかの操作と競合しました。表示を再読み込みして、現在の状態を確認してからもう一度お試しください。（HTTP 409）':response.status===429?'混み合っています。時間をおいてもう一度お試しください。（HTTP 429）':response.status>=500?'サーバー側でエラーが発生しました。時間をおいてもう一度お試しください。（HTTP '+response.status+'）':'通信エラー（HTTP '+response.status+'）';
     const message=detailText(detail);
     let err=Error(message?message:fallback);
     err.status=response.status;

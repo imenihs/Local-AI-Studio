@@ -249,23 +249,18 @@ class ChatUxFailuresTest(unittest.TestCase):
 
 
     def test_account_menu_all_entries_disabled_while_busy(self):
-        # アカウントメニューの全入口（システム設定・ルール・GPU含む）は
+        # アカウントメニューの全入口（システム設定・ルール含む）は
         # 生成・添付中は理由付きで止め、ハンドラ側でも止める。
-        # 従来は3件だけ押せて、遷移で下書きが消えたりGPU計測が
-        # 生成と競合したりした（タスクBB）。
+        # 従来は押せて、遷移で下書きが消えた（タスクBB）。
         history = self.js
         for marker in ("['accountSystem','システム設定（他PC設定）']",
-                       "['rules','グローバルルール']",
-                       "['gpuInfo','GPU計測']"):
+                       "['rules','グローバルルール']"):
             self.assertIn(marker, history)
         ui = self.js
         self.assertIn("$('rules').onclick=async()=>{if(busy||uploading||"
                       "$('rules').disabled)return;", ui)
         self.assertIn("$('accountSystem').onclick=()=>{if(busy||uploading||"
                       "$('accountSystem').disabled)return;", ui)
-        self.assertIn("$('gpuInfo').onclick=async()=>{if(busy||uploading||"
-                      "$('gpuInfo').disabled)return;",
-                      self.js)
 
     def test_code_copy_download_failure_feedback(self):
         # コードのコピー失敗は理由を出し、保存は不正なファイル名と
@@ -612,11 +607,11 @@ class ChatUxFailuresTest(unittest.TestCase):
         self.assertNotIn("current=(await api('/api/chats'", run)
 
 
-    def test_import_users_login_code_reject_broken(self):
+    def test_import_users_reject_broken(self):
         # チャット読み込みの応答が壊れていると undefined の
         # チャットを開こうとして警告も失い、再読み込みで重複した。
         # ユーザー一覧の応答が壊れていると「まだいません」と
-        # 誤表示し、ログインコードは生の英語エラーになった。
+        # 誤表示した。
         # 表示・状態を書き換える前に検証する（タスクBV）。
         handlers = self.js
         for marker in ("importedMaybe=true;",
@@ -634,23 +629,17 @@ class ChatUxFailuresTest(unittest.TestCase):
         for marker in ("!Array.isArray(data.users)",
                        "typeof u.username!=='string'",
                        "!Array.isArray(data.roles)",
-                       "ユーザー一覧の応答を読み取れませんでした",
-                       "typeof r.code!=='string'",
-                       "!Number.isFinite(r.expires)",
-                       "ログインコードの応答を読み取れませんでした"):
+                       "ユーザー一覧の応答を読み取れませんでした"):
             self.assertIn(marker, ui)
         self.assertNotIn("(data.users||[])", ui)
         self.assertNotIn("(data.roles||[])", ui)
         self.assertLess(ui.index("ユーザー一覧の応答を"
                                  "読み取れませんでした"),
                         ui.index("for(const u of data.users){"))
-        self.assertLess(ui.index("ログインコードの応答を"
-                                 "読み取れませんでした"),
-                        ui.index("r.code.slice(0,4)"))
 
-    def test_render_ide_gpu_reject_broken(self):
+    def test_render_ide_reject_broken(self):
         # 描画応答の html が無いと回答が "undefined" に置き換わり、
-        # IDE情報・GPU計測の応答が壊れていると undefined 表示や
+        # IDE情報の応答が壊れていると undefined 表示や
         # 生の英語エラーになった。表示前に検証する（タスクBW）。
         render = self.js
         for marker in ("typeof result.html!=='string'",
@@ -664,18 +653,11 @@ class ChatUxFailuresTest(unittest.TestCase):
                        "typeof x.record!=='boolean'",
                        "VS Code（Continue）連携の応答を"
                        "読み取れませんでした",
-                       "ルールファイルの応答を読み取れませんでした",
-                       "GPU情報の応答を読み取れませんでした",
-                       "typeof result.model!=='string'",
-                       "実測プローブの応答を読み取れませんでした",
-                       "測定だけ完了している可能性があるため"):
+                       "ルールファイルの応答を読み取れませんでした"):
             self.assertIn(marker, handlers)
         self.assertLess(handlers.index("VS Code（Continue）連携の応答を"
                                        "読み取れませんでした"),
                         handlers.index("record.checked=x.record"))
-        self.assertLess(handlers.index("実測プローブの応答を"
-                                       "読み取れませんでした"),
-                        handlers.index("benchmarkSummaryText(result)"))
 
     def test_project_save_reject_broken(self):
         # プロジェクト保存の応答が壊れていると新規作成で undefined の
@@ -785,24 +767,18 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 入口も理由が無かったため、不足欄と表示されない範囲を
         # 示す（タスクCC）。
         ui = self.js
-        for marker in ("if(username&&!passInput.value)",
-                       "passInput.setAttribute('aria-invalid','true')",
-                       "ユーザーログインにはユーザー名と"
-                       "パスワードの両方が必要です",
-                       "if(!username&&passInput.value)",
-                       "userInput.setAttribute('aria-invalid','true')",
-                       "パスワードだけではログインできません",
-                       "input.setAttribute('aria-invalid','true');"
-                       "throw Error('APIキーか、ユーザー名と"
-                       "パスワードを入力してください。')",
+        for marker in ("if(!username){userInput.setAttribute("
+                       "'aria-invalid','true');"
+                       "throw Error('ユーザー名を入力してください。')}",
+                       "if(!passInput.value){passInput.setAttribute("
+                       "'aria-invalid','true');"
+                       "throw Error('パスワードを入力してください。')}",
                        "const permissionNotice="
                        "individual&&me.role==='chat'",
                        "チャット利用者のため、開発接続・"
-                       "システム設定・ユーザー管理は表示されません",
-                       "共有キー接続のため、システム設定・"
-                       "ユーザー管理は表示されません"):
+                       "システム設定・ユーザー管理は表示されません"):
             self.assertIn(marker, ui)
-        self.assertLess(ui.index("if(username&&!passInput.value)"),
+        self.assertLess(ui.index("if(!passInput.value)"),
                         ui.index("'/api/auth/login'"))
         self.assertLess(ui.index("const permissionNotice="),
                         ui.index("$('accountNotice').textContent="

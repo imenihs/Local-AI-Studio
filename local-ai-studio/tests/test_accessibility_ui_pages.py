@@ -293,12 +293,9 @@ class AccessibilityUiPagesTest(unittest.TestCase):
         for field in ("workspace", "remoteBaseSha", "workflowParent"):
             self.assertRegex(
                 dev, rf'id="{field}"[^>]*autocapitalize="off"')
-        for marker in ("userHint.id='loginUserHint'",
-                       "keyHint.id='loginKeyHint'",
-                       "userInput.setAttribute('aria-describedby',"
-                       "'loginUserHint')",
-                       "input.setAttribute('aria-describedby',"
-                       "'loginKeyHint')",
+        for marker in ("hint.id='loginHint'",
+                       "passInput.setAttribute('aria-describedby',"
+                       "'loginHint')",
                        "userInput.autocapitalize='off'",
                        "name.autocapitalize='off'"):
             self.assertIn(marker, ui)
@@ -311,7 +308,7 @@ class AccessibilityUiPagesTest(unittest.TestCase):
         self.assertLess(
             ui.index("const [passLabel,passInput]="),
             ui.index("passInput.setAttribute('aria-describedby',"
-                     "'loginUserHint')"))
+                     "'loginHint')"))
         # 接続確認の成功時に role=status を消したまま戻しておらず、
         # 以後の状態変化が読み上げられなかった。再試行欄から
         # フォーカスが落ちないよう入力欄へ移す（タスクCE）。
@@ -490,7 +487,6 @@ class AccessibilityUiPagesTest(unittest.TestCase):
             self.assertIn(f'id="{fid}" autocomplete="off" placeholder=',
                           remote)
         ui = read_static('index.js')
-        self.assertIn("input.enterKeyHint='go'", ui)
         self.assertIn("userInput.enterKeyHint='next'", ui)
         self.assertIn("passInput.enterKeyHint='go'", ui)
         self.assertIn("[again,'new-password','go']", ui)

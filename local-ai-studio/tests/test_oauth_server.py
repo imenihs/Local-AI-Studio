@@ -131,14 +131,15 @@ class OAuthTest(unittest.TestCase):
                                                          'refresh_token': tokens['refresh_token']}).json()
         self.assertEqual(self.mcp(refreshed['access_token']).status_code, 200)
 
-    def test_web_ui_key_and_session_can_approve_but_ide_key_cannot(self):
+    def test_only_the_mcp_key_can_approve(self):
+        # 共有キーでの承認は、AIの接続に使うキーだけ。画面のキーは入口で使わない。
         cid = self.register()['client_id']
-        self.assertEqual(self.approve(cid, key='web-ui').status_code, 303)
-        self.assertEqual(self.approve(cid, key='ide-remote').status_code, 401)
-        self.assertEqual(self.approve(cid, key='').status_code, 401)
+        for key in ('web-ui', 'ide-remote', ''):
+            self.assertEqual(self.approve(cid, key=key).status_code, 401)
         login = self.c.post(f'{P}/session', headers={**ORIGIN, 'Authorization': 'Bearer web-ui'})
-        self.assertEqual(login.status_code, 204)
-        self.assertEqual(self.approve(cid, key='').status_code, 303)
+        self.assertEqual(login.status_code, 401)
+        self.assertEqual(self.approve(cid, key='').status_code, 401)
+        self.assertEqual(self.approve(cid).status_code, 303)
 
     def test_code_is_single_use_and_pkce_and_binding_are_checked(self):
         cid = self.register()['client_id']

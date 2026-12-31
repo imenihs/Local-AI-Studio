@@ -30,9 +30,18 @@ class Case(AppCopyCase):
         super().setUp()
         self.calls, self.answer = [], 'わかった'
         self.seen, self.tools, self.results = [], [], []
+        # 書く前の判定（§121）への答えと、判定に渡ったもの。
+        self.verdict, self.judged, self.sizes = 'keep', [], []
 
         async def infer(h, model, messages, stream=False, **extra):
+            if 'answer' in (extra.get('format') or {}).get('properties', {}):
+                self.judged.append((messages, extra['options']))
+                yield {'message': {'content': json.dumps(
+                    {'answer': self.verdict})}, 'done': False}
+                yield {'done': True, 'done_reason': 'stop'}
+                return
             self.seen.append(messages)
+            self.sizes.append(extra['options']['num_ctx'])
             self.tools.append([t['function']['name']
                                for t in extra.get('tools') or []])
             if messages[-1]['role'] == 'tool':
@@ -96,6 +105,39 @@ class Case(AppCopyCase):
 
 
 class LearnTest(Case):
+    def warned(self, events):
+        return [e for e in events if e['type'] == 'warning'
+                and 'ローカルルールに残せませんでした' in e['text']]
+
+    def test_the_task_itself_is_not_learned(self):
+        # 頼まれた作業を「覚え書き」に書こうとしても、残さず、画面にも出さない。
+        ask = '表示条件を調べて、根拠と一緒に教えて。'
+        call = ('save_local_rule', {
+            'body': '表示条件の調査が必要', 'kind': 'note',
+            'applies_to': 'all', 'quote': ask})
+        self.verdict = 'skip'
+        events = self.say(self.chat('調査'), ask, call, answer='調べた')
+        self.assertEqual(self.listed()['rules'], [])
+        self.assertFalse([e for e in events if e['type'] == 'notes'])
+        self.assertEqual(self.results[0]['status'], 'not_saved')
+        # 判定には、発言と本文だけを渡す。調査の流れは見せない。
+        asked, options = self.judged[0]
+        self.assertEqual(len(asked), 2)
+        self.assertIn(ask, asked[1]['content'])
+        # 文脈の大きさを変えない。変えると、モデルの読み込み直しで待たせる。
+        self.assertEqual(options['num_ctx'], self.sizes[-1])
+        self.assertFalse(self.warned(events))
+        # 答えを読み取れないときも残さない。頼まれていたかもしれないので知らせる。
+        self.verdict = '？'
+        events = self.say(self.chat('調査2'), ask, call)
+        self.assertEqual(self.listed()['rules'], [])
+        self.assertTrue(self.warned(events))
+
+    def test_what_was_asked_to_be_remembered_is_kept(self):
+        self.verdict = 'asked'
+        self.learn(self.chat('話し方'))
+        self.assertEqual(self.bodies(), [RULE['body']])
+
     def test_rule_crosses_chats_with_its_source(self):
         first, second = self.chat('話し方の相談'), self.chat('買い物')
         events = self.say(first, SAID, ('save_local_rule', RULE))

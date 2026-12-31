@@ -77,7 +77,7 @@ async function attachFiles(files,options={}){
         if(supportedImageExt(file)&&attached.filter(x=>x.kind==='image').length>=2)throw Error('画像は一度に2枚までです。添付済みの画像を外すか、送信してから追加してください。');
         if(supportedImageExt(file)&&scope==='project')throw Error('画像はチャット専用です。共有範囲を「このチャット」にしてから添付してください。');
         let data=new FormData();data.append('file',file);data.append('scope',scope);
-        let r=await directFetch(appPath('/api/chats/'+chatId+'/attachments'),{method:'POST',headers:bearer(),body:data});
+        let r=await directFetch(appPath('/api/chats/'+chatId+'/attachments'),{method:'POST',body:data});
         if(!r.ok)throw await responseError(r);
         let uploaded;try{uploaded=await r.json()}catch{throw Error('添付の応答を読み取れませんでした。保存だけ完了している可能性があるため、再添付する前に「資料」で同名ファイルがあるか確認してください。')}
         if(!validAttachment(uploaded))throw Error('添付の応答を読み取れませんでした。保存だけ完了している可能性があるため、再添付する前に「資料」で同名ファイルがあるか確認してください。');
@@ -143,7 +143,7 @@ addEventListener('drop',e=>{if(hasDraggedFiles(e.dataTransfer)){e.preventDefault
 // 資料行の範囲・種別・文字数や要約済みIDが壊れていると undefined /
 // [object Object] 表示になり、削除可否も誤るため描画前に検証する（タスクCA）。
 let filesReopenAfterDelete=null;
-$('files').onclick=async()=>{if(busy||uploading||importingChat||loadingHistory||deletingProject||!current)return;const chatId=current,ticket=beginModalOpen();const reopenedAfterDelete=filesReopenAfterDelete&&filesReopenAfterDelete.chatId===chatId?filesReopenAfterDelete.name:'';filesReopenAfterDelete=null;let rows;try{rows=await api('/api/chats/'+chatId+'/attachments')}catch(e){if(modalOpenCurrent(ticket))alert(reopenedAfterDelete?'資料「'+reopenedAfterDelete+'」の削除は完了しましたが、一覧を再表示できませんでした: '+e.message+'。削除を押し直す必要はありません。「資料」をもう一度押して確認してください。':'資料一覧を取得できませんでした: '+e.message+'。');return}if(!modalOpenCurrent(ticket)||current!==chatId)return;if(!Array.isArray(rows)||rows.some(f=>!f||typeof f!=='object'||f.id==null||typeof f.name!=='string'||typeof f.scope!=='string'||typeof f.kind!=='string'||f.chat_id==null||!Number.isFinite(f.indexed_chars)||f.indexed_chars<0||typeof f.possibly_truncated!=='boolean')){alert(reopenedAfterDelete?'資料「'+reopenedAfterDelete+'」の削除は完了しましたが、一覧の応答を読み取れませんでした。削除を押し直す必要はありません。「資料」をもう一度押して確認してください。':'資料一覧の応答を読み取れませんでした。');return}let fields=[],checks=[],fileButtons=[],fileActionRunning=false;const setFileAction=v=>{fileActionRunning=v;modalSaving=v;for(const x of fileButtons)x.disabled=v;for(const [c] of checks)c.disabled=v;const submit=$('modalForm').querySelector('button[type=submit]');if(submit){submit.disabled=v;submit.title=v?'資料を操作中です。完了を待ってください':'保存'}$('cancelModal').disabled=v;$('cancelModal').title=v?'資料を操作中は閉じられません。完了を待ってください':'閉じる';if(v)$('modal').setAttribute('aria-busy','true');else $('modal').removeAttribute('aria-busy')};for(let f of rows){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=attached.some(x=>x.id===f.id);checks.push([c,f]);l.append(c,document.createTextNode(' '+f.name+' / '+f.scope+' / '+(f.kind==='image'?'画像':(f.kind==='pdf'?'PDF / ':'')+f.indexed_chars+'文字'+(f.possibly_truncated?' / 先頭のみ抽出':''))));let dl=document.createElement('button');dl.type='button';dl.textContent='取得';dl.ariaLabel='資料「'+f.name+'」を取得';dl.title=dl.ariaLabel;dl.onclick=async()=>{if(fileActionRunning)return;setFileAction(true);try{let r=await directFetch(appPath('/api/chats/'+chatId+'/attachments/'+f.id+'/download'),{headers:bearer()});if(!r.ok)throw await responseError(r);let u=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=u;a.download=f.kind==='image'?f.name.replace(/\.[^.]+$/,'.jpg'):f.name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}catch(e){alert('資料「'+f.name+'」を取得できませんでした: '+e.message+'。')}finally{setFileAction(false)}};fileButtons.push(dl);l.append(dl);if(f.kind==='pdf'){let pg=document.createElement('button');pg.type='button';pg.textContent='ページ画像化';pg.ariaLabel='資料「'+f.name+'」のページを画像として添付';pg.title=pg.ariaLabel;pg.onclick=async()=>{if(fileActionRunning)return;let pageText=prompt('資料「'+f.name+'」で画像として添付するPDFページ番号（1から）');if(pageText===null)return;let page=Number(pageText);if(!Number.isInteger(page)||page<1){alert('PDFページ番号は1以上の整数で入力してください（入力: '+pageText+'）。');return}if(attached.length>=8){alert('添付は最大8ファイルです。添付済みのファイルを外してから追加してください。');return}setFileAction(true);try{let x=await api('/api/chats/'+chatId+'/attachments/'+f.id+'/page-image',{method:'POST',body:JSON.stringify({page})});if(!validAttachment(x)){alert('資料「'+f.name+'」の'+page+'ページ画像化の応答を読み取れませんでした。添付だけ完了している可能性があるため、閉じて添付チップと「資料」を確認してから再試行してください。');return}attached.push(x);drawChips();$('modal').close()}catch(e){alert('資料「'+f.name+'」の'+page+'ページを画像化できませんでした: '+e.message+'。ページ番号を確認して再試行してください。')}finally{setFileAction(false)}};fileButtons.push(pg);l.append(pg)}if(f.chat_id===current){let b=document.createElement('button');b.type='button';b.textContent='削除';b.ariaLabel='資料「'+f.name+'」を削除';b.title=b.ariaLabel;b.onclick=async()=>{if(fileActionRunning||!confirm('資料「'+f.name+'」を完全に削除しますか？この操作は取り消せません。'))return;setFileAction(true);try{await api('/api/chats/'+chatId+'/attachments/'+f.id,{method:'DELETE'});attached=attached.filter(x=>x.id!==f.id);drawChips();filesReopenAfterDelete={name:f.name,chatId};$('modal').close();$('files').click()}catch(e){alert('資料「'+f.name+'」を削除できませんでした: '+e.message+'。')}finally{setFileAction(false)}};fileButtons.push(b);l.append(b)}fields.push(l)}if(!fields.length)fields.push(document.createTextNode('資料はまだありません。入力欄への貼り付け・ファイルのドロップ・添付ボタンから追加すると、ここに表示されます。'));show('資料管理・次の質問で参照する画像/資料',fields,async()=>{let list=checks.filter(x=>x[0].checked).map(x=>x[1]);if(list.length>8)throw Error('添付は最大8ファイルです。選択を8件以下に減らしてください。');attached=list;drawChips()},{trackUnsaved:true,submitLabel:'選択を反映'})};
+$('files').onclick=async()=>{if(busy||uploading||importingChat||loadingHistory||deletingProject||!current)return;const chatId=current,ticket=beginModalOpen();const reopenedAfterDelete=filesReopenAfterDelete&&filesReopenAfterDelete.chatId===chatId?filesReopenAfterDelete.name:'';filesReopenAfterDelete=null;let rows;try{rows=await api('/api/chats/'+chatId+'/attachments')}catch(e){if(modalOpenCurrent(ticket))alert(reopenedAfterDelete?'資料「'+reopenedAfterDelete+'」の削除は完了しましたが、一覧を再表示できませんでした: '+e.message+'。削除を押し直す必要はありません。「資料」をもう一度押して確認してください。':'資料一覧を取得できませんでした: '+e.message+'。');return}if(!modalOpenCurrent(ticket)||current!==chatId)return;if(!Array.isArray(rows)||rows.some(f=>!f||typeof f!=='object'||f.id==null||typeof f.name!=='string'||typeof f.scope!=='string'||typeof f.kind!=='string'||f.chat_id==null||!Number.isFinite(f.indexed_chars)||f.indexed_chars<0||typeof f.possibly_truncated!=='boolean')){alert(reopenedAfterDelete?'資料「'+reopenedAfterDelete+'」の削除は完了しましたが、一覧の応答を読み取れませんでした。削除を押し直す必要はありません。「資料」をもう一度押して確認してください。':'資料一覧の応答を読み取れませんでした。');return}let fields=[],checks=[],fileButtons=[],fileActionRunning=false;const setFileAction=v=>{fileActionRunning=v;modalSaving=v;for(const x of fileButtons)x.disabled=v;for(const [c] of checks)c.disabled=v;const submit=$('modalForm').querySelector('button[type=submit]');if(submit){submit.disabled=v;submit.title=v?'資料を操作中です。完了を待ってください':'保存'}$('cancelModal').disabled=v;$('cancelModal').title=v?'資料を操作中は閉じられません。完了を待ってください':'閉じる';if(v)$('modal').setAttribute('aria-busy','true');else $('modal').removeAttribute('aria-busy')};for(let f of rows){let l=document.createElement('label'),c=document.createElement('input');c.type='checkbox';c.checked=attached.some(x=>x.id===f.id);checks.push([c,f]);l.append(c,document.createTextNode(' '+f.name+' / '+f.scope+' / '+(f.kind==='image'?'画像':(f.kind==='pdf'?'PDF / ':'')+f.indexed_chars+'文字'+(f.possibly_truncated?' / 先頭のみ抽出':''))));let dl=document.createElement('button');dl.type='button';dl.textContent='取得';dl.ariaLabel='資料「'+f.name+'」を取得';dl.title=dl.ariaLabel;dl.onclick=async()=>{if(fileActionRunning)return;setFileAction(true);try{let r=await directFetch(appPath('/api/chats/'+chatId+'/attachments/'+f.id+'/download'));if(!r.ok)throw await responseError(r);let u=URL.createObjectURL(await r.blob()),a=document.createElement('a');a.href=u;a.download=f.kind==='image'?f.name.replace(/\.[^.]+$/,'.jpg'):f.name;a.click();setTimeout(()=>URL.revokeObjectURL(u),1000)}catch(e){alert('資料「'+f.name+'」を取得できませんでした: '+e.message+'。')}finally{setFileAction(false)}};fileButtons.push(dl);l.append(dl);if(f.kind==='pdf'){let pg=document.createElement('button');pg.type='button';pg.textContent='ページ画像化';pg.ariaLabel='資料「'+f.name+'」のページを画像として添付';pg.title=pg.ariaLabel;pg.onclick=async()=>{if(fileActionRunning)return;let pageText=prompt('資料「'+f.name+'」で画像として添付するPDFページ番号（1から）');if(pageText===null)return;let page=Number(pageText);if(!Number.isInteger(page)||page<1){alert('PDFページ番号は1以上の整数で入力してください（入力: '+pageText+'）。');return}if(attached.length>=8){alert('添付は最大8ファイルです。添付済みのファイルを外してから追加してください。');return}setFileAction(true);try{let x=await api('/api/chats/'+chatId+'/attachments/'+f.id+'/page-image',{method:'POST',body:JSON.stringify({page})});if(!validAttachment(x)){alert('資料「'+f.name+'」の'+page+'ページ画像化の応答を読み取れませんでした。添付だけ完了している可能性があるため、閉じて添付チップと「資料」を確認してから再試行してください。');return}attached.push(x);drawChips();$('modal').close()}catch(e){alert('資料「'+f.name+'」の'+page+'ページを画像化できませんでした: '+e.message+'。ページ番号を確認して再試行してください。')}finally{setFileAction(false)}};fileButtons.push(pg);l.append(pg)}if(f.chat_id===current){let b=document.createElement('button');b.type='button';b.textContent='削除';b.ariaLabel='資料「'+f.name+'」を削除';b.title=b.ariaLabel;b.onclick=async()=>{if(fileActionRunning||!confirm('資料「'+f.name+'」を完全に削除しますか？この操作は取り消せません。'))return;setFileAction(true);try{await api('/api/chats/'+chatId+'/attachments/'+f.id,{method:'DELETE'});attached=attached.filter(x=>x.id!==f.id);drawChips();filesReopenAfterDelete={name:f.name,chatId};$('modal').close();$('files').click()}catch(e){alert('資料「'+f.name+'」を削除できませんでした: '+e.message+'。')}finally{setFileAction(false)}};fileButtons.push(b);l.append(b)}fields.push(l)}if(!fields.length)fields.push(document.createTextNode('資料はまだありません。入力欄への貼り付け・ファイルのドロップ・添付ボタンから追加すると、ここに表示されます。'));show('資料管理・次の質問で参照する画像/資料',fields,async()=>{let list=checks.filter(x=>x[0].checked).map(x=>x[1]);if(list.length>8)throw Error('添付は最大8ファイルです。選択を8件以下に減らしてください。');attached=list;drawChips()},{trackUnsaved:true,submitLabel:'選択を反映'})};
 $('summary').onclick=async()=>{if(busy||uploading||importingChat||loadingHistory||deletingProject||!current)return;let id=current,ticket=beginModalOpen(),r;try{r=await api('/api/chats/'+id+'/summary')}catch(e){if(modalOpenCurrent(ticket))alert('チャット要約を取得できませんでした: '+e.message+'。');return}if(!modalOpenCurrent(ticket)||current!==id)return;if(!r||typeof r.content!=='string'||!Number.isFinite(r.through_id)||r.through_id<0){alert('チャット要約の応答を読み取れませんでした。');return}let [a,t]=field('現在の長期記憶（編集可）','textarea',r.content);t.className='summaryText';let info=document.createElement('p');info.textContent='要約済み発言ID: '+r.through_id+' / 全履歴は別途保持';let initial=r.content;let b=document.createElement('button');b.type='button';b.textContent='未要約分を更新';b.onclick=async()=>{if(b.disabled||modalSaving)return;if(t.value!==initial&&!confirm('編集中の長期記憶を、未要約分から更新した内容で置き換えますか？編集内容は失われます。'))return;b.disabled=true;t.disabled=true;setModalActionBusy(true);const submit=$('modalForm').querySelector('button[type=submit]');if(submit)submit.disabled=true;try{let x=await api('/api/chats/'+id+'/summary',{method:'POST'});if(!x||typeof x.content!=='string'||!Number.isFinite(x.through_id)||x.through_id<0)throw Error('要約更新の応答を読み取れませんでした');initial=x.content;t.value=x.content;info.textContent='要約済み発言ID: '+x.through_id;modalInitialHash=modalValuesHash();refreshModalUnsaved()}catch(e){alert('未要約分を更新できませんでした: '+e.message+'。')}finally{b.disabled=false;t.disabled=false;setModalActionBusy(false);if(submit)submit.disabled=false}};show('チャット要約・長期記憶',[info,a,b],()=>api('/api/chats/'+id+'/summary',{method:'PUT',body:JSON.stringify({rules:t.value})}),{trackUnsaved:true})};
 $('ide').onclick=async()=>{
     if(busy||uploading||importingChat||loadingHistory||deletingProject)return;
@@ -172,7 +172,7 @@ $('ide').onclick=async()=>{
         if(!x){
             step2.append(note('使うチャットを開いてから「VS Code」を押すと、そのチャット用のルールファイルを取得できる。'));
         }else{
-            const response=await directFetch(appPath('/api/chats/'+id+'/continue-rule'),{headers:bearer()});
+            const response=await directFetch(appPath('/api/chats/'+id+'/continue-rule'));
             if(!response.ok)throw await responseError(response);
             const rule=await response.text();
             if(!modalOpenCurrent(ticket)||current!==id)return;
@@ -195,7 +195,7 @@ $('ide').onclick=async()=>{
 // チャット単体の書き出し/読み込み（担当AR）。書き出しは添付実体を含まない
 // ことをモーダルで明示し、読み込みは上限・JSON parse失敗・未復元警告を出す。
 async function downloadExport(format,chatId){
-    const r=await directFetch(appPath('/api/chats/'+chatId+'/export?format='+format),{headers:bearer()});
+    const r=await directFetch(appPath('/api/chats/'+chatId+'/export?format='+format));
     if(!r.ok)throw await responseError(r);
     const blob=await r.blob();
     // 空の成功応答を保存してモーダルを閉じると、書き出せたと誤認する。
@@ -294,37 +294,6 @@ function saveModelPref(){try{localStorage.setItem(modelPrefKey,JSON.stringify({m
 })();
 modeSelect.onchange=()=>{syncEffortAvailability();saveModelPref()};
 effortSelect.onchange=saveModelPref;
-// VRAM表示の要約（担当AV）。生JSONだけでは使用率や読込中モデルが読み取りにくい
-// ため、要点を先に出し、生JSONは詳細（details）として残す。取得失敗は
-// 「なし」と混同しないよう不明・エラーとして明示する。
-function vramSummaryText(x){
-    const lines=[],gpu=x&&x.gpu;
-    if(gpu){
-        const pct=gpu.total_mib?Math.round(gpu.used_mib/gpu.total_mib*100):null;
-        lines.push('GPU: '+(gpu.name||'不明'));
-        lines.push('VRAM使用: '+gpu.used_mib+' / '+gpu.total_mib+' MiB'+(pct===null?'':'（'+pct+'%）')+'、空き '+gpu.free_mib+' MiB');
-        lines.push(gpu.others_used_mib==null?'内訳: 計測できませんでした':'内訳: Ollama '+gpu.ollama_used_mib+' MiB / 画面表示・他のアプリ '+gpu.others_used_mib+' MiB');
-    }else lines.push('GPU: 取得できませんでした');
-    if(Array.isArray(x&&x.loaded_models)){
-        if(x.loaded_models.length)for(const m of x.loaded_models)lines.push('読込中: '+m.name+(m.ps_report_incomplete?'（VRAM 不明: Ollama の報告が不完全。実使用量は上の VRAM使用を参照）':m.size_vram!=null?'（VRAM '+Math.round(m.size_vram/1048576)+' MiB）':'')+(m.context_length?'、コンテキスト '+m.context_length:''));
-        else lines.push('読込中モデル: なし');
-    }else lines.push('読込中モデル: 不明（取得失敗）');
-    for(const m of Array.isArray(x&&x.reduced_models)?x.reduced_models:[])lines.push('速さ: '+m.model+' は、画面表示・他のアプリの使用分（'+m.others_mib+' MiB）をよけて動かしています。GPUを使うアプリを閉じ、5分おいてから使うと速くなります');
-    if(x&&x.errors&&x.errors.length)lines.push('エラー: '+x.errors.join(' / '));
-    if(x&&x.measured_at)lines.push('測定時刻: '+new Date(x.measured_at*1000).toLocaleTimeString());
-    return lines.join('\n');
-}
-function benchmarkSummaryText(x){
-    const lines=['実測プローブ: '+x.model+' / コンテキスト '+x.num_ctx+' / 結果 '+(x.status==='pass'?'合格（短時間プローブ）':x.status)];
-    if(x.sampled_peak_mib!=null)lines.push('VRAMピーク: '+x.sampled_peak_mib+' MiB'+(x.sampled_min_free_mib!=null?'、最小空き '+x.sampled_min_free_mib+' MiB':''));
-    if(x.load_seconds!=null)lines.push('読込時間: '+x.load_seconds.toFixed(1)+' 秒');
-    if(x.generation_tps!=null)lines.push('生成速度: '+x.generation_tps+' t/s');
-    if(x.error)lines.push('エラー: '+x.error);
-    lines.push('※短時間プローブは全コンテキスト保証ではない');
-    return lines.join('\n');
-}
-$('gpuInfo').onclick=async()=>{if(busy||uploading||$('gpuInfo').disabled)return;const ticket=beginModalOpen();try{let x=await api('/api/v1/vram');if(!modalOpenCurrent(ticket))return;if(!x||typeof x!=='object'||Array.isArray(x))throw Error('GPU情報の応答を読み取れませんでした');let out=document.createElement('pre');out.style.cssText='white-space:pre-wrap;max-height:50vh;overflow:auto';out.textContent=vramSummaryText(x);let raw=document.createElement('details'),rawTitle=document.createElement('summary'),rawBody=document.createElement('pre');rawTitle.textContent='生データ（JSON）';rawBody.style.cssText='white-space:pre-wrap;max-height:40vh;overflow:auto';rawBody.textContent=JSON.stringify(x,null,2);raw.append(rawTitle,rawBody);let [a,m]=field('モデル','select',''),[b,c]=field('計測コンテキスト','select','');for(let k of ['qwen','gemma','mellum'])opt(m,k,k);for(let k of [4096,8192,16384,24576,32768])opt(c,k,k);let run=document.createElement('button');run.type='button';run.textContent='短時間の実測プローブ';run.onclick=async()=>{if(run.disabled||modalSaving)return;const model=m.value,ctx=Number(c.value);run.disabled=true;m.disabled=true;c.disabled=true;setModalActionBusy(true);try{out.textContent='測定中…（'+model+' / コンテキスト '+ctx+'）';let result=await api('/api/v1/vram/benchmark',{method:'POST',body:JSON.stringify({model,num_ctx:ctx})});if(!result||typeof result!=='object'||typeof result.model!=='string'||typeof result.status!=='string'||!Number.isFinite(result.num_ctx)||(result.load_seconds!=null&&!Number.isFinite(result.load_seconds)))throw Error('実測プローブの応答を読み取れませんでした。測定だけ完了している可能性があるため、GPU情報を開き直して確認してください');out.textContent=benchmarkSummaryText(result);rawBody.textContent=JSON.stringify(result,null,2)}catch(e){out.textContent='実測プローブを実行できませんでした: '+model+' / コンテキスト '+ctx+' / '+e.message+'。モデルと計測コンテキストを確認して再試行してください。'}finally{run.disabled=false;m.disabled=false;c.disabled=false;setModalActionBusy(false)}};show('GPU測定（全コンテキスト保証ではない）',[out,a,b,run,raw],async()=>{},{submitHidden:true})}catch(e){if(modalOpenCurrent(ticket))alert('GPU情報を取得できませんでした: '+e.message+'。')}};
-
 // ショートカット・フォーカス移動（担当AX）。既存は入力欄のEnter送信だけ
 // で、検索・一覧・モーダルへはTabを何度も押す必要があった。全体
 // ショートカットはCtrl/Cmd併用のみとし、通常入力やIME変換中
@@ -356,11 +325,12 @@ function showShortcuts(){
     for(const text of [
         'Enter: 送信（Shift+Enter: 改行）',
         'Ctrl+Enter / Cmd+Enter: 送信（タッチ画面でも）',
+        '空の入力欄で↑: 前に送った文を出す（↓: 新しい方へ戻る）',
         'Ctrl+K / Cmd+K: チャット検索へ移動',
         'Ctrl+/ / Cmd+/: この一覧を表示',
         '検索欄で↓: チャット一覧の先頭へ移動',
         'チャット一覧で↑↓・Home・End: チャット間を移動',
-        'Esc: 検索を消す／サイドバーを閉じる／モーダルを閉じる',
+        'Esc: 検索を消す／サイドバーを閉じる／モーダルを閉じる／質問の編集をやめる',
     ]){const item=document.createElement('li');item.textContent=text;list.append(item)}
     const note=document.createElement('p');
     note.className='hint';
@@ -425,7 +395,7 @@ $('list').addEventListener('keydown',e=>{
 addEventListener('beforeunload',e=>{if(drafts.size||$('input').value){e.preventDefault();e.returnValue=''}});
 
 // 承認カード（§72）。承認後に始まったジョブ・テスト・背景実行は、既存の完了通知で追う。
-Approvals.mount($('approvals'),{chatId:()=>current,keyHeaders:bearer,onExecuted:record=>{
+Approvals.mount($('approvals'),{chatId:()=>current,onExecuted:record=>{
     const r=record.result||{};
     if(r.execution_id)watchChatExecution(r.execution_id,r.status);
     if(r.test_run_id)watchChatTest(r.test_run_id,r.status);

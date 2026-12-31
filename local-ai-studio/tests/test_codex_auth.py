@@ -124,13 +124,12 @@ class SourceInvariantTest(unittest.TestCase):
         self.assertEqual(serves[0].args.args, [])
         self.assertEqual(serves[0].args.kwonlyargs, [])
 
-    def test_remote_js_attaches_stored_key_and_prompts_on_401(self):
+    def test_remote_js_asks_to_sign_in_on_401(self):
         js = read_static('remote.js')
-        self.assertIn('Authorization: "Bearer " + apiKey', js)
-        self.assertIn('localai_key', js)
-        self.assertIn('res.status === 401', js)
-        # localhost 限定だと LAN/VPN 直接アクセスでキーが付かない。
-        self.assertNotIn('location.hostname', js)
+        self.assertIn('e.status === 401', js)
+        # 画面はキーを持たない。ログインのCookieだけで通す（§123）。
+        self.assertNotIn('Authorization', js)
+        self.assertNotIn('localai_key', js)
 
 
 @unittest.skipUnless(HAS_FASTAPI, 'fastapi not installed')

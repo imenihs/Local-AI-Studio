@@ -5,6 +5,8 @@
 使い、対象は本人の一覧と本人のチャットだけ。持ち主とチャットは認証済みの
 主体と今のターンから決め、モデルの引数からは受け取らない。
 """
+import json
+
 from .local_rules import BODY_MAX, LIMIT_CHARS, RuleError
 
 _S = {'type': 'string'}
@@ -49,6 +51,53 @@ GUIDANCE = (
     '今ある内容と食い違うことを言われたら、元の番号を replace_ids に入れて'
     f'書き換える。全体で{LIMIT_CHARS}字まで。書いた内容は画面に出るので、'
     '回答では一言だけ触れればよい。')
+
+# 書く前の確かめ（§121）。道具を渡されたモデルは、頼まれた作業そのものを
+# 「覚え書き」に書くことがある。書くと決めた流れから切り離し、発言と本文だけを
+# 見せて、もう一度そのモデルに決めさせる。語の形では分けない。
+JUDGE = {'type': 'object', 'properties': {
+    'answer': {'type': 'string', 'enum': ['asked', 'keep', 'skip']}},
+    'required': ['answer']}
+NOT_KEPT = {
+    False: '今回だけの質問や頼みと判断したので、ローカルルールには書いて'
+           'いない。書き直さず、頼まれたことの答えに戻る。',
+    None: '書いてよいかを確かめられず、ローカルルールには書いていない。'
+          'そのことは画面に出したので、覚えたと言わずに答えに戻る。'}
+_JUDGE_TEXT = (
+    'あなたは、利用者の発言を「これからの別の会話でも使うメモ」に残すかを'
+    '決める。\n'
+    'asked: 利用者が「覚えて」「忘れないで」「いつもそうして」のように、覚えることや'
+    'これからも続けることを頼んだ。\n'
+    'keep: 頼んではいないが、これからも続く決まり・好み・やり方・自分や環境の'
+    '前提を言った。\n'
+    'skip: 今回だけの質問・調べもの・作業の依頼・感想・続きの指示。'
+    '何かを調べる、直す、作る、説明する、という頼みは、メモの本文が'
+    '「〜が必要」「〜を調べる」と書いてあっても skip。\n'
+    '上から順に見て、先に当てはまったものを答える。keep か skip で迷ったら'
+    ' skip。JSONだけを返す。')
+
+
+async def worth_keeping(complete, user_text, args):
+    """これからの会話でも使うことか。確かめられなければ None。
+
+    「覚えて」と頼まれたことは、必ず残す。残さなかったことを回答で伝えさせても、
+    モデルは「覚えておく」と答えることがある（§121）。
+
+    complete は (文脈, 形) を渡すと答えを返す。今の発言と、元にした言葉の両方を
+    見せる。「覚えて」は、覚える中身とは別の発言に書かれていることがある。
+    """
+    asked = json.dumps({
+        '利用者の今の発言': str(user_text)[:1000],
+        'メモの元にした発言': str(args.get('quote') or '')[:1000],
+        'メモの本文': str(args.get('body') or '')[:BODY_MAX]},
+        ensure_ascii=False)
+    try:
+        answer = json.loads(await complete([
+            {'role': 'system', 'content': _JUDGE_TEXT},
+            {'role': 'user', 'content': asked}], JUDGE))['answer']
+        return {'asked': True, 'keep': True, 'skip': False}.get(answer)
+    except Exception:
+        return None
 
 
 class RuleTurn:

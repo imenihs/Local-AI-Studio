@@ -218,6 +218,18 @@ class ApprovalService(RangeMixin):
                 self._live.pop(request_id, None)
         return bool(changed)
 
+    def withdraw(self, chat_id, reason):
+        """まだ決めていない承認を取り下げる（§119）。始まった操作は止めない。"""
+        with closing(self.db()) as c:
+            rows = c.execute(
+                "SELECT id FROM approval_requests WHERE chat_id=?"
+                " AND status='pending'", (chat_id,)).fetchall()
+        for row in rows:
+            if self._move(row['id'], 'pending', 'cancelled',
+                          finished=time.time(), reason=reason):
+                self._record_audit('approval_withdrawn',
+                                   self._row(row['id']), 'cancelled')
+
     def _expire(self):
         now = time.time()
         with closing(self.db()) as c:

@@ -24,6 +24,8 @@ SERVICE_PRINCIPALS = ('service:mcp_key', 'service:api_key',
 # 要求した主体を use_principal_ids で戻してから再判定する（§72）。
 _current_principal_ids = ContextVar(
     'capability_principal_ids', default=())
+# 管理者本人のログインか。つないだAIと、承認後の実行には付けない（§123）。
+_current_admin = ContextVar('capability_principal_admin', default=False)
 
 
 def principal_ids_for(principal):
@@ -47,13 +49,16 @@ def principal_ids_for(principal):
 
 def set_current_principal(principal):
     """Resolver状態へ現在の主体を設定し、復元用tokenを返す。"""
-    return _current_principal_ids.set(
-        tuple(principal_ids_for(principal)))
+    admin = isinstance(principal, dict) and principal.get('kind') in (
+        'user', 'gateway_user') and principal.get('role') == 'admin'
+    return (_current_principal_ids.set(tuple(principal_ids_for(principal))),
+            _current_admin.set(admin))
 
 
 def reset_current_principal(token):
     """Resolver状態をリクエスト前の状態へ復元する。"""
-    _current_principal_ids.reset(token)
+    _current_principal_ids.reset(token[0])
+    _current_admin.reset(token[1])
 
 
 def current_principal_ids():
@@ -64,13 +69,15 @@ def current_principal_ids():
 def current_owner_scope():
     """現在の主体の、記録に触れてよい範囲（§76）。
 
-    個別ユーザは本人の記録だけ。共有資格（APIキー・MCPキー・中継キー）と
+    個別ユーザは本人の記録だけ。管理者のログインは、共有キーで始めた
+    持ち主の無い記録も見て止められる（§123）。共有資格（APIキー・MCPキー・中継キー）と
     HTTPを経由しない内部呼び出しは、チャット等（ownership.py）と同じく
     全件に触れ、新しい記録は所有者なしになる。
     """
     for principal in _current_principal_ids.get():
         if principal.startswith('user:'):
-            return Scope('user', owner_id=principal[len('user:'):])
+            return Scope('user', owner_id=principal[len('user:'):],
+                         unowned=_current_admin.get())
     return INTERNAL
 
 
@@ -82,9 +89,11 @@ def use_principal_ids(principal_ids):
     権限で判定してしまうため、要求時の主体へ置き換え、終わったら戻す。
     """
     token = _current_principal_ids.set(tuple(principal_ids or ()))
+    admin = _current_admin.set(False)
     try:
         yield
     finally:
+        _current_admin.reset(admin)
         _current_principal_ids.reset(token)
 
 

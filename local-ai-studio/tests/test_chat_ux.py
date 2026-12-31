@@ -55,7 +55,10 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("function saveDraft()", ui)
         self.assertIn("function restoreDraft()", ui)
         # 切替時に保存して入力欄を空にし、別チャットへ持ち越さない。
-        self.assertIn("function resetChat(){Approvals.reset();saveDraft();", ui)
+        # 送った質問を直している途中の文は、下書きにしない。先にやめてから残す。
+        self.assertIn("function resetChat(){Approvals.reset();"
+                      "if(typeof cancelEdit==='function')cancelEdit(true);"
+                      "saveDraft();", ui)
         self.assertIn("$('input').value='';historyControls()}", ui)
         history = self.js
         self.assertIn("restoreDraft();", history)
@@ -64,11 +67,13 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("drafts.set(id,draft);drafts.delete('new:'+projectId)",
                       history)
         # 送信したら下書きを消し、削除したチャットの下書きも残さない。
-        self.assertIn("drafts.delete(chat);drafts.delete('new:'+projectId)",
-                      self.js)
+        # 直した質問を送ったときは、直す前に書いていた下書きへ戻す。
+        self.assertIn("drafts.delete(chat);"
+                      "if(edit?.draft)drafts.set(chat,edit.draft);"
+                      "drafts.delete('new:'+projectId)", self.js)
         self.assertIn("drafts.delete(x.id)", self.js)
         # ログイン切替で前ユーザーの下書きを残さない。保存はメモリ内のみ。
-        self.assertEqual(ui.count("drafts.clear();resetChat()"), 2)
+        self.assertEqual(ui.count("drafts.clear();resetChat()"), 1)
         self.assertNotIn("localStorage.setItem('draft", self.js)
         self.assertNotIn("sessionStorage.setItem('draft", self.js)
 
@@ -154,8 +159,6 @@ class ChatUxTest(unittest.TestCase):
         self.assertGreaterEqual(ui.count("{trackUnsaved:true}"), 6)
         self.assertIn("{trackUnsaved:true})};",
                       self.js)
-        gpu = ui.split("show('GPU測定", 1)[1].split("show(", 1)[0]
-        self.assertNotIn("trackUnsaved", gpu)
         # 判定はハッシュ比較で、入力値の平文コピーを保持しない。
         self.assertIn("function modalValuesHash()", ui)
 
@@ -246,8 +249,8 @@ class ChatUxTest(unittest.TestCase):
         self.assertIn("$('accountLogout').disabled=true", ui)
         self.assertIn("ログアウトできませんでした: ", ui)
 
-    def test_transfer_gpu_history_failures_are_named(self):
-        # 書き出し/読み込み・GPU・VS Code連携・履歴取得の失敗を
+    def test_transfer_history_failures_are_named(self):
+        # 書き出し/読み込み・VS Code連携・履歴取得の失敗を
         # 生のエラー文だけで出さず、対象と理由を
         # 示す（タスクS）。名前変更も実行中の二重押しを防ぐ。
         handlers = self.js
@@ -256,9 +259,7 @@ class ChatUxTest(unittest.TestCase):
                        "で書き出せませんでした: ",
                        "を読み込めませんでした: ",
                        "ファイルを確認して再試行してください。",
-                       "の読み込みは完了しましたが、チャットを開けませんでした: ",
-                       "GPU情報を取得できませんでした: ",
-                       "実測プローブを実行できませんでした: "):
+                       "の読み込みは完了しましたが、チャットを開けませんでした: "):
             self.assertIn(marker, handlers)
         history = self.js
         self.assertNotIn("alert(err.message)", history)
@@ -282,10 +283,8 @@ class ChatUxTest(unittest.TestCase):
                       "+err.message+'。')", run)
 
     def test_account_login_double_guard_and_named_failure(self):
-        # アカウント設定・ユーザー管理・ログインコード・モーダル内
-        # ログアウトの二重押しを防ぎ、失敗を生エラー文だけで
-        # 出さない（タスクT）。ログインコードは連打で表示中の
-        # コードが無効化される競合も防ぐ。
+        # アカウント設定・ユーザー管理・モーダル内ログアウトの
+        # 二重押しを防ぎ、失敗を生エラー文だけで出さない（タスクT）。
         ui = self.js
         self.assertNotIn("alert(err.message)", ui)
         self.assertNotIn("$('accountNotice').textContent=e.message", ui)
@@ -294,9 +293,6 @@ class ChatUxTest(unittest.TestCase):
                        "アカウント設定を開けませんでした: ",
                        "$('accountUsers').disabled=true",
                        "ユーザー管理を開けませんでした: ",
-                       "if(phone.disabled||modalSaving)return",
-                       "ログインコードを表示できませんでした: ",
-                       "if(logout.disabled||modalSaving)return",
                        "ログアウトできませんでした: "):
             self.assertIn(marker, ui)
 
@@ -394,7 +390,7 @@ class ChatUxTest(unittest.TestCase):
         # 非同期で開くモーダルは最後に押した取得だけを表示し、遅れた
         # 古い応答・失敗で後から開いた画面や編集中入力を上書きしない。
         # 要約の未要約分更新は編集中内容の置換を確認し、更新後は
-        # 未保存表示を解く。IDE保存チェックとGPU計測条件も固定する
+        # 未保存表示を解く。IDE保存チェックも固定する
         # （タスクY）。
         ui = self.js
         for marker in ("let modalOpenTicket=0;",
@@ -410,9 +406,7 @@ class ChatUxTest(unittest.TestCase):
                        "編集中の長期記憶を、未要約分から更新した内容で置き換えますか？",
                        "modalInitialHash=modalValuesHash();refreshModalUnsaved()",
                        "if(record.disabled)return;const wanted=record.checked;",
-                       "saved.setAttribute('role','status')",
-                       "const model=m.value,ctx=Number(c.value);",
-                       "m.disabled=true;c.disabled=true;"):
+                       "saved.setAttribute('role','status')"):
             self.assertIn(marker, handlers)
 
 
@@ -555,7 +549,7 @@ class ChatUxTest(unittest.TestCase):
 
     def test_modal_inner_actions_lock_close_and_overwrite(self):
         # モーダル内の非同期操作（要約更新・VS Code連携・書き出し・
-        # GPU実測・ログインコード・ユーザー削除）の実行中に閉じる・
+        # ユーザー削除）の実行中に閉じる・
         # Esc・別モーダルで上書きされると、完了処理が別画面を閉じたり
         # 結果が消えたりするため、保存と同じロックで止める（タスクAM）。
         ui = self.js
@@ -566,10 +560,7 @@ class ChatUxTest(unittest.TestCase):
                        "for(const x of userActionButtons)"
                        "{x.disabled=true;",
                        "setModalActionBusy(false);$('modal').close();"
-                       "if(await openAccountUsers(u.username))",
-                       "phone.disabled=true;setModalActionBusy(true);",
-                       "finally{phone.disabled=false;"
-                       "setModalActionBusy(false)}"):
+                       "if(await openAccountUsers(u.username))"):
             self.assertIn(marker, ui)
         for marker in ("if(b.disabled||modalSaving)return;",
                        "b.disabled=true;t.disabled=true;"
@@ -580,10 +571,6 @@ class ChatUxTest(unittest.TestCase):
                        "setModalActionBusy(true);",
                        "finally{setModalActionBusy(false);"
                        "for(const x of formatButtons)x.disabled=false}",
-                       "run.onclick=async()=>{if(run.disabled||modalSaving)"
-                       "return;",
-                       "c.disabled=true;setModalActionBusy(true);",
-                       "c.disabled=false;setModalActionBusy(false)}",
                        "if(loadingHistory){alert('履歴を読み込み中は"
                        "書き出せません。",
                        "if(deletingProject){alert('プロジェクトを削除中は"
@@ -632,8 +619,7 @@ class ChatUxTest(unittest.TestCase):
         # ユーザー削除中は他行の編集・削除と登録も止める。openEdit は
         # 先に modal を閉じて modalSaving を解くため、ガードが無いと
         # 編集画面を開けて削除完了時の close が入力を消していた。
-        # ログイン画面のログアウトも送信・コード表示と重ねず、成功
-        # 時は再読込までロックを解かない（タスクAN）。
+        # （タスクAN）
         ui = self.js
         for marker in ("const userActionButtons=[];",
                        "const openEdit=user=>{\n"
@@ -642,14 +628,8 @@ class ChatUxTest(unittest.TestCase):
                        "userActionButtons.push(edit);row.append(edit)",
                        "userActionButtons.push(del);row.append(del)",
                        "userActionButtons.push(registerUser);",
-                       "for(const x of userActionButtons){x.disabled=false;",
-                       "forget.onclick=()=>{if(modalSaving)return;",
-                       "if(logout.disabled||modalSaving)return;"):
+                       "for(const x of userActionButtons){x.disabled=false;"):
             self.assertIn(marker, ui)
-        self.assertEqual(
-            ui.count("if(logout.disabled||modalSaving)return;"), 2)
-        self.assertEqual(
-            ui.count("logout.disabled=true;setModalActionBusy(true);"), 2)
 
     def test_project_edit_keeps_open_chat_and_create_guard(self):
         # プロジェクト編集の保存で表示中のチャット・添付・下書きを

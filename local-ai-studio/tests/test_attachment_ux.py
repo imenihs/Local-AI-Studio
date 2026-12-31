@@ -58,8 +58,8 @@ class AttachmentUxTest(unittest.TestCase):
         self.assertIn("添付できる画像はPNG・JPEG・WebPです", self.handlers)
         self.assertIn("画像は一度に2枚までです", self.handlers)
         self.assertIn("画像はチャット専用です", self.handlers)
-        # 入力欄の案内にも貼り付け・ドロップを明示する。
-        self.assertIn("画像はCtrl+V貼り付け／ドロップで添付", self.html)
+        # 「添付」の説明にも、貼り付け・ドロップを明示する。
+        self.assertIn("画像はCtrl+V貼り付け／ドロップでも添付", self.html)
 
     @unittest.skipUnless(shutil.which("node"), "node がない環境では純粋関数の実行確認を省略")
     def test_paste_drop_pure_functions_execute_in_node(self):

@@ -11,6 +11,7 @@ from fastapi import HTTPException, Request
 
 from .access_audit import request_by
 from .capability_registry import require_operation_switch
+from .ownership import OwnershipError, assign_unowned, count_unowned
 from .user_auth import INDIVIDUAL_KINDS, ROLES, UserAuthError, origin_ok
 
 
@@ -49,7 +50,7 @@ def install(S, store, principal, write_failed):
             if confirm:
                 raise HTTPException(400, confirm)
             return action(by)
-        except UserAuthError as e:
+        except (UserAuthError, OwnershipError) as e:
             target = store.audit.known(username)
             # 登録の無い名前はエラー文にも入るので、文ごと書かない。
             store.audit.refused(event, target, str(e) if target == username
@@ -68,6 +69,7 @@ def install(S, store, principal, write_failed):
         require_local_admin(request)
         return {'users': store.list_users(), 'roles': list(ROLES),
                 'primary': store.primary_state(),
+                'unowned': count_unowned(S.db),
                 'can_invite': bool(local_config.public_url(S.CONFIG))}
 
     @S.app.post('/api/auth/users', status_code=201)
@@ -96,6 +98,16 @@ def install(S, store, principal, write_failed):
     def users_delete(username: str, request: Request):
         return managed(request, 'user_deleted', username,
                        lambda by: store.delete_user(username, by))
+
+    # 持ち主の無いチャットとプロジェクトを、選んだ人に引き継ぐ（§123）。
+    @S.app.post('/api/auth/users/{username}/unowned')
+    def users_take_unowned(username: str, p: dict, request: Request):
+        return managed(
+            request, 'owner_assigned', username,
+            lambda by: assign_unowned(S.db, username, chats=True,
+                                      projects=True, by=by),
+            confirm=None if p.get('confirm') is True else
+            '引き継ぎには内容確認（confirm=true）が必要です')
 
     # 外のAIの接続（§91）。本人が自分の分だけを見て、切れる。公開URLからも使う。
     def connected_person(request):

@@ -39,20 +39,35 @@ class ModelSelectionUiTest(unittest.TestCase):
         self.assertIn("[...effortSelect.options].some(o=>o.value===pref.effort)", js)
         self.assertIn("modeSelect.onchange=()=>{syncEffortAvailability();saveModelPref()}", js)
 
-    def test_vram_summary_instead_of_raw_json_only(self):
-        js = read_static('index.js')
-        self.assertIn("function vramSummaryText(x)", js)
-        self.assertIn("VRAM使用: ", js)
+    def test_gpu_state_is_on_the_development_page_only(self):
+        # 遅いときに管理者が見るもので、チャットを使う人には用が無い。
+        self.assertNotIn('GPU計測', read_static('index.js'))
+        self.assertNotIn('gpuInfo', read_static('index.html'))
+        dev = read_static('dev.html')
+        self.assertIn("function vramSummaryText(x)", dev)
+        self.assertIn("VRAM使用: ", dev)
         # 層を減らして動かしているときは、速くする方法を出す（§116）。
-        self.assertIn("GPUを使うアプリを閉じ、5分おいてから使うと速くなります", js)
-        self.assertIn("読込中モデル: 不明（取得失敗）", js)
-        self.assertIn("function benchmarkSummaryText(x)", js)
-        self.assertIn("VRAMピーク: ", js)
+        self.assertIn("GPUを使うアプリを閉じ、5分おいてから使うと速くなります", dev)
+        self.assertIn("読込中モデル: 不明（取得失敗）", dev)
         # 生JSONは詳細として残し、要約だけにしない。
-        self.assertIn("生データ（JSON）", js)
-        self.assertIn("out.textContent=vramSummaryText(x)", js)
-        self.assertNotIn("out.textContent=JSON.stringify(x,null,2);let [a,m]", js)
+        self.assertIn("生データ（JSON）", dev)
+        self.assertIn("showGpu(vramSummaryText(result),result)", dev)
 
+    def test_gpu_probe_checks_the_reply_and_locks_while_measuring(self):
+        dev = read_static('dev.html')
+        self.assertIn("VRAMピーク: ", dev)
+        probe = dev[dev.index("$('gpuProbe').onclick"):]
+        # 測る条件は始めに固定し、終わるまで二重に押せない。
+        for marker in ("const model=$('gpuModel').value,"
+                       "ctx=Number($('gpuContext').value)",
+                       "for(const b of controls)$(b).disabled=true;",
+                       "typeof result.model!=='string'",
+                       "測定だけ完了している可能性があるため",
+                       "測定できませんでした: ",
+                       "for(const b of controls)$(b).disabled=false;"):
+            self.assertIn(marker, probe)
+        self.assertLess(probe.index("測定の応答を読み取れませんでした"),
+                        probe.index("benchmarkSummaryText(result)"))
 
 if __name__ == "__main__":
     unittest.main()

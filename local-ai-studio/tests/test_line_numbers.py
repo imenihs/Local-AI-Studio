@@ -101,10 +101,10 @@ class FitTest(unittest.TestCase):
         self.assertEqual(got['files'], files[:len(got['files'])])
         hits = [{'path': 'a.py', 'line': i, 'text': 'y' * 100}
                 for i in range(1, 300)]
-        got = fit('search_workspace_text', {}, {'matches': hits})
+        got = fit('search_workspace_text', {}, {
+            'matches': hits, 'offset': 40, 'next_cursor': None})
         self.assertLessEqual(size(got), RESULT_CHARS)
-        self.assertEqual(got['next_cursor'],
-                         'a.py:%d' % got['matches'][-1]['line'])
+        self.assertEqual(got['next_cursor'], str(40 + len(got['matches'])))
 
     def test_command_output_says_it_was_cut(self):
         got = fit('run_isolated_command', {}, {

@@ -71,7 +71,7 @@ OPERATIONS = {
 SERVICES = {
     'service:mcp_key': 'つないだAI（MCP）',
     'service:api_key': 'StudioのAPIキー（スクリプトやこのPCの道具）',
-    'service:gateway_key': '外からのキーログイン（中継）',
+    'service:gateway_key': 'VS Code からの接続（中継）',
 }
 
 RESOURCE_KINDS = {'workspace': '作業フォルダー', 'ssh': 'SSH接続先',

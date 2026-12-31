@@ -24,7 +24,9 @@ SOURCES = {'access': 'ログイン・利用者', 'settings': '設定の変更',
 _LABELS = {
     'access': {
         'login': 'ログイン', 'logout': 'ログアウト',
+        # 発行はもうできない（§123）。前の記録を読むために残す。
         'login_code_issued': 'ログインコードの発行',
+        'ide_config_issued': 'VS Code の接続設定の受け取り',
         'connector_approved': '外部アプリの接続の許可',
         'connector_revoked': '外部アプリの接続の切断',
         'user_created': '利用者の追加', 'user_updated': '利用者の変更',

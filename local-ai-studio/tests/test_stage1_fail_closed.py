@@ -74,7 +74,6 @@ REMOTE_PATHS = (
 # 共有資格の発行・配布経路。
 ISSUANCE_PATHS = (
     ('GET', '/api/continue-config'),
-    ('GET', '/api/remote-login-code'),
     ('POST', '/api/v1/remote/agents'),
 )
 # MCP と未知経路（既定拒否）。
@@ -136,12 +135,15 @@ class Stage1DenialTest(unittest.TestCase):
                     user_auth.stage1_denial(principal, method, path),
                     (principal, method, path))
 
-    def test_individual_shared_credential_issuance_closed(self):
+    def test_shared_credentials_only_for_admin_at_the_pc(self):
+        # 設置PCへ直接ログインした admin だけ。中継と他のロールは閉じる（§123）。
         for principal in self.principals():
+            opened = principal['kind'] == 'user' \
+                and principal['role'] == 'admin'
             for method, path in ISSUANCE_PATHS:
                 self.assertEqual(
-                    user_auth.stage1_denial(principal, method, path), ISSUE,
-                    (principal, method, path))
+                    user_auth.stage1_denial(principal, method, path),
+                    None if opened else ISSUE, (principal, method, path))
 
     def test_individual_mcp_and_unknown_paths_closed(self):
         for principal in self.principals():

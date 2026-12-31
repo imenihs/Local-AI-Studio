@@ -9,6 +9,7 @@ allow_source_read の明示許可が前提。親候補の引き継ぎ判定（pa
 import json, os
 from pathlib import Path
 from .paths import ACTIVE, DENY, MAX_FILE, JobInProgress, digest, require_editable_file, safe_name, source_path
+from ..remote_agent.fragments.search_lines import search_lines
 from ..remote_ops.masking import mask_secrets
 from ..permission_status import effective_permission
 
@@ -171,43 +172,32 @@ class JobWorkspaceMixin:
                 'truncated':bool(next_cursor or scan_truncated),
                 'scan_truncated':scan_truncated,'next_cursor':next_cursor}
     def search_workspace(self,workspace='self',terms=None,directory=None,max_hits=50,cursor=None):
-        # E/V: 許可範囲のリテラル全文検索。一致行・位置・続きカーソルを
-        # 返し、秘密・許可外は既存の読取境界（source_path/DENY）で拒否する。
+        # E/V: 許可範囲のリテラル全文検索。関係の深い行から返す（§120）。続きの
+        # cursor は「何件目から」。秘密・許可外は読取境界（source_path/DENY）で拒否する。
         root=self.workspace_root(workspace)
         if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source listing/reading disabled; enable locally')
         if not isinstance(terms,list) or not 1<=len(terms)<=4 or any(not isinstance(t,str) or not 2<=len(t.strip())<=64 or not t.isprintable() for t in terms):
             raise ValueError('terms requires 1-4 literal strings of 2-64 characters')
         if type(max_hits)!=int or not 1<=max_hits<=50:raise ValueError('max_hits must be an integer 1-50')
-        cur_path,cur_line=None,0
-        if cursor:
-            cur_path,_,cur_l=str(cursor).rpartition(':')
-            try:cur_line=int(cur_l)
-            except ValueError:raise ValueError('Invalid cursor')
+        cursor=str(cursor or '0')
+        if not cursor.isdecimal():raise ValueError('Invalid cursor')
+        offset=int(cursor)
         names,scan_truncated=self._all_workspace_files(root)
         if directory:
             prefix=directory.strip('/')+'/'
             names=[n for n in names if n.startswith(prefix)]
-        matches=[];scanned=0;skipped=0;truncated=scan_truncated
-        for rel in names:
-            if scanned>=4000:truncated=True;break
-            scanned+=1
-            try:
-                body=source_path(root,rel).read_text(encoding='utf-8')
-            except (ValueError,OSError,UnicodeError):
-                skipped+=1;continue
-            for i,line in enumerate(body.splitlines(),1):
-                if cur_path is not None and (rel<cur_path or (rel==cur_path and i<=cur_line)):continue
-                for term in terms:
-                    if term in line:
-                        matches.append({'path':rel,'line':i,'term':term,'excerpt':mask_secrets(line.strip())[:300]})
-                        break
-                if len(matches)>=max_hits:truncated=True;break
-            if len(matches)>=max_hits:break
-        next_cursor=None
-        if truncated and matches:
-            last=matches[-1];next_cursor='%s:%d'%(last['path'],last['line'])
-        return {'workspace':workspace,'matches':matches,'scanned_files':scanned,
-                'skipped':skipped,'truncated':truncated,'next_cursor':next_cursor}
+        skipped=[];searched=names[:4000]
+        def bodies():
+            for rel in searched:
+                try:yield rel,source_path(root,rel).read_text(encoding='utf-8').splitlines()
+                except (ValueError,OSError,UnicodeError):skipped.append(rel)
+        matches,total=search_lines(bodies(),terms,offset,max_hits,mask_secrets)
+        more=offset+len(matches)<total
+        scan_truncated=scan_truncated or len(searched)<len(names)
+        return {'workspace':workspace,'matches':matches,'offset':offset,'total_matches':total,
+                'scanned_files':len(searched),'skipped':len(skipped),
+                'scan_truncated':scan_truncated,'truncated':more or scan_truncated,
+                'next_cursor':str(offset+len(matches)) if more else None}
     def read_source(self,workspace,name,start=1,end=120):
         root=self.workspace_root(workspace)
         if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source reading disabled; enable locally')

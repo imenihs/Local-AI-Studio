@@ -306,7 +306,7 @@ let auditOffset = 0;
 let auditLoading = false;
 const AUDIT_LIMIT = 50;
 const AUDIT_EVENT_LABELS = { started: "開始", finished: "終了",
-  refused: "拒否", approval_requested: "承認を求めた",
+  refused: "拒否", approval_requested: "承認を求めた", approval_withdrawn: "承認の依頼を取り下げた",
   approval_decided: "承認か拒否を決めた", approval_finished: "承認した操作の終了",
   approval_range_granted: "まとめて許可した", approval_range_used: "まとめての許可で実行",
   approval_range_changed: "まとめての許可の期限を変えた",
@@ -649,21 +649,15 @@ async function updateModel(alias, model) {
   show("models-result", "");
   try {
     let res = null;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const headers = { "Content-Type": "application/json",
-        ...(apiKey ? { Authorization: "Bearer " + apiKey } : {}) };
-      try {
-        res = await fetch(appPath("/api/v1/admin/models/update"), {
-          method: "POST", headers,
-          body: JSON.stringify({ alias, confirm: true }),
-        });
-      } catch (e) {
-        throw new Error("サーバーに接続できませんでした（" +
-          (e && e.message ? e.message : e) +
-          "）。更新が始まったかは「一覧を再読み込み」でdigestを確認してください");
-      }
-      if (res.status === 401 && attempt === 0 && await askKey()) continue;
-      break;
+    try {
+      res = await fetch(appPath("/api/v1/admin/models/update"), {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ alias, confirm: true }),
+      });
+    } catch (e) {
+      throw new Error("サーバーに接続できませんでした（" +
+        (e && e.message ? e.message : e) +
+        "）。更新が始まったかは「一覧を再読み込み」でdigestを確認してください");
     }
     if (!res.ok) {
       const body = await res.json().catch(() => ({}));

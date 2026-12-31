@@ -20,6 +20,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
+from . import chat_versions
 from .capability_registry import require_operation_switch
 from .chat_runs import ChatRuns
 from .chat_transfer import (TransferError, build_export,
@@ -73,6 +74,7 @@ def install(S):
             ('index-local-rules.js', 'application/javascript'),
             ('index-plan.js', 'application/javascript'),
             ('index-sidebar.js', 'application/javascript'),
+            ('index-compose.js', 'application/javascript'),
             ('index-render.js', 'application/javascript'),
             ('index-handlers.js', 'application/javascript')):
         S.app.get('/assets/'+_asset)(_make_serve(_asset, _media))
@@ -158,6 +160,20 @@ def install(S):
                 item['match_snippet'] = snippet
                 result.append(item)
             return result
+
+    # 入力欄の↑で出す、本人が前に送った文（§119）。今のチャットの分が先で、
+    # その後ろにほかのチャットの分が続く。どちらも新しい順。
+    @S.app.get('/api/chats/inputs')
+    def past_inputs(request: Request, chat: str = '', offset: int = 0):
+        require_operation_switch(S.CONFIG, 'data.chat_read')
+        clause, args = request_scope(request).sql_filter('chats.owner_id')
+        with closing(S.db()) as c:
+            rows = c.execute(
+                'SELECT m.content FROM messages m JOIN chats'
+                f" ON chats.id=m.chat_id WHERE m.role='user' AND {clause}"
+                ' ORDER BY m.chat_id=? DESC, m.id DESC LIMIT 31 OFFSET ?',
+                (*args, chat, max(0, offset))).fetchall()
+        return {'inputs': [r[0] for r in rows[:30]], 'more': len(rows) > 30}
 
     @S.app.get('/api/chats/development-targets')
     def development_targets(request: Request):
@@ -315,6 +331,8 @@ def install(S):
                 if c.execute('SELECT 1' + base + ' AND id>? LIMIT 1',
                              (id, last)).fetchone():
                     newer = last
+            chat_versions.choices(
+                c, id, [item for item in items if item['role'] == 'user'])
             notes = S.local_rules.notes(
                 c, scope.owner_id, [item['id'] for item in items])
             for item in items:
@@ -328,6 +346,24 @@ def install(S):
                 item['html'] = S.render_markdown(
                     {'text': item['content']})['html']
         return {'messages': items, 'older': older, 'newer': newer}
+
+    # 直す前のやり取りと、今のやり取りを入れ替える（§119）。推論中は、
+    # 作っている要約や回答が古い方の続きになるため 409 で断る。
+    @S.app.post('/api/chats/{id}/versions/{version}')
+    async def choose_version(id: str, version: str, request: Request):
+        require_operation_switch(S.CONFIG, 'data.chat_write')
+        scope = request_scope(request)
+        with closing(S.db()) as c:
+            c.execute('BEGIN IMMEDIATE')
+            S.get_chat(c, id, scope)
+            if S.lock.locked() or S.CHAT_RUNS.active_for(id):
+                raise HTTPException(409, '回答の生成中は切り替えられません')
+            try:
+                after = chat_versions.choose(c, id, version)
+            except chat_versions.VersionError as e:
+                raise HTTPException(404, str(e)) from None
+            c.commit()
+        return {'after': after}
 
     # チャット削除。所有確認を推論中チェックより先に行う（他人のチャット
     # に対して 409 を返すと存在や生成中であることが漏れるため）。推論中は
@@ -346,6 +382,7 @@ def install(S):
             # 場合に他人のデータを消さない）。
             c.execute('BEGIN IMMEDIATE')
             S.get_chat(c, id, scope)
+            chat_versions.delete(c, id)
             for sql in (
                     'DELETE FROM ide_records WHERE chat_id=?',
                     'DELETE FROM ide_settings WHERE chat_id=?',
@@ -398,6 +435,11 @@ def install(S):
         with closing(S.db()) as c:
             row = S.get_chat(c, p.chat_id, scope)
             S.selected(c, p, scope)
+            if p.edit_message_id is not None:
+                try:
+                    chat_versions.check(c, p.chat_id, p.edit_message_id)
+                except chat_versions.VersionError as e:
+                    raise HTTPException(404, str(e)) from None
         if p.development_connection is not None:
             connection = p.development_connection.model_dump()
             if connection != {'method': 'none', 'target': None}:
@@ -414,6 +456,10 @@ def install(S):
             raise HTTPException(
                 409, 'このチャットはまだ回答を生成中です。'
                      '完了を待つか停止してください。')
+        approvals = getattr(getattr(S, 'dev_jobs', None), 'approvals', None)
+        if p.edit_message_id is not None and approvals is not None:
+            # 直す前の質問の頼みを、後から承認させない（§119）。
+            approvals.withdraw(p.chat_id, '質問を直したため取り下げました')
         run = S.CHAT_RUNS.start(
             p.chat_id, p.text, S.run_engine(p, web_progress=True, scope=scope),
             owner_id=row['owner_id'], starter_id=scope.owner_id)

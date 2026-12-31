@@ -40,6 +40,18 @@ class OllamaServers:
                 return server['url'].rstrip('/')
         return self.urls()[0]
 
+    async def loaded_context(self, h, alias, tag):
+        """今載っているモデルの文脈の大きさ。載っていない・分からないときは None。"""
+        try:
+            listed = (await h.get(self.url_for(alias) + '/api/ps',
+                                  timeout=5)).json()['models']
+            sizes = [m.get('context_length') for m in listed
+                     if m.get('name') == tag]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError,
+                AttributeError):
+            return None
+        return sizes[0] if sizes and type(sizes[0]) is int else None
+
     # 対象以外のサーバに載っているモデルを全てアンロードし、実際に空くまで短時間待つ。
     # 応答しないサーバは何も保持していないとみなして先へ進む（全体を止めない）。
     async def make_room(self, h, alias, wait_seconds=15.0):

@@ -22,6 +22,7 @@ from .ollama_servers import OllamaServers
 from .runtime import Incomplete, URL
 from .schemas import Policy
 from .telemetry import current as development_trace
+from .token_count import TokenCounts
 from .vision_input import for_model, images_cost
 from .web_sources import sources_for as web_sources_for
 
@@ -36,11 +37,17 @@ def install(S):
     def context_ceiling(model):
         return _context_ceiling(S.CONFIG,model)
 
+    S.TOKENS=TokenCounts()
+
     # 画像は、このモデルへ渡す大きさで数える（AC-01）。
     def cost_for(model):
         tag=(S.CONFIG.get('models') or {}).get(model)
-        def cost(messages,tools=None,format_schema=None):
+        def estimate(messages,tools=None,format_schema=None):
             return {**context_cost(messages,tools,format_schema),'images':images_cost(messages,tag)}
+        # 前の推論で数えた分は実際の値を使い、増えた分だけを見積もる（§122）。
+        def cost(messages,tools=None,format_schema=None):
+            return S.TOKENS.cost(model,messages,tools,lambda m,t:estimate(m,t,format_schema if m is messages else None))
+        cost.estimate=estimate
         return cost
 
     def policy_for(model,messages,stage='answer',request=None,attempt=0,tools=None,generation_cap=None,format_schema=None,fit_generation=False):
@@ -67,6 +74,14 @@ def install(S):
         layers=await S.LAYER_FIT.choose(h,S.SERVERS.url_for(model),model,tag,plan['options']['num_ctx'])
         return plan if layers is None else {**plan,'options':{**plan['options'],'num_gpu':layers}}
 
+    # 文脈の大きさを変えると、モデルの載せ直しと、会話の読み直しになる。載っている大きさで
+    # 足りるなら、そのまま使う（§122）。長く生成する委任は、生成の速い小さい方で載せる。
+    async def keep_loaded(h,model,plan,stage):
+        if stage in ('specialist','plan'):return plan
+        size=await S.SERVERS.loaded_context(h,model,S.MODELS[model])
+        if size is None or not plan['options']['num_ctx']<size<=plan.get('ceiling',0):return plan
+        return {**plan,'options':{**plan['options'],'num_ctx':size}}
+
     # モデルごとの Ollama へ振り分ける。送信前に make_room で必要な VRAM を空ける。
     async def infer(h,model,messages,stream=False,**extra):
         await S.SERVERS.make_room(h,model)
@@ -89,7 +104,7 @@ def install(S):
                 if allow_length and last_length is not None:
                     yield last_length;return
                 raise
-            plan=await fit_layers(h,model,plan)
+            plan=await fit_layers(h,model,await keep_loaded(h,model,plan,stage))
             opts={k:v for k,v in plan.items() if k in ('options','think','keep_alive')}
             if model not in S.CONFIG.get('thinking_models',['qwen','gemma']):opts.pop('think',None)
             trace=development_trace.get()
@@ -118,13 +133,16 @@ def install(S):
                     else:yield d
                 if d.get('done'):
                     done=True
+                    counted=d.get('prompt_eval_count')
+                    if counted:S.TOKENS.remember(model,messages,extra.get('tools'),counted,sum(cost_for(model).estimate(messages,extra.get('tools')).values()))
                     finish_inference_attempt(metrics_sink,d.get('done_reason') or 'stop',d)
                     if d.get('done_reason')=='length':
                         last_length={**d,'message':{}}
                         if allow_length and (generation_cap is not None or visible or not request.auto_retry or attempt==2):
                             for item in pending:yield item
                             yield {**d,'message':{}};return
-                        if (visible and not buffered) or not request.auto_retry or attempt==2:raise Incomplete(f'{stage}: generation/context limit reached; partial output is not saved')
+                        # 予算が決まっている頼みは、作り直しても同じ上限に当たる。
+                        if (visible and not buffered) or not request.auto_retry or attempt==2 or resolved_plan is not None:raise Incomplete(f'{stage}: generation/context limit reached; partial output is not saved')
                         break
                     if d.get('done_reason') not in (None,'stop'):raise Incomplete(f'{stage}: abnormal finish {d.get("done_reason")}')
                     if not visible:raise Incomplete(f'{stage}: empty response')

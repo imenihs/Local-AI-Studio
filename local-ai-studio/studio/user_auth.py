@@ -11,7 +11,7 @@
   developer… 開発系と他PC制御の「操作」だけ。チャットは使えない（M-01）。
              開発の中での推論（委任・ジョブ）は使える
   admin    … operator + 設定系（remote設定・エージェント登録/失効・全体ルール・
-             ユーザ管理・ログインコード/Continue設定の配布）+ MCP・未知経路
+             ユーザ管理・Continue設定の配布）+ MCP・未知経路
 
 つまり「他PCを操作できるが、信頼の根（SSH対象・エージェント登録・許可
 ネットワーク・ユーザ）は変えられない」のが operator、「ただのAIチャット」が
@@ -169,7 +169,7 @@ def required_category(path):
     if path.startswith('/api/auth/'):
         return 'admin'
     # 設定系: remote設定・エージェント登録/失効（信頼の根）、全体ルール、
-    # 接続キーやログインコードの配布（渡すと他経路の全権限になるもの）。
+    # 接続キーの配布（渡すと他経路の全権限になるもの）。
     if path == '/api/v1/admin/resource-grants' or path.startswith(
             '/api/v1/admin/resource-grants/'):
         return 'settings'
@@ -199,7 +199,7 @@ def required_category(path):
             or path == '/api/v1/remote/agents'
             or path.startswith('/api/v1/remote/agents/')
             or path.startswith('/api/settings/')
-            or path in ('/api/continue-config', '/api/remote-login-code')):
+            or path == '/api/continue-config'):
         return 'settings'
     # 他PC制御の操作系: SSH固定操作・エージェントジョブ・状態確認・GitHub検証。
     if path.startswith('/api/v1/remote/'):
@@ -298,9 +298,8 @@ SHARED_KINDS = frozenset({'api_key', 'mcp_key', 'gateway_key'})
 # 本人がログインしてつないだ外のAI（§91）。/mcp だけで使い、作業の持ち主は
 # その人になる。本人のログインではないので、INDIVIDUAL_KINDS には入れない。
 CONNECTED_KIND = 'connected_ai'
-# 渡すと共有資格そのものになる発行・配布経路（IDE接続キー、ログインコード）。
-SHARED_CREDENTIAL_PATHS = frozenset(
-    {'/api/continue-config', '/api/remote-login-code'})
+# 渡すと共有資格そのものになる発行・配布経路（IDE接続キー）。
+SHARED_CREDENTIAL_PATHS = frozenset({'/api/continue-config'})
 
 
 _FAMILY_JOB = re.compile(
@@ -363,8 +362,9 @@ def stage1_denial(principal, method, path):
     だけ中継経由でも可（2026-12-17ユーザ決定）。チャット系と
     管理面の設定系（ユーザ管理・remote設定・エージェント失効等）は
     従来のロール判定と各ハンドラのゲートに委ねる。ただし共有資格の
-    発行（Continue設定・ログインコード・エージェント登録トークン）は
-    設定系でも個別ユーザには開かない。
+    発行（Continue設定・エージェント登録トークン）は、設置PCへ直接
+    ログインした admin だけに開く。以前はキーでのログインだけが使えた
+    （マルチユーザー設計 §123）。
     """
     kind = principal.get('kind') if isinstance(principal, dict) else None
     if kind in SHARED_KINDS:
@@ -375,7 +375,8 @@ def stage1_denial(principal, method, path):
         return 'EXECUTION_NOT_AVAILABLE'
     if path in SHARED_CREDENTIAL_PATHS or (
             method == 'POST' and path == '/api/v1/remote/agents'):
-        return 'SHARED_CREDENTIAL_ISSUANCE_CLOSED'
+        return None if kind == 'user' and principal.get('role') == 'admin' \
+            else 'SHARED_CREDENTIAL_ISSUANCE_CLOSED'
     # 所有者adminのみ解禁（2026-12-17ユーザ決定）: dev/remote（git・
     # 正式反映含む）は中継経由でも可。共有資格発行（上）とユーザ管理
     # ローカル限定（各ハンドラ）は維持し、MCP・未知経路は閉じたまま。
@@ -403,13 +404,13 @@ _UNAUTHORIZED_MESSAGES = {
     'SESSION_EXPIRED_OR_INVALID':
         'セッションが期限切れか無効になっています。再度ログインしてください',
     'INVALID_CREDENTIALS':
-        '資格情報が正しくありません。ログインし直すか、接続キーを確認してください',
+        '資格情報が正しくありません。ログインし直してください',
 }
 _DENIAL_MESSAGES = {
     'EXECUTION_NOT_AVAILABLE':
         'このアカウントではこの機能は利用できません。必要な場合は管理者に相談してください',
     'SHARED_CREDENTIAL_ISSUANCE_CLOSED':
-        '共有資格の発行は個別ユーザには開かれていません。必要な場合は管理者に相談してください',
+        'この操作は、設置PCで管理者がログインしたときだけ使えます',
 }
 
 

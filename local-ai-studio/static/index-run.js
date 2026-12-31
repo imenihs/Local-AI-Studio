@@ -6,8 +6,8 @@
 // generating and saves the answer, and the page reconnects and replays the run.
 let runId=null,stopRequested=false,stopFailed=null,stopKept=null,stopping=false,streamCtl=null,detached=false,watching=Promise.resolve();
 // ストリーミング中の暫定表示（思考・段階・回答・メタ情報）。確定後はサーバ描画 HTML へ置き換える。
-function liveView(text){
-    const v={userMsg:text===null?null:msg('user',text),reply:document.createElement('div')};
+function liveView(text,files=[]){
+    const v={userMsg:text===null?null:msg('user',text+(files.length?'\n添付: '+files.map(x=>x.name).join(', '):'')),reply:document.createElement('div')};
     v.reply.className='liveReply';
     v.reset=()=>{
         v.stages=document.createElement('div');v.out=document.createElement('div');v.out.className='msg assistant';
@@ -15,12 +15,14 @@ function liveView(text){
         v.meta=document.createElement('div');v.meta.className='meta';
         v.reply.replaceChildren(v.stages,v.out,v.meta);v.thoughtKey=null;v.thoughtBody=null;
     };
+    if(v.userMsg&&typeof sentMessage==='function')sentMessage(v.userMsg,{text,attachments:files});
     v.reset();$('messages').append(v.reply);trimMessages();bottom();
     return v;
 }
 // 途中で終わった回答が、質問と一緒に会話へ入ったとき（§118）。
 function keep(v,ids){
     v.kept=true;
+    if(ids.replaced)dropReplaced(ids.replaced,v.userMsg);
     if(v.userMsg)v.userMsg.dataset.id=ids.user_id;
     v.reply.dataset.id=ids.assistant_id;
 }
@@ -94,6 +96,7 @@ async function readRun(v,response){
             case 'error':throw fatal(x.text);
             case 'cancelled':throw fatal(x.text);
             case 'done':
+                if(x.replaced)dropReplaced(x.replaced,v.userMsg);
                 if(v.userMsg)v.userMsg.dataset.id=x.user_id;
                 v.reply.dataset.id=x.assistant_id;
                 return true;
@@ -117,7 +120,7 @@ async function watchRun(v,open,chat){
     for(let attempt=0;;attempt++){
         streamCtl=new AbortController();
         try{
-            const response=attempt===0?await open(streamCtl.signal):await fetch(appPath('/api/chat/runs/'+runId+'/events'),{headers:bearer(),signal:streamCtl.signal});
+            const response=attempt===0?await open(streamCtl.signal):await fetch(appPath('/api/chat/runs/'+runId+'/events'),{signal:streamCtl.signal});
             if(attempt>0)v.reset();  // the reattached stream replays the run from the start
             if(await readRun(v,response))return;
         }catch(err){
@@ -215,10 +218,15 @@ $('form').onsubmit=async e=>{
         if(newer!==null)await showHistory();
     }catch(err){busy=false;updateSendButton();alert('送信できませんでした: '+err.message+'。');return}
     const sentIds=attached.map(x=>x.id),chat=current;
-    $('input').value='';drafts.delete(chat);drafts.delete('new:'+projectId);updateSendButton();
-    const v=liveView(text+(attached.length?'\n添付: '+attached.map(x=>x.name).join(', '):''));
+    // 編集した質問を送るときは、編集の前に打っていた文を下書きへ戻しておく。
+    const edit=typeof editing!=='undefined'?editing:null;
+    if(edit){editing=null;edit.sent=attached;showEditBar()}
+    $('input').value='';drafts.delete(chat);if(edit?.draft)drafts.set(chat,edit.draft);drafts.delete('new:'+projectId);updateSendButton();
+    if(edit)dropReplaced(edit.id);
+    const v=liveView(text,attached);
     await runChat(v,signal=>fetch(appPath('/api/chat'),{method:'POST',headers:auth(),signal,
-        body:JSON.stringify({chat_id:chat,text,mode,reasoning_effort:effort,localai:{allow_cloud:cloud},attachment_ids:sentIds,development_connection:developmentConnection})}),text);
+        body:JSON.stringify({chat_id:chat,text,mode,reasoning_effort:effort,localai:{allow_cloud:cloud},attachment_ids:sentIds,development_connection:developmentConnection,...(edit?{edit_message_id:edit.id}:{})})}),text);
+    if(edit)await finishEdit(edit,v,text);
 };
 async function resumeRun(id){
     // Show a reply that is still being generated (after a reload, from another device, ...).
@@ -227,7 +235,7 @@ async function resumeRun(id){
     if(!r.run||current!==id||busy)return;
     runId=r.run.id;
     const v=liveView(r.run.text);
-    await runChat(v,signal=>fetch(appPath('/api/chat/runs/'+r.run.id+'/events'),{headers:bearer(),signal}),null);
+    await runChat(v,signal=>fetch(appPath('/api/chat/runs/'+r.run.id+'/events'),{signal}),null);
 }
 // 停止はサーバ側ランをキャンセルする（表示だけ止めない）。
 // 停止要求が失敗したら「停止しました」と誤表示せず、サーバ側で

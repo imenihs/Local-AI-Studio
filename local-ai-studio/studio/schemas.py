@@ -35,6 +35,8 @@ class Chat(BaseModel):
     localai:Policy=Field(default_factory=Policy)
     attachment_ids:list[str]=Field(default_factory=list,max_length=8)
     development_connection: DevelopmentConnection | None = None
+    # 送った質問を直すとき、その質問の番号（§119）。
+    edit_message_id: int | None = Field(default=None, ge=1)
 
 
 class Project(BaseModel):
