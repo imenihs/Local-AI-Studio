@@ -68,17 +68,6 @@ MAX_RETENTION_DAYS = 3650
 # 最終更新時刻の走査上限。これを超えるworktreeは判定できないもの
 # として消さない（安全側）。
 CLEANUP_SCAN_LIMIT = 20000
-SECRET_PATTERNS = [
-    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----.*?-----END [A-Z ]*PRIVATE KEY-----", re.S),
-     "<redacted-private-key>"),
-    (re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}"), "Bearer <redacted>"),
-    (re.compile(r"(?i)\b(api[-_]?key|access[-_]?token|auth[-_]?token|token|secret|"
-                r"password|passwd|credential|private[-_]?key)\b(\s*[:=]\s*)"
-                r"(\"[^\"]*\"|'[^']*'|\S+)"), r"\1\2<redacted>"),
-    (re.compile(r"\bsk-[A-Za-z0-9_-]{16,}\b"), "<redacted>"),
-    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b"), "<redacted>"),
-    (re.compile(r"\bAKIA[0-9A-Z]{16}\b"), "<redacted>"),
-]
 
 
 class Refused(Exception):
@@ -89,10 +78,7 @@ class Refused(Exception):
 
 def mask(text):
     # ログ・エラーに秘密らしき文字列を残さない（SHAは束縛用なので残す）。
-    out = str(text or "")
-    for pattern, replacement in SECRET_PATTERNS:
-        out = pattern.sub(replacement, out)
-    return out
+    return mask_secrets(text)
 
 
 def result(op, status, exit_code=None, target_sha=None, file_hashes=None,

@@ -28,7 +28,8 @@ BUNDLE_DIR_NAME = 'local-ai-studio-agent'
 CONFIG_NAME = 'agent-config.json'
 PYZ_NAME = 'client_agent.pyz'
 # zipapp へ同梱する対象PC側モジュール（__main__ が本体）。
-AGENT_MODULES = ('client_agent.py', 'agent_common.py', 'fixed_operations.py',
+AGENT_MODULES = ('client_agent.py', 'agent_common.py', 'shared_text.py',
+                 'fixed_operations.py',
                  'fixed_operations_checks.py', 'process_tree.py',
                  'resident.py', 'resident_runtime.py')
 _SHELL_NAMES = {'sh', 'bash', 'zsh', 'fish', 'cmd', 'cmd.exe', 'powershell',

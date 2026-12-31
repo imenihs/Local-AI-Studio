@@ -436,7 +436,7 @@ class DelegateService(DelegateRuntimeMixin, DelegateWebMixin,
                 answer, counted, ext = await self._run_budgeted(
                     role, current_prompt, model, thinking, remaining, sink, phase,
                     on_progress=_save_progress,
-                    generation_tokens=generation_tokens)
+                    generation_tokens=generation_tokens, extended=extended)
                 counted_total += counted
                 extended = extended or ext
             except ResourceWaitTimeout as e:

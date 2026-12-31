@@ -6,6 +6,7 @@ import time
 
 from .edit_mismatch import EditMismatch
 from .gpu_share import GpuShare
+from .thinking_loop import REPEATING
 
 # 役割ごとの既定モデル（§75）。code は編集を作る課題10件で Mellum が5件、qwen と gemma が
 # 9件正解。並んだ2つのうち、review の gemma と別のモデルになる qwen を使う。
@@ -275,6 +276,8 @@ def classify_delegate_failure(error):
         return ('model_idle','モデルから一定時間応答がありませんでした。GPU/モデル読込状態を確認し、短いプロンプトで再試行してください。')
     if 'generation/context limit' in low or 'retry exhausted' in low:
         return ('output_limit','生成/文脈上限に達しました。プロンプトを短縮・分割するか、回答量を絞って再試行してください。')
+    if REPEATING in text:
+        return ('repeating','考えが同じ文の繰り返しになったため止めました。依頼を小さく分けるか、thinking=falseで頼み直してください。')
     if 'empty response' in low:
         return ('empty_response','空応答でした。依頼を具体化して再試行してください。')
     if 'upstream stream ended' in low or 'abnormal finish' in low:

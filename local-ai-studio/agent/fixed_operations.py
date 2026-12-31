@@ -14,7 +14,7 @@ try:
         PROTOCOL_VERSION, SHA256_RE, SHA_RE, SHELL_NAMES, SPECIAL_NAMES,
         StateCorruptError, WORKTREE_ID_RE, _atomic_write, _check_corrupt_marker,
         _clean_env, _err, _ok, _quarantine_corrupt, _sha256_bytes,
-        is_secret_name, mask_secrets)
+        is_secret_name, mask_secrets, search_lines)
     from . import process_tree as _ptree
 except ImportError:
     from agent_common import (  # noqa: F401
@@ -24,7 +24,7 @@ except ImportError:
         PROTOCOL_VERSION, SHA256_RE, SHA_RE, SHELL_NAMES, SPECIAL_NAMES,
         StateCorruptError, WORKTREE_ID_RE, _atomic_write, _check_corrupt_marker,
         _clean_env, _err, _ok, _quarantine_corrupt, _sha256_bytes,
-        is_secret_name, mask_secrets)
+        is_secret_name, mask_secrets, search_lines)
     import process_tree as _ptree
 try:
     from .fixed_operations_checks import FixedOperationsChecksMixin
@@ -379,7 +379,8 @@ class FixedOperations(FixedOperationsChecksMixin):
                 'truncated': next_offset < len(data)}
 
     def search_text(self, args):
-        # リテラル全文検索。一致行・バイト位置・続きカーソルを返す。
+        # 書かれているとおりの言葉で探し、関係の深い行から返す。続きの
+        # cursor は「何件目から」（チャットエージェント設計 §120）。
         name, root = self._read_root(args)
         terms = args.get('terms')
         if (not isinstance(terms, list) or not terms or len(terms) > 10
@@ -403,34 +404,25 @@ class FixedOperations(FixedOperationsChecksMixin):
                 {**args, 'limit': MAX_LIST_FILES,
                  'cursor': listed['next_cursor']})
             paths.extend(listed['files'])
-        hits, seen = [], 0
-        for rel in paths:
+
+        def lines_of(rel):
             try:
-                path = self._resolve_inside(root, PurePosixPath(rel))
-                data = path.read_bytes()
+                data = self._resolve_inside(root, PurePosixPath(rel)).read_bytes()
             except (OpError, OSError):
-                continue
+                return []
             if len(data) > MAX_FILE_BYTES:
-                continue
-            text = data.decode('utf-8', errors='replace')
-            byte_pos = 0
-            for line_no, line in enumerate(text.splitlines(), 1):
-                for term in terms:
-                    start = line.find(term)
-                    if start < 0:
-                        continue
-                    seen += 1
-                    if seen <= skip:
-                        continue
-                    if len(hits) < max_hits:
-                        hits.append({
-                            'path': rel, 'line': line_no, 'term': term,
-                            'byte_offset': byte_pos + len(
-                                line[:start].encode('utf-8')),
-                            'excerpt': mask_secrets(line.strip())[:200]})
-                byte_pos += len(line.encode('utf-8')) + 1
-        next_cursor = (str(skip + len(hits))
-                       if seen > skip + len(hits) else None)
+                return []
+            return data.decode('utf-8', errors='replace').split('\n')
+
+        hits, seen = search_lines(
+            ((rel, lines_of(rel)) for rel in paths), terms, skip, max_hits,
+            mask_secrets)
+        for hit in hits:
+            # ページ読みは、行の頭のバイト位置から始められる。
+            hit['byte_offset'] = sum(
+                len(line.encode('utf-8')) + 1
+                for line in lines_of(hit['path'])[:hit['line'] - 1])
+        next_cursor = str(skip + len(hits)) if seen > skip + len(hits) else None
         return {'workspace': name, 'hits': hits, 'total_hits': seen,
                 'next_cursor': next_cursor,
                 'truncated': next_cursor is not None}

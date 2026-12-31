@@ -72,6 +72,20 @@ class ReadLogTest(unittest.TestCase):
         self.assertIn('same_as_call',
                       self.read(log, {'v': 1}, long)['content'])
 
+    def test_a_file_changed_between_two_reads_is_told(self):
+        # V-02: 古い行と新しい行を、同じ版のものとして混ぜさせない。
+        log = ReadLog()
+
+        def page(file, version):
+            return log.versioned({'workspace': 'w', 'file': file, 'text': 't',
+                                  'version': version})
+        self.assertEqual(page('a.py', 'v1'),
+                         {'workspace': 'w', 'file': 'a.py', 'text': 't'})
+        self.assertNotIn('changed', page('a.py', 'v1'))
+        self.assertNotIn('changed', page('b.py', 'v2'))
+        self.assertIn('読み直す', page('a.py', 'v2')['changed'])
+        self.assertNotIn('changed', page('a.py', 'v2'))
+
     def test_repeated_search_says_how_to_go_on(self):
         log, long = ReadLog(), 'x' * 2000
         for result, word in (({'v': 1}, '何度読んでも変わらない'),
@@ -198,6 +212,20 @@ class RepeatedReadChatTest(_ChatLoopTest):
     def results(self):
         return [m['content'] for m in self.calls[-1][0]
                 if m.get('role') == 'tool']
+
+    def test_an_unreadable_choice_of_steps_is_answered_directly(self):
+        # T-13: 工程を読み取れないときに、数分かかる固定の工程へ入らない。
+        for reply in ('{"mode":"detail"}', '{"mode":"code","strategy":"?"}',
+                      'こわれた返事'):
+            with self.subTest(reply=reply):
+                self.calls.clear()
+                self.install_infer(lambda n, _messages, reply=reply:
+                                   self.text_frames(reply if n == 1 else '答え'))
+                chat = self.c.post('/api/chats', json={}).json()['id']
+                r = self.c.post('/api/chat', json={
+                    'chat_id': chat, 'text': '調べて', 'mode': 'auto'})
+                self.assertIn('工程: direct', r.text)
+                self.assertEqual(len(self.calls), 2)
 
     def test_a_failure_after_a_tool_tells_the_real_reason(self):
         # ツールの結果を、専門モデルの下書きと取り違えない。

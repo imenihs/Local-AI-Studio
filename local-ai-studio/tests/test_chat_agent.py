@@ -328,7 +328,6 @@ class ChatLoopTest(AppCopyCase):
         })
 
         def script(n, messages):
-            self.assertEqual(n, 1)
             system = next(m['content'] for m in messages if m['role'] == 'system')
             self.assertIn('【CLAUDE.md】\n' + body, system)
             return self.text_frames('指示書を確認しました。')
@@ -336,7 +335,6 @@ class ChatLoopTest(AppCopyCase):
         self.install_infer(script)
         cid = self.c.post('/api/chats', json={}).json()['id']
         request = {'chat_id': cid, 'text': 'CLAUDE.mdをまずよみ込んで', 'mode': 'auto',
-                   'reasoning_effort': 'high',
                    'development_connection': {'method': 'ssh', 'target': 'fixture-ssh'}}
         response = self.c.post('/api/chat', json=request).raise_for_status()
         events = [json.loads(line) for line in response.text.splitlines()]
@@ -345,17 +343,10 @@ class ChatLoopTest(AppCopyCase):
         for event in events:
             if event['type'] == 'tool':
                 self.assertNotIn('END_OF_RULES', event.get('detail', ''))
-        self.assertFalse(self.calls[0][1]['think'])
-        self.assertNotIn('tools', self.calls[0][1])
+        # 「読んで」と頼まれただけでも、ほかの質問と同じ道具を渡す（T-12）。
+        self.assertIn('tools', self.calls[-1][1])
         agent.remote.ssh_operation.assert_called_once_with(
             'fixture-ssh', 'read_instructions', params=None, job_id=None, base_sha=None, files=None)
-
-        agent.remote.ssh_operation.return_value = {'status': 'succeeded', 'data': {'files': []}}
-        response = self.c.post('/api/chat', json=request).raise_for_status()
-        events = [json.loads(line) for line in response.text.splitlines()]
-        self.assertEqual([x['phase'] for x in events if x['type'] == 'tool'], ['start', 'error'])
-        self.assertEqual(events[-1]['type'], 'error')
-        self.assertEqual(len(self.calls), 1)
 
     def test_selected_ssh_reads_rules_before_auto_plan_and_refreshes_each_turn(self):
         remote = self.m.dev_jobs.chat_agent.remote
@@ -397,34 +388,66 @@ class ChatLoopTest(AppCopyCase):
             self.assertEqual(events[-1]['type'], 'done', events[-1])
         self.assertEqual(len(self.calls), 6)
 
-    def test_ssh_stops_before_inference_on_unavailable_or_conflicting_rules(self):
+    def ask_ssh(self, reply, script):
+        """指示書の読取が reply になる対象で、1回質問する。"""
         remote = self.m.dev_jobs.chat_agent.remote
         remote.remote.update(allow_ssh=True, ssh_targets={'fixture-a': {'allowed': True}})
-        remote.ssh_operation = Mock()
-        self.install_infer(lambda n, messages: self.fail('Inference ran without verified rules'))
+        remote.ssh_operation = Mock(return_value=reply)
+        self.install_infer(script)
         cid = self.c.post('/api/chats', json={}).json()['id']
-        cases = (
-            ({'status': 'failed', 'error_message': 'SSH unavailable'}, 'SSH unavailable'),
-            ({'status': 'succeeded', 'data': {'files': [
-                {'path': 'CLAUDE.md', 'content': 'partial', 'truncated': True},
-            ]}}, '全文'),
-            ({'status': 'succeeded', 'data': {'files': [
-                {'path': 'CLAUDE.md', 'content': '日本語コメントは必須'},
-                {'path': 'AGENTS.md', 'content': '日本語コメントは不要'},
-            ]}}, '矛盾'),
-        )
-        for result, expected in cases:
-            with self.subTest(expected=expected):
-                remote.ssh_operation.return_value = result
-                response = self.c.post('/api/chat', json={
-                    'chat_id': cid, 'text': '変更候補を作って', 'mode': 'qwen',
-                    'development_connection': {'method': 'ssh', 'target': 'fixture-a'},
-                }).raise_for_status()
-                events = [json.loads(line) for line in response.text.splitlines()]
-                self.assertEqual(events[-1]['type'], 'error')
-                self.assertIn(expected, events[-1]['text'])
-        self.assertEqual(self.calls, [])
-        self.assertEqual(self.fetched, [])
+        response = self.c.post('/api/chat', json={
+            'chat_id': cid, 'text': '構成を調べて', 'mode': 'qwen',
+            'development_connection': {'method': 'ssh', 'target': 'fixture-a'},
+        }).raise_for_status()
+        return remote, [json.loads(line) for line in response.text.splitlines()]
+
+    def test_an_unreachable_ssh_target_is_an_error(self):
+        _, events = self.ask_ssh(
+            {'status': 'failed', 'error_message': 'SSH unavailable'},
+            lambda n, messages: self.fail('つながらないのに推論した'))
+        self.assertEqual(events[-1]['type'], 'error')
+        self.assertIn('SSH unavailable', events[-1]['text'])
+
+    def test_a_project_without_rules_can_be_asked_about(self):
+        _, events = self.ask_ssh(
+            {'status': 'succeeded', 'data': {'files': []}},
+            lambda n, messages: self.text_frames('調べました。'))
+        self.assertEqual(events[-1]['type'], 'done', events[-1])
+        self.assertIn('ルートに指示書は無い', self.calls[0][0][0]['content'])
+        self.assertFalse([e for e in events if e['type'] == 'warning'
+                          and '変更は' in e['text']])
+
+    def test_unclear_rules_hold_changes_but_not_reading(self):
+        # 自律作業設計 §4: 止めるのは変更だけ。調査は続ける。
+        for files, reason in (
+                ([{'path': 'CLAUDE.md', 'content': 'partial', 'truncated': True}],
+                 '後ろを読めていません'),
+                ([{'path': 'CLAUDE.md', 'content': '日本語コメントは必須'},
+                  {'path': 'AGENTS.md', 'content': '日本語コメントは不要'}], '矛盾')):
+            def script(n, messages):
+                if n == 1:
+                    return [self.tool_frame('ssh_operation', {
+                        'operation': 'create_worktree', 'target': 'fixture-a'}),
+                        {'done': True, 'done_reason': 'stop'}]
+                self.assertIn(reason, messages[-1]['content'])
+                if n == 2:
+                    return [self.tool_frame('ssh_operation', {
+                        'operation': 'repo_state', 'target': 'fixture-a'}),
+                        {'done': True, 'done_reason': 'stop'}]
+                return self.text_frames('調べました。')
+            with self.subTest(reason=reason):
+                self.calls.clear()
+
+                def checked(n, messages, script=script):
+                    return script(n, messages) if n < 3 else self.text_frames('調べました。')
+                remote, events = self.ask_ssh(
+                    {'status': 'succeeded', 'data': {'files': files}}, checked)
+                self.assertEqual(events[-1]['type'], 'done', events[-1])
+                self.assertTrue([e for e in events if e['type'] == 'warning'
+                                 and reason in e['text']])
+                # 変更は対象PCまで届かず、読取は届く。
+                self.assertEqual([c.args[1] for c in remote.ssh_operation.call_args_list],
+                                 ['read_instructions', 'repo_state'])
 
     def test_tool_result_returns_to_model_and_is_recorded(self):
         def script(n, messages):

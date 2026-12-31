@@ -53,40 +53,32 @@ def _tool_result_text(result,cap=RESULT_CHARS):
     return text[:cap]+f'\n…（ツール結果を{cap}文字で切り詰めました。全{len(text)}文字。範囲を絞って再取得してください）'
 
 
-# 指示書の読取だけを頼まれた場合は、取得内容の説明に特化する。
 _ROOT_INSTRUCTION_NAMES = {'CLAUDE.md', 'AGENTS.md', 'Agents.md'}
-_ROOT_INSTRUCTION_REQUEST = re.compile(
-    r'(?:まず\s*)?(?:[^\r\n。！？]*ルート(?:ディレクトリ)?(?:の|にある)\s*)?'
-    r'[\x60「]?(CLAUDE\.md|AGENTS\.md|Agents\.md)[\x60」]?\s*'
-    r'(?:を|の内容を)?\s*(?:まず\s*)?'
-    r'(?:読んで|読み込んで|よみ込んで|よみこんで|確認して)(?:ください)?[。！!]*'
-)
-
-
-def _requested_root_instruction(text):
-    match = _ROOT_INSTRUCTION_REQUEST.fullmatch(text.strip())
-    return match.group(1) if match else None
 
 
 def _ssh_root_instructions(result):
+    """(指示書, 変更を止める理由)。指示書に問題があっても、調査は止めない。
+
+    読めたかどうか分からないままの変更だけを止める（自律作業設計 §4）。
+    """
     if result.get('status') != 'succeeded':
         raise ValueError(result.get('error') or result.get('error_message')
                          or 'SSHで指示書を取得できませんでした。')
-    entries = (result.get('data') or {}).get('files') or []
-    files = {}
-    for entry in entries:
+    files, held = {}, ''
+    for entry in (result.get('data') or {}).get('files') or []:
         name = entry['path']
         if name not in _ROOT_INSTRUCTION_NAMES or name in files:
             raise ValueError('SSHのルート指示書一覧を確認できませんでした。')
-        if entry.get('truncated') or not isinstance(entry.get('content'), str):
-            raise ValueError(f'{name} の全文を取得できませんでした。')
+        if not isinstance(entry.get('content'), str):
+            held = f'{name} を読めませんでした。'
+            continue
+        if entry.get('truncated'):
+            held = f'{name} が長く、後ろを読めていません。'
         files[name] = entry
-    if not files:
-        raise ValueError('登録済みSSHプロジェクトのルートに指示書が見つかりませんでした。')
     conflicts = detect_instruction_conflicts(files.values())
     if conflicts:
-        raise ValueError('ルート指示書に矛盾があります。' + format_conflicts(conflicts))
-    return files
+        held = '指示書に矛盾があります。' + format_conflicts(conflicts)
+    return files, held
 
 
 def _with_guidance(messages, text):
@@ -121,8 +113,6 @@ def install(S):
             selected_connection=getattr(p,'development_connection',None)
             connection=selected_connection.model_dump() if selected_connection is not None else None
             ssh_selected=web_progress and connection and connection['method']=='ssh'
-            instruction_file=(_requested_root_instruction(p.text)
-                              if ssh_selected and not p.attachment_ids else None)
             agent=getattr(getattr(S,'dev_jobs',None),'chat_agent',None)
             agent_cfg=chat_agent_config(S.CONFIG)
             # 固定操作とユーザー確認を、このターンと認可された接続先に束縛する。
@@ -149,9 +139,7 @@ def install(S):
                     # SSH待ちの間に他のチャットの推論を止めない。
                     result=await LANES.run('work','ssh_operation',agent.execute,scope,'ssh_operation',operation,
                                            limit=agent_cfg['tool_timeout_seconds'],turn=turn)
-                    ssh_files=_ssh_root_instructions(result)
-                    if instruction_file and instruction_file not in ssh_files:
-                        raise ValueError(f'{instruction_file} がルートに見つかりませんでした。')
+                    ssh_files,held=_ssh_root_instructions(result)
                 except NoResponse:
                     reason='指示書の取得がタイムアウトしました。'
                 except Exception as failure:
@@ -163,12 +151,19 @@ def install(S):
                                   text='SSHプロジェクトのルート指示書を確認できませんでした。')
                     yield S.event('error',text=f'SSH / {target} の開発作業を中断しました。{reason}')
                     return
+                if held:
+                    turn['changes_held']=held
+                    yield S.event('warning',text=f'SSH / {target} の{held}調べることはできます。変更は、直してから頼んでください。')
                 yield S.event('tool',phase='ok',name='ssh_operation',
-                              text='SSHプロジェクトのルート指示書を確認しました。',
+                              text='SSHプロジェクトのルート指示書を確認しました。' if ssh_files else 'SSHプロジェクトのルートに指示書はありません。',
                               detail=json.dumps({'target':target,'files':list(ssh_files)},ensure_ascii=False))
                 tool_records.append({'name':'ssh_operation','status':'ok'})
                 ssh_rules='\n\n'.join(f'【{name}】\n'+entry['content']
-                                      for name,entry in ssh_files.items())
+                                      for name,entry in ssh_files.items()) or 'ルートに指示書は無い。今あるソースと文書の書き方に合わせる。'
+                # 全文が手元にあると伝えないと、頼まれるたびに探して読み直す。
+                whole=[name for name,entry in ssh_files.items() if not entry.get('truncated')]
+                if whole:ssh_rules='次の '+'・'.join(whole)+' は全文。読むように頼まれても、探したり読み直したりせず、この内容で答える。\n\n'+ssh_rules
+                if held:ssh_rules+='\n\n【注意】'+held+'変更する操作は使えない。調査は続けてよい。'
             # T-12: 調査質問の意味分類・固定資料選択・直接回答は行わない。
             # SSH接続時は指示書取得後、モデルが通常のツール経路で
             # 調査方法・対象・追加取得を自ら選ぶ（委任と調査の設計 §22）。
@@ -203,9 +198,6 @@ def install(S):
             replaced={'replaced':p.edit_message_id} if p.edit_message_id is not None else {}
             async with InferenceTurn(S.lock) as inference_turn:
                 answer='';mode=p.mode;finish='stop';mid=None;chat_owner=_UNREAD;rule_turn=None;running=None
-                if instruction_file and mode in ('auto','detail','review','code'):
-                    # 読取前に別モデルの分類や推測を挟まない。
-                    mode='normal'
                 try:
                     # 入口の再確認。chat_id を受ける全経路（Web UI／
                     # OpenAI互換／タスク／IDEチームモード）がここを通る。
@@ -218,12 +210,6 @@ def install(S):
                     elif persist:
                         raise ValueError('persist=true requires chat_id')
                     policy=S.request_policy(p)
-                    context_request=p
-                    if instruction_file:
-                        # 実際の短い回答と同じ予算で全文を見積もる。
-                        policy=policy.model_copy(update={'thinking':False,'thinking_budget':0})
-                        context_request=p.model_copy(update={
-                            'mode':mode,'reasoning_effort':None,'localai':policy})
                     if mode=='cloud':
                         if not policy.allow_cloud:raise ValueError('Cloud transfer requires localai.allow_cloud=true')
                         S.cloud_config()
@@ -234,7 +220,7 @@ def install(S):
                             await S.summarize_locked(p.chat_id,scope=scope)
                         except Exception as e:yield S.event('warning',text='過去会話の要約に失敗: '+str(e))
                     context=await asyncio.to_thread(
-                        S.build_context,context_request,external,generation_cap,web,scope,
+                        S.build_context,p,external,generation_cap,web,scope,
                         **({'ssh_rules':ssh_rules} if ssh_rules else {})
                     ) if mode!='cloud' or policy.include_project_context else []
                     # 本人のローカルルール（§92）。どれを渡したかを、回答の控えに使う。
@@ -263,18 +249,19 @@ def install(S):
                                 if isinstance(d,dict):finish=d['finish_reason'];continue
                                 answer+=d;yield S.event('token',text=d)
                         if mode=='auto' and not S.CONFIG.get('auto_delegate',{}).get('enabled',True):mode='normal'
-                        # T-13: auto固定工程の既定値化。分類モデルが工程
-                        # （strategy）も選ぶ。解析失敗・未知値は従来の固定
-                        # 工程（fixed）へ倒す＝固定工程が既定値。明示mode
-                        # 選択時は利用者指定として固定工程を維持する。
+                        # T-13: auto では工程（strategy）もモデルが選ぶ。選んだ
+                        # 結果を読み取れないときは、直接回答にする。固定の工程は、
+                        # 正解が増えずに5〜8倍かかる（自律作業設計 §8.1）。
+                        # 利用者がモードを選んだときは、固定の工程を守る。
                         strategy='fixed'
                         if mode=='auto':
                             yield S.event('stage',model='qwen',text='処理方法を選択中')
                             route=await S.complete(h,'qwen',context+[{'role':'user','content':'直前の要求を分類し、工程も選べ。通常 normal、詳細回路設計 detail、独立レビュー review、コード実装 code。工程 strategy は direct（直接回答）/plan_only（一次案のみ）/specialist_only（専門案のみ）/fixed（一次案→専門案→最終統合）。単純な要求は direct、専門知識が要るが統合不要なら specialist_only、迷う場合は fixed。JSONのみ。'}],stage='route',request=policy,format={'type':'object','properties':{'mode':{'type':'string','enum':['normal','detail','review','code']},'strategy':{'type':'string','enum':['direct','plan_only','specialist_only','fixed']}},'required':['mode']})
                             try:
                                 parsed_route=json.loads(route);mode=parsed_route['mode']
-                                if parsed_route.get('strategy') in ('direct','plan_only','specialist_only','fixed'):strategy=parsed_route['strategy']
-                            except (ValueError,KeyError,TypeError):mode='normal';strategy='fixed'
+                                strategy=parsed_route.get('strategy')
+                            except (ValueError,KeyError,TypeError):mode='normal'
+                            if strategy not in ('direct','plan_only','specialist_only','fixed'):strategy='direct'
                             if mode not in ('normal','detail','review','code'):mode='normal'
                             if mode=='normal':strategy='direct'
                             yield S.event('stage',model='qwen',text='工程: '+strategy)
@@ -333,7 +320,7 @@ def install(S):
                                     tools=agent.definitions(scope)
                                 elif connection['method']!='none':
                                     tools=agent.connection_definitions(scope,connection)
-                            if connection and connection['method']!='none' and not tools and not instruction_file:
+                            if connection and connection['method']!='none' and not tools:
                                 yield S.event('warning',text='選択された開発接続は現在のモデル・設定では利用できません。ツールなしで回答します。')
                             # turn 引数を受けない差し替え実行器（旧シグネチャの
                             # テストダブル等）でも壊れないよう事前に判定する。
@@ -370,10 +357,7 @@ def install(S):
                                     # 道具の説明も文脈を使うので、直す計画があるときだけ渡す。
                                     plan_turn=PlanTurn(S.plans,p.chat_id,final_model,p.edit_message_id);kept=plan_turn.text()
                                     if kept:tools=list(tools)+[PLAN_DEFINITION];pin_plan(messages,kept)
-                            if instruction_file:
-                                # 読取だけの依頼では、取得済みの本文を説明する。
-                                tools=[];plan_turn=None
-                            elif web_progress and persist and external is None and final_model in agent_cfg['models']:
+                            if web_progress and persist and external is None and final_model in agent_cfg['models']:
                                 # 開発の権限が無い人のチャットでも使う、本人だけの道具（§92）。
                                 rule_turn=S.local_rule_turn(scope,turn)
                                 own=rule_turn.definitions(rules) if rule_turn else []
@@ -570,6 +554,7 @@ def install(S):
                                                     waited=time.monotonic()-wait_started
                                             # 順番が戻るまでの時間も、待ちに含める。
                                             if free>0:idle+=time.monotonic()-wait_started
+                                    result=read_log.versioned(result)
                                     record=chat_partial.tool_record(name,result);status=record['status']
                                     tool_records.append(record);running=None
                                     if card_retried and record.get('approval_request_id') and card_claim.REDONE not in answer:

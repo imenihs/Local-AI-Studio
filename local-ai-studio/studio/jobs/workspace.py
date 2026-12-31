@@ -8,8 +8,9 @@ allow_source_read の明示許可が前提。親候補の引き継ぎ判定（pa
 """
 import json, os
 from pathlib import Path
+from agent.shared_text import search_lines
+from ..tool_pages import text_version
 from .paths import ACTIVE, DENY, MAX_FILE, JobInProgress, digest, require_editable_file, safe_name, source_path
-from ..remote_agent.fragments.search_lines import search_lines
 from ..remote_ops.masking import mask_secrets
 from ..permission_status import effective_permission
 
@@ -210,10 +211,10 @@ class JobWorkspaceMixin:
             if same:raise ValueError('File not found: '+name+' (a file with this name exists in this workspace at: '+', '.join(same)+' — read that path)')
         require_editable_file(path,name)
         start,end=line_range(start,end)
-        lines=path.read_text(encoding='utf-8').splitlines(keepends=True)
+        whole=path.read_text(encoding='utf-8');lines=whole.splitlines(keepends=True)
         # E/V: 文字数上限で拒否せず、収まる行まで供給して続き位置を
         # 明示する（黙った切り捨てはしない）。
         text,actual_end,more=take_lines(lines,start,end)
         return {'workspace':workspace,'file':name,'start':start,'end':actual_end,
                 'total_lines':len(lines),'text':text,'truncated':more is not None,
-                'next_start':more}
+                'next_start':more,'version':text_version(whole)}

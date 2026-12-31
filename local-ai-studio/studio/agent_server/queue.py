@@ -139,7 +139,8 @@ class QueueMixin:
             ' AND expires_at<=?',
             (now, _canonical({'operation': None, 'ok': False, 'data': {},
                                'error': {'kind': 'timeout',
-                                         'message': 'job expired before delivery'}}),
+                                         'message': '対象PCにつながらないまま期限が'
+                                                    '過ぎたので、動かしていません'}}),
              now))
         self._db.commit()
 

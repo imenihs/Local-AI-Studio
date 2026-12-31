@@ -375,7 +375,7 @@ function syncDevelopmentConnection(blockedReason=null){
     else target.removeAttribute('aria-invalid');
     target.title=reason||(targetMissing
         ?'対象プロジェクトを選択してください。未選択の間は送信できません'
-        :developmentConnectionHint(method.value,target.value));
+        :developmentConnectionHint());
     const area=$('developmentConnection');
     if(area){if(connectionLoading)area.setAttribute('aria-busy','true');
         else area.removeAttribute('aria-busy')}
@@ -385,9 +385,7 @@ function developmentConnectionProblem(method,target){
     return method!=='none'&&!target?'対象プロジェクトを選択してください。選択するまで送信できません。':'';
 }
 // 選んだ対象の説明は、対象の欄に重ねたときのヒントで出す。
-function developmentConnectionHint(method,target){
-    if(method==='ssh')
-        return '選択した対象だけ操作します。次の送信から適用。送信ごとに「'+target+'」のルート指示書を自動取得し、確認できない場合はそのターンを中断します。';
+function developmentConnectionHint(){
     return '選択した対象だけ操作します。次の送信から適用。';
 }
 function rememberDevelopmentConnection(){

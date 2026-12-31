@@ -66,8 +66,12 @@ class DelegateRuntimeMixin:
         return kwargs
 
     async def _run_budgeted(self, role, prompt, model, thinking, budget, sink, phase,
-                            on_progress=None, generation_tokens=None):
-        """予算内でaskを実行する。資源待ちは予算に数えず、進展時は1回延長。"""
+                            on_progress=None, generation_tokens=None,
+                            extended=False):
+        """予算内でaskを実行する。資源待ちは予算に数えず、進展時は1回延長。
+
+        extended は、この委任で延長が済んだか。済んでいれば延ばさない（§36）。
+        """
         # phase遷移は所有層だけが行う（§35）。waiting_resource は
         # GPUロック待ちを所有するエンジン層、loading はロック取得後に
         # 推論を開始する推論層が遷移させる。予算実行層は遷移させず、
@@ -81,7 +85,6 @@ class DelegateRuntimeMixin:
                 else self.ask(role, prompt, model=model, thinking=thinking, **kwargs))
         task = asyncio.ensure_future(coro)
         limit = float(budget)
-        extended = False
         counted = 0.0
         waited = 0.0
         wait_limit = resource_wait_limit(budget)

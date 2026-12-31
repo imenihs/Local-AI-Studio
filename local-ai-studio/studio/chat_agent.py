@@ -542,6 +542,11 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             own = name in self._OWN_CONFIRMATION or (
                 name == 'ssh_operation' and args.get('operation')
                 not in SSH_READ_OPERATIONS)
+            if name == 'ssh_operation' and own and not approved \
+                    and isinstance(turn, dict) and turn.get('changes_held'):
+                # 決まりを読めないまま変更させない。読むのは続けられる（§4）。
+                raise ValueError(turn['changes_held'] + '変更する操作は、'
+                                 '指示書を直してからもう一度頼まれるまで使えない')
             if not approved:
                 turn = {**(turn if isinstance(turn, dict) else {}),
                         '_resources': resources}

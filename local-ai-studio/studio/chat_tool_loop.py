@@ -129,7 +129,26 @@ class ReadLog:
     def __init__(self, clock=time.time):
         self.clock = clock
         self.entries = {}
+        self.versions = {}
         self.calls = 0
+
+    def versioned(self, result):
+        """前に読んだ後で書き換わったファイルなら、そのことを結果に書く（V-02）。
+
+        利用者がエディタで直している最中の調査で、古い行と新しい行を混ぜて
+        答えないようにする。版そのものはモデルが使わないので、渡さない。
+        """
+        if not isinstance(result, dict) or not result.get('version'):
+            return result
+        result = dict(result)
+        version = result.pop('version')
+        key = (result.get('workspace'), result.get('file'))
+        before = self.versions.get(key)
+        self.versions[key] = version
+        if before in (None, version):
+            return result
+        return {'changed': 'このファイルは、前に読んだ後で書き換えられた。前に'
+                           '読んだ行と行番号は古い。使う所は読み直す', **result}
 
     def unchanged(self, signature, result):
         entry = self.entries.get(signature)

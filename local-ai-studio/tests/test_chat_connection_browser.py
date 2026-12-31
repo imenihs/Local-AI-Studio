@@ -50,7 +50,7 @@ CHECK = r"""
   assert(note().includes('選択するまで送信できません'),'what to do is said: '+note());
   select('connectionTarget','ssh-project-a');
   assert(selectedDevelopmentConnection().target==='ssh-project-a','first SSH selection');
-  assert(note()===''&&$('connectionTarget').title.includes('「ssh-project-a」のルート指示書'),'the rest is a hint: '+note()+'/'+$('connectionTarget').title);
+  assert(note()===''&&$('connectionTarget').title.includes('選択した対象だけ'),'the rest is a hint: '+note()+'/'+$('connectionTarget').title);
   select('connectionTarget','ssh-project-b');
   assert(JSON.stringify(selectedDevelopmentConnection())===JSON.stringify({method:'ssh',target:'ssh-project-b'}),'second SSH selection');
   for(const el of bar.querySelectorAll('button,select'))assert(el.getBoundingClientRect().right<=bar.getBoundingClientRect().right+1,'fits: '+el.id);

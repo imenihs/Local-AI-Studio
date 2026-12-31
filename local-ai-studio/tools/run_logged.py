@@ -30,6 +30,10 @@ import threading
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+# 単体で起動されるので、伏せる処理の場所を自分で足す。
+sys.path.insert(1, str(Path(__file__).resolve().parent.parent))
+from agent.shared_text import mask_secrets  # noqa: E402
+
 # ログファイル名の日付部分。保持期限の判定に使う。
 # サイズ退避分 (<name>-YYYY-MM-DD.N.log) も同じ保持期限で掃除する。
 _DATE_RE = re.compile(r'-(\d{4}-\d{2}-\d{2})(?:\.\d+)?\.log$')
@@ -37,40 +41,6 @@ DEFAULT_RETENTION_DAYS = 14
 # 1行・1ファイルの上限。日次分割だけでは暴走出力を止められないため。
 MAX_LINE_CHARS = 8000
 DEFAULT_MAX_BYTES = 20 * 1024 * 1024
-
-# --- 秘密マスク ------------------------------------------------------------
-# studio/remote_ops/masking.py と同系統のパターンだが、本スクリプトは
-# 単体で起動されるため studio パッケージに依存せずここに持つ。
-# 値の終端は空白・&・引用符で切り、URLクエリの後続パラメータや
-# アクセスログの残りを巻き込まない。既知形状は十分な長さのものだけ伏せ、
-# ジョブID・コミットSHA等の識別子は壊さない。
-_SECRET_PATTERNS = [
-    (re.compile(r'(?i)\b(authorization\s*[:=]\s*)(?:bearer|basic|token)\s+\S+'),
-     r'\1<redacted>'),
-    (re.compile(r'(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{8,}'), 'Bearer <redacted>'),
-    # --api-key VALUE / --auth-token=VALUE のようなCLI引数
-    (re.compile(r'(?i)(--[\w-]*(?:api[-_]?key|access[-_]?token|auth[-_]?token|'
-                r'token|secret|password|passwd|credential)[\w-]*(?:=|\s+))\S+'),
-     r'\1<redacted>'),
-    # key=value / key: value (URLクエリ ?token=...&next=... を含む)
-    (re.compile(r'(?i)\b(api[-_]?key|access[-_]?token|auth[-_]?token|token|secret|'
-                r'password|passwd|credential|private[-_]?key)\b(\s*[:=]\s*)'
-                r'("[^"]*"|[^\s&"]+)'),
-     r'\1\2<redacted>'),
-    # 既知の鍵形状
-    (re.compile(r'\bsk-[A-Za-z0-9_-]{16,}\b'), '<redacted>'),
-    (re.compile(r'\bgh[pousr]_[A-Za-z0-9]{20,}\b'), '<redacted>'),
-    (re.compile(r'\bAKIA[0-9A-Z]{16}\b'), '<redacted>'),
-    (re.compile(r'\bxox[baprs]-[A-Za-z0-9-]{10,}\b'), '<redacted>'),
-]
-
-
-def mask_secrets(text):
-    """秘密らしき文字列を伏せる。完全な検出ではなく最終防衛線。"""
-    out = str(text)
-    for pattern, replacement in _SECRET_PATTERNS:
-        out = pattern.sub(replacement, out)
-    return out
 
 
 def now_stamp(moment=None):

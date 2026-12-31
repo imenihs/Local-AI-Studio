@@ -25,6 +25,9 @@ from .target_descriptor import (DESCRIPTOR_VERSION,
 from .permission_status import effective_permission, permission_status
 from .test_runner import host_execution_enabled
 
+# エージェントの1操作を待つ長さ。過ぎた操作は、あとから動かさない。
+AGENT_WAIT_SECONDS = 900
+
 
 class RemoteService:
     """config の development.remote を読み、A/C/B の入口を一箇所に集約する。"""
@@ -232,7 +235,11 @@ class RemoteService:
         return self.agent_server_for_admin().list_agents()
 
     def agent_submit(self, agent_id, operation, args=None, operation_id=None):
-        return self.agent_server().submit_job(agent_id, operation, args or {}, operation_id=operation_id)
+        # つながらないまま残すと、次に対象PCを起動したとき、頼んだ人が忘れた
+        # 操作が動く。待つ長さは、ジョブの中の1操作と同じにする。
+        return self.agent_server().submit_job(
+            agent_id, operation, args or {}, operation_id=operation_id,
+            expires_in_seconds=AGENT_WAIT_SECONDS)
 
     def agent_jobs(self, agent_id=None, status=None, limit=50):
         return self.agent_server().list_jobs(agent_id=agent_id, status=status, limit=limit)
@@ -429,10 +436,13 @@ class RemoteService:
                                            timeout_seconds):
         server = self.agent_server()
         args = self._agent_args(operation, payload)
+        wait = max(1.0, float(timeout_seconds if timeout_seconds is not None
+                              else AGENT_WAIT_SECONDS))
+        # Studio が途中で落ちても、期限を過ぎた操作は動かない。
         job = server.submit_job(spec['target'], operation, args,
-                                operation_id=operation_id)
-        deadline = time.monotonic() + max(1.0, float(
-            timeout_seconds if timeout_seconds is not None else 900))
+                                operation_id=operation_id,
+                                expires_in_seconds=wait)
+        deadline = time.monotonic() + wait
         try:
             while job['status'] not in ('done', 'failed', 'cancelled'):
                 if time.monotonic() >= deadline:

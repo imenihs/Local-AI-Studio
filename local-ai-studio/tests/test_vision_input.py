@@ -73,6 +73,12 @@ class SentToTheModelTest(unittest.IsolatedAsyncioTestCase):
             'models': {'qwen': 'qwen3.5:9b', 'gemma': 'gemma4:12b'},
             'thinking_models': [], 'max_context': 32768, 'num_ctx': 4096})
         install(S)
+        S.MODELS = S.CONFIG['models']
+
+        # 載っている大きさは、実物の Ollama へ聞きに行かせない。
+        async def not_loaded(h, model, tag):
+            return None
+        S.SERVERS.loaded_context = not_loaded
         seen = {}
 
         async def infer(h, model, messages, stream=False, **extra):

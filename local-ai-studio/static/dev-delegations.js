@@ -6,7 +6,7 @@ const delegationStates={running:'実行中',complete:'完了',partial:'一部だ
 const delegationPhases={waiting_resource:'GPUの空き待ち',loading:'モデルの読み込み中',thinking:'考え中',generating:'回答を作成中',running_command:'コマンドを実行中',cancel_requested:'取り消し中'};
 // 色分けは既存のジョブのバッジに合わせる。
 const delegationBadges={running:'running',complete:'completed',partial:'needs_review',cancelled:'cancelled',rejected:'cancelled',interrupted:'interrupted'};
-const delegationReasons={deadline_exceeded:'決めた時間内に終わりませんでした。',resource_wait_timeout:'GPUが空くのを待っている間に、時間切れになりました。',cancelled_by_caller:'取り消しました。',restart_interrupted:'Studioの再起動で中断しました。',start_failed:'始める前に失敗しました。',coverage_unconfirmed:'確認できていない範囲があります。',format_error:'回答が、決めた形式になりませんでした。',fetch_no_progress:'必要なファイルを読めませんでした。',fetch_exhausted:'追加で読める回数の上限に達しました。',model_idle:'モデルから一定時間、応答がありませんでした。',output_limit:'生成量の上限に達しました。',empty_response:'回答が空でした。',upstream_ended:'モデルの応答が途中で切れました。',model_error:'モデルの呼び出しに失敗しました。'};
+const delegationReasons={deadline_exceeded:'決めた時間内に終わりませんでした。',resource_wait_timeout:'GPUが空くのを待っている間に、時間切れになりました。',cancelled_by_caller:'取り消しました。',restart_interrupted:'Studioの再起動で中断しました。',start_failed:'始める前に失敗しました。',coverage_unconfirmed:'確認できていない範囲があります。',format_error:'回答が、決めた形式になりませんでした。',fetch_no_progress:'必要なファイルを読めませんでした。',fetch_exhausted:'追加で読める回数の上限に達しました。',model_idle:'モデルから一定時間、応答がありませんでした。',output_limit:'生成量の上限に達しました。',repeating:'考えが同じ文の繰り返しになったため止めました。',empty_response:'回答が空でした。',upstream_ended:'モデルの応答が途中で切れました。',model_error:'モデルの呼び出しに失敗しました。'};
 const delegationOutcomes={adopted:'使った',partial:'一部だけ使った',rejected:'使わなかった'};
 const delegationItems=new Map();
 // 命令の終わり方。動かしていないものを、動かしたように見せない。

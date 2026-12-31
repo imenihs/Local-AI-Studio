@@ -29,7 +29,7 @@ models / audit / planning）に分割し、本モジュールは従来の公開A
 # 公開APIの再export（従来参照され得るprivate名も互換のため含む）。実装の所在が変わっても
 # ``from studio.remote_ops import OpRequest`` 等は従来どおり動く。
 from .audit import AuditLog
-from .masking import _SECRET_PATTERNS, mask_secrets, sha256_text, truncate_log
+from .masking import mask_secrets, sha256_text, truncate_log
 from .models import FilePayload, OpRequest, OpResult
 from .planning import _IMPACT, DryRunPlan, PlanStep, plan_for_requests, standard_plan
 from .protocol import (MAX_AUDIT_ENTRIES, MAX_FILE_BYTES, MAX_FILES_PER_OP,

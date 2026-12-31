@@ -25,7 +25,7 @@ cannot reach arbitrary shell, the existing working tree, or secret files.
 - fragments/preamble.py: 定数・固定操作集合・拒否・結果整形。
 - fragments/path_safety.py: パス検証と秘密ファイル拒否（多層防御の要）。
 - fragments/process.py: argv実行・環境浄化・PID生存/再利用確認。
-- fragments/search_lines.py: 検索（この PC の検索と同じ関数）。
+- agent/shared_text.py: 秘密を伏せる処理と検索（この PC と同じもの）。
 - fragments/agent_base.py: Agentの土台（固定設定・git実行・job_id検証）。
 - fragments/read_ops.py: 読み取り専用操作。
 - fragments/worktree_ops.py: 隔離worktree作成とファイル適用（巻き戻し付き）。

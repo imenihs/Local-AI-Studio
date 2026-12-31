@@ -796,6 +796,11 @@ class Draft7Test(unittest.TestCase):
             self.assertTrue(summary['budget_extended'])
             self.assertEqual(summary['budget_extension_reason'],
                              'thinking')
+            # 追加取得などで延長が済んでいれば、もう延ばさない。
+            with self.assertRaises(asyncio.TimeoutError):
+                asyncio.run(service._run_budgeted(
+                    'review', '答えて', None, True, 0.1,
+                    new_partial_sink(), {}, extended=True))
         with tempfile.TemporaryDirectory() as tmp2:
             service2 = self._service(tmp2, ask=stalled_ask)
             phase2 = {}

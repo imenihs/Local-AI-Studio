@@ -3,16 +3,16 @@
 
 この PC の検索と、SSHの対象PCの検索が使う関数を、ここで1回だけ確かめる。
 """
+import inspect
 import json
 import tempfile
 import unittest
 from pathlib import Path
 
+from agent import shared_text
+from agent.shared_text import mask_secrets, search_lines
 from studio.jobs.workspace import JobWorkspaceMixin
 from studio.remote_agent import REMOTE_AGENT_SCRIPT
-from studio.remote_agent.fragments.search_lines import (
-    SEARCH_LINES, search_lines)
-from studio.remote_ops import mask_secrets
 
 BUTTON = '<a href="/work">実績を記録</a>'
 
@@ -66,8 +66,28 @@ class SearchLinesTest(unittest.TestCase):
         self.assertIn('word', found[0]['excerpt'])
 
     def test_the_same_function_is_sent_to_the_target(self):
-        self.assertIn(SEARCH_LINES, REMOTE_AGENT_SCRIPT)
+        self.assertIn(inspect.getsource(shared_text), REMOTE_AGENT_SCRIPT)
         compile(REMOTE_AGENT_SCRIPT, 'agent', 'exec')
+
+
+class MaskTest(unittest.TestCase):
+    def test_every_form_is_hidden_in_one_place(self):
+        value = 'abcdEFGH' * 3
+        for text in ('Authorization: Basic ' + value, 'Bearer ' + value,
+                     'app --api-key ' + value, 'app --db-password=' + value,
+                     'token=' + value, "secret: '" + value + "'",
+                     'sk-' + value, 'ghp_' + value, 'xoxb-' + value,
+                     '-----BEGIN PRIVATE KEY-----\n' + value
+                     + '\n-----END PRIVATE KEY-----'):
+            self.assertNotIn(value, mask_secrets(text), text)
+
+    def test_other_text_is_left_as_it_is(self):
+        for text in ('app --token-limit 500', 'app --max-tokens 100',
+                     'token count is 5', 'a' * 40, '--password --port 80'):
+            self.assertEqual(mask_secrets(text), text)
+        self.assertEqual(mask_secrets('/api?token=abc&next=/home 200'),
+                         '/api?token=<redacted>&next=/home 200')
+        self.assertNotIn('cd', mask_secrets('password=ab&cd'))
 
 
 class LocalSearchTest(unittest.TestCase):

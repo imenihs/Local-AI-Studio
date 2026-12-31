@@ -87,6 +87,15 @@ class CommandTest(_Base):
         self.assertEqual((shown['goal'], shown['prompt']),
                          ('ファイルを数える', '数えて'))
 
+    def test_the_same_mistake_twice_ends_the_corrections(self):
+        # 委任と調査の設計 §21: 同じ理由で直らなければ、時間を使い続けない。
+        self.answers = ['3件です [根拠: コマンドの結果1]'] * 4
+        result = self.delegate()
+        self.assertEqual((result['status'], result['corrections']),
+                         ('format_error', 1), result)
+        self.assertEqual(len(self.seen), 2)
+        self.assertIn('3件です', result['answer'])
+
     def test_a_reader_without_the_permission_never_gets_it(self):
         # 設定が無効、承認が要る、本人に開いていない接続の3つ。
         original = mcp_person.McpCaller.__init__

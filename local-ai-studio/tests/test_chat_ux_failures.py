@@ -325,20 +325,14 @@ class ChatUxFailuresTest(unittest.TestCase):
                          "{method:'DELETE'});", run)
 
 
-    def test_ssh_connection_notice_explains_instruction_autoload(self):
-        # SSHの前提は、対象の欄のヒントに出す。入力欄の下に出すのは、
-        # 対象を選ぶまで送れない・前の接続先が使えない、のように
-        # することがあるときだけ（画面の配置）。
-        ui = self.js
-        for marker in ("function developmentConnectionHint(method,target){",
-                       "function developmentConnectionProblem(method,target){",
-                       "if(method==='ssh')",
-                       "のルート指示書を自動取得し、確認できない場合は"
-                       "そのターンを中断します。",
+    def test_connection_notice_only_says_what_to_do(self):
+        # 入力欄の下に出すのは、対象を選ぶまで送れない・前の接続先が使えない、
+        # のようにすることがあるときだけ（画面の配置）。
+        for marker in ("function developmentConnectionProblem(method,target){",
                        "$('connectionNotice').textContent="
                        "developmentConnectionProblem(method,target);",
                        "以前の接続先を利用できません。"):
-            self.assertIn(marker, ui)
+            self.assertIn(marker, self.js)
 
     def test_ide_action_and_record_failure_give_next_action(self):
         # VS Code連携の操作失敗は生エラーだけにせず、操作名と理由を

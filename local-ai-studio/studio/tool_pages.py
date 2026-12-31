@@ -8,6 +8,7 @@
 ここでは、渡せる分だけを残し、続きの位置をその場所に直す。読める範囲や
 権限は変えない。MCP・REST の返事も変えない。
 """
+import hashlib
 import json
 
 from .line_numbers import number_lines
@@ -15,6 +16,11 @@ from .line_numbers import number_lines
 RESULT_CHARS = 8000   # モデルへ渡すツール結果1件の長さ（JSON にした後）
 ROOM = 300            # 続きの位置などを書き足す分
 LONG_LINE = '…（この行は長いので途中まで。全%d文字）'
+
+
+def text_version(text):
+    """読んだファイルの版。続きを読む間に変わったかを、これで見分ける（V-02）。"""
+    return hashlib.sha256(text.encode('utf-8')).hexdigest()[:16]
 
 
 def _size(value):
@@ -135,7 +141,7 @@ def fit_matches(result):
     """検索の結果。関係の深い順なので、続きは「何件目から」で示す。"""
     offset = result.get('offset')
     if type(offset) is not int:
-        # 常駐エージェントの検索は、ファイル名とバイトの位置で続ける。
+        # 対象PCに固定で置いたスクリプトが前の版だと、続きは「名前:位置」。
         return _list(result, 'matches', lambda m: '%s:%d' % (
             m['path'], m['byte_offset']))
     cut = _list(result, 'matches', lambda m: None)

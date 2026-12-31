@@ -7,6 +7,7 @@ S へ載せる install だけを提供する。
 """
 import asyncio
 import json
+from contextlib import aclosing
 
 import httpx
 
@@ -21,6 +22,7 @@ from .inference import native_chat
 from .ollama_servers import OllamaServers
 from .runtime import Incomplete, URL
 from .schemas import Policy
+from .thinking_loop import REPEATING, LoopWatch
 from .telemetry import current as development_trace
 from .token_count import TokenCounts
 from .vision_input import for_model, images_cost
@@ -85,7 +87,8 @@ def install(S):
     # モデルごとの Ollama へ振り分ける。送信前に make_room で必要な VRAM を空ける。
     async def infer(h,model,messages,stream=False,**extra):
         await S.SERVERS.make_room(h,model)
-        async for data in native_chat(h,S.SERVERS.url_for(model),S.MODELS[model],messages,stream,**extra):yield data
+        async with aclosing(native_chat(h,S.SERVERS.url_for(model),S.MODELS[model],messages,stream,**extra)) as frames:
+            async for data in frames:yield data
 
     # 推論ストリームの検品。length 到達・異常終了・空応答は Incomplete にする。
     # 再試行はユーザーに見える出力が出る前だけ（見えた後の再試行は二重表示になるため）。
@@ -94,12 +97,12 @@ def install(S):
     async def checked(h,model,messages,stage='answer',request=None,buffered=False,allow_length=False,generation_cap=None,resolved_plan=None,partial_sink=None,metrics_sink=None,**extra):
         # Retry only before user-visible answer content or tool calls have escaped.
         request=request or Policy()
-        last_length=None
+        last_length=None; repeated=0
         # 小さい画像は、読み間違えない大きさに拡大した写しを渡す（AC-01）。
         if any(m.get('images') for m in messages):
             messages=await asyncio.to_thread(for_model,messages,(S.CONFIG.get('models') or {}).get(model))
         for attempt in range(3 if request.auto_retry else 1):
-            try:plan=resolved_plan if resolved_plan is not None else S.policy_for(model,messages,stage,request,attempt,extra.get('tools'),generation_cap,extra.get('format'))
+            try:plan=resolved_plan if resolved_plan is not None else S.policy_for(model,messages,stage,request,attempt-repeated,extra.get('tools'),generation_cap,extra.get('format'))
             except ValueError:
                 if allow_length and last_length is not None:
                     yield last_length;return
@@ -110,44 +113,55 @@ def install(S):
             trace=development_trace.get()
             if trace:trace.set_plan(plan,attempt)
             yield {'progress':'plan','plan':plan,'attempt':attempt}
-            done=False; visible=False; thought=False; pending=[]
+            done=False; visible=False; thought=False; pending=[]; stuck=False; watch=LoopWatch()
             # 再試行時は前試行の部分回答を捨てる（新旧本文の混在・二重化防止）。
             reset_partial_answer(partial_sink)
             start_inference_attempt(metrics_sink,attempt,plan)
-            async for d in S.infer(h,model,messages,True,**opts,**extra):
-                if trace:trace.frame(d)
-                msg=d.get('message',{}); thought=thought or bool(msg.get('thinking'))
-                count_inference_frame(metrics_sink,thinking=bool(msg.get('thinking')),content=bool(msg.get('content')))
-                if msg.get('thinking'):
-                    yield {'progress':'thinking','chars':len(msg['thinking']),'text':msg['thinking'],'attempt':attempt+1}
-                if msg.get('content') or msg.get('tool_calls'):
-                    # bufferedでは本文フレームが完了まで届かないため、
-                    # 本文生成へ移ったことをprogressで知らせる（§32）。
-                    if buffered and not visible:
-                        yield {'progress':'generating','attempt':attempt+1}
-                    visible=True
-                    # buffered でも到着時点で保持する。done 前の取消・失敗で
-                    # pending ごと消えないようにするため（thinking は除く）。
-                    record_partial_answer(partial_sink,msg.get('content'))
-                    if buffered:pending.append(d)
-                    else:yield d
-                if d.get('done'):
-                    done=True
-                    counted=d.get('prompt_eval_count')
-                    if counted:S.TOKENS.remember(model,messages,extra.get('tools'),counted,sum(cost_for(model).estimate(messages,extra.get('tools')).values()))
-                    finish_inference_attempt(metrics_sink,d.get('done_reason') or 'stop',d)
-                    if d.get('done_reason')=='length':
-                        last_length={**d,'message':{}}
-                        if allow_length and (generation_cap is not None or visible or not request.auto_retry or attempt==2):
-                            for item in pending:yield item
-                            yield {**d,'message':{}};return
-                        # 予算が決まっている頼みは、作り直しても同じ上限に当たる。
-                        if (visible and not buffered) or not request.auto_retry or attempt==2 or resolved_plan is not None:raise Incomplete(f'{stage}: generation/context limit reached; partial output is not saved')
-                        break
-                    if d.get('done_reason') not in (None,'stop'):raise Incomplete(f'{stage}: abnormal finish {d.get("done_reason")}')
-                    if not visible:raise Incomplete(f'{stage}: empty response')
-                    for item in pending:yield item
-                    yield {**d,'message':{}};return
+            # 途中でやめても、Ollama の生成を確実に止める。
+            async with aclosing(S.infer(h,model,messages,True,**opts,**extra)) as frames:
+                async for d in frames:
+                    if trace:trace.frame(d)
+                    msg=d.get('message',{}); thought=thought or bool(msg.get('thinking'))
+                    count_inference_frame(metrics_sink,thinking=bool(msg.get('thinking')),content=bool(msg.get('content')))
+                    if msg.get('thinking'):
+                        yield {'progress':'thinking','chars':len(msg['thinking']),'text':msg['thinking'],'attempt':attempt+1}
+                        if watch.feed(msg['thinking']):stuck=True;break
+                    if msg.get('content') or msg.get('tool_calls'):
+                        # bufferedでは本文フレームが完了まで届かないため、
+                        # 本文生成へ移ったことをprogressで知らせる（§32）。
+                        if buffered and not visible:
+                            yield {'progress':'generating','attempt':attempt+1}
+                        visible=True
+                        # buffered でも到着時点で保持する。done 前の取消・失敗で
+                        # pending ごと消えないようにするため（thinking は除く）。
+                        record_partial_answer(partial_sink,msg.get('content'))
+                        if buffered:pending.append(d)
+                        else:yield d
+                    if d.get('done'):
+                        done=True
+                        counted=d.get('prompt_eval_count')
+                        if counted:S.TOKENS.remember(model,messages,extra.get('tools'),counted,sum(cost_for(model).estimate(messages,extra.get('tools')).values()))
+                        finish_inference_attempt(metrics_sink,d.get('done_reason') or 'stop',d)
+                        if d.get('done_reason')=='length':
+                            last_length={**d,'message':{}}
+                            if allow_length and (generation_cap is not None or visible or not request.auto_retry or attempt==2):
+                                for item in pending:yield item
+                                yield {**d,'message':{}};return
+                            # 予算が決まっている頼みは、作り直しても同じ上限に当たる。
+                            if (visible and not buffered) or not request.auto_retry or attempt==2 or resolved_plan is not None:raise Incomplete(f'{stage}: generation/context limit reached; partial output is not saved')
+                            break
+                        if d.get('done_reason') not in (None,'stop'):raise Incomplete(f'{stage}: abnormal finish {d.get("done_reason")}')
+                        if not visible:raise Incomplete(f'{stage}: empty response')
+                        for item in pending:yield item
+                        yield {**d,'message':{}};return
+            if stuck:
+                finish_inference_attempt(metrics_sink,'repeating')
+                # 考えたまま聞き直すと、また同じ所を回る。この推論だけ思考を外し、
+                # 次の一手か答えを出させる（チャットエージェント設計 §124）。
+                # 予算の決まった委任は、残り時間を超えないよう、理由を返して止める。
+                if (visible and not buffered) or not request.auto_retry or attempt==2 or resolved_plan is not None:raise Incomplete(f'{stage}: {REPEATING}')
+                request=request.model_copy(update={'thinking':False,'thinking_budget':0}); repeated+=1
+                continue
             if not done:
                 finish_inference_attempt(metrics_sink,'upstream_ended')
                 raise Incomplete(f'{stage}: upstream stream ended without done')

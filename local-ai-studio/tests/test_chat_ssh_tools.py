@@ -114,7 +114,7 @@ class ChatSshToolsTest(unittest.TestCase):
         self.assertEqual(result['next_cursor'], str(40 + shown))
         self.assertEqual(result['total_matches'], 90)
 
-    def test_resident_agent_keeps_its_own_cursor(self):
+    def test_an_older_script_on_the_target_keeps_its_cursor(self):
         hits = [{'path': 'a.py', 'line': n, 'excerpt': '長' * 190,
                  'byte_offset': n * 9} for n in range(50)]
         self.remote.replies['search_text'] = {
@@ -157,6 +157,16 @@ class ChatSshToolsTest(unittest.TestCase):
         self.assertEqual(len(self.remote.calls), 3)
         self.assertIsNone(result['total_lines'])
         self.assertEqual(result['next_start'], 4)
+
+    def test_a_big_file_changed_while_reading_is_not_mixed(self):
+        self.remote.replies['read_files'] = {
+            'status': 'refused', 'error_message': 'file exceeds the limit'}
+        self.remote.replies['read_file_page'] = lambda p: {
+            'content': '一\n', 'next_offset': p['offset_bytes'] + 4,
+            'sha256': 'v%d' % p['offset_bytes']}
+        result = self.call('read_workspace_source',
+                           {'file': 'big.md', 'start': 2, 'end': 3})
+        self.assertIn('書き換えられました', result['error'])
 
     def test_mistakes_come_back_with_the_way_out(self):
         self.remote.replies['read_files'] = {'files': [{'exists': False}]}

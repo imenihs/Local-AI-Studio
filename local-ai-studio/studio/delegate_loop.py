@@ -272,7 +272,9 @@ class DelegateLoopMixin:
             return ('break', current_prompt, corrections, final_status,
                     failure_code, parse_error, system_coverage,
                     declared_unconfirmed)
-        if attempts and attempts[-1].get('error') == parse_error:
+        # 訂正の後には必ず生成の記録が並ぶ。前の訂正の理由と比べる（§21）。
+        before = [a for a in attempts if a.get('kind') == 'correction']
+        if before and before[-1].get('error') == parse_error:
             final_status = 'format_error'
             failure_code = 'format_error'
             return ('break', current_prompt, corrections, final_status,

@@ -6,9 +6,10 @@ localhost限定・保存と再読込・エージェント登録/失効・入力�
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
-from studio.remote_service import RemoteService
+from studio.remote_service import AGENT_WAIT_SECONDS, RemoteService
 from studio.remote_settings import (RemoteSettingsStore, SettingsError,
                                       is_allowed_client, is_loopback_host,
                                       require_allowed_client, require_loopback,
@@ -295,6 +296,16 @@ class AgentAdminTest(unittest.TestCase):
             self.assertNotIn('token', agents[0])
             with self.assertRaises(ValueError):
                 svc.agent_submit(registered['agent_id'], 'probe')
+            # つながらないPCに頼んだ操作は、期限を過ぎたら動かない。
+            svc.remote['agent']['enabled'] = True
+            server = svc.agent_server()
+            job = svc.agent_submit(registered['agent_id'], 'probe')
+            now = server._now()
+            with patch.object(server, '_now', lambda: now + AGENT_WAIT_SECONDS + 5):
+                self.assertIsNone(server.next_job(registered['agent_id']))
+            expired = server.get_job(job['job_id'])
+            self.assertEqual(expired['status'], 'failed')
+            self.assertIn('動かしていません', expired['result']['error']['message'])
             revoked = svc.agent_revoke(registered['agent_id'])
             self.assertIsNotNone(revoked['revoked_at'])
             self.assertIsNotNone(svc.agent_list()[0]['revoked_at'])

@@ -500,7 +500,8 @@ class BundleTest(unittest.TestCase):
                 b'#!/usr/bin/env python3\n'):])) as archive:
             self.assertEqual(
                 set(archive.namelist()),
-                {'__main__.py', 'agent_common.py', 'fixed_operations.py',
+                {'__main__.py', 'agent_common.py', 'shared_text.py',
+                 'fixed_operations.py',
          'fixed_operations_checks.py',
                  'process_tree.py', 'resident.py', 'resident_runtime.py'})
         with tempfile.TemporaryDirectory() as tmp:
