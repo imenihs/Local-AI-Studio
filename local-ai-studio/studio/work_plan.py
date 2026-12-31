@@ -242,6 +242,10 @@ KEEP_SHAPE = {
                     'items': {'type': 'integer'}}}}},
         **_SHAPE['properties']}}
 _BRANCH = re.compile(r'\W*(else|elif|elseif|except|catch|finally)\b')
+# 語の1つか値だけが違う行を、同じ形の行とみなす。
+_WORD = re.compile(r'"[^"]*"|\'[^\']*\'|\d+(?:\.\d+)?|[A-Z]?[a-z]+'
+                   r'|[A-Z]+(?![a-z])|[^\W\d_a-zA-Z]+|[^\w\s]|_')
+SAME_SHAPE = 8     # これより多いのは、候補でなく一覧や決まり文句（§120）
 KEPT_CHARS = 8000  # 残す原文の合計。ツール結果1件分と同じ
 _KEPT = '\n<<残した原文>>\n'
 
@@ -317,12 +321,54 @@ def _with_heads(lines, chosen):
     return {n: lines[n] for n in numbers}
 
 
+def _shape(line):
+    text = line.expandtabs(4)
+    return len(text) - len(text.lstrip()), [
+        '0' if word[0].isdigit() else "''"
+        if word[0] in '"\'' and len(word) > 1 else word
+        for word in _WORD.findall(text)]
+
+
+def _with_same_shape(lines, chosen):
+    """選んだ行と、同じ形の行（段Aの値を選んだら、段B・段Cの値も）。
+
+    どの値を使うかは、思考を切った書き留めでは決められない。使う段を書いた行を
+    選んだ直後に、別の段の値を選ぶ。候補を残し、答えるときに決めさせる。
+    """
+    numbers = set(chosen)
+    shapes = {n: _shape(text) for n, text in lines.items()}
+    for start in chosen:
+        depth, words = shapes[start]
+        if sum(w[0].isalnum() or w == "''" for w in words) < 2:
+            continue  # 閉じ括弧だけのような行は、どこにでもある。
+        same = [n for n, (other, theirs) in shapes.items()
+                if other == depth and len(theirs) == len(words)
+                and lines[n].strip() != lines[start].strip()
+                and sum(a != b for a, b in zip(words, theirs)) <= 1]
+        if len(same) <= SAME_SHAPE:
+            numbers.update(same)
+    return numbers
+
+
 def excerpts(messages, keep):
     """残す行の原文。渡していない行は、選ばれても出さない（§120）。
 
     モデルの言葉で書き残すと、間違えた解釈が事実として残る。前に残した行は、
     選び直させずに残す。選び直すたびに、要る行が落ちていく。
     """
+    kept = _choose(messages, keep, _with_same_shape)
+    if _size(kept) > KEPT_CHARS:
+        # 入り切らないなら、足した候補より、モデルが選んだ行を優先する。
+        kept = _choose(messages, keep, lambda lines, chosen: chosen)
+    return _fitted(kept)
+
+
+def _size(kept):
+    return sum(len('%d│%s' % line) for lines in kept.values()
+               for line in lines.items())
+
+
+def _choose(messages, keep, widen):
     seen, kept = _seen_lines(messages), _kept_before(messages)
     for item in keep if isinstance(keep, list) else []:
         if not isinstance(item, dict) or not isinstance(item.get('file'), str) \
@@ -330,10 +376,14 @@ def excerpts(messages, keep):
             continue
         name = item['file']
         lines = seen.get(name) or {}
-        chosen = _with_heads(lines, [
-            n for n in item['lines'] if type(n) is int and n in lines])
+        chosen = _with_heads(lines, widen(lines, [
+            n for n in item['lines'] if type(n) is int and n in lines]))
         if chosen:  # 選んだファイルを新しい方へ移す。
             kept[name] = {**kept.pop(name, {}), **chosen}
+    return kept
+
+
+def _fitted(kept):
     parts = {name: ['%d│%s' % (n, lines[n]) for n in sorted(lines)]
              for name, lines in kept.items()}
     size, dropped = sum(len(t) for p in parts.values() for t in p), []

@@ -226,10 +226,39 @@ class KeptLinesTest(unittest.TestCase):
                          '■ a.php\n1│<table>\n2│  @if ($canWrite)\n'
                          '3│    <td>\n5│      <a>記録</a>')
         messages = read('b.py', 'x = 1', 'def f(a):', '    if a:',
-                        '        return 1', '    else:', '        return 2')
+                        '        stop()', '    else:', '        return 2')
         self.assertEqual(self.keep(messages, ('b.py', 6, 6)),
                          '■ b.py\n2│def f(a):\n3│    if a:\n5│    else:\n'
                          '6│        return 2')
+
+    def test_the_other_candidates_of_a_chosen_value_come_with_it(self):
+        messages = read('a.py', '# 本番で使うのは段 C。', 'STAGE_A = 1',
+                        '# A の説明', 'STAGE_B = 25', 'STAGE_C = 31',
+                        'OTHER_NAME = 4')
+        self.assertEqual(
+            self.keep(messages, ('a.py', 1, 2)),
+            '■ a.py\n1│# 本番で使うのは段 C。\n2│STAGE_A = 1\n'
+            '4│STAGE_B = 25\n5│STAGE_C = 31')
+        # 値だけが違う行は、どの環境の値かが分かる見出しごと残す。
+        messages = read('b.yml', 'prod:', '  port: 80', 'dev:', '  port: 81',
+                        '  host: x')
+        self.assertEqual(self.keep(messages, ('b.yml', 2, 2)),
+                         '■ b.yml\n1│prod:\n2│  port: 80\n3│dev:\n'
+                         '4│  port: 81')
+
+    def test_long_lists_and_brackets_do_not_bring_the_rest(self):
+        rows = ['%d番目の説明。' % n for n in range(20)]
+        messages = read('a.md', *rows)
+        self.assertEqual(self.keep(messages, ('a.md', 3, 3)).count('│'), 1)
+        messages = read('a.js', '}', ');', ']', 'call(a)')
+        self.assertEqual(self.keep(messages, ('a.js', 1, 1)).count('│'), 1)
+
+    def test_chosen_lines_win_when_the_candidates_do_not_fit(self):
+        messages = [m for name in 'abc' for m in read(
+            name, *['%s_%s = "%s"' % (name, k, 'x' * 900) for k in 'pqr'])]
+        kept = self.keep(messages, *[(name, 1, 1) for name in 'abc'])
+        self.assertEqual(kept.count('│'), 3)
+        self.assertNotIn('省いた', kept)
 
     def test_short_results_stay_after_writing_down(self):
         messages = read('files', 'a.py b.py') + read(
