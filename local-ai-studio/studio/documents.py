@@ -2,9 +2,10 @@
 # 形式ごとに画素数・展開サイズ・抽出文字数の上限を掛け、巨大ファイルでメモリを圧迫しない。
 """Bounded attachment extraction; no database or API dependency."""
 import io,re,zipfile
+from threading import Lock
 from pathlib import Path
 from PIL import Image
-from pypdf import PdfReader
+import pypdfium2 as pdfium
 from docx import Document
 from pptx import Presentation
 from openpyxl import load_workbook
@@ -21,6 +22,27 @@ MAX_SHARED_STRINGS=16*1024*1024
 MAX_PDF_PAGES=200
 MAX_XLSX_ROWS=5000
 MAX_XLSX_COLS=100
+# PDF の部品（pdfium）はスレッドセーフでないため、読み取りと描画を直列化する。
+PDF_LOCK=Lock()
+
+# 保護（暗号化）付きでも、開くのにパスワードが要らないPDFは読める。
+def _pdf_text(raw):
+    with PDF_LOCK:
+        try:doc=pdfium.PdfDocument(raw)
+        except pdfium.PdfiumError as e:
+            raise ValueError('開くのにパスワードが必要なPDFです。パスワードを外したものを使ってください' if 'password' in str(e).lower() else 'PDFとして開けません。壊れていないか確かめてください') from None
+        try:
+            pages=len(doc)
+            def parts():
+                for i in range(min(pages,MAX_PDF_PAGES)):
+                    page=doc[i]
+                    try:
+                        text=page.get_textpage()
+                        try:yield f'【ページ {i+1}】\n'+text.get_text_range().replace('\r\n','\n')
+                        finally:text.close()
+                    finally:page.close()
+            return _collect(parts()),pages
+        finally:doc.close()
 
 # 抽出テキストは上限で切り捨てる前提だが、切り捨て前に全文をjoinすると
 # 巨大文書(展開100MB級)でメモリを圧迫する。集める段階で上限到達したら止める。
@@ -51,8 +73,7 @@ def extract(name,raw):
         if '\x00' in text:raise ValueError('バイナリ形式非対応')
     # テキストが取れないPDF（スキャン画像等）は生データを返し、画像として扱う判断を呼び出し側に委ねる。
     elif ext=='.pdf':
-        reader=PdfReader(io.BytesIO(raw));pages=len(reader.pages)
-        text=_collect(f'【ページ {i+1}】\n'+(p.extract_text() or '') for i,p in enumerate(reader.pages[:MAX_PDF_PAGES]))
+        text,pages=_pdf_text(raw)
         if not re.search(r'[^\s【】ページ0-9]',text):return 'pdf','',raw
         if pages>MAX_PDF_PAGES:text+=f'\n【注意: PDFは先頭{MAX_PDF_PAGES}ページのみ抽出（全{pages}ページ）】'
     # Office形式はZIPなので、展開前に合計展開サイズを確認してZIP爆弾を防ぐ。

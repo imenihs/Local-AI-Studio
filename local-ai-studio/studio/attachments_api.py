@@ -15,7 +15,6 @@ import time
 import uuid
 from contextlib import closing
 from pathlib import Path
-from threading import Lock
 from urllib.parse import quote
 
 import pypdfium2 as pdfium
@@ -23,12 +22,10 @@ from fastapi import File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, Response
 
 from .capability_registry import require_operation_switch
-from .documents import MAX_TEXT, MAX_UPLOAD, extract
+from .documents import MAX_TEXT, MAX_UPLOAD, PDF_LOCK, extract
+from .materials import Material
 from .ownership import request_scope
 from .schemas import PdfPage
-
-# PDF 描画はスレッドセーフでないため直列化する。
-PDF_LOCK = Lock()
 
 
 def install(S):
@@ -169,6 +166,15 @@ def install(S):
             if len(images)>2:raise ValueError('画像は一度に2枚まで')
             return [base64.b64encode(c.execute('SELECT body FROM attachments WHERE id=?',(r['id'],)).fetchone()[0]).decode() for r in images]
 
+    def chosen_files(p,owner_scope=None):
+        """この質問に付けた文書（画像は除く）を、付けた順の資料にする。"""
+        if not p.attachment_ids:return []
+        with closing(S.db()) as c:
+            rows,_=S.selected(c,p,owner_scope);names={r['id']:r['name'] for r in rows if r['kind'] in ('text','pdf')}
+            return [Material(names[i],c.execute('SELECT extracted FROM attachments WHERE id=?',(i,)).fetchone()[0],f'F{n}')
+                    for n,i in enumerate((i for i in dict.fromkeys(p.attachment_ids) if i in names),1)]
+
+    S.chosen_files = chosen_files
     S.math_asset = math_asset
     S.render_markdown = render_markdown
     S.upload_attachment = upload_attachment

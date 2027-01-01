@@ -23,7 +23,7 @@ class TestV04(unittest.TestCase):
                 r=c.post(f'/api/chats/{id}/attachments',files={'file':(name,body)},data={'scope':scope});r.raise_for_status();return r.json()
             f=upload(a,'spec.md','電流検出の確定仕様は100mA UNIQUE_SENSE'.encode(),'project');aid=f['id'];self.assertEqual(len(c.get(f'/api/chats/{b}/attachments').json()),1);self.assertEqual(c.get(f'/api/chats/{z}/attachments').json(),[])
             self.assertEqual(c.post('/api/chat',json={'chat_id':z,'text':'電流検出','attachment_ids':[aid]}).status_code,400)
-            r=c.post('/api/chat',json={'chat_id':b,'text':'電流検出の仕様は？','mode':'normal','attachment_ids':[aid]});self.assertIn('"type": "done"',r.text);self.assertIn('UNIQUE_SENSE',seen[-1][1][0]['content']);self.assertEqual(c.get(f'/api/chats/{b}').json()[0]['attachments'][0]['id'],aid)
+            r=c.post('/api/chat',json={'chat_id':b,'text':'電流検出の仕様は？','mode':'normal','attachment_ids':[aid]});self.assertIn('"type": "done"',r.text);self.assertIn('UNIQUE_SENSE',seen[-1][1][-1]['content']);self.assertEqual(c.get(f'/api/chats/{b}').json()[0]['attachments'][0]['id'],aid)
             for i in range(3):c.post('/api/chat',json={'chat_id':b,'text':f'質問 {i}','mode':'normal'}).raise_for_status()
             # 直近の発言は本文で渡すので、8発言では自動の要約を作らない（§125）。手動の更新は全部をまとめる。
             self.assertEqual(c.get(f'/api/chats/{b}/summary').json()['content'],'');c.post(f'/api/chats/{b}/summary').raise_for_status()

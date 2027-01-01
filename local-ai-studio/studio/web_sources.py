@@ -4,6 +4,7 @@
 import asyncio
 import base64
 import codecs
+import contextvars
 import ipaddress
 import re
 import socket
@@ -12,12 +13,23 @@ from urllib.parse import urljoin
 
 import httpx
 
+from .documents import MAX_UPLOAD, extract
+
 MAX_URLS = 3
 MAX_BYTES = 1_000_000
-MAX_CHARS = 10_000
 MAX_URL_CHARS = 4096
 MAX_REDIRECTS = 5
 FETCH_TIMEOUT_SECONDS = 12
+# PDF と Office の文書は、添付と同じ部品で文字を取り出す。大きさの上限も同じ
+# （20MB）。毎秒3Mbitの回線でも、上限の大きさまで受け取れる時間を待つ。
+DOCUMENT_TIMEOUT_SECONDS = 60
+DOCUMENTS = {
+    'application/pdf': '.pdf',
+    'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+    'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx'}
+# 取得の締め切り。文書と分かった時点で延ばす。
+_deadline = contextvars.ContextVar('web_fetch_deadline', default=None)
 
 
 # サーバ由来のヘッダ値をエラー文言へ入れる前に、制御文字と長さを切り捨てる。
@@ -44,6 +56,7 @@ def message_urls(text):
 # ブロック要素で改行を入れることで、段落構造が潰れて意味が混ざるのを避ける。
 class PageText(HTMLParser):
     skipped = {'script', 'style', 'svg', 'template'}
+    headings = {'h1', 'h2', 'h3', 'h4', 'h5', 'h6'}
     blocks = {'br', 'p', 'div', 'section', 'article', 'li', 'tr', 'header', 'footer',
               'button', 'title', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre'}
 
@@ -56,7 +69,11 @@ class PageText(HTMLParser):
         if tag in self.skipped:
             self.hidden += 1
         elif not self.hidden and tag in self.blocks:
-            self.parts.append('\n')
+            # 見出しは、どこに何が書いてあるかの手がかりになるので、印を残す。
+            self.parts.append('\n' + ('#' * int(tag[1]) + ' ' if tag in self.headings else ''))
+        elif not self.hidden and tag in ('td', 'th'):
+            # 隣のセルの数字とつながらないようにする。
+            self.parts.append(' ')
 
     def handle_endtag(self, tag):
         if tag in self.skipped:
@@ -113,7 +130,7 @@ async def read_page(raw_url):
         address = next((v for v in addresses if ':' not in v), addresses[0])
         # gzip/deflate are decoded by httpx; MAX_BYTES counts the decoded body, bounding decompression.
         headers = {'Host': url.netloc.decode('ascii'), 'Accept-Encoding': 'gzip, deflate',
-                   'User-Agent': 'Local-AI-Studio/0.7', 'Accept': 'text/html, text/plain, text/markdown'}
+                   'User-Agent': 'Local-AI-Studio/0.7', 'Accept': 'text/html, text/plain, text/markdown, ' + ', '.join(DOCUMENTS)}
         async with httpx.AsyncClient(trust_env=False, timeout=6) as client:
             async with client.stream('GET', url.copy_with(host=address), headers=headers,
                                      extensions={'sni_hostname': host}) as response:
@@ -129,7 +146,14 @@ async def read_page(raw_url):
                 # HTMLとプレーンテキスト系だけを受け付け、バイナリや想定外の圧縮形式は本文化しない。
                 # 解凍後のバイト数で上限を数えるため、圧縮爆弾でもメモリ使用は上限内に収まる。
                 mime = response.headers.get('content-type', '').split(';')[0].strip().lower()
-                if mime not in ('text/html', 'application/xhtml+xml', 'text/plain', 'text/markdown'):
+                kind = DOCUMENTS.get(mime) or next(
+                    (ext for ext in DOCUMENTS.values() if url.path.lower().endswith(ext)
+                     and mime in ('application/octet-stream', '')), None)
+                limit = MAX_UPLOAD if kind else MAX_BYTES
+                too_big = f'ページが取得上限（{limit // 1_000_000} MB）を超えました'
+                if kind and _deadline.get():
+                    _deadline.get().reschedule(asyncio.get_running_loop().time() + DOCUMENT_TIMEOUT_SECONDS)
+                if not kind and mime not in ('text/html', 'application/xhtml+xml', 'text/plain', 'text/markdown'):
                     raise ValueError(f'HTML・テキスト以外の形式です（Content-Type: {_header_value(mime)}）')
                 content_encoding = response.headers.get('content-encoding', 'identity').strip().lower()
                 if content_encoding not in ('identity', 'gzip', 'deflate'):
@@ -141,18 +165,26 @@ async def read_page(raw_url):
                         declared = int(response.headers.get('content-length', ''))
                     except ValueError:
                         declared = 0
-                    if declared > MAX_BYTES:
-                        raise ValueError('ページが取得上限（1 MB）を超えました')
+                    if declared > limit:
+                        raise ValueError(too_big)
                 data = bytearray()
                 async for block in response.aiter_bytes(chunk_size=16384):
                     data.extend(block)
-                    if len(data) > MAX_BYTES:
-                        raise ValueError('ページが取得上限（1 MB）を超えました')
+                    if len(data) > limit:
+                        raise ValueError(too_big)
+                if kind:
+                    found, text, _ = await asyncio.to_thread(extract, 'page' + kind, bytes(data))
+                    if not text:
+                        raise ValueError('このPDFは画像だけで、文字の情報がありません。ダウンロードして「添付」し、「ページ画像化」を使ってください')
+                    return str(url), text
                 charset = response.charset_encoding
                 if not charset and mime in ('text/html','application/xhtml+xml'):
                     meta = re.search(rb'<meta\b[^>]*charset\s*=\s*["\x27 ]*([\w.-]+)', data[:4096], re.I)
                     charset = meta[1].decode('ascii') if meta else None
                 encoding = charset or 'utf-8-sig'
+                if encoding.lower().replace('-', '_') in ('shift_jis', 'sjis', 'x_sjis'):
+                    # ブラウザーと同じく、①や㎜などの機種依存文字も読む。
+                    encoding = 'cp932'
                 try:
                     codecs.lookup(encoding)
                     body = data.decode(encoding, errors='replace')
@@ -166,7 +198,7 @@ async def read_page(raw_url):
                 text = '\n'.join(line for raw in body.splitlines() if (line := ' '.join(raw.split())))
                 if not text:
                     raise ValueError('取得したページに読み取れる本文がありません')
-                return str(url), text[:MAX_CHARS] + ('…（抜粋）' if len(text)>MAX_CHARS else '')
+                return str(url), text
     raise ValueError(f'転送回数が上限（{MAX_REDIRECTS}回）を超えました')
 
 
@@ -262,10 +294,13 @@ async def fetch_raw(raw_url, method='GET', headers=None, body=None):
 # 取得失敗は例外で会話全体を落とさず、理由付きの失敗結果として返す。
 async def source_for(url):
     try:
-        final_url, text = await asyncio.wait_for(read_page(url), timeout=FETCH_TIMEOUT_SECONDS)
-        return {'url':final_url, 'text':text}
+        async with asyncio.timeout(FETCH_TIMEOUT_SECONDS) as deadline:
+            _deadline.set(deadline)
+            final_url, text = await read_page(url)
+        # 転送された先の URL が変わっても、本人が書いた方で呼べるようにする。
+        return {'url':final_url, 'text':text, **({'asked':url.strip()} if url.strip()!=final_url else {})}
     except (TimeoutError, httpx.TimeoutException):
-        reason = f'タイムアウト（{FETCH_TIMEOUT_SECONDS}秒以内に取得できませんでした）'
+        reason = f'タイムアウト（{FETCH_TIMEOUT_SECONDS}秒以内に取得できませんでした。PDFなどの文書は{DOCUMENT_TIMEOUT_SECONDS}秒）'
     except socket.gaierror:
         # DNS失敗を接続・証明書の問題と誤表示しない。
         reason = '名前解決に失敗しました（ホスト名を確認してください）'
@@ -288,14 +323,3 @@ async def sources_for(text):
                for u, r in zip(urls, results)]
     return fetched + [{'url': u, 'error': f'1回の質問で取得するのは{MAX_URLS}件までのため未取得'} for u in urls[MAX_URLS:]]
 
-
-# 失敗したページも出典として明示し、モデルが未取得内容を推測で補わないようにする。
-def sources_section(sources):
-    """Prompt text for fetched pages. Failed pages are listed so the model does not guess them."""
-    parts = []
-    for i, s in enumerate(sources, 1):
-        if 'text' in s:
-            parts.append(f'[W{i}] {s["url"]}\n{s["text"]}')
-        else:
-            parts.append(f'[W{i}] {s["url"]}\n（取得失敗: {s["error"]}。このページの内容は不明として扱う）')
-    return '\n\n'.join(parts)

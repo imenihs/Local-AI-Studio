@@ -7,7 +7,7 @@ from .textutil import terms
 
 # どの発言より後ろの番号（SQLite の整数の上限）。
 LAST=2**63-1
-# 資料を重なり付きの小片に割り、語の一致度で順位付けする。明示選択された資料は加点する。
+# 資料を重なり付きの小片に割り、語の一致度で順位付けする。
 # 検索範囲は自チャットと同一プロジェクト・同一所有者のリンク先に限り、
 # 他プロジェクト・他人の内容を混ぜない。owner_scope は所有者分離の
 # 判定用で、HTTP 入口から引き継がれた Scope を渡す。
@@ -17,13 +17,13 @@ def retrieve(p,db,selected,get_chat,owner_scope=None,before=None):
     with closing(db()) as c:
         rows,ids=selected(c,p,owner_scope)
         for r in rows:
-            if r['kind'] not in ('text','pdf'):continue
+            # この質問に付けた資料は、全文から選んで別に渡す（materials.py）。
+            if r['kind'] not in ('text','pdf') or r['id'] in ids:continue
             text=c.execute('SELECT extracted FROM attachments WHERE id=?',(r['id'],)).fetchone()[0]
             for i in range(0,len(text),650):
                 part=text[i:i+850];t=terms(part)
                 score=sum(min(t[k],3)*(1+math.log(1+v)) for k,v in query.items())/math.sqrt(max(1,sum(t.values())))
-                explicit=r['id'] in ids
-                if score>0 or explicit:candidates.append((score+(2 if explicit else 0),r['name'],i,part))
+                if score>0:candidates.append((score,r['name'],i,part))
         if p.chat_id:
             # Search only own chat and explicitly linked chats in the same project.
             ch=get_chat(c,p.chat_id,owner_scope);linked=[(r[0],f'別のチャット「{r[1]}」（最終更新 {str(r[2])[:10]}）') for r in c.execute('SELECT chats.id,chats.title,chats.updated FROM links JOIN chats ON chats.id=links.source WHERE target=? AND chats.project_id=? AND chats.owner_id IS ?',(p.chat_id,ch['project_id'],ch['owner_id']))]

@@ -35,6 +35,7 @@ from .ollama_servers import OllamaServers
 from .runtime import Incomplete, MODES, SYSTEM, URL
 from .schemas import Policy
 from .storage import normalize_chat_title
+from .material_tools import NAMES as MATERIAL_TOOLS, MaterialTurn, said as material_said
 from .local_rule_tools import GUIDANCE as RULE_GUIDANCE, NAMES as RULE_TOOLS, NOT_KEPT, RuleTurn, worth_keeping
 from .work_plan import NAME as PLAN_TOOL, TOOL as PLAN_DEFINITION, PlanTurn, pin as pin_plan, place as place_plan, to_write_down
 from .local_rules_api import job_rules
@@ -173,7 +174,7 @@ def install(S):
                 try:web=await S.web_sources_for(p.text)
                 except Exception as e:yield S.event('warning',text='ページ取得処理に失敗: '+(str(e) or type(e).__name__))
                 for s in web:
-                    if 'text' in s:yield S.event('stage',model='web',text='ページ取得: '+s['url']+f"（{len(s['text'])}文字）")
+                    if 'text' in s:yield S.event('stage',model='web',text='ページ取得: '+s['url']+f"（{len(s['text']):,}文字）")
                     else:yield S.event('warning',text='ページ取得失敗: '+s['url']+'（'+s['error']+'）')
             def store(text,owner,changes,used):
                 """質問と回答を会話に残し、2つの番号を返す。"""
@@ -194,10 +195,12 @@ def install(S):
                     if changes or used:S.local_rules.note(c,reply_id,changes,used)
                     c.execute("UPDATE chats SET title=CASE WHEN title='新規チャット' THEN ? ELSE title END,updated=CURRENT_TIMESTAMP WHERE id=?",(normalize_chat_title(p.text,36),p.chat_id));c.commit()
                 return mid,reply_id
-            def prepare(p,mode,context,rules):
+            # 長い資料の残りを、モデルが自分で探せるか（§130）。
+            can_search=bool(web_progress and persist and external is None and p.chat_id and (p.mode if p.mode in S.MODELS else 'qwen') in agent_cfg['models'])
+            def prepare(p,mode,context,rules,given=()):
                 """回答に渡す文・道具・案内をそろえる。次の質問の先読みでも使う（§125）。"""
                 final_model=mode if mode in S.MODELS else 'qwen';answer_history=max(0,len(context)-2)
-                messages=context;tools=[];rule_turn=plan_turn=None;agent_accepts_turn=False;warnings=[]
+                messages=context;tools=[];rule_turn=plan_turn=material_turn=None;agent_accepts_turn=False;warnings=[]
                 if mode!='cloud':
                     # チャットエージェント段階1+2（docs/設計/確定設計/チャットエージェント設計.md）:
                     # Web UI チャットの最終回答だけに読み取り系ツール＋
@@ -253,7 +256,10 @@ def install(S):
                         if own:
                             tools=list(tools or [])+own
                             messages=_with_guidance(messages,RULE_GUIDANCE if rule_turn.writable else '')
-                return final_model,messages,tools,answer_history,rule_turn,plan_turn,agent_accepts_turn,warnings
+                    if can_search and mode!='cloud':
+                        material_turn=MaterialTurn(S,p,scope,given)
+                        tools=list(tools or [])+material_turn.definitions()
+                return final_model,messages,tools,answer_history,rule_turn,plan_turn,material_turn,agent_accepts_turn,warnings
             async def read_ahead():
                 """次の質問が来る前に、変わった所を読ませておく。結果は使わない（§125）。"""
                 later=p.model_copy(update={'text':'','edit_message_id':None,'attachment_ids':[]});sizes={}
@@ -291,7 +297,7 @@ def install(S):
                         S.cloud_config()
                         if p.attachment_ids:raise ValueError('Cloud attachments are not supported; explicitly paste permitted text')
                     sizes={}
-                    build=functools.partial(asyncio.to_thread,S.build_context,p,external,generation_cap,web,scope,report=sizes,
+                    build=functools.partial(asyncio.to_thread,S.build_context,p,external,generation_cap,web,scope,report=sizes,can_search=can_search,
                                             **({'ssh_rules':ssh_rules} if ssh_rules else {}))
                     context=await build() if mode!='cloud' or policy.include_project_context else []
                     if persist and p.edit_message_id is None and sizes.get('lost'):
@@ -301,6 +307,11 @@ def install(S):
                             await S.summarize_locked(p.chat_id,scope=scope,through=sizes['lost'])
                             context=await build()
                         except Exception as e:yield S.event('warning',text='過去の会話の一部を渡せませんでした（要約に失敗）: '+str(e))
+                    for item,shown in zip(sizes.get('given') or [],sizes.get('shown') or []):
+                        # 一部だけを渡したことを黙らない。探す道具が無いときは、答えが抜けるおそれも伝える。
+                        if item.error or shown>=len(item.text):continue
+                        if can_search:yield S.event('stage',model='web',text=f'{item.name} は長いため、質問に近い{shown:,}文字から読みます')
+                        else:yield S.event('warning',text=f'{item.name} は長いため、質問に近い{shown:,}文字（全{len(item.text):,}文字）だけで答えます。ほかの所は、その言葉を入れて聞いてください。')
                     # 本人のローカルルール（§92）。どれを渡したかを、回答の控えに使う。
                     rules=[];rule_turn=None;plan_turn=None
                     if context and external is None and p.chat_id:
@@ -330,7 +341,7 @@ def install(S):
                         # 道具と案内は、工程を選ぶ前にそろえる。工程の選択と回答で、先頭から同じ文を
                         # 渡せば、モデルは会話を1回読むだけで済む（§125）。
                         history_count=max(0,len(context)-2)
-                        final_model,messages,tools,answer_history,rule_turn,plan_turn,agent_accepts_turn,warnings=prepare(p,mode,context,rules)
+                        final_model,messages,tools,answer_history,rule_turn,plan_turn,material_turn,agent_accepts_turn,warnings=prepare(p,mode,context,rules,sizes.get('given') or ())
                         for text in warnings:yield S.event('warning',text=text)
                         # T-13: auto では工程（strategy）もモデルが選ぶ。選んだ
                         # 結果を読み取れないときは、直接回答にする。固定の工程は、
@@ -551,6 +562,21 @@ def install(S):
                                                 with closing(S.db()) as c:yield S.event('notes',**S.local_rules.expand(c,scope.owner_id,rule_turn.changes,[]))
                                             result_text=json.dumps(result,ensure_ascii=False);tool_result_chars+=len(result_text)
                                             messages.append({'role':'tool','tool_name':name,'content':result_text})
+                                            continue
+                                        if material_turn is not None and name in MATERIAL_TOOLS:
+                                            urls=material_turn.to_fetch(args)
+                                            if urls:
+                                                yield S.event('stage',model='web',text='ページ取得: '+'、'.join(urls))
+                                                # 遅いサイトを待つ間、ほかの推論を止めない。
+                                                async with inference_turn.yielded():await material_turn.fetch(urls)
+                                            try:result=await LANES.run('work',name,material_turn.execute,name,args,limit=agent_cfg['tool_timeout_seconds'])
+                                            except (NoResponse,LaneBusy) as e:result={'error':str(e) or '時間内に終わりませんでした'}
+                                            yield S.event('stage',model=final_model,text=material_said(name,args,result))
+                                            tool_records.append(chat_partial.tool_record(name,result))
+                                            signature=read_signature(name,args)
+                                            result_text=read_log.text(signature,result,json.dumps(result,ensure_ascii=False));tool_result_chars+=len(result_text)
+                                            messages.append({'role':'tool','tool_name':name,'content':result_text})
+                                            read_log.remember(signature,messages[-1])
                                             continue
                                         yield S.event('tool',phase='start',name=name,text=name+' を実行中',detail=json.dumps(args,ensure_ascii=False,default=str)[:500])
                                         signature=read_signature(name,args)

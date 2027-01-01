@@ -21,6 +21,7 @@ from fastapi import HTTPException, Request
 from . import chat_versions
 from .chat_tool_loop import OMITTED, removable
 from .delegation import parse_object
+from .materials import question_of
 from .ownership import request_scope
 from .remote_ops.masking import mask_secrets
 from .textutil import estimate
@@ -361,7 +362,7 @@ def _question(messages):
         text = message.get('content') or ''
         if message.get('role') == 'user' and text != ASK \
                 and not text.startswith((_START, _KEPT)):
-            return text
+            return question_of(text)
     return ''
 
 

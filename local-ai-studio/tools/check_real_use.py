@@ -41,6 +41,18 @@ def rate_for(kind):
 '''
 SPEC = ('ログインの仕様: セッションの有効時間は45分。切れたらログイン画面へ戻す。',
         '在庫の仕様: 月末の最終営業日17時に締める。締めた後の入力は翌月分。')
+# 答えが、先頭からは渡し切れない所にある資料。
+HANDBOOK = '# 社内規程\n' + '\n'.join(
+    f'## 第{n}条 {name}\n' + (
+        '出張先で車を借りた者は、領収書と走行距離の記録を、7日以内に総務へ出す。'
+        if n == 71 else f'{name}を受けようとする者は、様式{n}に理由を書き、'
+        f'所属長の確認を受けてから、{n % 9 + 2}日以内に総務へ出す。'
+        '急ぎのときは口頭で伝え、後から書面を出す。' * 3)
+    for n, name in enumerate([
+        kind + what for kind in ('休暇', '備品', '研修', '通勤', '健康診断',
+                                 '慶弔', '会議室', '出張', '資格', '制服')
+        for what in ('の申請', 'の変更', 'の取消', 'の記録', 'の費用',
+                     'の期限', 'の例外', 'の引継ぎ', 'の点検')], 1))
 CODE = '\n'.join(
     f'def step_{i}(stock, day):\n'
     f'    value = stock.get("item_{i}", 0) + day * {i % 7}\n'
@@ -77,15 +89,22 @@ class Product(AppCopyCase):
         development.update(enabled=True, allow_source_read=True)
         development.setdefault('workspaces', {})['shop'] = str(files)
 
-    def chat(self, chat_id, text):
+    def chat(self, chat_id, text, files=()):
         reply = ''
         with self.c.stream('POST', '/api/chat', json={
-                'chat_id': chat_id, 'text': text, 'mode': 'auto'}) as r:
+                'chat_id': chat_id, 'text': text, 'mode': 'auto',
+                'attachment_ids': list(files)}) as r:
             for line in r.iter_lines():
                 event = json.loads(line) if line else {}
                 if event.get('type') == 'token':
                     reply += event.get('text') or ''
         return reply
+
+    def attach(self, chat_id, name, text):
+        r = self.c.post(f'/api/chats/{chat_id}/attachments',
+                        files={'file': (name, text.encode())})
+        r.raise_for_status()
+        return r.json()['id']
 
     def editor(self, chat_id, talk, text):
         talk.append({'role': 'user', 'content': text})
@@ -107,7 +126,8 @@ class Product(AppCopyCase):
 def scenes(product):
     """(場面, 質問, 送る処理, 答えに要る語, 呼ぶ回数の上限, 続きの質問か)。"""
     new = lambda: product.c.post('/api/chats', json={}).json()['id']
-    chat, editor, talk = new(), new(), []
+    chat, editor, talk, reader = new(), new(), [], new()
+    handbook = product.attach(reader, '社内規程.md', HANDBOOK)
     for text in SPEC:
         connection = product.m.db()
         connection.execute('INSERT INTO messages(chat_id,role,content) '
@@ -122,6 +142,13 @@ def scenes(product):
             'ソースを読んで、値と、それを決めているファイル名を答えて'),
          ('0.08|8%|8％|8 %', 'rates.py'), 8, False),
         ('チャット', '一言だけ送る', ask('OK'), (), 2, True),
+        ('資料', '長い資料の後ろを聞く', lambda: product.chat(
+            reader, '出張先で車を借りたとき、後で出すものは何？ 条の番号も教えて',
+            [handbook]), ('走行距離', '71'), 6, False),
+        ('資料', '書いていないことを聞く', lambda: product.chat(
+            reader, '同じ資料に、在宅勤務の手当の金額は書いてある？'),
+         ('書かれていません|書かれていない|書いてありません|書いていない|'
+          '記載されていません|記載がありません|記載はありません|ありません',), 8, False),
         ('VS Code', 'コードを貼って聞く', edit(
             'このコードの step_3 は何を返す？1文で。\n```python\n' + CODE + '```'),
          ('0',), 1, False),
@@ -151,7 +178,7 @@ def judge(reply, calls, words, limit, follow, first_read):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--scene', help='この場面だけ（チャット・VS Code・委任）')
+    parser.add_argument('--scene', help='この場面だけ（チャット・資料・VS Code・委任）')
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
     product, failed, first_read = Product(), 0, 0

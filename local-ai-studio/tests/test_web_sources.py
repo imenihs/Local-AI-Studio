@@ -4,7 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 import httpx
 from fastapi.testclient import TestClient
-from studio import web_sources as w
+from studio import materials, web_sources as w
 
 PUBLIC = '93.184.216.34'
 DNS = {'public.example': PUBLIC, 'internal.example': '10.0.0.5', 'localhost': '127.0.0.1', '127.0.0.1': '127.0.0.1'}
@@ -63,7 +63,7 @@ class TestWebSources(unittest.TestCase):
             200, headers={'content-type': 'text/html; charset=utf-8'}, content=html.encode())
         s = run(w.source_for('https://public.example/page'))
         self.assertEqual(s['url'], 'https://public.example/page')
-        self.assertEqual(s['text'], 'T\n見出し\n本文 です')
+        self.assertEqual(s['text'], 'T\n# 見出し\n本文 です')
         self.assertEqual(self.requests[0].url.host, PUBLIC)
         self.assertEqual(self.requests[0].extensions['sni_hostname'], 'public.example')
 
@@ -155,7 +155,7 @@ class TestWebSources(unittest.TestCase):
         self.assertEqual(len(sources), w.MAX_URLS + 1)
         self.assertEqual(len(self.requests), w.MAX_URLS)
         self.assertIn('未取得', sources[-1]['error'])
-        section = w.sources_section(sources)
+        section, _ = materials.section(materials.from_sources(sources), 'まとめて', 4000, True)
         self.assertIn('[W1] https://public.example/t?0\nテキスト', section)
         self.assertIn('内容は不明として扱う', section)
 
@@ -206,10 +206,13 @@ class TestWebChatWiring(AppCopyCase):
         self.assertIn('"type": "done"', r.text)
         self.assertIn('ページ取得: https://public.example/p', r.text)
         self.assertIn('ページ取得失敗: https://down.example/', r.text)
-        system = self.seen[-1][0]['content']
-        self.assertIn('【Webページ取得結果', system)
-        self.assertIn('PAGE_BODY_MARK', system)
-        self.assertIn('取得失敗: HTTP 403', system)
+        # 本文は質問の前に付ける。指示文に入れると、会話を全部読み直す（§130）。
+        system, asked = self.seen[-1][0]['content'], self.seen[-1][-1]['content']
+        self.assertNotIn('PAGE_BODY_MARK', system)
+        self.assertTrue(asked.startswith(materials.HEAD))
+        self.assertIn('PAGE_BODY_MARK', asked)
+        self.assertIn('取得失敗: HTTP 403', asked)
+        self.assertTrue(asked.endswith(materials.QUESTION + 'https://public.example/p を要約して'))
         # The stored user message stays as typed; page text is not persisted.
         self.assertEqual(self.c.get(f'/api/chats/{chat}').json()[0]['content'], 'https://public.example/p を要約して')
 
@@ -221,7 +224,7 @@ class TestWebChatWiring(AppCopyCase):
         chat = self.c.post('/api/chats', json={}).json()['id']
         self.c.post('/api/chat', json={'chat_id': chat, 'text': 'https://public.example/p', 'mode': 'normal'}).raise_for_status()
         self.assertEqual(self.fetched, [])
-        self.assertNotIn('Webページ取得結果', self.seen[-1][0]['content'])
+        self.assertEqual(self.seen[-1][-1]['content'], 'https://public.example/p')
 
 
 
