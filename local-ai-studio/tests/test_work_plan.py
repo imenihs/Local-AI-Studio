@@ -260,6 +260,25 @@ class KeptLinesTest(unittest.TestCase):
         self.assertEqual(kept.count('│'), 3)
         self.assertNotIn('省いた', kept)
 
+    def test_lines_with_the_words_of_the_question_are_never_dropped(self):
+        question = {'role': 'user', 'content': '表に問い合わせ先も書いて。無いものは無いと'}
+        messages = [question] + read(
+            'a.py', 'X = 1', '# 問い合わせ先: 佐藤', '# 書いていないもの',
+        ) + read('b.py', *['# 問い合わせ先 %d番' % n for n in range(9)])
+        messages.append({'role': 'user', 'content': work_plan.ASK})
+        self.assertEqual(self.keep(messages, ('a.py', 1, 1)),
+                         '■ a.py\n1│X = 1\n2│# 問い合わせ先: 佐藤')
+        self.assertEqual(work_plan.excerpts(messages, None),
+                         '■ a.py\n2│# 問い合わせ先: 佐藤')
+
+    def test_search_hits_with_the_words_are_left_to_the_model(self):
+        messages = [{'role': 'user', 'content': '問い合わせ先は？'},
+                    {'role': 'tool', 'content': json.dumps({'matches': [
+                        {'path': 'a.py', 'line': 3,
+                         'excerpt': '問い合わせ先'}]})}]
+        self.assertEqual(work_plan.excerpts(messages, []), '')
+        self.assertIn('3│', self.keep(messages, ('a.py', 3, 3)))
+
     def test_short_results_stay_after_writing_down(self):
         messages = read('files', 'a.py b.py') + read(
             'a.py', *['長い本文' * 20] * 60) + read('b.py', 'y')

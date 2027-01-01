@@ -246,6 +246,7 @@ _BRANCH = re.compile(r'\W*(else|elif|elseif|except|catch|finally)\b')
 _WORD = re.compile(r'"[^"]*"|\'[^\']*\'|\d+(?:\.\d+)?|[A-Z]?[a-z]+'
                    r'|[A-Z]+(?![a-z])|[^\W\d_a-zA-Z]+|[^\w\s]|_')
 SAME_SHAPE = 8     # これより多いのは、候補でなく一覧や決まり文句（§120）
+ASKED_CHARS = 4    # 質問と行の言葉が、この字数以上同じなら足す
 KEPT_CHARS = 8000  # 残す原文の合計。ツール結果1件分と同じ
 _KEPT = '\n<<残した原文>>\n'
 
@@ -271,8 +272,11 @@ def _kept_before(messages):
     return kept
 
 
-def _seen_lines(messages):
-    """ツールの結果としてモデルに渡した原文。{ファイル: {行番号: 本文}}。"""
+def _seen_lines(messages, hits=True):
+    """ツールの結果としてモデルに渡した原文。{ファイル: {行番号: 本文}}。
+
+    hits を外すと、検索で当たっただけの行を除く。
+    """
     seen = {}
     for message in messages:
         text = message.get('content') or ''
@@ -293,7 +297,8 @@ def _seen_lines(messages):
         for name, body in read:
             if isinstance(name, str) and isinstance(body, str):
                 seen.setdefault(name, {}).update(_numbered(body))
-        for hit in (result.get('matches') or []) + (data.get('matches') or []):
+        found = (result.get('matches') or []) + (data.get('matches') or [])
+        for hit in found if hits else []:
             if isinstance(hit, dict) and type(hit.get('line')) is int:
                 # 検索の抜粋は行の一部のことがある。読んだ本文を優先する。
                 seen.setdefault(hit.get('path'), {}).setdefault(
@@ -350,15 +355,53 @@ def _with_same_shape(lines, chosen):
     return numbers
 
 
+def _question(messages):
+    """いま答えている質問の文。"""
+    for message in reversed(messages):
+        text = message.get('content') or ''
+        if message.get('role') == 'user' and text != ASK \
+                and not text.startswith((_START, _KEPT)):
+            return text
+    return ''
+
+
+def _shared(question, line):
+    """質問と行に共通する言葉。ひらがなだけの「ていない」などは数えない。"""
+    at = 0
+    while at < len(line):
+        end = at
+        while end < len(line) and line[at:end + 1] in question:
+            end += 1
+        word = line[at:end].strip()
+        if len(word) >= ASKED_CHARS and re.search(r'[^\W\d_ぁ-ん]', word):
+            yield word
+        at = max(end, at + 1)
+
+
+def _asked_lines(question, lines):
+    """質問の言葉がそのまま出ている行。
+
+    「問い合わせ先も教えて」と頼まれたのに、その行をどのファイルからも挙げない
+    ことがある。何行にも出る言葉は、行を選ぶ手がかりにならないので使わない。
+    """
+    words = {w for text in lines.values() for w in _shared(question, text)}
+    found = ([n for n, text in lines.items() if w in text] for w in words)
+    return {n for hits in found if len(hits) <= SAME_SHAPE for n in hits}
+
+
 def excerpts(messages, keep):
     """残す行の原文。渡していない行は、選ばれても出さない（§120）。
 
     モデルの言葉で書き残すと、間違えた解釈が事実として残る。前に残した行は、
     選び直させずに残す。選び直すたびに、要る行が落ちていく。
     """
-    kept = _choose(messages, keep, _with_same_shape)
+    question = _question(messages)
+    asked = [{'file': name, 'lines': sorted(_asked_lines(question, lines))}
+             for name, lines in _seen_lines(messages, hits=False).items()]
+    kept = _choose(messages, asked + (keep if isinstance(keep, list) else []),
+                   _with_same_shape)
     if _size(kept) > KEPT_CHARS:
-        # 入り切らないなら、足した候補より、モデルが選んだ行を優先する。
+        # 入り切らないなら、足した行より、モデルが選んだ行を優先する。
         kept = _choose(messages, keep, lambda lines, chosen: chosen)
     return _fitted(kept)
 
