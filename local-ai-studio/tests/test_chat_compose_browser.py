@@ -75,7 +75,9 @@ class ComposeInTheBrowserTest(AppCopyCase):
                         Path(self.tmp.name) / 'static')
 
         async def infer(h, model, messages, stream=False, **extra):
-            asked = [m['content'] for m in messages if m['role'] == 'user']
+            # 資料は質問の前に付く（§130）。ここでは、質問だけを見る。
+            asked = [m['content'].split('【質問】\n')[-1]
+                     for m in messages if m['role'] == 'user']
             if '失敗して' in asked[-1]:
                 raise RuntimeError('落ちた')
             await asyncio.sleep(0.3)

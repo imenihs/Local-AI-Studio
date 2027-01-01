@@ -20,7 +20,7 @@ class ChatUxTest(unittest.TestCase):
         history = self.js
         self.assertIn("function updateSendButton()", history)
         self.assertIn(
-            "send.disabled=busy||uploading||importingChat||loadingHistory||deletingProject||empty", history)
+            "send.disabled=sendBlocked()||uploading||importingChat||loadingHistory||deletingProject||empty", history)
         self.assertIn("$('input').oninput=()=>{saveDraft();updateSendButton()}",
                       history)
         # 直接 disabled を戻す経路が残ると空送信・生成中送信が復活する。
@@ -516,13 +516,13 @@ class ChatUxTest(unittest.TestCase):
         handlers = self.js
         for marker in ("if(importingChat){alert('チャットを読み込み中は添付できません。",
                        "if(loadingHistory){alert('履歴を読み込み中は添付できません。",
-                       "b.disabled=busy||uploading||importingChat||loadingHistory||deletingProject;",
-                       "if(!busy&&!uploading&&!importingChat&&!loadingHistory&&!deletingProject)"
+                       "b.disabled=sendBlocked()||uploading||importingChat||loadingHistory||deletingProject;",
+                       "if(!sendBlocked()&&!uploading&&!importingChat&&!loadingHistory&&!deletingProject)"
                        "$('fileInput').click()",
-                       "dropEffect=(busy||uploading||importingChat||loadingHistory||deletingProject)"):
+                       "dropEffect=(sendBlocked()||uploading||importingChat||loadingHistory||deletingProject)"):
             self.assertIn(marker, handlers)
         history = self.js
-        for marker in ("attach.disabled=busy||uploading||importingChat||loadingHistory||deletingProject;",
+        for marker in ("attach.disabled=sendBlocked()||uploading||importingChat||loadingHistory||deletingProject;",
                        "document.querySelectorAll('#chips button')"):
             self.assertIn(marker, history)
 
@@ -686,7 +686,7 @@ class ChatUxTest(unittest.TestCase):
             'id="deleteProject" disabled title="未分類は削除できません。'
             'プロジェクトを選んでください"', self.html)
         history = self.js
-        for marker in ("attach.title=busy?'生成中は添付できません'",
+        for marker in ("attach.title=sendBlocked()?'生成中は添付できません'",
                        "deletingProject?'プロジェクトを削除中です'"
                        ":'ファイルを添付'"):
             self.assertIn(marker, history)

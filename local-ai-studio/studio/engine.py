@@ -21,7 +21,7 @@ from contextlib import closing
 import httpx
 from fastapi import HTTPException
 
-from . import chat_card_claim as card_claim, chat_partial, chat_ssh_tools, chat_versions
+from . import chat_card_claim as card_claim, chat_partial, chat_steer, chat_ssh_tools, chat_versions
 from .chat_agent import SYSTEM_GUIDANCE, chat_agent_config, parse_tool_call
 from .chat_records import RecordGuard
 from .chat_tool_loop import InferenceTurn, ReadLog, make_room, moves_by_itself, read_signature, should_wait, watch
@@ -110,7 +110,9 @@ def install(S):
     install_inference(S)    # チャット生成の本体。Web 取得→文脈構築→モード振り分け（auto 分類／detail・review・code の専門分担）→最終回答→保存。
     # 異常時は error イベントで通知し、CancelledError だけは握りつぶさず伝播させる（停止操作を効かせるため）。
     # 保存は回答完成後。途中で終わったときは、その旨を付けて残す。
-    async def run_engine(p, external=None, persist=True, generation_cap=None, web_progress=False, scope=None):
+    async def run_engine(p, external=None, persist=True, generation_cap=None, web_progress=False, scope=None, steer=None, carried=None):
+            # いつ区切ってよいか（§132）。画面のチャット以外では、区切る頼みは来ない。
+            steer=steer or chat_steer.Steer()
             selected_connection=getattr(p,'development_connection',None)
             connection=selected_connection.model_dump() if selected_connection is not None else None
             # SSHもエージェントも、先にルートの指示書を読む（§120・実行能力設計 §131）。
@@ -198,6 +200,7 @@ def install(S):
                     reply_id=c.execute('INSERT INTO messages(chat_id,role,content) VALUES (?,?,?)',(p.chat_id,'assistant',text)).lastrowid
                     if changes or used:S.local_rules.note(c,reply_id,changes,used)
                     c.execute("UPDATE chats SET title=CASE WHEN title='新規チャット' THEN ? ELSE title END,updated=CURRENT_TIMESTAMP WHERE id=?",(normalize_chat_title(p.text,36),p.chat_id));c.commit()
+                steer.saved={'user_id':mid,'assistant_id':reply_id,**replaced}
                 return mid,reply_id
             # 長い資料の残りを、モデルが自分で探せるか（§130）。
             can_search=bool(web_progress and persist and external is None and p.chat_id and (p.mode if p.mode in S.MODELS else 'qwen') in agent_cfg['models'])
@@ -284,6 +287,7 @@ def install(S):
             replaced={'replaced':p.edit_message_id} if p.edit_message_id is not None else {}
             async with InferenceTurn(S.lock) as inference_turn:
                 answer='';mode=p.mode;finish='stop';mid=None;chat_owner=_UNREAD;rule_turn=None;running=None
+                messages=limit_note=None;round_content='';holding=False
                 try:
                     # 入口の再確認。chat_id を受ける全経路（Web UI／
                     # OpenAI互換／タスク／IDEチームモード）がここを通る。
@@ -304,7 +308,7 @@ def install(S):
                     build=functools.partial(asyncio.to_thread,S.build_context,p,external,generation_cap,web,scope,report=sizes,can_search=can_search,
                                             **({'ssh_rules':ssh_rules} if ssh_rules else {}))
                     context=await build() if mode!='cloud' or policy.include_project_context else []
-                    if persist and p.edit_message_id is None and sizes.get('lost'):
+                    if persist and p.edit_message_id is None and sizes.get('lost') and not carried:
                         # 本文が入り切らない分だけは、答える前に要約する。黙って落とさない（§125）。
                         try:
                             yield S.event('stage',model='qwen',text='入り切らない過去の会話を要約中')
@@ -347,6 +351,10 @@ def install(S):
                         history_count=max(0,len(context)-2)
                         final_model,messages,tools,answer_history,rule_turn,plan_turn,material_turn,agent_accepts_turn,warnings=prepare(p,mode,context,rules,sizes.get('given') or ())
                         for text in warnings:yield S.event('warning',text=text)
+                        # 途中で足された言葉には、前の回答に渡していた会話の続きから答える（§132）。
+                        spare=None
+                        if carried:spare,messages=messages,carried+[context[-1]];answer_history=len(messages)-2
+                        steer.release()
                         # T-13: auto では工程（strategy）もモデルが選ぶ。選んだ
                         # 結果を読み取れないときは、直接回答にする。固定の工程は、
                         # 正解が増えずに5〜8倍かかる（自律作業設計 §8.1）。
@@ -358,7 +366,8 @@ def install(S):
                             # 文脈の大きさも回答に合わせる。小さく載せると、回答の前に載せ直しになる。
                             try:sized=_short_plan(S.policy_for('qwen',asked,'answer',policy,0,tools or None,generation_cap))
                             except ValueError:sized=None
-                            try:route=await S.complete(h,'qwen',asked,stage='route',request=policy,resolved_plan=sized,format={'type':'object','properties':{'mode':{'type':'string','enum':['normal','detail','review','code']},'strategy':{'type':'string','enum':['direct','plan_only','specialist_only','fixed']}},'required':['mode']},**({'tools':tools} if tools else {}))
+                            # 引き継いだ会話が長すぎるときは、工程を選ばせず、回答の所で減らす。
+                            try:route='' if sized is None and carried else await S.complete(h,'qwen',asked,stage='route',request=policy,resolved_plan=sized,format={'type':'object','properties':{'mode':{'type':'string','enum':['normal','detail','review','code']},'strategy':{'type':'string','enum':['direct','plan_only','specialist_only','fixed']}},'required':['mode']},**({'tools':tools} if tools else {}))
                             except Incomplete:route=''
                             try:
                                 parsed_route=json.loads(route);mode=parsed_route['mode']
@@ -441,7 +450,8 @@ def install(S):
                                 use_tools=[] if exhausted else tools
                                 if exhausted and not budget_note_added:
                                     budget_note_added=True
-                                    messages.append({'role':'user','content':exhausted+'。これまでの結果で最終回答を作り、未確認事項は未確認と明記してください。'})
+                                    limit_note={'role':'user','content':exhausted+'。これまでの結果で最終回答を作り、未確認事項は未確認と明記してください。'}
+                                    messages.append(limit_note)
                                     yield S.event('warning',text=exhausted+'。ツールなしで最終回答を生成します。')
                                 round_content='';round_thought='';round_calls=[];seen_calls=set();guard=RecordGuard()
                                 try:
@@ -495,6 +505,11 @@ def install(S):
                                             yield S.event('warning',text='文脈の容量に合わせて、古いツール結果を省略しながら続けます。')
                                         round_no-=1
                                         continue
+                                    if budget_error and not round_content and spare and not tool_calls_done:
+                                        # 引き継いだ会話が入らない。保存した会話から作り直す（§132）。
+                                        messages,spare=spare,None
+                                        round_no-=1
+                                        continue
                                     if budget_error and not round_content and final_policy.thinking is not False:
                                         # 思考の分の場所取りより、道具と、読んだ結果を残す（§117）。
                                         final_policy=final_policy.model_copy(update={'thinking':False,'thinking_budget':0})
@@ -535,7 +550,10 @@ def install(S):
                                 # 道具を呼ぶ前の思考も、この回答の間だけ渡し返す。無いと、gemma が
                                 # 空の思考を繰り返し、上限まで返事が出なくなる（§117）。
                                 messages=messages+[{'role':'assistant','content':round_content,**({'thinking':round_thought} if round_thought.strip() else {}),'tool_calls':calls}]
+                                round_content=''
                                 for call in calls:
+                                    # 区切るのは、道具を1回動かし終えるごと（§132）。
+                                    steer.release();steer.hold()
                                     tool_calls_done+=1
                                     signature=None;waited=0
                                     try:
@@ -609,6 +627,7 @@ def install(S):
                                             # 待つ。人の決定を待つものは、短く待って返す（§98）。
                                             free=agent_cfg['wait_seconds']-idle if moves_by_itself(result) else 0
                                             limit=free if free>0 else min(agent_cfg['tool_timeout_seconds'],budget_left)
+                                            steer.release()  # 完成を待つ間は、すぐに区切れる
                                             async with inference_turn.yielded():
                                                 changed=False
                                                 while not changed and waited<limit:
@@ -616,6 +635,7 @@ def install(S):
                                                     yield S.event('stage',model=final_model,text=name+' の変化を待っています'+(f'（{round(waited)}秒）' if waited else ''))
                                                     result,changed=await watch(read_log,signature,result,read,min(agent_cfg['tool_timeout_seconds'],limit-waited))
                                                     waited=time.monotonic()-wait_started
+                                            steer.hold()
                                             # 順番が戻るまでの時間も、待ちに含める。
                                             if free>0:idle+=time.monotonic()-wait_started
                                     result=read_log.versioned(result)
@@ -630,6 +650,7 @@ def install(S):
                                     tool_result_chars+=len(result_text)
                                     messages.append({'role':'tool','tool_name':name,'content':result_text})
                                     read_log.remember(signature,messages[-1])
+                                steer.release()
                             written=answer.removeprefix(review_note).strip()
                             if staged_web and (partial or not written) and (written or plan or review):
                                 # Never repeat a tool action, expose hidden thinking, or mark drafts as reviewed.
@@ -648,6 +669,7 @@ def install(S):
                                 footer=chat_partial.footer(tool_records)
                                 answer+=footer;yield S.event('token',text=footer)
                         if not answer.strip() and finish!='length':raise RuntimeError('モデルの回答が空です')
+                    steer.hold()  # できあがった回答は、残し終えてから次へ渡す
                     changes=rule_turn.changes if rule_turn else []
                     used=S.local_rules.used_chats(scope.owner_id,p.chat_id,rules,rule_turn.opened if rule_turn else [],answer) if rules else []
                     if finish=='length':yield S.event('warning',text='生成上限に到達しました。回答は途中までです。')
@@ -661,9 +683,11 @@ def install(S):
                     yield S.event('done',finish_reason=finish,**message_ids)
                 except (asyncio.CancelledError,Exception) as e:
                     # 途中で終わっても、始めた操作と読めた分を会話に残す（§118）。
+                    steer.hold()
                     stopped=isinstance(e,asyncio.CancelledError)
+                    if stopped and steer.requested and messages and mode!='cloud':steer.carry=chat_steer.carry_over(messages,'' if holding else round_content,limit_note)
                     if persist and chat_owner is not _UNREAD and mid is None and (stopped or answer.strip() or tool_records or running):
-                        rest=chat_partial.unfinished(answer,tool_records,running,chat_partial.STOPPED if stopped else chat_partial.FAILED)
+                        rest=chat_partial.unfinished(answer,tool_records,running,chat_partial.FAILED if not stopped else chat_partial.INTERRUPTED if steer.requested else chat_partial.STOPPED)
                         try:mid,reply_id=store(answer+rest,chat_owner,rule_turn.changes if rule_turn else [],[])
                         except Exception:pass  # 残せなくても、元の理由の方を伝える
                         else:

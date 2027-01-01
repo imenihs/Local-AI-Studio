@@ -9,6 +9,7 @@ from .jobs.store import status_text
 
 STOPPED = '【停止：回答は途中まで】'
 FAILED = '【エラー：回答は途中まで】'
+INTERRUPTED = '【中断：回答は途中まで】'
 
 
 # 始めた後に、結果が失敗と分かる状態。

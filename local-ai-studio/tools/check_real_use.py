@@ -13,11 +13,14 @@
 import argparse
 import json
 import sys
+import threading
 import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
+import httpx  # noqa: E402
+
 from tests.test_web_sources import AppCopyCase  # noqa: E402
 
 # 続きの質問で読む時間の上限。最初の質問で読んだ時間に対する割合。
@@ -89,6 +92,15 @@ class Product(AppCopyCase):
         development.update(enabled=True, allow_source_read=True)
         development.setdefault('workspaces', {})['shop'] = str(files)
 
+    def forget(self):
+        """前に動かしたときの文を、モデルから消す。
+
+        残っていると最初の質問が短く読め、続きの読み直しと比べられない。
+        """
+        httpx.post(self.m.S.SERVERS.url_for('qwen') + '/api/generate', json={
+            'model': self.m.S.MODELS['qwen'], 'keep_alive': 0},
+            timeout=60).raise_for_status()
+
     def chat(self, chat_id, text, files=()):
         reply = ''
         with self.c.stream('POST', '/api/chat', json={
@@ -98,6 +110,33 @@ class Product(AppCopyCase):
                 event = json.loads(line) if line else {}
                 if event.get('type') == 'token':
                     reply += event.get('text') or ''
+        return reply
+
+    def steer(self, chat_id, text, kind, more):
+        """回答の途中で言葉を足し、続きの回答を返す（チャットエージェント設計 §132）。"""
+        first = threading.Thread(target=lambda: self.c.post('/api/chat', json={
+            'chat_id': chat_id, 'text': text, 'mode': 'auto'}))
+        first.start()
+        runs, reply = self.m.S.CHAT_RUNS, ''
+        while first.is_alive():
+            run = runs.active_for(chat_id)
+            if run and any(json.loads(e)['type'] == 'token' if kind == 'token'
+                           else json.loads(e).get('phase') == 'ok'
+                           for e in list(run.events)):
+                break
+            time.sleep(.05)
+        else:
+            raise RuntimeError('足す前に、回答が終わった')
+        self.calls.clear()
+        r = self.c.post('/api/chat', json={
+            'chat_id': chat_id, 'text': more, 'mode': 'auto',
+            'interrupt_run_id': run.id})
+        first.join()
+        r.raise_for_status()
+        for line in r.text.splitlines():
+            event = json.loads(line)
+            if event['type'] == 'token':
+                reply += event['text']
         return reply
 
     def attach(self, chat_id, name, text):
@@ -142,6 +181,14 @@ def scenes(product):
             'ソースを読んで、値と、それを決めているファイル名を答えて'),
          ('0.08|8%|8％|8 %', 'rates.py'), 8, False),
         ('チャット', '一言だけ送る', ask('OK'), (), 2, True),
+        ('途中で足す', '書いている途中で向きを変える', lambda: product.steer(
+            chat, 'Pythonでファイルを1行ずつ読む書き方を、例つきで説明して',
+            'token', 'ごめん、PythonじゃなくてPowerShellで'),
+         ('Get-Content|StreamReader|ReadLines',), 2, True),
+        ('途中で足す', '調べている途中で頼みを足す', lambda: product.steer(
+            new(), '登録済みの shop で、食品の税率はいくつ？ソースを読んで答えて',
+            'tool', 'あと、食品以外の税率も'),
+         ('0.08|8%|8％|8 %', '0.10|0.1|10%|10％|10 %'), 6, False),
         ('資料', '長い資料の後ろを聞く', lambda: product.chat(
             reader, '出張先で車を借りたとき、後で出すものは何？ 条の番号も教えて',
             [handbook]), ('走行距離', '71'), 6, False),
@@ -181,12 +228,13 @@ def judge(reply, calls, words, limit, follow, first_read):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--scene', help='この場面だけ（チャット・資料・VS Code・委任）')
+    parser.add_argument('--scene', help='この場面だけ（チャット・途中で足す・資料・VS Code・委任）')
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
     product, failed, first_read = Product(), 0, 0
     product.setUp()
     try:
+        product.forget()
         for scene, name, send, words, limit, follow in scenes(product):
             if args.scene and scene != args.scene:
                 continue
@@ -200,7 +248,6 @@ def main():
                 bad = judge(reply, product.calls, words, limit, follow, first_read)
             seconds, calls = time.monotonic() - started, list(product.calls)
             if not follow:
-                # 前の場面の文が残っていると短く出るので、読んだ量からも見積もる。
                 first_read = max((c['read'] for c in calls), default=0)
             failed += bool(bad)
             print(f'{"不合格" if bad else "合格"} {scene} {name}: {seconds:.1f}秒、'

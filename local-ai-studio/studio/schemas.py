@@ -37,6 +37,8 @@ class Chat(BaseModel):
     development_connection: DevelopmentConnection | None = None
     # 送った質問を直すとき、その質問の番号（§119）。
     edit_message_id: int | None = Field(default=None, ge=1)
+    # 回答の途中で言葉を足すとき、区切る回答の番号（§132）。
+    interrupt_run_id: str | None = Field(default=None, max_length=64)
 
 
 class Project(BaseModel):

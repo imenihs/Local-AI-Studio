@@ -3,8 +3,8 @@
 // 全ファイルでトップレベルの宣言（const/let/関数）を共有するため、defer/async は付けない。
 // 添付チップの表示と取り外し。送信対象は attached のみ。圧縮行には添付・ファイル一覧・要約・IDE 連携のハンドラが続く。
 // 切り捨て（抽出上限到達）はチップ名とtitleで明示し、全内容が渡ったと誤解させない。
-function drawChips(){$('chips').replaceChildren();for(let f of attached){let chip=document.createElement('span');chip.className='chip';chip.textContent=f.name+(f.possibly_truncated?'（先頭のみ抽出）':'');if(f.indexed_chars!=null)chip.title=f.indexed_chars+'文字を抽出'+(f.possibly_truncated?'（上限のため先頭のみ）':'');let b=document.createElement('button');b.type='button';b.textContent='×';b.ariaLabel='添付「'+f.name+'」を送信対象から外す';b.title=b.ariaLabel;b.disabled=busy||uploading||importingChat||loadingHistory||deletingProject;b.title=b.disabled?chipRemoveReason():b.ariaLabel;b.onclick=()=>{if(busy||uploading||importingChat||loadingHistory||deletingProject)return;attached=attached.filter(x=>x.id!==f.id);drawChips()};chip.append(b);$('chips').append(chip)}}
-$('attach').onclick=()=>{if(!busy&&!uploading&&!importingChat&&!loadingHistory&&!deletingProject)$('fileInput').click()};
+function drawChips(){$('chips').replaceChildren();for(let f of attached){let chip=document.createElement('span');chip.className='chip';chip.textContent=f.name+(f.possibly_truncated?'（先頭のみ抽出）':'');if(f.indexed_chars!=null)chip.title=f.indexed_chars+'文字を抽出'+(f.possibly_truncated?'（上限のため先頭のみ）':'');let b=document.createElement('button');b.type='button';b.textContent='×';b.ariaLabel='添付「'+f.name+'」を送信対象から外す';b.title=b.ariaLabel;b.disabled=sendBlocked()||uploading||importingChat||loadingHistory||deletingProject;b.title=b.disabled?chipRemoveReason():b.ariaLabel;b.onclick=()=>{if(busy||uploading||importingChat||loadingHistory||deletingProject)return;attached=attached.filter(x=>x.id!==f.id);drawChips()};chip.append(b);$('chips').append(chip)}}
+$('attach').onclick=()=>{if(!sendBlocked()&&!uploading&&!importingChat&&!loadingHistory&&!deletingProject)$('fileInput').click()};
 // 添付経路はファイル選択・Ctrl+V貼り付け・ドラッグ&ドロップで共通化する。
 // 対応画像はサーバ抽出（studio/documents.py）と同じ PNG/JPEG/WebP のみ。
 // DOMに触らない純粋関数。テストで切り出して実行する。
@@ -49,7 +49,7 @@ function validAttachment(x){return !!x&&typeof x==='object'&&x.id!=null&&typeof 
 // 結果は成功件数と失敗理由一覧でまとめて知らせる（上限の数値を文言に含める）。
 async function attachFiles(files,options={}){
   if(!files.length)return;
-  if(busy||uploading){alert('生成中または添付中は追加できません。完了してから添付してください。');return}
+  if(sendBlocked()||uploading){alert('生成中または添付中は追加できません。完了してから添付してください。');return}
   // 読み込み・履歴読込の完了時に表示チャットが切り替わるため、その間に
   // 添付を始めると旧チャットへ上げたファイルが新チャットの送信対象に
   // 混ざる。完了してから添付してもらう（タスクAK）。
@@ -119,7 +119,7 @@ chatMain.addEventListener('dragenter',e=>{
 });
 chatMain.addEventListener('dragover',e=>{
   if(!hasDraggedFiles(e.dataTransfer))return;
-  e.preventDefault();e.dataTransfer.dropEffect=(busy||uploading||importingChat||loadingHistory||deletingProject)?'none':'copy';dropOverlay.style.display='flex';
+  e.preventDefault();e.dataTransfer.dropEffect=(sendBlocked()||uploading||importingChat||loadingHistory||deletingProject)?'none':'copy';dropOverlay.style.display='flex';
 });
 chatMain.addEventListener('dragleave',e=>{
   if(!hasDraggedFiles(e.dataTransfer))return;

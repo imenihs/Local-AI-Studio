@@ -20,7 +20,7 @@ import httpx
 from fastapi import HTTPException, Request
 from fastapi.responses import FileResponse, Response, StreamingResponse
 
-from . import chat_versions
+from . import chat_steer, chat_versions
 from .capability_registry import require_operation_switch
 from .chat_runs import ChatRuns
 from .chat_transfer import (TransferError, build_export,
@@ -455,17 +455,32 @@ def install(S):
                     agent.validate_connection(scope, connection)
                 except ValueError as exc:
                     raise HTTPException(403, str(exc)) from None
-        if S.CHAT_RUNS.active_for(p.chat_id):
+        active, before = S.CHAT_RUNS.active_for(p.chat_id), None
+        if p.interrupt_run_id:
+            before = S.CHAT_RUNS.get(p.interrupt_run_id)
+            if before is not None and (before.chat_id != p.chat_id
+                                       or not scope.can_access_run(before)):
+                raise HTTPException(404, 'Run not found')
+        if active and active is not before:
             raise HTTPException(
                 409, 'このチャットはまだ回答を生成中です。'
+                     '完了を待つか停止してください。')
+        if active and ('cloud' in (p.mode, active.mode)
+                       or p.edit_message_id is not None):
+            raise HTTPException(
+                409, '今の回答には、途中で言葉を足せません。'
                      '完了を待つか停止してください。')
         approvals = getattr(getattr(S, 'dev_jobs', None), 'approvals', None)
         if p.edit_message_id is not None and approvals is not None:
             # 直す前の質問の頼みを、後から承認させない（§119）。
             approvals.withdraw(p.chat_id, '質問を直したため取り下げました')
+        steer = chat_steer.Steer()
         run = S.CHAT_RUNS.start(
-            p.chat_id, p.text, S.run_engine(p, web_progress=True, scope=scope),
-            owner_id=row['owner_id'], starter_id=scope.owner_id)
+            p.chat_id, p.text, chat_steer.answer(S, p, scope, steer, before),
+            owner_id=row['owner_id'], starter_id=scope.owner_id,
+            steer=steer, mode=p.mode)
+        if active:
+            active.steer.request()
         return StreamingResponse(
             S.CHAT_RUNS.follow(run), media_type='application/x-ndjson',
             headers={'X-Accel-Buffering': 'no'})

@@ -13,6 +13,8 @@ import json
 import time
 import uuid
 
+from .chat_steer import Steer
+
 KEEP_SECONDS = 900  # finished runs stay replayable this long (the answer is in the DB anyway)
 
 
@@ -22,7 +24,8 @@ def _line(kind, **kw):
 
 # 1回分の生成。イベント行を順序どおり保持し、Conditionで購読者へ新着を通知する。
 class ChatRun:
-    def __init__(self, chat_id, text, owner_id=None, starter_id=None):
+    def __init__(self, chat_id, text, owner_id=None, starter_id=None,
+                 steer=None, mode=None):
         self.id = uuid.uuid4().hex
         self.chat_id = chat_id
         self.text = text
@@ -30,6 +33,8 @@ class ChatRun:
         # 所有者（と admin／共有資格）だけ。判定は ownership.Scope 側。
         self.owner_id = owner_id
         self.starter_id = starter_id
+        self.steer = steer or Steer()
+        self.mode = mode
         self.created = time.time()
         self.finished = None
         self.events = []
@@ -37,7 +42,7 @@ class ChatRun:
         self.task = None
 
     def info(self):
-        return {'id': self.id, 'chat_id': self.chat_id, 'text': self.text, 'created': self.created,
+        return {'id': self.id, 'chat_id': self.chat_id, 'text': self.text, 'mode': self.mode, 'created': self.created,
                 'done': self.finished is not None}
 
     def kept(self):
@@ -60,20 +65,23 @@ class ChatRuns:
             del self.runs[run_id]
 
     def active_for(self, chat_id):
-        return next((r for r in self.runs.values() if r.chat_id == chat_id and r.finished is None), None)
+        # 言葉を足した直後は、区切りを待つ回答と2つ並ぶ。新しい方を見せる。
+        return next((r for r in reversed(self.runs.values()) if r.chat_id == chat_id and r.finished is None), None)
 
     def get(self, run_id):
         self._prune()
         return self.runs.get(run_id)
 
     # 生成をHTTP応答から切り離して背景タスク化するのが要点。タブを閉じてもタスクは止まらない。
-    def start(self, chat_id, text, lines, owner_id=None, starter_id=None):
+    def start(self, chat_id, text, lines, owner_id=None, starter_id=None,
+              steer=None, mode=None):
         """Run the async iterator of event lines in the background and return the run."""
         self._prune()
         run = ChatRun(chat_id, text, owner_id=owner_id,
-                      starter_id=starter_id)
+                      starter_id=starter_id, steer=steer, mode=mode)
         self.runs[run.id] = run
-        run.task = asyncio.create_task(self._pump(run, lines))
+        run.task = run.steer.task = asyncio.create_task(
+            self._pump(run, lines))
         return run
 
     async def _append(self, run, line):
@@ -88,7 +96,9 @@ class ChatRuns:
             async for line in lines:
                 await self._append(run, line)
         except asyncio.CancelledError:
-            await self._append(run, _line('cancelled', text='停止しました'))
+            await self._append(run, _line('interrupted')
+                               if run.steer.requested
+                               else _line('cancelled', text='停止しました'))
         except Exception as e:  # run_engine reports its own errors; this is a last resort
             await self._append(run, _line('error', text=str(e) or type(e).__name__))
         finally:

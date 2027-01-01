@@ -5,9 +5,11 @@
 // it: if the connection drops (phone in background, reload, another page) the server keeps
 // generating and saves the answer, and the page reconnects and replays the run.
 let runId=null,stopRequested=false,stopFailed=null,stopKept=null,stopping=false,streamCtl=null,detached=false,watching=Promise.resolve();
+// 表示中の回答と、次の回答へ引き渡している途中か（§132）。
+let live=null,handing=false;
 // ストリーミング中の暫定表示（思考・段階・回答・メタ情報）。確定後はサーバ描画 HTML へ置き換える。
 function liveView(text,files=[]){
-    const v={userMsg:text===null?null:msg('user',text+(files.length?'\n添付: '+files.map(x=>x.name).join(', '):'')),reply:document.createElement('div')};
+    const v={text,files,userMsg:text===null?null:msg('user',text+(files.length?'\n添付: '+files.map(x=>x.name).join(', '):'')),reply:document.createElement('div')};
     v.reply.className='liveReply';
     v.reset=()=>{
         v.stages=document.createElement('div');v.out=document.createElement('div');v.out.className='msg assistant';
@@ -43,7 +45,8 @@ async function readRun(v,response){
             if(!line.trim())continue;
             const x=JSON.parse(line);
             switch(x.type){
-            case 'run':runId=x.id;break;
+            case 'run':runId=x.id;updateSendButton();break;
+            case 'before':await showBefore(v,x);break;
             case 'thinking':{
                 setProgress(x.model+' が検討中…');
                 if(!x.text)break;
@@ -95,6 +98,8 @@ async function readRun(v,response){
             case 'kept':keep(v,x);break;
             case 'error':throw fatal(x.text);
             case 'cancelled':throw fatal(x.text);
+            // ほかの画面で言葉が足された。続きの回答は runChat の後で開く。
+            case 'interrupted':v.interrupted=true;return true;
             case 'done':
                 if(x.replaced)dropReplaced(x.replaced,v.userMsg);
                 if(v.userMsg)v.userMsg.dataset.id=x.user_id;
@@ -127,6 +132,8 @@ async function watchRun(v,open,chat){
             if(detached)throw fatal('detached');
             if(err.fatal||stopRequested)throw err;
             if(!runId)try{runId=(await api('/api/chats/'+chat+'/run')).run?.id||null}catch{}
+            // 足した言葉が届いていない。元の回答を、続きの回答と取り違えない。
+            if(v.before&&(!runId||runId===v.from))throw Error('接続が切れたため、送れませんでした');
             if(!runId||attempt>=30)throw Error('接続が切れました。回答はサーバーで生成を続けている可能性があります。チャットを開き直すと続きを表示します。');
         }
         if(stopRequested)throw fatal('停止しました');
@@ -136,9 +143,9 @@ async function watchRun(v,open,chat){
     }
 }
 // 送信 1 回分のライフサイクル管理。失敗時は入力文を入力欄へ戻し、未保存の可能性を明示する。
-async function runChat(v,open,text){
+async function runChat(v,open,text,files=[]){
     let finishWatch;watching=new Promise(r=>finishWatch=r);
-    busy=true;stopRequested=false;stopFailed=null;stopKept=null;stopping=false;runId=null;
+    busy=true;stopRequested=false;stopFailed=null;stopKept=null;stopping=false;runId=null;live=v;
     const chat=current;
     historyControls();
     updateSendButton();
@@ -150,7 +157,6 @@ async function runChat(v,open,text){
         completed=true;
         setProgress('');
         await render(v.out,v.answer.data);
-        attached=[];drawChips();
         try{await refresh()}catch(err){
             // 回答は保存済み。一覧更新の失敗を「未保存の可能性あり」と
             // 誤表示して入力文を戻すと、再送信で二重投稿になる（タスクBD）。
@@ -163,15 +169,15 @@ async function runChat(v,open,text){
             // サーバーで続いているかもしれないので戻さない。
             if(stopRequested&&!stopFailed&&stopKept)keep(v,stopKept);
             if(text&&!completed&&!v.kept&&!stopFailed&&!$('input').value)$('input').value=text;
+            if(text&&!completed&&!v.kept&&!stopFailed&&!attached.length){attached=files;drawChips()}
             saveDraft();
             if(v.kept){
-                attached=[];drawChips();
                 try{await render(v.out,v.answer.data);await refresh()}catch{}
             }
         }
     }finally{
         setProgress('');
-        busy=false;runId=null;streamCtl=null;
+        busy=false;runId=null;streamCtl=null;live=null;
         historyControls();
         updateSendButton();
         $('stop').disabled=true;$('stop').title='生成中のみ停止できます';
@@ -179,6 +185,8 @@ async function runChat(v,open,text){
         // カード無しで始まった操作（まとめての許可）も、ここで監視に入れる。
         scanChatJobIds();
     }
+    // 開く前に続きの回答が終わっていたら、履歴から出す。
+    if(v.interrupted&&!detached&&current===chat)resumeRun(chat).then(shown=>{if(!shown&&current===chat&&!busy)return showHistory()}).catch(err=>{v.meta.textContent='続きの回答を表示できませんでした: '+err.message+'。チャットを開き直してください。'});
 }
 // 監視を止めるだけ。サーバ側の生成は継続し、回答は保存される。
 async function detachRun(){
@@ -188,10 +196,41 @@ async function detachRun(){
     await watching;
     detached=false;
 }
+// --- 回答の途中で足した言葉（§132） ---
+// 前の回答の残り方を受け取り、画面をそろえる。続きの回答の最初に1回届く。
+async function showBefore(v,x){
+    const b=v.before;v.before=null;
+    updateSendButton();
+    // 前の質問が会話に残らなかった。runChat の後で、両方の文を入力欄へ戻す。
+    if(!x.assistant_id){v.lost=b||{text:'',files:[]};return}
+    if(b){
+        keep(b,x);b.meta.textContent='';
+        try{await render(b.out,x.text)}catch{b.out.textContent=x.text}
+        if(b.edit)finishEdit(b.edit,b,b.text);
+        return;
+    }
+    if([...$('messages').children].some(el=>el.dataset.id===String(x.assistant_id)))return;
+    if(x.replaced)dropReplaced(x.replaced,v.userMsg);
+    // 残し終える前に開いた画面では、前の質問と回答がまだ出ていない。
+    const asked=msg('user',x.question),reply=msg('assistant','');
+    asked.dataset.id=x.user_id;reply.dataset.id=x.assistant_id;
+    $('messages').insertBefore(asked,v.userMsg);$('messages').insertBefore(reply,v.userMsg);
+    sentMessage(asked,{text:x.question,attachments:[]});
+    try{await render(reply,x.text)}catch{reply.textContent=x.text}
+}
+// 足した言葉が会話に入らなかった。入力欄へ戻し、元の回答の表示を続ける。
+async function giveBack(v,chat){
+    const reason=v.meta.textContent,lost=v.lost||{text:'',files:[]},typed=$('input').value;
+    $('input').value=[lost.text,v.text,typed===v.text?'':typed].filter(Boolean).join('\n\n');
+    attached=[...lost.files,...v.files].slice(0,8);drawChips();saveDraft();updateSendButton();
+    $('uploadStatus').textContent=reason;
+    await showHistory();
+    await resumeRun(chat);
+}
 // 送信処理。cloud モードは外部送信前に必ず確認ダイアログを出し、allow_cloud はその確認とセットで送る。
 $('form').onsubmit=async e=>{
     e.preventDefault();
-    if(busy||uploading||importingChat||loadingHistory||deletingProject)return;
+    if(sendBlocked()||uploading||importingChat||loadingHistory||deletingProject)return;
     const text=$('input').value.trim();
     if(!text)return;
     const mode=$('mode').value,effort=$('effort').value||null,cloud=mode==='cloud';
@@ -202,6 +241,13 @@ $('form').onsubmit=async e=>{
         $('connectionNotice').textContent='';
     }catch(err){$('connectionNotice').textContent='送信できませんでした: '+err.message+'。接続先を確認してください。';return}
     if(cloud&&!confirm('入力した文章'+(attached.length?'と添付ファイル（'+attached.map(x=>x.name).join(', ')+'）':'')+'をOpenAIへ送信します。機密情報がないことを確認してください。続行しますか？'))return;
+    // 回答の途中なら、表示中の回答から離れ、続きの回答へ引き渡す。
+    const before=busy?live:null,from=runId;
+    if(before){
+        before.handed=true;handing=true;
+        try{await detachRun()}finally{handing=false}
+    }
+    $('uploadStatus').textContent='';
     // チャット作成・履歴読み直しの間も busy にして二重送信を防ぐ
     // （busy は通常 runChat で立つため、この準備区間が穴だった）。
     busy=true;updateSendButton();
@@ -216,27 +262,35 @@ $('form').onsubmit=async e=>{
             connectionByChat.set(current,developmentConnection);
             connectionByChat.delete('new:'+projectId);
         }
-        if(newer!==null)await showHistory();
+        if(newer!==null&&!before)await showHistory();
     }catch(err){busy=false;updateSendButton();alert('送信できませんでした: '+err.message+'。');return}
-    const sentIds=attached.map(x=>x.id),chat=current;
+    const sent=attached,sentIds=sent.map(x=>x.id),chat=current;
     // 編集した質問を送るときは、編集の前に打っていた文を下書きへ戻しておく。
     const edit=typeof editing!=='undefined'?editing:null;
-    if(edit){editing=null;edit.sent=attached;showEditBar()}
+    if(edit){editing=null;edit.sent=sent;showEditBar()}
+    attached=[];drawChips();
     $('input').value='';drafts.delete(chat);if(edit?.draft)drafts.set(chat,edit.draft);drafts.delete('new:'+projectId);updateSendButton();
     if(edit)dropReplaced(edit.id);
-    const v=liveView(text,attached);
+    const v=liveView(text,sent);
+    v.cloud=cloud;v.before=before;v.from=from;v.edit=edit;
     await runChat(v,signal=>fetch(appPath('/api/chat'),{method:'POST',headers:auth(),signal,
-        body:JSON.stringify({chat_id:chat,text,mode,reasoning_effort:effort,localai:{allow_cloud:cloud},attachment_ids:sentIds,development_connection:developmentConnection,...(edit?{edit_message_id:edit.id}:{})})}),text);
+        body:JSON.stringify({chat_id:chat,text,mode,reasoning_effort:effort,localai:{allow_cloud:cloud},attachment_ids:sentIds,development_connection:developmentConnection,...(edit?{edit_message_id:edit.id}:{}),...(before?{interrupt_run_id:from}:{})})}),text,sent);
+    if(v.handed||current!==chat)return;
     if(edit)await finishEdit(edit,v,text);
+    else if(v.before&&v.userMsg.dataset.id)await showHistory();
+    else if((v.before||v.lost)&&!stopFailed)await giveBack(v,chat);
 };
 async function resumeRun(id){
     // Show a reply that is still being generated (after a reload, from another device, ...).
-    if(busy)return;
+    // 出せたら true。終わっていれば false。
+    if(busy)return true;
     const r=await api('/api/chats/'+id+'/run');
-    if(!r.run||current!==id||busy)return;
+    if(!r.run||current!==id||busy)return !!r.run;
     runId=r.run.id;
     const v=liveView(r.run.text);
+    v.cloud=r.run.mode==='cloud';
     await runChat(v,signal=>fetch(appPath('/api/chat/runs/'+r.run.id+'/events'),{signal}),null);
+    return true;
 }
 // 停止はサーバ側ランをキャンセルする（表示だけ止めない）。
 // 停止要求が失敗したら「停止しました」と誤表示せず、サーバ側で

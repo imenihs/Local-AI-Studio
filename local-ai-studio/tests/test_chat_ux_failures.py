@@ -100,7 +100,7 @@ class ChatUxFailuresTest(unittest.TestCase):
                        "作成できません'",
                        "typeof switchingProject!=='undefined'",
                        "switching?'プロジェクトを切り替え中です'",
-                       "scopeSelect.disabled=!!blockedReason;",
+                       "scopeSelect.disabled=!!scopeReason;",
                        "['accountSettings','アカウント設定']",
                        "b.disabled=!!reason||!!b.dataset.accountBusy;",
                        "creatingChat=true;updateSendButton();",
@@ -178,9 +178,9 @@ class ChatUxFailuresTest(unittest.TestCase):
         # 送信ボタンは title だけでなく表示文言と aria-busy も状態に
         # 追随し、完了・空入力では通常文言へ戻る（タスクAX）。
         history = self.js
-        for marker in ("const sendBusy=busy||uploading||importingChat||"
+        for marker in ("const sendBusy=sendBlocked()||uploading||importingChat||"
                        "loadingHistory||deletingProject;",
-                       "send.textContent=busy?'生成中…'",
+                       "send.textContent=sendBlocked()?'生成中…'",
                        "uploading?'添付中…'",
                        "loadingHistory?'履歴読込中…'",
                        ":'送信 ↑';",

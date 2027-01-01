@@ -10,23 +10,30 @@ let creatingChat=false;
 // 従来は無効化だけで title が対象名のまま残り、なぜ外せないか
 // 分からなかった（タスクAV）。
 function chipRemoveReason(){
-    return busy?'生成中は添付を外せません。停止するか完了を待ってください'
+    return sendBlocked()?'生成中は添付を外せません。停止するか完了を待ってください'
         :uploading?'添付をアップロード中は外せません'
         :importingChat?'チャットを読み込み中は外せません'
         :loadingHistory?'履歴を読み込み中は外せません'
         :deletingProject?'プロジェクトを削除中は外せません':null;
 }
+// 今の回答の途中で、言葉を足せるか（§132）。足せない間だけ、送信と添付を止める。
+function sendBlocked(){
+    if(!busy)return false;
+    return !runId||!live||live.cloud||!!live.before||stopping||handing||(typeof editing!=='undefined'&&!!editing);
+}
+const inputHint=$('input').placeholder;
 // 送信可否を一元化する。空・空白のみ／生成中／添付中／履歴読込中は無効化し、理由を title で示す（空送信の無言 return を防ぐ）。
 function updateSendButton(){
     const send=$('send');if(!send)return;
     const empty=!$('input').value.trim();
-    send.disabled=busy||uploading||importingChat||loadingHistory||deletingProject||empty;
-    send.title=busy?'生成中です。停止するか完了を待ってください':uploading?'添付をアップロード中です':importingChat?'チャットを読み込み中です':loadingHistory?'履歴を読み込み中です':deletingProject?'プロジェクトを削除中です':empty?'メッセージを入力すると送信できます':'送信（Enter）';
+    send.disabled=sendBlocked()||uploading||importingChat||loadingHistory||deletingProject||empty;
+    send.title=sendBlocked()?'生成中です。停止するか完了を待ってください':uploading?'添付をアップロード中です':importingChat?'チャットを読み込み中です':loadingHistory?'履歴を読み込み中です':deletingProject?'プロジェクトを削除中です':empty?'メッセージを入力すると送信できます':busy?'回答の途中で伝える（Enter）':'送信（Enter）';
+    $('input').placeholder=busy&&!sendBlocked()?'回答の途中でも、追加で伝えられます':inputHint;
     // ボタンの見た目も状態に追随させる。titleだけでは、生成中・添付中
     // でも「送信 ↑」のまま薄く見えるだけで、何が起きているか分から
     // なかった（タスクAX）。空入力は処理中ではないため通常文言のまま。
-    const sendBusy=busy||uploading||importingChat||loadingHistory||deletingProject;
-    send.textContent=busy?'生成中…':uploading?'添付中…':importingChat?'読込中…':loadingHistory?'履歴読込中…':deletingProject?'削除中…':'送信 ↑';
+    const sendBusy=sendBlocked()||uploading||importingChat||loadingHistory||deletingProject;
+    send.textContent=sendBlocked()?'生成中…':uploading?'添付中…':importingChat?'読込中…':loadingHistory?'履歴読込中…':deletingProject?'削除中…':'送信 ↑';
     if(sendBusy)send.setAttribute('aria-busy','true');else send.removeAttribute('aria-busy');
     // 添付ボタンと添付チップの取り外しも同じ条件で止める。生成・添付・
     // 読み込み・履歴読込・プロジェクト削除の途中で送信対象を変えると、
@@ -34,8 +41,8 @@ function updateSendButton(){
     // attachFiles 側の削除中アラートだけでは、ファイル選択を開いてから
     // 断られるため、ボタン自体も理由付きで止める。
     const attach=$('attach');
-    if(attach){attach.disabled=busy||uploading||importingChat||loadingHistory||deletingProject;
-        attach.title=busy?'生成中は添付できません':uploading?'添付をアップロード中です':importingChat?'チャットを読み込み中です':loadingHistory?'履歴を読み込み中です':deletingProject?'プロジェクトを削除中です':'ファイルを添付'}
+    if(attach){attach.disabled=sendBlocked()||uploading||importingChat||loadingHistory||deletingProject;
+        attach.title=sendBlocked()?'生成中は添付できません':uploading?'添付をアップロード中です':importingChat?'チャットを読み込み中です':loadingHistory?'履歴を読み込み中です':deletingProject?'プロジェクトを削除中です':'ファイルを添付'}
     const chipReason=chipRemoveReason();
     document.querySelectorAll('#chips button').forEach(b=>{b.disabled=!!chipReason;b.title=chipReason||b.getAttribute('aria-label')||'添付を送信対象から外す'});
     // チャット未選択・生成中などでは対象が無いヘッダー操作を押しても
@@ -90,8 +97,9 @@ function updateSendButton(){
         projectSelect.disabled=!!reason;
         projectSelect.title=reason||'プロジェクトを切り替え'}
     const scopeSelect=$('scope');
-    if(scopeSelect){scopeSelect.disabled=!!blockedReason;
-        scopeSelect.title=blockedReason||'添付の共有範囲'}
+    const scopeReason=busy&&!sendBlocked()&&!uploading?null:blockedReason;
+    if(scopeSelect){scopeSelect.disabled=!!scopeReason;
+        scopeSelect.title=scopeReason||'添付の共有範囲'}
     // 処理モード・思考設定は送信時に読み取るため、生成中に変えても
     // 実行中の生成には効かない。切り替わったと誤認しないよう生成中は
     // 理由付きで止める（思考設定は Mellum 非対応の理由と合わせて
