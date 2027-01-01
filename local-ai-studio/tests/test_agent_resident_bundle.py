@@ -501,6 +501,7 @@ class BundleTest(unittest.TestCase):
             self.assertEqual(
                 set(archive.namelist()),
                 {'__main__.py', 'agent_common.py', 'shared_text.py',
+                 'shared_files.py',
                  'fixed_operations.py',
          'fixed_operations_checks.py',
                  'process_tree.py', 'resident.py', 'resident_runtime.py'})

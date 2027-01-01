@@ -25,7 +25,7 @@ BASE = Path(__file__).resolve().parent
 # 削除を墓標(null)で表せる辞書。配布config.json側に定義されたSSH対象/
 # GitHubソースをWeb UIで削除しても、配布ファイルを書き換えずに済む。
 # それ以外の場所のnullは従来どおり「値としてのnull」で置き換える。
-_TOMBSTONE_GROUPS = {('development', 'remote', 'ssh_targets'),
+TOMBSTONE_GROUPS = {('development', 'remote', 'ssh_targets'),
                      ('development', 'remote', 'github_sources')}
 
 
@@ -35,12 +35,12 @@ def merge(default, override, _path=()):
     if isinstance(default, dict) and isinstance(override, dict):
         out = dict(default)
         for key, value in override.items():
-            if value is None and _path in _TOMBSTONE_GROUPS:
+            if value is None and _path in TOMBSTONE_GROUPS:
                 # 墓標: 配布側の定義を消す。配布側に無い名前でも無害。
                 out.pop(key, None)
             elif key in default:
                 out[key] = merge(default[key], value, _path + (key,))
-            elif _path + (key,) in _TOMBSTONE_GROUPS \
+            elif _path + (key,) in TOMBSTONE_GROUPS \
                     and isinstance(value, dict):
                 # 配布側にグループ自体が無い場合も墓標は残さない。
                 out[key] = {k: v for k, v in value.items() if v is not None}

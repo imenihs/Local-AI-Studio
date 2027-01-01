@@ -10,6 +10,8 @@ import json
 import time
 from pathlib import Path, PurePosixPath
 
+from agent.shared_files import wait_sharing, write_file
+
 # 昇格間隔（§53で開発側判定）。回数と時間のどちらか早い方で昇格する。
 AUTO_PROMOTE_LIMIT = 10
 FULL_PASS_MAX_AGE_SECONDS = 12 * 3600
@@ -37,7 +39,9 @@ def load_state(base):
     if not path.is_file():
         return _default_state()
     try:
-        data = json.loads(path.read_text(encoding='utf-8'))
+        # 使用中なだけのときに、壊れたと扱って全件テストへ進ませない。
+        data = json.loads(wait_sharing(
+            lambda: path.read_text(encoding='utf-8')))
     except (OSError, ValueError):
         state = _default_state()
         state['corrupt'] = True
@@ -58,12 +62,8 @@ def load_state(base):
 
 
 def _save_state(base, state):
-    path = _state_path(base)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix('.json.tmp')
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2),
-                   encoding='utf-8', newline='\n')
-    tmp.replace(path)
+    write_file(_state_path(base),
+               json.dumps(state, ensure_ascii=False, indent=2))
 
 
 def escalation_reason(state, now=None):

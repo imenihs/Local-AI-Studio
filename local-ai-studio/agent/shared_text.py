@@ -45,7 +45,8 @@ def is_secret_path(path):
     name = p.name.lower()
     if (any(part.lower() in _SECRET_DIRS for part in p.parts)
             or name in _SECRET_FILES or name.endswith(_SECRET_SUFFIXES)
-            or name.startswith('.env') or _KEY_FILE.match(name)):
+            or name.startswith(('.env', 'config.local.json'))
+            or _KEY_FILE.match(name)):
         return True
     if not _NAME_WORD.search(name):
         return False

@@ -4,24 +4,15 @@
 import json, os, threading, time, uuid
 from pathlib import Path
 
+from agent.shared_files import wait_sharing, write_file
 
-# 他のプログラム（ウイルス対策・バックアップ等）が記録ファイルを開いて
-# いる間、Windows は読取や置換を一時的に断る。すぐ放されるのが普通なので、
-# 合計1秒まで待つ。記録の保存はイベントループ上でも行うため、それ以上は
-# 待たずにエラーにする。
+
+# 使用中のファイルを待つ上限。保存の処理は agent/shared_files.py にある。
 SHARING_WAIT_SECONDS = 1.0
 
 
 def _wait_sharing(action):
-    deadline, pause = time.monotonic() + SHARING_WAIT_SECONDS, 0.005
-    while True:
-        try:
-            return action()
-        except PermissionError:
-            if time.monotonic() + pause > deadline:
-                raise
-            time.sleep(pause)
-            pause = min(pause * 2, 0.1)
+    return wait_sharing(action, SHARING_WAIT_SECONDS)
 
 
 class JsonRecordStore:
@@ -127,21 +118,9 @@ class JsonRecordStore:
             return []
 
     def _save(self, sessions):
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.parent / (
-            '.%s.%d.%d.%s.tmp' % (self.path.name, os.getpid(),
-                                   threading.get_ident(),
-                                   uuid.uuid4().hex[:8]))
-        try:
-            tmp.write_text(json.dumps(sessions[-self._keep:],
-                                      ensure_ascii=False),
-                           encoding='utf-8')
-            _wait_sharing(lambda: os.replace(tmp, self.path))
-        finally:
-            try:
-                tmp.unlink()
-            except OSError:
-                pass
+        write_file(self.path, json.dumps(sessions[-self._keep:],
+                                         ensure_ascii=False),
+                   seconds=SHARING_WAIT_SECONDS)
 
     def _finish_start(self):
         """起動時に延ばした後始末を、開けるようになっていれば済ませる。

@@ -33,12 +33,13 @@
 import copy
 import ipaddress
 import json
-import os
 import re
-import tempfile
 import threading
 import time
 from pathlib import Path
+
+import local_config
+from agent.shared_files import write_file
 
 from .github_source import GitHubSourceConfig
 from .retention import (DEFAULT_AUDIT_RETENTION_DAYS,
@@ -162,20 +163,7 @@ class RemoteSettingsStore:
                     continue
                 backup = candidate
                 break
-        # 書き込み途中の破損を避けるため、一時ファイル経由で置き換える。
-        # mkstemp は排他作成なので、仕込まれたリンクを辿らない。
-        fd, tmp_name = tempfile.mkstemp(
-            dir=str(self.base), prefix=path.name + '.', suffix='.tmp')
-        try:
-            with os.fdopen(fd, 'w', encoding='utf-8') as fh:
-                fh.write(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
-            os.replace(tmp_name, path)
-        except BaseException:
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-            raise
+        write_file(path, json.dumps(data, ensure_ascii=False, indent=2) + '\n')
         self._prune_config_backups()
         return backup.name if backup else None
 
@@ -304,30 +292,12 @@ class RemoteSettingsStore:
 
         保存直後に再起動なしで反映するため、ディスクから読み直す。
         ssh_targets / github_sources の null は墓標として配布側の
-        定義を消す（local_config.merge と同じ規則を保つこと）。
+        定義を消す（local_config.merge）。
         """
-        tombstone_groups = {('development', 'remote', 'ssh_targets'),
-                            ('development', 'remote', 'github_sources')}
-
-        def merge(default, override, path=()):
-            if isinstance(default, dict) and isinstance(override, dict):
-                out = dict(default)
-                for key, value in override.items():
-                    if value is None and path in tombstone_groups:
-                        out.pop(key, None)
-                    elif key in default:
-                        out[key] = merge(default[key], value, path + (key,))
-                    elif path + (key,) in tombstone_groups \
-                            and isinstance(value, dict):
-                        out[key] = {k: v for k, v in value.items()
-                                    if v is not None}
-                    else:
-                        out[key] = value
-                return out
-            return override
         config = self._read_json(self._distributed_path)
         if self._local_path.is_file():
-            config = merge(config, self._read_json(self._local_path))
+            config = local_config.merge(
+                config, self._read_json(self._local_path))
         return config
 
     # --- 監査ログ -----------------------------------------------------------

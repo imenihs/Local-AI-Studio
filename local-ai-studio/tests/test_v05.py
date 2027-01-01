@@ -41,8 +41,9 @@ class TestV05(unittest.TestCase):
                 self.assertFalse(c.get(f'/api/chats/{a}/ide').json()['record'])
                 body={'model':'qwen','messages':[{'role':'system','content':'IDE instruction'},{'role':'user','content':'current sensor'}],'max_tokens':400}
                 self.assertEqual(c.post(url,json=body).json()['choices'][0]['message']['content'],'result')
-                sent=requests[-1];self.assertEqual(sent['model'],m.MODELS['qwen']);self.assertEqual(sent['options']['num_predict'],400);self.assertEqual(sent['think'],False);self.assertEqual(sent['messages'][1:],body['messages'])
-                sysmsg=sent['messages'][0]['content'];self.assertIn('GLOBAL',sysmsg);self.assertIn('PROJECT_A',sysmsg);self.assertIn('LINKED_MEMORY',sysmsg);self.assertIn('100mA',sysmsg);self.assertNotIn('PRIVATE_B',sysmsg)
+                sent=requests[-1];self.assertEqual(sent['model'],m.MODELS['qwen']);self.assertEqual(sent['options']['num_predict'],400);self.assertEqual(sent['think'],False);self.assertEqual(sent['messages'][1:-1],body['messages'][:-1])
+                # 規則は指示文、参考情報は質問の前に入る（§127）。質問の文は変えない。
+                sysmsg=sent['messages'][0]['content'];asked=sent['messages'][-1]['content'];self.assertIn('GLOBAL',sysmsg);self.assertIn('PROJECT_A',sysmsg);self.assertIn('LINKED_MEMORY',asked);self.assertIn('100mA',asked);self.assertTrue(asked.endswith('current sensor'));self.assertNotIn('PRIVATE_B',sysmsg+asked)
                 self.assertEqual(c.get(f'/api/chats/{a}').json(),[])
                 c.put(f'/api/chats/{a}/ide',json={'record':True}).raise_for_status()
                 tools=[{'type':'function','function':{'name':'read_file','parameters':{'type':'object','properties':{'path':{'type':'string'}}}}}]
@@ -57,7 +58,7 @@ class TestV05(unittest.TestCase):
                 bad=dict(body,tool_choice='required');self.assertEqual(c.post(url,json=bad).status_code,400)
                 # Text content blocks; structured output and token cap.
                 clean={'model':'mellum','messages':[{'role':'user','content':[{'type':'text','text':'C code'}]}],'max_tokens':99999,'response_format':{'type':'json_object'}}
-                c.post(url,json=clean).raise_for_status();self.assertEqual(requests[-1]['messages'][-1]['content'],'C code');self.assertEqual(requests[-1]['options']['num_predict'],m.CONFIG['ide_max_output_tokens']);self.assertEqual(requests[-1]['format'],'json')
+                c.post(url,json=clean).raise_for_status();self.assertTrue(requests[-1]['messages'][-1]['content'].endswith('C code'));self.assertEqual(requests[-1]['options']['num_predict'],m.CONFIG['ide_max_output_tokens']);self.assertEqual(requests[-1]['format'],'json')
                 c.put(f'/api/chats/{a}/ide',json={'record':False}).raise_for_status()
                 r=c.post(url,json={'model':'code','messages':[{'role':'user','content':'small code'}]});r.raise_for_status();self.assertIn('team reply',r.json()['choices'][0]['message']['content'])
                 c.post(f'/api/chats/{a}/summary').raise_for_status();self.assertIn('SUMMARY_OK',c.get(f'/api/chats/{a}/summary').json()['content'])

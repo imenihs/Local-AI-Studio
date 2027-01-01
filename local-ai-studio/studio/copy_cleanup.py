@@ -18,10 +18,11 @@ import stat
 import sys
 import threading
 import time
-import uuid
 from contextlib import closing
 from datetime import datetime
 from pathlib import Path
+
+from agent.shared_files import write_file
 
 from .retention import (DEFAULT_COPY_RETENTION_DAYS, MAX_RETENTION_DAYS,
                         validate_retention_days)
@@ -45,13 +46,7 @@ def _is_link(entry):
 
 
 def _write_json(path, data):
-    temp = path.with_name(path.name + '.' + uuid.uuid4().hex + '.tmp')
-    try:
-        temp.write_text(json.dumps(data, ensure_ascii=False, indent=2),
-                        encoding='utf-8')
-        temp.replace(path)
-    finally:
-        temp.unlink(missing_ok=True)
+    write_file(path, json.dumps(data, ensure_ascii=False, indent=2))
 
 
 def _kept_names(folder, status):

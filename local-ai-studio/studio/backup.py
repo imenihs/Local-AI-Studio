@@ -44,6 +44,8 @@ from contextlib import closing
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from agent.shared_files import wait_sharing
+
 from .disk_space import GB, require_free_space
 
 BACKUP_PREFIX = "localai-backup-"
@@ -228,7 +230,8 @@ def create_backup(base, dest_root, retention_days=DEFAULT_RETENTION_DAYS,
             json.dumps(manifest, ensure_ascii=False, indent=2),
             encoding="utf-8")
         verify_backup(tmp)  # 確定前に全検証。失敗したら下で破棄する。
-        os.replace(tmp, final)
+        # 作りたてのファイルは、ウイルス対策が開いていることがある。
+        wait_sharing(lambda: os.replace(tmp, final))
     except BaseException:
         shutil.rmtree(tmp, ignore_errors=True)
         raise
@@ -452,7 +455,7 @@ def _replace_from(source, target, work):
     work.mkdir(exist_ok=True)
     tmp = work / target.name
     shutil.copy2(source, tmp)
-    os.replace(tmp, target)
+    wait_sharing(lambda: os.replace(tmp, target))
 
 
 def _undo_restore(base, safety, names, added):

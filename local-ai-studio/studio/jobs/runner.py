@@ -8,6 +8,7 @@
 """
 import asyncio, difflib, json, re, subprocess, time
 from contextlib import closing
+from agent.shared_files import write_file
 from ..delegation import apply_edits, edit_prompt, parse_object
 from ..edit_mismatch import EditMismatch
 from ..history import History
@@ -190,7 +191,7 @@ class JobRunnerMixin:
             original=raw.decode('utf-8').replace('\r\n','\n');updated=path.read_text(encoding='utf-8')
             diff=make_diff(original,updated,name,is_new=not raw and not ((root or self.base)/name).is_file())
             if diff:changes.append({'file':name,'diff':diff})
-        diff=''.join(x['diff'] for x in changes);temp=folder/'changes.diff.tmp';temp.write_text(diff,encoding='utf-8');temp.replace(folder/'changes.diff')
+        diff=''.join(x['diff'] for x in changes);write_file(folder/'changes.diff',diff)
         return changes,diff
     def diff(self,id,offset=0,limit=12000):
         row=self.get(id)

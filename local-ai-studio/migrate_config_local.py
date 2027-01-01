@@ -19,37 +19,15 @@ current effective configuration. Only key paths are printed, never values.
 import argparse
 import copy
 import json
-import os
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
+from agent.shared_files import write_file
+from local_config import TOMBSTONE_GROUPS, merge
+
 BASE = Path(__file__).resolve().parent
-# 削除を墓標(null)で表せる辞書（local_config.merge と同じ規則）。
-_TOMBSTONE_GROUPS = {('development', 'remote', 'ssh_targets'),
-                     ('development', 'remote', 'github_sources')}
-
-
-# local_config.merge と同じ規則（墓標含む）。移行結果の検証に使う。
-def merge(default, override, _path=()):
-    if isinstance(default, dict) and isinstance(override, dict):
-        out = dict(default)
-        for key, value in override.items():
-            if value is None and _path in _TOMBSTONE_GROUPS:
-                out.pop(key, None)
-            elif key in default:
-                out[key] = merge(default[key], value, _path + (key,))
-            elif _path + (key,) in _TOMBSTONE_GROUPS \
-                    and isinstance(value, dict):
-                out[key] = {k: v for k, v in value.items() if v is not None}
-            else:
-                out[key] = value
-        return out
-    return override
-
-
 def diff_override(defaults, current, _path=()):
     """defaults を current にする最小の上書き dict と、表せない削除を返す。
 
@@ -78,7 +56,7 @@ def diff_override(defaults, current, _path=()):
                 deletions.extend(sub_deletions)
         for key in defaults:
             if key not in current:
-                if _path in _TOMBSTONE_GROUPS:
+                if _path in TOMBSTONE_GROUPS:
                     override[key] = None
                 else:
                     deletions.append('.'.join(_path + (key,)))
@@ -166,18 +144,7 @@ def _write_local(base, data):
                 continue
             backup = candidate.name
             break
-    fd, tmp_name = tempfile.mkstemp(
-        dir=str(base), prefix=path.name + '.', suffix='.tmp')
-    try:
-        with os.fdopen(fd, 'w', encoding='utf-8') as fh:
-            fh.write(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
-        os.replace(tmp_name, path)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    write_file(path, json.dumps(data, ensure_ascii=False, indent=2) + '\n')
     return backup
 
 

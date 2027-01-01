@@ -3,12 +3,14 @@
 対象PC側専用。標準ライブラリのみ。client_agent.py（polling・CLI）と
 fixed_operations.py（固定操作）が共有する。配布時は zipapp へ同梱する。
 """
-import hashlib, json, os, re, sys, tempfile, time
+import hashlib, json, os, re, sys, time
 from pathlib import Path, PurePosixPath
 try:
+    from .shared_files import write_file as _atomic_write
     from .shared_text import (INLINE_SECRET, inline_secret_line,
                               is_secret_path, mask_secrets, search_lines)
 except ImportError:
+    from shared_files import write_file as _atomic_write
     from shared_text import (INLINE_SECRET, inline_secret_line,
                              is_secret_path, mask_secrets, search_lines)
 __all__ = [
@@ -100,23 +102,6 @@ def _check_corrupt_marker(path, label):
     if markers:
         raise StateCorruptError(_corrupt_message(
             label, '破損退避ファイルが残っています: %s' % markers[0]))
-
-def _atomic_write(path, data, mode=None):
-    """同じフォルダの一時ファイル経由で置換し、途中状態を見せない。"""
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix='.tmp-')
-    try:
-        with os.fdopen(fd, 'wb') as handle:
-            handle.write(data)
-        if mode is not None:
-            os.chmod(tmp_name, mode)
-        os.replace(tmp_name, path)
-    except BaseException:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
 
 def _clean_env():
     """固定コマンド用の最小環境。対話認証で固まらないようにする。"""

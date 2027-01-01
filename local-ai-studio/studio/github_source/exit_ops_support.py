@@ -10,8 +10,9 @@ import os
 import re
 import shutil
 import subprocess
-import tempfile
 from urllib.parse import urlparse
+
+from agent.shared_files import write_file
 
 from .checks import _now_iso
 from .validation import GitHubSourceError, _redact
@@ -45,20 +46,9 @@ class ExitOpsSupportMixin:
         path = self.config.exit_record_path
         if path is None:
             return
-        path.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps({'version': 1, 'records': self._exit_records},
                              ensure_ascii=False, indent=2)
-        fd, tmp = tempfile.mkstemp(dir=str(path.parent), suffix='.tmp')
-        try:
-            with os.fdopen(fd, 'w', encoding='utf-8') as f:
-                f.write(payload + '\n')
-            os.replace(tmp, path)
-        except BaseException:
-            try:
-                os.unlink(tmp)
-            except OSError:
-                pass
-            raise
+        write_file(path, payload + '\n')
 
     def _record_exit(self, record):
         record = {'at': _now_iso(), 'branch': self.config.branch,

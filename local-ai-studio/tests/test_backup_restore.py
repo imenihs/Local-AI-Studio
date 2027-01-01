@@ -114,7 +114,7 @@ class RestoreTests(unittest.TestCase):
             # DB を置き換えた後、設定の置き換えだけが失敗する。
             if Path(dst).name == "config.json" and not fail_on_config.done:
                 fail_on_config.done = True
-                raise PermissionError("in use")
+                raise OSError("disk full")
             return real(src, dst)
         fail_on_config.done = False
         with patch.object(backup.os, "replace", fail_on_config):

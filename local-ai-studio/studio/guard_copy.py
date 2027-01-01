@@ -6,11 +6,11 @@
 意味が無くなるので、自動では更新しない。人がボタンを押したときだけ写す。
 """
 import hashlib
-import os
-import uuid
 from pathlib import Path
 
 from fastapi import HTTPException, Request
+
+from agent.shared_files import write_file
 
 NAME = 'release_guard.py'
 PREVIOUS = 'release_guard.previous.py'
@@ -52,15 +52,9 @@ def update_copy(base, digest):
     except (SyntaxError, ValueError):
         raise ValueError('本体の release_guard.py に構文の誤りがあるため、'
                          '写していません') from None
-    copy.parent.mkdir(exist_ok=True)
     for name, data in ([(PREVIOUS, copy.read_bytes())]
                        if copy.exists() else []) + [(NAME, raw)]:
-        temp = copy.with_name('.%s.%s.tmp' % (name, uuid.uuid4().hex))
-        try:
-            temp.write_bytes(data)
-            os.replace(temp, copy.with_name(name))
-        finally:
-            temp.unlink(missing_ok=True)
+        write_file(copy.with_name(name), data)
     return guard_state(base)
 
 

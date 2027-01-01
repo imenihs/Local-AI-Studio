@@ -162,6 +162,9 @@ class TestWebSources(unittest.TestCase):
 
 class AppCopyCase(unittest.TestCase):
     """A temporary copy of app.py with its own DB and key; inference is faked."""
+    # tools/check_real_use.py は、同じ写しで本物のモデルを動かす。
+    real_model = False
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
         base = Path(self.tmp.name)
@@ -175,6 +178,8 @@ class AppCopyCase(unittest.TestCase):
         self.c.__enter__()
         self.c.headers.update({'Authorization': 'Bearer ' + self.m.API_KEY})
         self.seen = []
+        if self.real_model:
+            return
 
         async def infer(h, model, messages, stream=False, **extra):
             self.seen.append(messages)
