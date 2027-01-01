@@ -101,8 +101,22 @@ class SectionTest(unittest.TestCase):
         found = materials.search([self.page], ['387万画素', '存在しない語'])
         self.assertIn(ANSWER, found['text'])
         self.assertIn('問60', found['text'])
-        self.assertEqual(found['not_in_any'], ['存在しない語'])
+        self.assertIn('「存在しない語」は、そのままの形では無い', found['note'])
         self.assertEqual(materials.search([self.page], ['無い'])['found'], 0)
+
+    def test_search_finds_a_different_wording(self):
+        page = materials.Material('規則', '\n'.join(
+            ['# 規則'] + [f'## 第{n}条\n{n}番の書類は、月末までに総務へ出す。' * 9
+                         for n in range(1, 40)]
+            + ['## 第40条\n画像を読み取りし直したときは、前の画像も残す。']))
+        found = materials.search([page], ['月末', '読み取り直す'])
+        self.assertIn('読み取りし直した', found['text'])
+        self.assertIn('「読み取り直す」は、そのままの形では無い', found['note'])
+        self.assertIn('月末', found['text'])
+        # 本当に無い言葉は、0件のままにする。
+        found = materials.search([page], ['仮想通貨'])
+        self.assertEqual((found['found'], found['text']), (0, ''))
+        self.assertIn('「仮想通貨」も、似た言い方も、どこにも無い', found['note'])
 
     def test_same_content_is_not_given_twice(self):
         # 同じ文書のPDF。改行の位置だけが違い、少しの追記がある。
@@ -275,6 +289,14 @@ class ChatTest(AppCopyCase):
         self.replies = [('read_material', {'material': '規程.md'})]
         self.ask('先頭は？')
         self.assertIn('一問一答', self.result()['text'])
+        # 前に添付したことが会話に残る。画面と保存した質問は変えない。
+        self.assertIn({'role': 'user', 'content': 'まとめて\n（添付: 規程.md）'
+                       '（中身は search_material と read_material で読める）'},
+                      [{k: m.get(k) for k in ('role', 'content')}
+                       for m in self.seen[-1]])
+        self.assertEqual(
+            self.c.get(f'/api/chats/{self.chat}').json()[0]['content'],
+            'まとめて')
         other = self.new()
         self.ask(f'{URL} を見て', other)
         self.replies = [('read_material', {'material': '規程.md'})]

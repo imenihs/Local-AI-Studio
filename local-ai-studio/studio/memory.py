@@ -33,6 +33,14 @@ SUMMARY_STEP = 8
 NEXT_TURN = 8192
 # 回答の後、裏の仕事を始めるまでの秒数。続けて送る人の前で、始めて止めるのを防ぐ。
 IDLE_AFTER = 2
+# モデルへ渡す発言。添付したファイルの名前も残す。無いと、「同じ資料」と言われたとき、
+# モデルは資料があることを知らず、探さずに答える（§130）。
+SPOKEN = ("content||coalesce((SELECT char(10)||'（添付: '||group_concat(name,'、')||'）'"
+          " FROM message_files WHERE message_id=messages.id),'')")
+# 読む道具があるときに足す。名前だけだと、中身を見られないと思い込む回がある。
+READABLE = ("||CASE WHEN EXISTS(SELECT 1 FROM message_files WHERE message_id="
+            "messages.id AND kind IN ('text','pdf')) THEN"
+            " '（中身は search_material と read_material で読める）' ELSE '' END")
 
 
 def install(S):
@@ -57,7 +65,8 @@ def install(S):
                 # 要約が済んでいない発言は、本文で渡す。渡す範囲は要約が進んだ時にだけ
                 # 動くので、続きの質問で、前に読んだ会話を読み直さずに済む（§125）。
                 else:recent=max(KEEP_RECENT,c.execute('SELECT count(*) FROM messages WHERE chat_id=? AND id>? AND id<?',(p.chat_id,cursor,upto)).fetchone()[0])
-                hist=[dict(x) for x in reversed(c.execute('SELECT id,role,content FROM messages WHERE chat_id=? AND id<? ORDER BY id DESC LIMIT ?',(p.chat_id,upto,recent)).fetchall())]
+                said=SPOKEN+(READABLE if can_search else '')
+                hist=[dict(x) for x in reversed(c.execute(f'SELECT id,role,{said} AS content FROM messages WHERE chat_id=? AND id<? ORDER BY id DESC LIMIT ?',(p.chat_id,upto,recent)).fetchall())]
             else:memory='';cursor=0
         # Conservative approximate input budgeting. Exact token counts depend on model tokenizer.
         system=SYSTEM+'\n【グローバルルール】\n'+global_rules
@@ -139,7 +148,7 @@ def install(S):
         """今、どの発言までを要約するか。まだ要らなければ None。"""
         with closing(S.db()) as c:
             if scope is not None and id:S.get_chat(c,id,scope)
-            rows=c.execute('SELECT id,content FROM messages WHERE chat_id=? AND id>? ORDER BY id',(id,summary_cursor(c,id))).fetchall()
+            rows=c.execute(f'SELECT id,{SPOKEN} AS content FROM messages WHERE chat_id=? AND id>? ORDER BY id',(id,summary_cursor(c,id))).fetchall()
         if whole:return rows[-1]['id'] if rows and S.summary_due(id,scope) else None
         old=len(rows)-KEEP_RECENT if len(rows)>=KEEP_RECENT+SUMMARY_STEP else 0
         if room:
@@ -188,7 +197,7 @@ def install(S):
             done=unfinished.get(id)
             if done and done['saved']==saved and done['from']==cursor and c.execute('SELECT 1 FROM messages WHERE chat_id=? AND id=?',(id,done['upto'])).fetchone():old,begun=done['text'],done['upto']
             else:begun=cursor
-            rows=c.execute('SELECT id,role,content FROM messages WHERE chat_id=? AND id>? AND id<=? ORDER BY id',(id,begun,LAST if through is None else through)).fetchall()
+            rows=c.execute(f'SELECT id,role,{SPOKEN} AS content FROM messages WHERE chat_id=? AND id>? AND id<=? ORDER BY id',(id,begun,LAST if through is None else through)).fetchall()
         if not rows and begun==cursor:return old
         # Batch short messages. Long messages are processed in sections; the DB cursor is advanced
         # only after a complete message (or batch) succeeds. Full raw messages remain intact.

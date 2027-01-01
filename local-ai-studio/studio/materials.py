@@ -19,6 +19,9 @@ READ_CHARS = 6000    # 続けて読むとき、1回で返す長さ
 # 前の資料と同じ内容と見なす、言葉の重なり。同じ文書のHTMLとPDFでは8割以上、
 # 同じ主題の別の文書では6割未満だった。
 SAME = .8
+# 探す言葉と言い方が近いと見なす、言葉の重なり。「読み取り直す」で、本文の
+# 「読み取りし直した」を見つける。下げると、関係の無い所が混ざる（§130）。
+NEAR = .3
 RARE = 8             # 比べる相手を絞るのに使う、めったに出ない言葉の数
 HEADING = re.compile(r'#{1,6} |【ページ \d+】')
 HEAD = (
@@ -141,6 +144,11 @@ class Repeats:
                    if any(w in window for w in rare))
 
 
+def _weight(count, places):
+    """めったに出ない言葉ほど重い。count は、その言葉のある所の数。"""
+    return math.log(1 + (places - count + .5) / (count + .5))
+
+
 def rank(materials, queries):
     """質問に近い順の [(資料の位置, 何番目の所か)]。言葉が1つも無い所は入れない。
 
@@ -157,8 +165,7 @@ def rank(materials, queries):
         scored = []
         for at, bag in enumerate(words):
             score = sum(
-                math.log(1 + (len(words) - seen_in[w] + .5) / (seen_in[w] + .5))
-                * bag[w] * 2.2 / (bag[w] + 1.2 * (.25 + .75 * size[at] / mean))
+                _weight(seen_in[w], len(words)) * bag[w] * 2.2 / (bag[w] + 1.2 * (.25 + .75 * size[at] / mean))
                 for w in terms(query) if w in bag)
             if score:
                 scored.append((-score, at))
@@ -265,11 +272,26 @@ def section(materials, question, budget, can_search):
     return '\n\n'.join(parts) + rest, given
 
 
+def _near(materials, words):
+    """探す言葉のどれかと、言い方が近い所か。"""
+    seen_in = _spread(materials)
+    places = sum(len(m.passages) for m in materials)
+    asked = [{t: _weight(seen_in[t], places) for t in terms(w)} for w in words]
+    return lambda m, i: any(
+        sum(v for t, v in parts.items() if t in materials[m].words[i])
+        >= NEAR * sum(parts.values()) for parts in asked if parts)
+
+
 def search(materials, words):
-    """言葉のある所を、近い順に。どの資料にも無い言葉も返す。"""
-    found = [(m, i) for m, i in rank(materials, [' '.join(words)])
+    """言葉のある所と、言い方の近い所を返す。
+
+    そのままの言葉だけを探すと、送り仮名や言い換えの違いで0件になり、モデルは
+    「書かれていない」と答える。1語ずつの順位から順番に取り、どの言葉の所も返す。
+    """
+    near = _near(materials, words)
+    found = [(m, i) for m, i in rank(materials, words)
              if any(w.lower() in materials[m].passages[i][1].lower()
-                    for w in words)]
+                    for w in words) or near(m, i)]
     missing = [w for w in words if not any(
         w.lower() in m.text.lower() for m in materials)]
     shown, size, repeats = [], 0, Repeats(materials)
@@ -282,7 +304,11 @@ def search(materials, words):
         shown.append(text)
         size += len(text)
     return {'found': len(found), 'shown': len(shown),
-            **({'not_in_any': missing} if missing else {}),
+            **({'note': (
+                '「%s」は、そのままの形では無い。似た言い方の所を返したので、'
+                '同じ意味かを読んで確かめる' if found else
+                '資料の全体を探した。「%s」も、似た言い方も、どこにも無い')
+                % '」「'.join(missing)} if missing else {}),
             'text': '\n\n'.join(shown)}
 
 

@@ -267,7 +267,7 @@ def install(S):
             async def read_ahead():
                 """次の質問が来る前に、変わった所を読ませておく。結果は使わない（§125）。"""
                 later=p.model_copy(update={'text':'','edit_message_id':None,'attachment_ids':[]});sizes={}
-                context=await asyncio.to_thread(S.build_context,later,None,generation_cap,None,scope,report=sizes,
+                context=await asyncio.to_thread(S.build_context,later,None,generation_cap,None,scope,report=sizes,can_search=can_search,
                                                 **({'ssh_rules':ssh_rules} if ssh_rules else {}))
                 if sizes.get('lost'):return  # 次の質問で、先に要約してから渡す
                 rule_text,rules=S.local_rules_for(later,scope,turn.get('project_id'))
