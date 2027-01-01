@@ -11,6 +11,10 @@ import uuid
 from .protocol import (MAX_ARGS_BYTES, OPERATIONS, PROTOCOL_VERSION,
                        AgentError, _canonical)
 
+# チャットの読取が付ける操作IDの頭（実行能力設計 §131）。
+READING = 'studio-chat-reading:'
+READING_DAYS = 7  # 対象PCが、受領の返事を受け取れずに送り直してくる間は行を残す
+
 
 class QueueMixin:
     """AgentServer に組み込む投入・貸出まわりのメソッド群。"""

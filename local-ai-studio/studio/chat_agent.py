@@ -94,6 +94,8 @@ _CAPABILITY_OPERATIONS = {
     'reject_candidate_job': 'task.reject',
     'approve_candidate_job': 'release.apply',
     'get_execution_result': 'task.read',
+    # SSHの読取と同じ能力で判定する（§131）。
+    'agent_read': 'exec.inspect',
 }
 _CAPABILITY_ALIASES = {'submit_candidate_patch': 'submit_supervisor_patch'}
 
@@ -146,8 +148,9 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             if found['registered'] else None
 
     def definitions(self, scope):
-        return tool_definitions(self._offered(
-            scope, allowed_tool_names(scope, self.config)))
+        return tool_definitions([n for n in self._offered(
+            scope, allowed_tool_names(scope, self.config))
+            if n != 'agent_read'])
 
     def _offered(self, scope, names):
         """止めるものが無い間は、取消の道具を渡さない（説明も文脈を使う）。"""
@@ -181,9 +184,26 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
                                            and v.get('allowed') is True)
         return result
 
+    def agent_options(self, scope):
+        """エージェントでつないだPCの作業フォルダー（§131）。admin だけ。
+
+        つながっているPCに聞くので、数秒かかることがある。一覧を出すときだけ呼ぶ。
+        """
+        reading = getattr(self.remote, 'agent_reading', None)
+        if reading is None or access_level(scope) != 'admin' \
+                or 'agent_read' not in allowed_tool_names(scope, self.config):
+            return []
+        return reading.targets()
+
     def validate_connection(self, scope, connection):
         method, target = connection.get('method'), connection.get('target')
         if method == 'none' and target is None:
+            return
+        if method == 'agent':
+            reading = getattr(self.remote, 'agent_reading', None)
+            if reading is None or access_level(scope) != 'admin' \
+                    or not reading.available(target):
+                raise ValueError('RESOURCE_NOT_AVAILABLE')
             return
         if method not in ('local', 'ssh') or not isinstance(target, str) or not target:
             raise ValueError('接続方式と対象プロジェクトを選択してください')
@@ -197,8 +217,14 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             return []
         ssh = {'ssh_operation', 'ssh_plan', 'get_execution_result',
                'get_approval_request'}
-        excluded = {'ssh_operation', 'ssh_plan', 'remote_status',
+        excluded = {'ssh_operation', 'ssh_plan', 'remote_status', 'agent_read',
                     'get_development_health', 'list_development_jobs'}
+        if method == 'agent':
+            # 読む道具だけを見せる。その中身の agent_read は、実行の判定にだけ使う。
+            if 'agent_read' not in allowed_tool_names(scope, self.config):
+                return []
+            return chat_ssh_tools.views() + tool_definitions(
+                ['get_approval_request'] + (['agent_read'] if every else []))
         names = [n for n in allowed_tool_names(scope, self.config)
                  if (n in ssh if method == 'ssh' else n not in excluded)]
         if not every:
@@ -487,11 +513,17 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             if chat_ssh_tools.is_view(name, connection):
                 # 読む道具は、SSHの固定操作に置き換えて、下と同じ判定を通す（§120）。
                 target = connection['target']
-                return chat_ssh_tools.execute(
+                tool = 'agent_read' if connection['method'] == 'agent' \
+                    else 'ssh_operation'
+                result = chat_ssh_tools.execute(
                     name, args, target, lambda operation, params: self._execute(
-                        scope, 'ssh_operation', {
+                        scope, tool, {
                             'target': target, 'operation': operation,
                             'params': params}, turn))
+                if tool == 'agent_read' and result.get('workspace'):
+                    # 番号でなく、本人が知っている名前で返す。
+                    result['workspace'] = target.partition('/')[2]
+                return result
             if name == 'ssh_operation':
                 args = chat_ssh_tools.flatten(args, SSH_PARAM_KEYS)
             # モデルが付けた confirm は判定に使わない（§72）。過去の会話を
@@ -679,6 +711,11 @@ class ChatAgentTools(ConfirmationMixin, JobSubmitMixin,
             return self._ssh_operation(scope, level, args, turn)
         if name == 'ssh_plan':
             return self._ssh_plan(scope, level, args)
+        if name == 'agent_read':
+            if level != 'admin':
+                raise ValueError('エージェントでつないだPCを読めるのは admin のみです')
+            return self.remote.agent_reading.read(
+                args['target'], args['operation'], args.get('params'))
         if name == 'get_execution_result':
             return self._execution_result(scope, level, args)
         if name in ('git_commit', 'git_fetch', 'git_pull', 'git_push'):

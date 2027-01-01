@@ -16,7 +16,8 @@ ROOT = Path(__file__).resolve().parents[1] / 'static'
 EXTRA = r"""
 const originalApi=api;
 api=async function(path,opts={}){
- if(path==='/api/chats/development-targets'){calls.push([path,'GET',null]);return {can_develop:true,local:['alpha'],ssh:['ssh-project-a','ssh-project-b']}}
+ if(path==='/api/chats/development-targets'){calls.push([path,'GET',null]);return {can_develop:true,local:['alpha'],ssh:['ssh-project-a','ssh-project-b'],
+  agent:[{value:'agent-1/shop',label:'居間のPC / shop',usable:true},{value:'agent-2',label:'止めたPC',usable:false}]}}
  return originalApi(path,opts);
 };
 function updateSendButton(){syncDevelopmentConnection(busy?'生成中':null)}
@@ -58,6 +59,12 @@ CHECK = r"""
   busy=false;updateSendButton();
   current='chat2';updateSendButton();assert($('connectionMethod').value==='none','new chat none');
   current=null;updateSendButton();assert($('connectionTarget').value==='ssh-project-b','per chat restore');
+  select('connectionMethod','agent');
+  const pcs=[...$('connectionTarget').options];
+  assert(pcs.map(x=>x.textContent).join('|')==='対象プロジェクトを選択|居間のPC / shop|止めたPC（つながっていません）','agent list: '+pcs.map(x=>x.textContent).join('|'));
+  assert(pcs[2].disabled&&!pcs[1].disabled,'only a connected PC can be chosen');
+  select('connectionTarget','agent-1/shop');
+  assert(JSON.stringify(selectedDevelopmentConnection())===JSON.stringify({method:'agent',target:'agent-1/shop'}),'agent selection');
   select('connectionMethod','local');
   assert([...$('connectionTarget').options].map(x=>x.value).join(',')===',alpha','local list only');
   select('connectionMethod','none');assert(selectedDevelopmentConnection().method==='none','explicit none');

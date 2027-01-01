@@ -13,7 +13,9 @@ import time
 import base64
 from pathlib import Path
 
+from .agent_reading import AgentReading
 from .agent_server import AgentServer, AgentError
+from .agent_server.queue import READING
 from . import agent_bundle
 from .github_source import GitHubSource, GitHubSourceConfig
 from .remote_ops import AuditLog, FilePayload, OpRequest, standard_plan
@@ -42,6 +44,8 @@ class RemoteService:
         self._ssh = {}
         self._github = {}
         self._agent_server = None
+        # チャットからの読取（§131）。
+        self.agent_reading = AgentReading(self)
         # 隔離した調査コマンド（AK）。integration が組み立てて束縛する。
         self.isolated = None
         # 判断の済んだ候補の写しの片づけ（I-03）。app が組み立てて束縛する。
@@ -237,6 +241,8 @@ class RemoteService:
     def agent_submit(self, agent_id, operation, args=None, operation_id=None):
         # つながらないまま残すと、次に対象PCを起動したとき、頼んだ人が忘れた
         # 操作が動く。待つ長さは、ジョブの中の1操作と同じにする。
+        if str(operation_id or '').startswith(READING):
+            raise ValueError('この操作IDは、チャットの読取だけが使います')
         return self.agent_server().submit_job(
             agent_id, operation, args or {}, operation_id=operation_id,
             expires_in_seconds=AGENT_WAIT_SECONDS)

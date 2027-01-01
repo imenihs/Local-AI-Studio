@@ -82,8 +82,23 @@ GUIDANCE = (
     'get_execution_result で結果を確かめ、失敗・未実行を成功と言い換えない。')
 
 
-def guidance(target):
-    return GUIDANCE % (target, target)
+AGENT_GUIDANCE = GUIDANCE.partition('変更を試すのは')[0].replace(
+    'SSHで', 'エージェントで') + (
+    '使えるのは読む道具だけで、変更やコマンドの実行はできない。頼まれたら、'
+    'できないと伝える。')
+
+
+def guidance(target, method='ssh'):
+    return AGENT_GUIDANCE % (target, target) if method == 'agent' \
+        else GUIDANCE % (target, target)
+
+
+def views():
+    """モデルに渡す、読む道具の定義。"""
+    return [{'type': 'function', 'function': {
+        'name': name, 'description': text, 'parameters': {
+            **schema, 'properties': dict(schema['properties'])}}}
+        for name, (text, schema) in VIEWS.items()]
 
 
 def offer(definitions):
@@ -97,14 +112,12 @@ def offer(definitions):
             props['operation'] = {'type': 'string', 'enum': list(_OPERATIONS)}
             props['params'] = {'type': 'object', 'properties': {
                 'profile': _S}, 'additionalProperties': False}
-    return [{'type': 'function', 'function': {
-        'name': name, 'description': text, 'parameters': {
-            **schema, 'properties': dict(schema['properties'])}}}
-        for name, (text, schema) in VIEWS.items()] + definitions
+    return views() + definitions
 
 
 def is_view(name, connection):
-    return bool(connection) and connection.get('method') == 'ssh' \
+    return bool(connection) and connection.get('method') in (
+        'ssh', 'agent') \
         and name in VIEWS
 
 
@@ -123,7 +136,7 @@ def _data(result):
     if result.get('status') != 'succeeded':
         raise ValueError(str(
             result.get('error') or result.get('error_message')
-            or 'SSHの操作が終わりませんでした（%s）' % result.get('status')))
+            or '対象PCの操作が終わりませんでした（%s）' % result.get('status')))
     return result.get('data') or {}
 
 
@@ -159,8 +172,9 @@ def _read(run, args, target):
         raise ValueError('start と end は、1以上の行番号です')
     end = min(end, start + MAX_LINES - 1)
     result = run('read_files', {'paths': [path]})
-    if result.get('status') != 'succeeded' and 'exceeds' in str(
-            result.get('error_message') or result.get('error')):
+    failure = str(result.get('error_message') or result.get('error'))
+    if result.get('status') != 'succeeded' and (
+            'exceeds' in failure or 'file too large' in failure):
         text, whole, version = _pages(run, path, end)
     else:
         files = _data(result).get('files') or [{}]
@@ -222,7 +236,8 @@ def execute(name, args, target, run):
     except ValueError as e:
         if waiting:
             return waiting[0]
-        if 'Directory does not exist' in str(e):
+        if 'Directory does not exist' in str(e) \
+                or 'subdir missing' in str(e):
             raise ValueError('このフォルダーはありません: %s。directory を'
                              '書かずに、全体から探してください'
                              % args.get('directory')) from None

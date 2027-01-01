@@ -27,7 +27,7 @@ OPERATOR_TOOLS = (
 ADMIN_ONLY_TOOLS = ('git_status', 'git_log', 'git_diff', 'remote_status',
                     'approve_candidate_job',
                     # 段階3: 実行系は admin・共有資格のみ。
-                    'ssh_operation', 'ssh_plan',
+                    'ssh_operation', 'ssh_plan', 'agent_read',
                     'git_commit', 'git_fetch', 'git_pull', 'git_push')
 
 # SSH 固定操作の分類（remote_ops.protocol の READ_ONLY_OPERATIONS と一致
@@ -273,6 +273,13 @@ TOOL_DEFINITIONS = {
                           'offset': _I, 'limit': _I})),
     'remote_status': ('他PC制御（SSH対象・エージェント・GitHub）の有効状態を返す。実行はしない。',
                       _schema({})),
+    # モデルには渡さない。エージェントでつないだPCを読む道具が、許可の判定を
+    # 通るための入口（実行能力設計 §131）。
+    'agent_read': (
+        'エージェントでつないだPCで、読む操作を1つ動かす。',
+        _schema({'target': _S, 'operation': _S,
+                 'params': {'type': 'object'}},
+                ('target', 'operation'))),
     'ssh_operation': (
         '登録済みSSH対象へ既存の固定操作だけを実行する（admin のみ、'
         '任意コマンドは受け付けない）。読み取り系（probe/repo_state/'

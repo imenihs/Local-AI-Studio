@@ -335,16 +335,24 @@ function updateSessionExpiry(source){
 // 背景タブではタイマーが間引かれるため、戻った時点で即時再描画する。
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)renderSessionExpiry()});
 // 開発接続先はチャット整理用プロジェクトとは別。タブ内でチャット単位に保持する。
-let connectionOptions={local:[],ssh:[]},connectionTicket=0,connectionKey=null;
+// エージェントの対象だけは、番号と見せる名前が違う（{value,label,usable}）。
+const NO_CONNECTIONS={local:[],ssh:[],agent:[]};
+let connectionOptions=NO_CONNECTIONS,connectionTicket=0,connectionKey=null;
 let connectionIdentity=null,connectionLoading=false;
 const connectionByChat=new Map();
 function developmentChatKey(){return current||'new:'+projectId}
+function connectionTargets(method){
+    return (connectionOptions[method]||[]).map(x=>typeof x==='string'?{value:x,label:x,usable:true}:x);
+}
 function showDevelopmentTargets(){
     const method=$('connectionMethod').value,target=$('connectionTarget');
     target.replaceChildren();
     if(method!=='none'){
         opt(target,'','対象プロジェクトを選択');
-        for(const name of connectionOptions[method]||[])opt(target,name,name);
+        for(const x of connectionTargets(method)){
+            opt(target,x.value,x.label+(x.usable?'':'（つながっていません）'));
+            target.lastElementChild.disabled=!x.usable;
+        }
     }
     target.hidden=method==='none';
 }
@@ -357,7 +365,7 @@ function syncDevelopmentConnection(blockedReason=null){
         const saved=connectionByChat.get(k)||{method:'none',target:''};
         method.value=[...method.options].some(o=>o.value===saved.method)?saved.method:'none';
         showDevelopmentTargets();
-        target.value=[...target.options].some(o=>o.value===saved.target)?saved.target:'';
+        target.value=[...target.options].some(o=>o.value===saved.target&&!o.disabled)?saved.target:'';
         // 前のチャットで出した案内を残さない。
         $('connectionNotice').textContent=saved.method!=='none'&&(method.value!==saved.method||!target.value)
             ?'以前の接続先を利用できません。接続先またはチャットのみを選び直してください。'
@@ -409,7 +417,7 @@ function selectedDevelopmentConnection(){
         if(saved&&saved.method!=='none')throw Error('以前の接続先を利用できません。接続方式を選び直してください');
         return {method:'none',target:null};
     }
-    if(!target||!(connectionOptions[method]||[]).includes(target)){
+    if(!target||!connectionTargets(method).some(x=>x.value===target&&x.usable)){
         $('connectionTarget').setAttribute('aria-invalid','true');
         $('connectionTarget').focus();
         throw Error('対象プロジェクトを選択してください。');
@@ -420,13 +428,12 @@ function setConnectionChoices(data){
     connectionOptions=data;
     const method=$('connectionMethod');method.replaceChildren();
     opt(method,'none','チャットのみ（接続なし）');
-    for(const [value,label] of [['local','ローカル'],['ssh','SSH']]){
-        opt(method,value,label+((data[value]||[]).length?'':'（利用可能な対象なし）'));
-        method.lastElementChild.disabled=!(data[value]||[]).length;
+    for(const [value,label] of [['local','ローカル'],['ssh','SSH'],['agent','エージェント']]){
+        const some=connectionTargets(value).length>0;
+        opt(method,value,label+(some?'':'（利用可能な対象なし）'));
+        method.lastElementChild.disabled=!some;
     }
-    for(const label of ['エージェント','GitHub']){
-        opt(method,label,label+'（チャット連携未対応）');method.lastElementChild.disabled=true;
-    }
+    opt(method,'GitHub','GitHub（チャット連携未対応）');method.lastElementChild.disabled=true;
     connectionKey=null;
     syncDevelopmentConnection();
 }
@@ -436,7 +443,7 @@ async function refreshDevelopmentConnections(me){
     if(identity!==connectionIdentity){connectionByChat.clear();connectionKey=null;connectionIdentity=identity}
     const area=$('developmentConnection');
     if(!Array.isArray(me?.categories)||!me.categories.includes('dev')||accountWithoutChat(me)){
-        area.hidden=true;connectionLoading=false;connectionByChat.clear();connectionOptions={local:[],ssh:[]};connectionKey=null;return;
+        area.hidden=true;connectionLoading=false;connectionByChat.clear();connectionOptions=NO_CONNECTIONS;connectionKey=null;return;
     }
     area.hidden=false;connectionLoading=true;
     syncDevelopmentConnection();
@@ -449,18 +456,20 @@ async function refreshDevelopmentConnections(me){
         if(!data||typeof data!=='object'||Array.isArray(data)
             ||typeof data.can_develop!=='boolean'
             ||!Array.isArray(data.local)||!Array.isArray(data.ssh)
-            ||[...data.local,...data.ssh].some(x=>typeof x!=='string'||!x))
+            ||!Array.isArray(data.agent)
+            ||[...data.local,...data.ssh].some(x=>typeof x!=='string'||!x)
+            ||data.agent.some(x=>!x||typeof x.value!=='string'||typeof x.label!=='string'))
             throw Error('接続先一覧の応答を読み取れませんでした');
         connectionLoading=false;
-        if(!data.can_develop){area.hidden=true;connectionByChat.clear();connectionOptions={local:[],ssh:[]};return}
+        if(!data.can_develop){area.hidden=true;connectionByChat.clear();connectionOptions=NO_CONNECTIONS;return}
         setConnectionChoices(data);
     }catch(err){
         if(ticket!==connectionTicket)return;
         connectionLoading=false;
-        setConnectionChoices({local:[],ssh:[]});
+        setConnectionChoices(NO_CONNECTIONS);
         // 理由なしでは権限不足か接続失敗か分からず、対象が選べない
         // 状態とチャットのみで送る手順も示す（タスクBL）。
-        $('connectionNotice').textContent='接続先一覧を取得できませんでした: '+err.message+'。ローカル／SSHの対象は選べません。接続とログイン・開発権限を確認してページを再読み込みしてください。チャットのみで送信する場合は、接続方式を「チャットのみ（接続なし）」へ選び直してください。';
+        $('connectionNotice').textContent='接続先一覧を取得できませんでした: '+err.message+'。開発の対象は選べません。接続とログイン・開発権限を確認してページを再読み込みしてください。チャットのみで送信する場合は、接続方式を「チャットのみ（接続なし）」へ選び直してください。';
     }
     if(typeof updateSendButton==='function')updateSendButton();
 }

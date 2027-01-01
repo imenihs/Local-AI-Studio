@@ -328,6 +328,8 @@ def resource_ids_for_alias(alias, args, git_default=('project',)):
             ids.append('workspace:' + str(args['workspace']))
     if alias in ('ssh_operation', 'ssh_plan') and args.get('target'):
         ids.append('ssh:' + str(args['target']))
+    if alias == 'agent_read' and args.get('target'):
+        ids.append('agent:' + str(args['target']).partition('/')[0])
     if alias.startswith('github_') and args.get('source'):
         ids.append('github:' + str(args['source']))
     remote = args.get('remote')

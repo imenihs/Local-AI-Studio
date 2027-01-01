@@ -66,17 +66,18 @@ class ClientAgentTest(unittest.TestCase):
     def test_completed_operation_not_reexecuted(self):
         agent = self.make_agent()
         calls = []
-        original = agent.operations.execute
 
         def counting(operation, args, cancel_event=None):
             calls.append(operation)
-            return original(operation, args, cancel_event=cancel_event)
+            return {'operation': operation, 'ok': True, 'error': None,
+                    'data': {'run': len(calls)}}
 
         agent.operations.execute = counting
-        agent.handle_job(self.job())
+        job = {**self.job(), 'operation': 'apply_files'}
+        agent.handle_job(job)
         # 同じ操作が再配送されても再実行せず記録済み結果を返す。
-        agent.handle_job(self.job())
-        self.assertEqual(calls, ['read_files'])
+        agent.handle_job(job)
+        self.assertEqual(calls, ['apply_files'])
         results = [p for path, p in self.sent if path.endswith('/result')]
         self.assertEqual(len(results), 2)
         self.assertEqual(results[0]['result'], results[1]['result'])

@@ -113,7 +113,9 @@ def install(S):
     async def run_engine(p, external=None, persist=True, generation_cap=None, web_progress=False, scope=None):
             selected_connection=getattr(p,'development_connection',None)
             connection=selected_connection.model_dump() if selected_connection is not None else None
-            ssh_selected=web_progress and connection and connection['method']=='ssh'
+            # SSHもエージェントも、先にルートの指示書を読む（§120・実行能力設計 §131）。
+            remote_read={'ssh':('SSH','SSHプロジェクト','ssh_operation'),'agent':('エージェント','エージェントでつないだPC','agent_read')}.get(connection['method']) if web_progress and connection else None
+            shown=connection['target'] if connection else ''
             agent=getattr(getattr(S,'dev_jobs',None),'chat_agent',None)
             agent_cfg=chat_agent_config(S.CONFIG)
             # 固定操作とユーザー確認を、このターンと認可された接続先に束縛する。
@@ -123,22 +125,24 @@ def install(S):
             tool_records=[]
             ssh_rules=''
             ssh_files={}
-            if ssh_selected:
+            if remote_read:
+                way,place,tool_name=remote_read
                 target=connection['target']
+                if connection['method']=='agent' and agent is not None:shown=agent.remote.agent_reading.label(target)
                 operation={'target':target,'operation':'read_instructions'}
-                yield S.event('tool',phase='start',name='ssh_operation',
-                              text='SSHプロジェクトのルート指示書を読み込み中',
+                yield S.event('tool',phase='start',name=tool_name,
+                              text=place+'のルート指示書を読み込み中',
                               detail=json.dumps(operation,ensure_ascii=False))
                 try:
                     if agent is None or p.mode=='cloud':
-                        raise ValueError('SSH開発接続を利用できません。')
+                        raise ValueError(way+'開発接続を利用できません。')
                     if p.chat_id:
                         with closing(S.db()) as c:
                             S.get_chat(c,p.chat_id,scope)
                     elif persist:
                         raise ValueError('チャットを取得できません。')
                     # SSH待ちの間に他のチャットの推論を止めない。
-                    result=await LANES.run('work','ssh_operation',agent.execute,scope,'ssh_operation',operation,
+                    result=await LANES.run('work',tool_name,agent.execute,scope,tool_name,operation,
                                            limit=agent_cfg['tool_timeout_seconds'],turn=turn)
                     ssh_files,held=_ssh_root_instructions(result)
                 except NoResponse:
@@ -148,17 +152,17 @@ def install(S):
                 else:
                     reason=None
                 if reason:
-                    yield S.event('tool',phase='error',name='ssh_operation',
-                                  text='SSHプロジェクトのルート指示書を確認できませんでした。')
-                    yield S.event('error',text=f'SSH / {target} の開発作業を中断しました。{reason}')
+                    yield S.event('tool',phase='error',name=tool_name,
+                                  text=place+'のルート指示書を確認できませんでした。')
+                    yield S.event('error',text=f'{way} / {shown} の開発作業を中断しました。{reason}')
                     return
                 if held:
                     turn['changes_held']=held
-                    yield S.event('warning',text=f'SSH / {target} の{held}調べることはできます。変更は、直してから頼んでください。')
-                yield S.event('tool',phase='ok',name='ssh_operation',
-                              text='SSHプロジェクトのルート指示書を確認しました。' if ssh_files else 'SSHプロジェクトのルートに指示書はありません。',
+                    yield S.event('warning',text=f'{way} / {shown} の{held}調べることはできます。変更は、直してから頼んでください。')
+                yield S.event('tool',phase='ok',name=tool_name,
+                              text=place+'のルート指示書を確認しました。' if ssh_files else place+'のルートに指示書はありません。',
                               detail=json.dumps({'target':target,'files':list(ssh_files)},ensure_ascii=False))
-                tool_records.append({'name':'ssh_operation','status':'ok'})
+                tool_records.append({'name':tool_name,'status':'ok'})
                 ssh_rules='\n\n'.join(f'【{name}】\n'+entry['content']
                                       for name,entry in ssh_files.items()) or 'ルートに指示書は無い。今あるソースと文書の書き方に合わせる。'
                 # 全文が手元にあると伝えないと、頼まれるたびに探して読み直す。
@@ -221,14 +225,14 @@ def install(S):
                     messages=context
                     if connection is not None and not tools:
                         # 過去の会話に開発操作があっても今回の成功を捏造しない。
-                        evidence_note=('自動取得したSSH指示書のみ取得済みです。' if ssh_files else '')
+                        evidence_note=('自動取得した指示書のみ取得済みです。' if ssh_files else '')
                         messages=[{'role':'system','content':evidence_note+'今回の応答では開発ツールは利用できません。それ以外の操作を実行したと報告しないでください。'}]+[dict(m) for m in context]
                     if tools:
                         messages=[dict(m) for m in context]
                         # 前ジョブ差分・結果・決定事項の現在状態を
                         # 履歴のジョブIDから引き直して渡す（文脈引き継ぎ）。
                         if connection is not None:
-                            guidance=chat_ssh_tools.guidance(connection['target']) if connection['method']=='ssh' else SYSTEM_GUIDANCE+'\n開発接続は '+connection['method']+' / '+connection['target']+' に限定されます。別対象へ変更できません。'
+                            guidance=chat_ssh_tools.guidance(shown,connection['method']) if connection['method'] in ('ssh','agent') else SYSTEM_GUIDANCE+'\n開発接続は '+connection['method']+' / '+connection['target']+' に限定されます。別対象へ変更できません。'
                             if hasattr(agent,'approval_summary'):guidance+=agent.approval_summary(scope,messages)
                         else:
                             try:guidance=SYSTEM_GUIDANCE+agent.context_summary(scope,messages)+agent.approval_summary(scope,messages)

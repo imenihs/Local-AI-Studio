@@ -50,6 +50,9 @@ except ImportError:
         _err, _is_auth_error, _log_auth_stop, _ok, _quarantine_corrupt,
         _sha256_bytes)
     from fixed_operations import FixedOperations  # noqa: F401
+# ソースを読むだけの操作。受け取られたら、記録を残さない。
+READ_OPERATIONS = ('read_instructions', 'list_files', 'read_files',
+                   'read_file_page', 'search_text')
 # §5 操作記録（冪等性・再起動復旧。実行済み/不明な操作は再実行しない）
 class AgentState:
     """操作IDごとの実行記録。冪等性と再起動復旧の要。
@@ -104,7 +107,14 @@ class AgentState:
     def mark_acked(self, operation_id):
         with self._lock:
             entry = self._data['operations'].get(str(operation_id))
-            if entry: entry['acked'] = True; self._save_locked()
+            if not entry: return
+            if entry.get('operation') in READ_OPERATIONS:
+                # Studio が受け取った読取は、やり直しても害が無い。読んだ
+                # ソースの写しを、ここに溜めない（実行能力設計 §131）。
+                del self._data['operations'][str(operation_id)]
+            else:
+                entry['acked'] = True
+            self._save_locked()
 
     def unacked_results(self):
         """結果送信が確認できていない操作（再送用。再実行はしない）。"""

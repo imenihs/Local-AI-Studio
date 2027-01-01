@@ -22,7 +22,7 @@ class Policy(BaseModel):
 
 
 class DevelopmentConnection(BaseModel):
-    method: Literal['none', 'local', 'ssh']
+    method: Literal['none', 'local', 'ssh', 'agent']
     target: str | None = Field(default=None, max_length=128)
 
 

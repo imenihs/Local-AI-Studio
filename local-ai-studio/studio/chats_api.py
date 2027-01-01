@@ -181,8 +181,10 @@ def install(S):
         require_operation_switch(S.CONFIG, 'task.read')
         agent = getattr(getattr(S, 'dev_jobs', None), 'chat_agent', None)
         if agent is None:
-            return {'can_develop': False, 'local': [], 'ssh': []}
-        return agent.connection_options(request_scope(request))
+            return {'can_develop': False, 'local': [], 'ssh': [], 'agent': []}
+        scope = request_scope(request)
+        return {**agent.connection_options(scope),
+                'agent': agent.agent_options(scope)}
 
     @S.app.post('/api/chats')
     def create(request: Request, p: dict = None):

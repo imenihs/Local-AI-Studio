@@ -6,9 +6,11 @@
 参照時にも期限切れ・上限到達分を確定し、非終端のまま残さない。
 """
 import json
+import time
 
 from .protocol import (JOB_STATUSES, MAX_RESULT_BYTES, AgentError, _canonical,
                        normalize_result)
+from .queue import READING, READING_DAYS
 
 
 class ResultsMixin:
@@ -123,9 +125,49 @@ class ResultsMixin:
             return None
         return json.loads(row['result_json'])
 
+    def wait_result(self, job_id, seconds):
+        """結果が出るか、時間が来るまで待つ。時間が来たら途中の状態を返す。"""
+        deadline = time.monotonic() + seconds
+        with self._cond:
+            while True:
+                job = self.get_job(job_id)
+                remaining = deadline - time.monotonic()
+                if job['status'] in ('done', 'failed', 'cancelled') \
+                        or remaining <= 0:
+                    return job
+                self._cond.wait(timeout=min(1, remaining))
+
+    def forget_reading(self, job_id):
+        """受け取った読取の中身を消す。読んだソースの写しを溜めない（§131）。
+
+        時間切れの後に届いた分も消す。ほかのチャットがまだ受け取っていない
+        結果に触れないよう、10分たったものだけにする。
+        """
+        like = READING + '%'
+        empty = _canonical({'ok': True, 'data': {}, 'error': None})
+        with self._lock:
+            self._db.execute(
+                "UPDATE agent_jobs SET result_json=?, args_json='{}'"
+                ' WHERE operation_id LIKE ? AND (job_id=? OR updated_at<?)'
+                ' AND result_json IS NOT NULL AND result_json!=?',
+                (empty, like, job_id, self._now() - 600, empty))
+            self._db.execute(
+                'DELETE FROM agent_jobs WHERE operation_id LIKE ?'
+                ' AND result_json IS NOT NULL AND updated_at<?',
+                (like, self._now() - READING_DAYS * 86400))
+            self._db.commit()
+
+    def busy(self, agent_id):
+        """対象PCが、ほかの操作を動かしているか。"""
+        with self._lock:
+            return self._db.execute(
+                "SELECT 1 FROM agent_jobs WHERE agent_id=? AND status='running'"
+                ' AND operation_id NOT LIKE ? LIMIT 1',
+                (agent_id, READING + '%')).fetchone() is not None
+
     def list_jobs(self, agent_id=None, status=None, limit=100):
-        query = 'SELECT * FROM agent_jobs WHERE 1=1'
-        params = []
+        query = 'SELECT * FROM agent_jobs WHERE operation_id NOT LIKE ?'
+        params = [READING + '%']
         if agent_id:
             query += ' AND agent_id=?'
             params.append(agent_id)

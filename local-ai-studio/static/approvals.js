@@ -4,7 +4,7 @@
 const Approvals=(()=>{
     const TOOL_LABELS={git_push:'リモートへ送信（git push）',git_commit:'コミット（git commit）',git_fetch:'リモートから取得（git fetch）',git_pull:'リモートの変更を取り込み（git pull）',
         approve_candidate_job:'候補を正式反映',reject_candidate_job:'候補を却下',submit_development_job:'開発ジョブを投入',submit_candidate_patch:'候補パッチを投入',
-        retry_development_job:'ジョブを再試行',run_candidate_tests:'候補のテストを実行',ssh_operation:'SSH対象での操作',
+        retry_development_job:'ジョブを再試行',run_candidate_tests:'候補のテストを実行',ssh_operation:'SSH対象での操作',agent_read:'エージェントでつないだPCを読む',
         submit_development_workflow:'開発計画を登録・実行',resume_development_workflow:'開発計画を再開',cancel_development_workflow:'開発計画を中止',cancel_development_job:'ジョブを中止',cancel_delegation_session:'AIへの委任を取り消し',run_isolated_command:'隔離した環境で調査コマンドを実行',cancel_isolated_command:'調査コマンドを取り消し',start_work:'作業を作る',cancel_work:'作業をすべて止める',reopen_work:'止めた作業を再開できるようにする',set_work_budget:'作業の時間の上限を変える',
         rollback_candidate_job:'正式反映を元に戻す',git_revert:'コミットの打ち消し（git revert）',agent_submit_operation:'接続先のPCでの操作',agent_cancel_job:'接続先のPCの操作を中止',
         github_create_work_branch:'GitHubに作業ブランチを作成',github_create_pull_request:'GitHubにプルリクエストを作成',github_merge_pull_request:'GitHubのプルリクエストをマージ',github_delete_work_branch:'GitHubの作業ブランチを削除'};

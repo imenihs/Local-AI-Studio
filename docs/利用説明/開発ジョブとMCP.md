@@ -747,6 +747,7 @@ SSH（A）側も固定操作 `cleanup_expired_worktrees` とworktree作成時の
   Linux systemd user）を使い、二重起動防止と日時付きログを持つ。検査プロセスは
   Windows Job Objectでツリーごと停止する。MCP `agent_submit_operation` で固定操作を
   投入し、`agent_list_jobs` / `agent_cancel_job` で確認・キャンセルする。
+  チャットの開発接続で「エージェント」を選ぶと、そのPCのソースについて聞ける（読むだけ）。
   対象PC側は外向きHTTPSのみで、受信ポートは開けない。署名なし自動更新はしない。
 - ジョブ本体への組み込み: 開発ジョブに任意の `remote`
   （`method: ssh|agent`、登録済み対象、固定テストプロファイル、必須 `base_sha`）を

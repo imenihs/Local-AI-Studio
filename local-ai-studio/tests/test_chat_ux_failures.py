@@ -418,7 +418,7 @@ class ChatUxFailuresTest(unittest.TestCase):
         # チャットのみで送る手順を示す（タスクBL）。
         ui = self.js
         for marker in ("接続先一覧を取得できませんでした: '+err.message+",
-                       "ローカル／SSHの対象は選べません。",
+                       "開発の対象は選べません。",
                        "接続とログイン・開発権限を確認して"
                        "ページを再読み込みしてください。",
                        "接続方式を「チャットのみ（接続なし）」へ"
