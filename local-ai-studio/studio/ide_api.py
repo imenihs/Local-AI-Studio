@@ -262,6 +262,8 @@ def install(S):
             if not r or not r[0]:return
             if not c.execute('INSERT OR IGNORE INTO ide_records VALUES (?,?)',(id,digest)).rowcount:return
             c.executemany('INSERT INTO messages(chat_id,role,content) VALUES (?,?,?)',[(id,'user',question[:30000]),(id,'assistant',answer[:30000])]);c.execute("UPDATE chats SET title=CASE WHEN title='新規チャット' THEN ? ELSE title END,updated=CURRENT_TIMESTAMP WHERE id=?",(normalize_chat_title(question,36),id));c.commit()
+        # 要約は回答の後に、推論が空いてから作る（§125）。
+        S.summarize_later(id,scope,whole=True)
 
     # IDE 向け生成の入口。2 MiB 上限、チームモードはツール不可。異常は OpenAI 形式のエラーで返す。
     # 生成が切り捨てられた場合は部分的なツール呼び出しを出さない。
@@ -359,9 +361,6 @@ def install(S):
         headers['X-LocalAI-IDE-Transport']='native'
         async def native_events():
             async with S.lock:
-                if settings['record'] and messages[-1]['role']=='user' and S.summary_due(id,scope):
-                    try:await S.summarize_locked(id,scope=scope)
-                    except Exception:pass
                 alias='qwen' if mode=='normal' else mode
                 extra={}
                 if payload.get('tools'):extra['tools']=payload['tools']

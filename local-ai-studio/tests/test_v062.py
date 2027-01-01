@@ -13,6 +13,9 @@ class TestV062(unittest.TestCase):
         async def fake(h,model,messages,stream=False,**extra):
             self.sent.append((messages,extra));yield {'message':{'content':'OK'},'done':True,'done_reason':'stop'}
         self.m.infer=fake
+        # このPCで今載っているモデルとGPUの空きに、結果を左右させない（§116・§122）。
+        async def nothing_loaded(*_args):return None
+        self.m.S.SERVERS.loaded_context=nothing_loaded;self.m.S.LAYER_FIT.rule=lambda *_args:None
     def tearDown(self):self.c.__exit__(None,None,None);self.tmp.cleanup()
     def body(self,messages,**kw):return {'model':'qwen','messages':messages,'max_tokens':4096,**kw}
     def read(self,cid,text):

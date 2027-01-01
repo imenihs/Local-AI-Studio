@@ -25,6 +25,8 @@ class TestV04(unittest.TestCase):
             self.assertEqual(c.post('/api/chat',json={'chat_id':z,'text':'電流検出','attachment_ids':[aid]}).status_code,400)
             r=c.post('/api/chat',json={'chat_id':b,'text':'電流検出の仕様は？','mode':'normal','attachment_ids':[aid]});self.assertIn('"type": "done"',r.text);self.assertIn('UNIQUE_SENSE',seen[-1][1][0]['content']);self.assertEqual(c.get(f'/api/chats/{b}').json()[0]['attachments'][0]['id'],aid)
             for i in range(3):c.post('/api/chat',json={'chat_id':b,'text':f'質問 {i}','mode':'normal'}).raise_for_status()
+            # 直近の発言は本文で渡すので、8発言では自動の要約を作らない（§125）。手動の更新は全部をまとめる。
+            self.assertEqual(c.get(f'/api/chats/{b}/summary').json()['content'],'');c.post(f'/api/chats/{b}/summary').raise_for_status()
             summary=c.get(f'/api/chats/{b}/summary').json();self.assertIn('100mA',summary['content']);self.assertGreater(summary['through_id'],0);self.assertEqual(len(c.get(f'/api/chats/{b}').json()),8)
             c.put(f'/api/chats/{b}/summary',json={'rules':'EDITED_MEMORY'}).raise_for_status();c.put(f'/api/chats/{a}/links',json={'source_ids':[b]}).raise_for_status();c.post('/api/chat',json={'chat_id':a,'text':'仕様確認','mode':'normal'}).raise_for_status();self.assertIn('EDITED_MEMORY',seen[-1][1][0]['content'])
             image=io.BytesIO();Image.new('RGB',(50,50),'white').save(image,'PNG');pic=upload(a,'diagram.png',image.getvalue());r=c.post('/api/chat',json={'chat_id':a,'text':'回路図を見て','mode':'normal','attachment_ids':[pic['id']]});self.assertIn('"type": "done"',r.text);self.assertTrue(seen[-1][1][-1]['images']);self.assertEqual(c.get(f'/api/chats/{a}/attachments/{pic["id"]}/download').status_code,200)

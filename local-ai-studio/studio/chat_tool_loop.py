@@ -57,9 +57,47 @@ class InferenceLock(asyncio.Lock):
     def __init__(self):
         super().__init__()
         self.waiting_turns = 0
+        self._wanting = 0
+        self._idle = None
 
     def locked(self):
-        return super().locked() or self.waiting_turns > 0
+        # 空いている間の仕事は、いつでも止めて譲れる。使用中には数えない。
+        return (super().locked() and self._idle is None) \
+            or self.waiting_turns > 0
+
+    async def acquire(self):
+        self._wanting += 1
+        try:
+            if self._idle is not None:
+                self._idle.cancel()
+            return await super().acquire()
+        finally:
+            self._wanting -= 1
+
+    async def run_idle(self, work):
+        """推論が空いている間だけ work() を動かす（§125）。
+
+        誰かが順番を求めたら、すぐ止めて譲る。最後まで動いたら True。
+        """
+        await super().acquire()
+        try:
+            if self._wanting:
+                return False
+            self._idle = asyncio.ensure_future(work())
+            try:
+                await asyncio.wait({self._idle})
+                if self._idle.cancelled():
+                    return False
+                self._idle.result()
+                return True
+            finally:
+                # 自分が取り消されたときも、生成を止めてから順番を返す。
+                if not self._idle.done():
+                    self._idle.cancel()
+                    await asyncio.wait({self._idle})
+        finally:
+            self._idle = None
+            self.release()
 
 
 class InferenceTurn:

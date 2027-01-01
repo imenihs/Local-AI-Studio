@@ -105,13 +105,13 @@ def for_model(messages, find_approval):
             shown.append({**message, 'content': spoken})
         if record.strip():
             records.append(record.strip())
-    kept, size = [], 0
-    for record in reversed(records):  # 新しい順に、入る分だけ渡す
-        size += len(record)
-        if size > MAX_RECORD_CHARS and kept:
-            break
-        kept.insert(0, record)
-    note = ('\n【これまでのツールの記録】サーバーが残した事実。古い順。回答に'
-            'この形の記録を書かないこと（サーバーが付ける）。\n'
-            + '\n'.join(kept)) if kept else ''
+    # 同じ行は1回だけ書く。「検索: ok」が質問のたびに増えると、指示文が変わり、
+    # 変わっていない会話まで、モデルが毎回読み直す（§125）。
+    lines = list(dict.fromkeys(
+        line for record in records for line in record.splitlines() if line))
+    while len(lines) > 1 and sum(map(len, lines)) > MAX_RECORD_CHARS:
+        lines.pop(0)  # 入り切らない分は、古い方から省く
+    note = ('\n【これまでのツールの記録】サーバーが残した事実。初めて出た順で、'
+            '同じ行は1回だけ書く。回答にこの形の記録を書かないこと'
+            '（サーバーが付ける）。\n' + '\n'.join(lines)) if lines else ''
     return shown, note
