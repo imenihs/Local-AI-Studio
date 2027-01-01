@@ -1,14 +1,87 @@
-"""秘密を伏せる処理と、言葉の検索。Studio と対象PC側で、この1つを使う。
+"""秘密ファイルの判定・秘密を伏せる処理・言葉の検索。Studio と対象PC側で、この1つを使う。
 
-- この PC: studio/remote_ops/masking.py・studio/jobs/workspace.py・
-  tools/run_logged.py が import する。
+- この PC: 読み取り・候補・試験用の写し・git・SSH・tools/run_logged.py が import する。
 - SSH: studio/remote_agent/script.py が、このファイルの中身をつないで送る。
 - 常駐エージェント: studio/agent_bundle.py が zipapp に入れる。
 
-別々に持つと、片方だけが伏せる鍵の形ができる。対象PCで動くので、標準
+別々に持つと、片方だけが伏せる鍵の形や、片方だけが写す鍵のファイルができる。対象PCで動くので、標準
 ライブラリだけを使い、ほかの自作モジュールを import しない。
 """
 import re
+from pathlib import PurePosixPath
+
+# 秘密ファイルの判定（実行能力設計 §126）。依存物や実行時データなど、秘密では
+# ないが扱わないものは、使う側がこの判定に足す。
+_SECRET_DIRS = {'.git', '.ssh', '.aws', '.gnupg', 'secret', 'secrets',
+                'credential', 'credentials'}
+_SECRET_FILES = {'api-key.txt', 'config.local.json', 'start.local.bat',
+                 '.netrc', '.npmrc', '.pypirc', '.pgpass', '.htpasswd',
+                 '.git-credentials'}
+_SECRET_SUFFIXES = ('.pem', '.key', '.pfx', '.p12', '.ppk', '.jks',
+                    '.keystore', '.db', '.sqlite', '.sqlite3', '.sqlite3-wal',
+                    '.sqlite3-shm', '.sqlite3-journal', '.local.json')
+_KEY_FILE = re.compile(r'^id_(rsa|dsa|ecdsa|ed25519)(\.|$)')
+# 名前に秘密らしい語があっても、プログラムのソースなら普通のファイルが多い。
+_SOURCE_SUFFIXES = {'.py', '.js', '.jsx', '.ts', '.tsx', '.vue', '.svelte',
+                    '.html', '.css', '.scss', '.c', '.h', '.cpp', '.hpp',
+                    '.cs', '.java', '.kt', '.swift', '.go', '.rs', '.rb',
+                    '.erb', '.php', '.twig', '.razor', '.pl', '.lua', '.sql'}
+_NAME_WORD = re.compile(r'secret|credential|passw(?:or)?d|api[-_]?key|'
+                        r'private[-_]?key|(?<![a-z])tokens?(?![a-z])')
+# secrets.py や wifi_credentials.h は、本物の値を書いておく置き場に使われる。
+_HOLDER = re.compile(r'(?:^|[._-])(?:secret|credential)s?$')
+# 秘密らしい名前へ、引用符で囲んだ値を直接入れている行。
+_INLINE_VALUE = re.compile(
+    r'(?:passw(?:or)?d|passphrase|_pass\b|pwd|secret|token|credential|'
+    r'api[-_]?key|private[-_]?key)\w*["\']?\s*(?:\[\w*\])?\s*'
+    r'(?:=>|:=|[:=]|\s)\s*(["\'])([A-Za-z0-9+/=_.!@#$%^&*~-]{8,})\1', re.I)
+_PLACEHOLDER = re.compile(
+    r'passw|secret|token|test|example|sample|dummy|change|your|xxxx', re.I)
+
+
+def is_secret_path(path):
+    """中身を見ずに、名前だけで秘密と決めるファイルか。"""
+    p = PurePosixPath(str(path).replace('\\', '/'))
+    name = p.name.lower()
+    if (any(part.lower() in _SECRET_DIRS for part in p.parts)
+            or name in _SECRET_FILES or name.endswith(_SECRET_SUFFIXES)
+            or name.startswith('.env') or _KEY_FILE.match(name)):
+        return True
+    if not _NAME_WORD.search(name):
+        return False
+    return (p.suffix.lower() not in _SOURCE_SUFFIXES
+            or bool(_HOLDER.search(name.split('.')[0])))
+
+
+def may_hold_secret(path):
+    """名前だけでは決められず、読ませる前に中身も見るファイルか。"""
+    return bool(_NAME_WORD.search(PurePosixPath(str(path)).name.lower()))
+
+
+def inline_secret_line(path, text):
+    """値が直接書かれた最初の行の番号。無いか、見なくてよい名前なら 0。"""
+    if not may_hold_secret(path):
+        return 0
+    for number, line in enumerate(str(text).splitlines(), 1):
+        if 'PRIVATE KEY-----' in line or any(
+                p.search(line) for p in _KEY_SHAPES):
+            return number
+        for _, value in _INLINE_VALUE.findall(line):
+            if (re.search(r'\d', value) and re.search(r'[A-Za-z]', value)
+                    and not _PLACEHOLDER.search(value)):
+                return number
+    return 0
+
+
+INLINE_SECRET = ('この名前のファイルは、%d行目に鍵やパスワードらしい値が'
+                 '直接書かれているため読めません')
+
+_KEY_SHAPES = [
+    re.compile(r'\bsk-[A-Za-z0-9_-]{16,}\b'),
+    re.compile(r'\bgh[pousr]_[A-Za-z0-9]{20,}\b'),
+    re.compile(r'\bAKIA[0-9A-Z]{16}\b'),
+    re.compile(r'\bxox[baprs]-[A-Za-z0-9-]{10,}\b'),
+]
 
 _SECRET_WORDS = (r'(?:api[-_]?key|access[-_]?token|auth[-_]?token|token|secret|'
                  r'password|passwd|credential|private[-_]?key)')
@@ -28,10 +101,7 @@ _SECRET_PATTERNS = [
                 r'("[^"]*"|\'[^\']*\'|(?:(?!&[\w.-]+=)\S)+)'),
      r'\1\2<redacted>'),
     # 形で分かる鍵。
-    (re.compile(r'\bsk-[A-Za-z0-9_-]{16,}\b'), '<redacted>'),
-    (re.compile(r'\bgh[pousr]_[A-Za-z0-9]{20,}\b'), '<redacted>'),
-    (re.compile(r'\bAKIA[0-9A-Z]{16}\b'), '<redacted>'),
-    (re.compile(r'\bxox[baprs]-[A-Za-z0-9-]{10,}\b'), '<redacted>'),
+    *((shape, '<redacted>') for shape in _KEY_SHAPES),
 ]
 
 

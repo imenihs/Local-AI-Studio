@@ -36,14 +36,14 @@ from .protocol import (MAX_AUDIT_ENTRIES, MAX_FILE_BYTES, MAX_FILES_PER_OP,
                        MAX_LIST_FILES, MAX_LOG_CHARS, MAX_PATH_CHARS,
                        READ_ONLY_OPERATIONS, ErrorKind, Operation, OpStatus,
                        RemoteOpError)
-from .validation import (_JOB_ID, _KEY_FILE, _PROFILE_NAME, _SECRET_NAME, _SHA,
-                         DENY_NAMES, DENY_PARTS, DENY_SUFFIXES,
+from .validation import (_JOB_ID, _PROFILE_NAME, _SHA,
+                         DENY_NAMES, DENY_PARTS,
                          is_secret_path, resolve_within_root, validate_job_id,
                          validate_profile_name, validate_relative_path,
                          validate_sha)
 
 __all__ = [
-    'AuditLog', 'DENY_NAMES', 'DENY_PARTS', 'DENY_SUFFIXES', 'DryRunPlan',
+    'AuditLog', 'DENY_NAMES', 'DENY_PARTS', 'DryRunPlan',
     'ErrorKind', 'FilePayload', 'MAX_AUDIT_ENTRIES', 'MAX_FILE_BYTES',
     'MAX_FILES_PER_OP', 'MAX_LIST_FILES', 'MAX_LOG_CHARS', 'MAX_PATH_CHARS',
     'OpRequest', 'OpResult', 'OpStatus', 'Operation', 'PlanStep',

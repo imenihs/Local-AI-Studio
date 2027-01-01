@@ -5,7 +5,7 @@ worktree作成・ファイル適用は fixed_operations.FixedOperations が持�
 後片付けをmixinとして提供する。配布時は zipapp へ同梱する。
 """
 import subprocess, threading, time
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 try:
     from .agent_common import (  # noqa: F401
         MAX_DIFF_CHARS, MAX_LOG_BYTES, MAX_LOG_CHARS, OPERATIONS, OpError,
@@ -155,15 +155,14 @@ class FixedOperationsChecksMixin:
         # エスケープして引用符で囲むため、パスが実ファイルと
         # 一致せず差分取得から漏れていた。
         for status, path, orig in self._porcelain_z(root)[:500]:
-            if any(is_secret_name(p) for p in PurePosixPath(path).parts): continue
+            if is_secret_name(path): continue
             entry = {'status': status, 'path': path}
             if orig:
                 entry['orig_path'] = orig
             changed.append(entry); paths.append(path)
             # rename/copy は旧パスも pathspec に入れないと
             # 差分が新規追加としてしか出ない。
-            if orig and not any(is_secret_name(p)
-                                for p in PurePosixPath(orig).parts):
+            if orig and not is_secret_name(orig):
                 paths.append(orig)
         diff = (self._git(root, 'diff', '--no-ext-diff', 'HEAD', '--', *paths, timeout=120)
                 if paths else '')

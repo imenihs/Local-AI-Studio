@@ -7,36 +7,24 @@
 import re
 from pathlib import Path, PurePosixPath
 
+from agent.shared_text import is_secret_path as _is_secret_file
+
 from .protocol import MAX_PATH_CHARS, ErrorKind, RemoteOpError
 
 # --- パス検証 --------------------------------------------------------------
 # 作業ルート外脱出（../・絶対パス・シンボリックリンク）と秘密ファイルを拒否。
-# Aligned with git_tools.DENY_* and test_runner snapshot rules, plus the
-# SSH-specific entries from design 4.6 (.ssh, credentials, key files).
-DENY_PARTS = {'.git', '.ssh', 'runtime', 'backup', 'ollama', '.venv', 'venv',
-              'secrets', 'credentials', '.localai-work', '__pycache__',
-              'node_modules'}
-DENY_NAMES = {'api-key.txt', 'config.json', 'config.local.json',
-              'chats.sqlite3', '.netrc', '.npmrc', '.pypirc'}
-DENY_SUFFIXES = ('.pem', '.key', '.pfx', '.p12', '.sqlite3', '.sqlite3-wal',
-                 '.sqlite3-shm', '.sqlite3-journal', '.keystore')
-_SECRET_NAME = re.compile(r'(secret|credential|password|api[-_]?key)', re.I)
-_KEY_FILE = re.compile(r'^id_(rsa|ed25519|ecdsa|dsa)(\..*)?$', re.I)
+# 秘密ファイルは共通の判定（agent/shared_text.py）が断る。ここは、秘密では
+# ないが対象PCで扱わない設定・依存物・実行時データ。
+DENY_PARTS = {'runtime', 'backup', 'ollama', '.venv', 'venv',
+              '.localai-work', '__pycache__', 'node_modules'}
+DENY_NAMES = {'config.json'}
 
 
 def is_secret_path(path):
     """True when a relative path names a secret/runtime/generated file."""
     p = PurePosixPath(str(path).replace('\\', '/'))
-    name = p.name.lower()
-    if any(part.lower() in DENY_PARTS for part in p.parts):
-        return True
-    if name in DENY_NAMES or name.endswith(DENY_SUFFIXES):
-        return True
-    if name.startswith('.env'):
-        return True
-    if _KEY_FILE.match(name) or _SECRET_NAME.search(name):
-        return True
-    return False
+    return (_is_secret_file(path) or p.name.lower() in DENY_NAMES
+            or any(part.lower() in DENY_PARTS for part in p.parts))
 
 
 def validate_relative_path(path):

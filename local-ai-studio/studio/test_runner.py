@@ -12,6 +12,7 @@ from .job_work import current_work, in_thread, tracked_process
 from .permission_status import effective_permission
 from .test_evidence import (REPORTER, chosen_names, modules_of, read_report,
                             settle)
+from agent.shared_text import is_secret_path
 from agent.process_tree import (JobObjectError, normalize_limits,
                                 spawn_with_tree_guard)
 
@@ -445,16 +446,12 @@ async def run_test_profile(candidate, config, profile, timeout=None):
             'scope': 'fixed test profile commands in candidate snapshot; host execution explicitly enabled'}
 
 
-# 外部ワークスペースのスナップショット拒否リスト。VCS・依存物・秘密・
-# アップロード等のディレクトリと、鍵・証明書・DB系の拡張子を除外する。
-_SNAPSHOT_DENY_DIRS = {'.git', '.localai-work', '.venv', 'venv', '__pycache__',
-                       'node_modules', 'secrets', 'credentials', 'uploads',
-                       'attachments', 'ollama', 'runtime', 'backup'}
-_SNAPSHOT_DENY_SUFFIXES = ('.pem', '.key', '.pfx', '.p12', '.sqlite3',
-                           '.sqlite3-wal', '.sqlite3-shm', '.sqlite3-journal')
-import re as _re
-_SNAPSHOT_SECRET_NAME = _re.compile(
-    r'(secret|credential|api[-_]?key|password|token|^config[.-]|^\.env)', _re.I)
+# 秘密ファイルとDBは共通の判定（is_secret_path）が除く。ここは、写しに
+# 要らない依存物・アップロード・実行時データ。名前に token や password が
+# 付くだけのソースまで除くと、写しのテストが import の失敗で落ちる（§126）。
+_SNAPSHOT_DENY_DIRS = {'.localai-work', '.venv', 'venv', '__pycache__',
+                       'node_modules', 'uploads', 'attachments', 'ollama',
+                       'runtime', 'backup'}
 
 
 # 対象プロジェクトを候補へ写す。秘密らしい名前・DB・リンクは写さない。
@@ -474,14 +471,13 @@ def snapshot_workspace(root, candidate, max_file_bytes=5_000_000):
             work.check_running()
         dirs[:] = sorted(d for d in dirs
                          if d.lower() not in _SNAPSHOT_DENY_DIRS
+                         and not is_secret_path(d + '/x')
                          and not (Path(dirname) / d).is_symlink())
         for name in sorted(files):
             src = Path(dirname) / name
             relative = src.relative_to(root)
-            if (src.is_symlink() or name.lower() in ('api-key.txt', 'config.json',
-                                                     'config.local.json', 'chats.sqlite3')
-                    or name.lower().endswith(_SNAPSHOT_DENY_SUFFIXES)
-                    or any(_SNAPSHOT_SECRET_NAME.search(part) for part in relative.parts)):
+            if (src.is_symlink() or name.lower() == 'config.json'
+                    or is_secret_path(relative)):
                 skipped += 1
                 continue
             try:

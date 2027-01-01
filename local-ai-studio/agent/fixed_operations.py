@@ -14,7 +14,8 @@ try:
         PROTOCOL_VERSION, SHA256_RE, SHA_RE, SHELL_NAMES, SPECIAL_NAMES,
         StateCorruptError, WORKTREE_ID_RE, _atomic_write, _check_corrupt_marker,
         _clean_env, _err, _ok, _quarantine_corrupt, _sha256_bytes,
-        is_secret_name, mask_secrets, search_lines)
+        is_secret_folder, is_secret_name, mask_secrets,
+        refuse_inline_secret, search_lines)
     from . import process_tree as _ptree
 except ImportError:
     from agent_common import (  # noqa: F401
@@ -24,7 +25,8 @@ except ImportError:
         PROTOCOL_VERSION, SHA256_RE, SHA_RE, SHELL_NAMES, SPECIAL_NAMES,
         StateCorruptError, WORKTREE_ID_RE, _atomic_write, _check_corrupt_marker,
         _clean_env, _err, _ok, _quarantine_corrupt, _sha256_bytes,
-        is_secret_name, mask_secrets, search_lines)
+        is_secret_folder, is_secret_name, mask_secrets,
+        refuse_inline_secret, search_lines)
     import process_tree as _ptree
 try:
     from .fixed_operations_checks import FixedOperationsChecksMixin
@@ -90,8 +92,10 @@ class FixedOperations(FixedOperationsChecksMixin):
         if pure.is_absolute() or not pure.parts:
             raise OpError('rejected', 'path must be relative: ' + name)
         for part in pure.parts:
-            if part in ('..', '.') or part.startswith('.') or is_secret_name(part):
+            if part in ('..', '.') or part.startswith('.'):
                 raise OpError('rejected', 'path not permitted: ' + name)
+        if is_secret_name(name):
+            raise OpError('rejected', 'path not permitted: ' + name)
         if pure.suffix.lower() not in self.exts and pure.name not in SPECIAL_NAMES:
             raise OpError('rejected', 'file type not permitted: ' + name)
         return pure
@@ -252,8 +256,7 @@ class FixedOperations(FixedOperationsChecksMixin):
         # 変更パスは上限付き。秘密らしい名前は件数だけに含め名前を出さない。
         changed = [{'status': st, 'path': path}
                    for st, path, _orig in status[:200]
-                   if not any(is_secret_name(p)
-                              for p in PurePosixPath(path).parts)]
+                   if not is_secret_name(path)]
         worktrees = [line[9:] for line in
                      self._git(root, 'worktree', 'list', '--porcelain').splitlines()
                      if line.startswith('worktree ')]
@@ -301,8 +304,8 @@ class FixedOperations(FixedOperationsChecksMixin):
         subdir, base, prefix = args.get('subdir') or args.get('directory'), root, ''
         if subdir:  # ディレクトリ指定は拡張子チェックなしで検証する
             pure = PurePosixPath(str(subdir))
-            if pure.is_absolute() or any(p in ('..', '.') or p.startswith('.')
-                                         or is_secret_name(p) for p in pure.parts):
+            if pure.is_absolute() or is_secret_folder(pure) or any(
+                    p in ('..', '.') or p.startswith('.') for p in pure.parts):
                 raise OpError('rejected', 'subdir not permitted: ' + str(subdir))
             base = root.joinpath(*pure.parts)
             if base.is_symlink() or not base.is_dir():
@@ -326,7 +329,7 @@ class FixedOperations(FixedOperationsChecksMixin):
         files = []
         for dirpath, dirnames, filenames in os.walk(base):
             dirnames[:] = sorted(d for d in dirnames if not d.startswith('.')
-                                 and not is_secret_name(d)
+                                 and not is_secret_folder(d)
                                  and not (Path(dirpath) / d).is_symlink())
             for filename in sorted(filenames):
                 if filename.startswith('.') or is_secret_name(filename): continue
@@ -364,6 +367,7 @@ class FixedOperations(FixedOperationsChecksMixin):
             raise OpError('rejected', 'limit_bytes must be an int in 1..%d'
                           % MAX_FILE_BYTES)
         data = path.read_bytes()
+        refuse_inline_secret(str(pure), data.decode('utf-8', errors='replace'))
         chunk = data[offset:offset + limit]
         # UTF-8文字を途中で切らない。末尾の不完全列は次ページへ送る。
         text = chunk.decode('utf-8', errors='ignore')
@@ -449,6 +453,7 @@ class FixedOperations(FixedOperationsChecksMixin):
                 if len(data) > MAX_FILE_BYTES:
                     raise OpError('rejected', 'file too large: ' + str(pure))
                 text = data.decode('utf-8', errors='replace')
+                refuse_inline_secret(str(pure), text)
                 if start is not None or end is not None:
                     lines = text.splitlines(keepends=True)
                     text = ''.join(lines[max(1, int(start or 1)) - 1:

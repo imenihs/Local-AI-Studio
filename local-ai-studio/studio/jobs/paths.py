@@ -9,6 +9,8 @@
 import hashlib, re
 from pathlib import PurePosixPath
 
+from agent.shared_text import INLINE_SECRET, inline_secret_line, is_secret_path, may_hold_secret
+
 # Editable text sources for any registered project, not only this app.
 # 編集許可は拡張子の許可リスト方式。未知のバイナリや実行ファイルを
 # 候補へ持ち込ませないための境界であり、追加時は用途を確認すること。
@@ -16,9 +18,9 @@ EXTS={'.py','.js','.jsx','.ts','.tsx','.vue','.html','.css','.scss','.md','.json
 '.c','.h','.cpp','.hpp','.cs','.java','.kt','.swift','.go','.rs','.rb','.php','.pl','.lua','.sql',
 '.yaml','.yml','.toml','.ini','.cfg','.xml','.svg','.rst','.csv'}
 SPECIAL_NAMES={'Makefile','Dockerfile'}
-# 秘密情報・設定・実行時データは名前の時点で全面拒否する。config.json や
-# api-key.txt、.env 等を候補編集・読み取りの対象にしないための防壁。
-DENY={'.git','.venv','venv','node_modules','__pycache__','.localai-work','api-key.txt','config.json','config.local.json','start.local.bat','chats.sqlite3','ollama','data','secrets','credentials','.env','uploads','attachments'}
+# 秘密ファイルは is_secret_path が断る（実行能力設計 §126）。ここに置くのは、
+# 秘密ではないが候補編集・読み取りの対象にしない設定・依存物・実行時データ。
+DENY={'.git','.venv','venv','node_modules','__pycache__','.localai-work','config.json','ollama','data','uploads','attachments'}
 MAX_FILE=200_000
 # 候補を作っている途中の状態。終わるまで、差分も中身もそろっていない。
 ACTIVE=('queued','running')
@@ -54,14 +56,14 @@ def require_editable_file(path,name,allow_oversized=False):
     return size
 
 # パス検証の第一関門。絶対パス・親参照・隠し要素・Windows予約名・
-# 秘密情報を示す名前（secret/token/password 等）をすべて拒否する。
+# 秘密ファイル・設定（config.*）をすべて拒否する。
 # ここを通らない名前は、読み取りでも書き込みでも一切扱わない。
 def safe_name(name):
     if not isinstance(name,str) or '\\' in name or ':' in name or any(ord(c)<32 for c in name):raise ValueError('Use a relative POSIX file path')
     p=PurePosixPath(name)
     if p.is_absolute() or any(x in ('..','.') or x.startswith('.') or x.lower() in DENY for x in p.parts) or not p.parts or (p.suffix.lower() not in EXTS and p.name not in SPECIAL_NAMES):raise ValueError('File not permitted: '+name)
     if any(x.rstrip(' .')!=x or x.split('.')[0].upper() in {'CON','PRN','AUX','NUL',*[f'COM{i}' for i in range(1,10)],*[f'LPT{i}' for i in range(1,10)]} for x in p.parts):raise ValueError('Invalid Windows path')
-    if any(re.search(r'(secret|credential|api[-_]?key|password|token|^config[.-])',x,re.I) for x in p.parts):raise ValueError('Sensitive file name excluded')
+    if is_secret_path(name) or any(re.match(r'config[.-]',x,re.I) for x in p.parts):raise ValueError('Sensitive file name excluded')
     return p.as_posix()
 
 # 既存回帰テストは「合格させるためにテスト自体を弱める」改変を防ぐため
@@ -86,6 +88,13 @@ def source_path(root,name):
     p=root/safe_name(name)
     if not p.resolve().is_relative_to(root.resolve()) or any(x.is_symlink() for x in [p,*p.parents] if x!=root and x.is_relative_to(root)):raise ValueError('Symlink or external path excluded')
     return p
+
+# 名前に token や password が付くソースは、値が直接書かれていないときだけ読ませる。
+# 元のフォルダから読む所で使う。候補の中身は、ここを通った後のもの。
+def require_no_inline_secret(path,name):
+    if not may_hold_secret(name) or not path.is_file():return
+    line=inline_secret_line(name,path.read_text(encoding='utf-8',errors='replace'))
+    if line:raise ValueError(INLINE_SECRET%line+': '+name)
 
 def digest(raw):return hashlib.sha256(raw).hexdigest()
 

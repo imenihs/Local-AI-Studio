@@ -31,7 +31,7 @@ DIFF_AND_CLEANUP = r'''    def op_collect_diff(self, req):
             if len(entry) <= 3:
                 continue
             path = entry[3:]
-            if is_secret_path(path):
+            if is_denied_path(path):
                 excluded += 1
                 continue
             changed.append(path)

@@ -6,16 +6,18 @@ fixed_operations.py（固定操作）が共有する。配布時は zipapp へ�
 import hashlib, json, os, re, sys, tempfile, time
 from pathlib import Path, PurePosixPath
 try:
-    from .shared_text import mask_secrets, search_lines
+    from .shared_text import (INLINE_SECRET, inline_secret_line,
+                              is_secret_path, mask_secrets, search_lines)
 except ImportError:
-    from shared_text import mask_secrets, search_lines
+    from shared_text import (INLINE_SECRET, inline_secret_line,
+                             is_secret_path, mask_secrets, search_lines)
 __all__ = [
     'AGENT_VERSION', 'PROTOCOL_VERSION', 'OPERATIONS', 'DEFAULT_EXTS',
-    'SPECIAL_NAMES', 'DENY_NAMES', 'SECRET_RE', 'SHELL_NAMES',
+    'SPECIAL_NAMES', 'DENY_NAMES', 'SHELL_NAMES',
     'WORKTREE_ID_RE', 'SHA_RE', 'SHA256_RE', 'MAX_FILE_BYTES',
     'MAX_FILES_PER_OP', 'MAX_LIST_FILES', 'MAX_DIFF_CHARS', 'MAX_LOG_CHARS',
     'MAX_LOG_BYTES', 'MAX_ROLLBACK_BYTES', 'MAX_READ_TOTAL_BYTES',
-    'OpError', 'AuthError', 'StateCorruptError', 'is_secret_name',
+    'OpError', 'AuthError', 'StateCorruptError', 'is_secret_name', 'is_secret_folder', 'refuse_inline_secret',
     'load_config', 'validate_agent_config', 'validate_server_url',
     'mask_secrets', 'search_lines',
 ]
@@ -24,19 +26,15 @@ AGENT_VERSION, PROTOCOL_VERSION = '0.1.0', 1
 OPERATIONS = ('probe', 'repo_state', 'read_instructions', 'list_files', 'read_files',
               'read_file_page', 'search_text', 'create_worktree',
               'apply_files', 'run_checks', 'collect_diff', 'remove_worktree', 'cancel_checks')
-# 既存 jobs.py の EXTS を土台に .php 等を追加。DENYも同じ考え方（秘密・生成物除外）。
+# 既存 jobs.py の EXTS を土台に .php 等を追加。
 DEFAULT_EXTS = {'.py', '.js', '.jsx', '.ts', '.tsx', '.vue', '.html', '.css', '.scss', '.md',
                 '.json', '.txt', '.bat', '.ps1', '.sh', '.php', '.rb', '.go', '.rs', '.java',
                 '.c', '.h', '.cpp', '.hpp', '.cs', '.sql', '.xml', '.yml', '.yaml', '.toml', '.ini', '.cfg'}
 SPECIAL_NAMES = {'Makefile', 'Dockerfile', 'CLAUDE.md', 'AGENTS.md', 'Agents.md'}
-DENY_NAMES = {'.git', '.venv', 'venv', 'node_modules', '__pycache__', '.localai-work', 'api-key.txt',
-              'config.json', 'config.local.json', 'start.local.bat', 'chats.sqlite3', 'ollama',
-              'data', 'secrets', 'credentials', '.env', 'uploads', 'attachments'}
-# ファイル名から秘密らしいものを弾く。誤検出より漏洩防止を優先する。
-SECRET_RE = re.compile(r'(^|[._-])(secret|secrets|credential|credentials|password|passwd|'
-                       r'api[-_]?key|access[-_]?token|private[-_]?key)([._-]|$)|'
-                       r'^\.env($|\.)|\.(pem|key|p12|pfx|keystore)$|'
-                       r'^id_(rsa|dsa|ecdsa|ed25519)($|\.)', re.IGNORECASE)
+# 秘密ファイルは共通の判定（shared_text.py）が断る。ここは、秘密ではないが
+# 扱わない設定・依存物・実行時データ。
+DENY_NAMES = {'.venv', 'venv', 'node_modules', '__pycache__', '.localai-work',
+              'config.json', 'ollama', 'data', 'uploads', 'attachments'}
 SHELL_NAMES = {'sh', 'bash', 'zsh', 'fish', 'cmd', 'cmd.exe', 'powershell',
                'powershell.exe', 'pwsh', 'pwsh.exe'}
 WORKTREE_ID_RE = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$')
@@ -134,7 +132,15 @@ def _ok(operation, data):
 def _err(operation, kind, message):
     return {'operation': operation, 'ok': False, 'data': {},
             'error': {'kind': kind, 'message': str(message)[:2000]}}
-def is_secret_name(name): return name.lower() in DENY_NAMES or bool(SECRET_RE.search(name))
+def is_secret_name(path):
+    """扱わないファイルか。path はワークスペースからの位置。"""
+    return is_secret_path(path) or any(
+        part.lower() in DENY_NAMES for part in PurePosixPath(path).parts)
+def is_secret_folder(path): return is_secret_name(str(path) + '/x')
+def refuse_inline_secret(rel, text):
+    # 名前に token や password が付くソースは、値が直接書かれていれば返さない。
+    line = inline_secret_line(rel, text)
+    if line: raise OpError('rejected', INLINE_SECRET % line + ': ' + rel)
 # §3 設定読込・接続先検証（相対パスは設定ファイル基準、https必須）
 def load_config(path):
     """設定ファイルを読む。相対パスは設定ファイルの場所基準で解決する。"""

@@ -10,7 +10,7 @@ import json, os
 from pathlib import Path
 from agent.shared_text import search_lines
 from ..tool_pages import text_version
-from .paths import ACTIVE, DENY, MAX_FILE, JobInProgress, digest, require_editable_file, safe_name, source_path
+from .paths import ACTIVE, DENY, MAX_FILE, JobInProgress, digest, require_editable_file, require_no_inline_secret, safe_name, source_path
 from ..remote_ops.masking import mask_secrets
 from ..permission_status import effective_permission
 
@@ -150,6 +150,7 @@ class JobWorkspaceMixin:
                 path=Path(dirname)/name;relative=path.relative_to(root).as_posix()
                 try:
                     allowed=source_path(root,relative).is_file() and path.stat().st_size<=MAX_FILE
+                    if allowed:require_no_inline_secret(path,relative)
                 except (ValueError,OSError):allowed=False
                 if not allowed:
                     if excluded is not None:excluded.append(relative)
@@ -209,7 +210,7 @@ class JobWorkspaceMixin:
             last=name.rsplit('/',1)[-1].lower()
             same=[n for n in self._all_workspace_files(root)[0] if n.rsplit('/',1)[-1].lower()==last][:5]
             if same:raise ValueError('File not found: '+name+' (a file with this name exists in this workspace at: '+', '.join(same)+' — read that path)')
-        require_editable_file(path,name)
+        require_editable_file(path,name);require_no_inline_secret(path,name)
         start,end=line_range(start,end)
         whole=path.read_text(encoding='utf-8');lines=whole.splitlines(keepends=True)
         # E/V: 文字数上限で拒否せず、収まる行まで供給して続き位置を

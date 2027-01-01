@@ -41,7 +41,7 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
         for entry in status.split("\0"):
             if len(entry) > 3:
                 path = entry[3:]
-                if is_secret_path(path):
+                if is_denied_path(path):
                     secret_count += 1  # 秘密ファイル名自体も出さない
                 elif len(changed) < 100:
                     changed.append(path)
@@ -67,7 +67,7 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
         for directory in sorted(dirs, key=lambda p: (len(p.parts), p.as_posix())):
             for name in INSTRUCTION_NAMES:
                 rel = name if str(directory) == "." else (directory / name).as_posix()
-                if is_secret_path(rel):
+                if is_denied_path(rel):
                     continue
                 path = self.root / rel
                 if path.is_symlink() or not path.is_file():
@@ -108,7 +108,7 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
             for name in sorted(names):
                 path = Path(dirname) / name
                 rel = path.relative_to(self.root).as_posix()
-                if path.is_symlink() or is_secret_path(rel):
+                if path.is_symlink() or is_denied_path(rel):
                     continue
                 files.append(rel)
                 if len(files) >= MAX_LIST_FILES:
@@ -138,7 +138,7 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
                 rel = path.relative_to(self.root).as_posix()
                 if (path.suffix.lower() not in {".php",".html",".vue",".ts",".js",".jsx",".tsx",
                         ".svelte",".py",".rb",".erb",".go",".java",".cs",".razor",".md",".twig"}
-                        or is_secret_path(rel) or path.is_symlink() or name.endswith(".min.js")):
+                        or is_denied_path(rel) or path.is_symlink() or name.endswith(".min.js")):
                     continue
                 if scanned >= 4000 or total >= 24000000 or len(hits) >= 120:
                     return done(True)
@@ -182,6 +182,7 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
                 text = raw.decode("utf-8")
             except UnicodeDecodeError:
                 raise Refused("File is not UTF-8 text: " + rel)
+            refuse_inline_secret(rel, text)
             digest = hashlib.sha256(raw).hexdigest()
             files.append({"path": rel, "exists": True, "content": text,
                           "sha256": digest, "bytes": len(raw)})
@@ -207,6 +208,9 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
                 "total_bytes": 0, "offset_bytes": offset, "end_offset": offset,
                 "next_offset": None, "eof": True})
         total = path.stat().st_size
+        # 値がどのページにあっても断れるよう、対象の名前だけ先に全体を見る。
+        if may_hold_secret(rel):
+            refuse_inline_secret(rel, path.read_text(encoding="utf-8", errors="replace"))
         digest = hashlib.sha256()
         # 途中から読む場合も行番号を付けられるよう、手前の改行を数える。
         start_line, left = 1, offset
@@ -274,7 +278,7 @@ READ_OPS = r'''    # --- read-only operations ----------------------------------
                 rel = path.relative_to(self.root).as_posix()
                 if (path.suffix.lower() in {".php", ".html", ".vue", ".ts", ".js", ".jsx", ".tsx",
                         ".svelte", ".py", ".rb", ".erb", ".go", ".java", ".cs", ".razor", ".md", ".twig"}
-                        and not is_secret_path(rel) and not path.is_symlink()
+                        and not is_denied_path(rel) and not path.is_symlink()
                         and not name.endswith(".min.js")):
                     files.append(rel)
         files.sort()

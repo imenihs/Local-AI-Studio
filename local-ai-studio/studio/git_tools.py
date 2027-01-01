@@ -38,7 +38,7 @@ from .approval_context import ApprovalNeeded, is_approved
 from .approval_ranges import PROTECTED_BRANCHES
 from .permission_status import effective_permission
 from .git_tools_safety import (  # noqa: F401 互換再輸出
-    DENY_NAMES, DENY_PARTS, DENY_SUFFIXES, GitToolsSafetyMixin,
+    DENY_PARTS, GitToolsSafetyMixin,
     MAX_PATHS, MAX_SCAN_BYTES, TRAILER)
 
 # GitTools 構築前にワークスペースをリポジトリトップレベルへ正規化する。

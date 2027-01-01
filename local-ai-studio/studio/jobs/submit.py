@@ -17,7 +17,8 @@ from ..test_runner import resolve_test_profile
 from ..tool_lanes import admission, can_spawn, spawn
 from ..remote_ops.protocol import MAX_FILES_PER_OP
 from .paths import (DETERMINISTIC_MODE, MAX_FILE, PATCH_MODES, digest,
-                    is_regression_test, require_editable_file, safe_name, source_path)
+                    is_regression_test, require_editable_file, require_no_inline_secret,
+                    safe_name, source_path)
 from .remote_verify import normalize_remote_spec
 
 
@@ -165,6 +166,7 @@ class JobSubmitMixin:
                 p,name,
                 allow_oversized=deterministic
                 and name in request.get('patches',{}))
+            if name not in inherit_set:require_no_inline_secret(p,name)
             # 自プロジェクトの既存回帰テスト編集は、明示許可が無い限り拒否する。
             # 親候補で新規作成されたテストだけは引き継ぎ編集を許す例外扱い。
             if root==self.base.resolve() and is_regression_test(name) and (name not in inherited or inherited[name] is not None) and not effective_permission(cfg,'allow_existing_test_edits'):raise ValueError('Existing regression tests protected: '+name)

@@ -43,15 +43,12 @@ TERM_GRACE_SECONDS = 2.0    # SIGTERM後の猶予。過ぎたらSIGKILLへ上げ
 KILL_GRACE_SECONDS = 2.0    # SIGKILL後の消滅確認の猶予
 LOCK_STALE_SECONDS = 3600   # 壊れた検査ロックを stale とみなす経過時間
 INSTRUCTION_NAMES = ("CLAUDE.md", "AGENTS.md", "Agents.md")
+# 秘密ファイルは、前につないだ共通の判定 is_secret_path が断る。ここは、
+# 秘密ではないが扱わない設定・依存物・実行時データ（一覧で辿らない分も含む）。
 DENY_PARTS = {".git", ".ssh", "runtime", "backup", "ollama", ".venv", "venv",
               "secrets", "credentials", ".localai-work", "__pycache__",
               "node_modules"}
-DENY_NAMES = {"api-key.txt", "config.json", "config.local.json",
-              "chats.sqlite3", ".netrc", ".npmrc", ".pypirc"}
-DENY_SUFFIXES = (".pem", ".key", ".pfx", ".p12", ".sqlite3", ".sqlite3-wal",
-                 ".sqlite3-shm", ".sqlite3-journal", ".keystore")
-SECRET_NAME = re.compile(r"(secret|credential|password|api[-_]?key)", re.I)
-KEY_FILE = re.compile(r"^id_(rsa|ed25519|ecdsa|dsa)(\..*)?$", re.I)
+DENY_NAMES = {"config.json"}
 JOB_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$|^[0-9a-f]{64}$")
 SHELLS = {"sh", "bash", "zsh", "fish", "cmd", "cmd.exe", "powershell",

@@ -8,11 +8,10 @@ import os
 import re
 from pathlib import Path, PurePosixPath
 
-DENY_PARTS = {'.git', 'runtime', 'backup', 'ollama', '.venv', 'secrets', '.localai-work', '__pycache__', '.ssh'}
-# config.local.json はユーザ設定(SSH対象・許可フラグ等)の置き場で、
-# .gitignore が無い外部ワークスペースでも誤コミット・誤読取させない。
-DENY_NAMES = {'api-key.txt', 'config.local.json'}
-DENY_SUFFIXES = ('.sqlite3', '.sqlite3-wal', '.sqlite3-shm', '.sqlite3-journal', '.pem', '.key', '.pfx', '.p12', '.db', '.sqlite', '.local.json')
+from agent.shared_text import is_secret_path
+
+# 秘密ファイルは is_secret_path が断る。ここは、git で扱わない実行時データ・生成物。
+DENY_PARTS = {'runtime', 'backup', 'ollama', '.venv', '.localai-work', '__pycache__'}
 # 1回に扱うパス数と、秘密混入スキャンの対象サイズに上限を置く。
 # 大量指定や巨大ファイルで検査をすり抜けたり固まったりするのを防ぐ。
 MAX_PATHS = 50
@@ -81,12 +80,8 @@ class GitToolsSafetyMixin:
 
     @staticmethod
     def denied(path):
-        p = PurePosixPath(path)
-        name = p.name.lower()
-        return (any(part.lower() in DENY_PARTS for part in p.parts) or name in DENY_NAMES
-                or name.endswith(DENY_SUFFIXES) or name.startswith('.env')
-                or name in ('credentials', 'id_rsa', 'id_ed25519', 'id_ecdsa', 'id_dsa')
-                or name.startswith(('credentials.', 'id_rsa.', 'id_ed25519.', 'id_ecdsa.', 'id_dsa.')))
+        return is_secret_path(path) or any(
+            part.lower() in DENY_PARTS for part in PurePosixPath(path).parts)
 
     # --- diff の秘密保護 ---------------------------------------------------
     # paths 明示時は check_paths が拒否対象を弾くが、commit 指定・paths

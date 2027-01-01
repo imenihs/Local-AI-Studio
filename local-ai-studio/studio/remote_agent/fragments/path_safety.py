@@ -13,13 +13,17 @@
 注意: 単体実行用ではない。script.py が固定順序で連結する。
 """
 
-PATH_SAFETY = r'''def is_secret_path(path):
+PATH_SAFETY = r'''def is_denied_path(path):
     p = PurePosixPath(str(path).replace("\\", "/"))
-    name = p.name.lower()
-    return (any(part.lower() in DENY_PARTS for part in p.parts)
-            or name in DENY_NAMES or name.endswith(DENY_SUFFIXES)
-            or name.startswith(".env") or bool(KEY_FILE.match(name))
-            or bool(SECRET_NAME.search(name)))
+    return (is_secret_path(path) or p.name.lower() in DENY_NAMES
+            or any(part.lower() in DENY_PARTS for part in p.parts))
+
+
+def refuse_inline_secret(rel, text):
+    # 名前に token や password が付くソースは、値が直接書かれていれば返さない。
+    line = inline_secret_line(rel, text)
+    if line:
+        raise Refused(INLINE_SECRET % line + ": " + rel)
 
 
 def validate_rel(path):
@@ -33,7 +37,7 @@ def validate_rel(path):
             or any(part in ("", ".", "..") for part in p.parts)):
         raise Refused("Paths must be relative, without .. or options: " + path,
                       "validation")
-    if is_secret_path(path):
+    if is_denied_path(path):
         raise Refused("Refusing secret, runtime or generated file: " + path)
     return str(p)
 
