@@ -243,6 +243,7 @@ _EXTRA_OPERATIONS = {
     'candidate.delete_path': 'candidate',
     'candidate.discard': 'candidate',
     'exec.cancel': 'execution',
+    'external.web_search': 'external',
     'git.revert': 'git',
     'release.apply': 'release',
     'release.rollback': 'release',

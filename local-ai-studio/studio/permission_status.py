@@ -145,6 +145,13 @@ def permission_status(config):
         isolated, isolated and not iso_blocked and source_read,
         iso_reason or 'ソース読み取りが無効のため実効は無効',
         until=iso_until))
+    searching = bool(remote.get('allow_web_search', False))
+    web_until, web_blocked, web_reason = permission_deadline(
+        dev, 'allow_web_search')
+    rows.append(_row(
+        'development.remote', 'allow_web_search', 'チャットからのWeb検索',
+        searching, searching and not web_blocked, web_reason,
+        until=web_until))
     allow_ssh = bool(remote.get('allow_ssh', False))
     allow_github = bool(remote.get('allow_github_source', False))
     ssh_until, ssh_blocked, ssh_reason = permission_deadline(dev, 'allow_ssh')

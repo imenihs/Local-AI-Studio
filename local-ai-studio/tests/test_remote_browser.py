@@ -186,6 +186,10 @@ CHECK = r"""
    el('set-allow-isolated').click();input('set-audit-retention','7');await tick();
    assert(el('dirty-changes').children.length===2&&el('dirty-changes').textContent.includes('14日 → 7日')&&el('dirty-changes').textContent.includes('消えます'),'shorter retention warns');
    input('set-audit-retention','14');
+   // チャットからのWeb検索（§133）: 既定は無効。保存の前に、許可の変化を見せる。
+   assert(!el('set-allow-web-search').checked,'web search default off');
+   el('set-allow-web-search').click();await tick();
+   assert(el('dirty-changes').textContent.includes('チャットからのWeb検索: 禁止 → 許可'),'web search change '+el('dirty-changes').textContent);
    // 候補の写しの片づけ: 前回の結果と、短くしたときの注意。
    const copies=el('copies-state').textContent;
    assert(copies.includes('230件・1.90 GB')&&copies.includes('ファイル2個')&&copies.includes('次回'),'copy cleanup state '+copies);
@@ -193,6 +197,7 @@ CHECK = r"""
    assert(el('dirty-changes').textContent.includes('判断の済んだ候補の写しの保持: 14日 → 7日'),'copy retention change '+el('dirty-changes').textContent);
    confirmMessages.length=0;el('settings-save').click();await tick();await tick();
    assert(confirmMessages.length===0,'save asks nothing again');
+   assert(fixtureRemote.allow_web_search===true,'web search saved');
    assert(el('settings-result').textContent.includes('隔離した調査コマンド: 禁止 → 許可')&&!el('settings-result').textContent.includes('次にやること'),'result names the change '+el('settings-result').textContent);
    assert(fixtureRemote.allow_isolated_exec===true,'isolated saved');
    assert(fixtureRemote.candidate_copy_retention_days===7,'copy retention saved');

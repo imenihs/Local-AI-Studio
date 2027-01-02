@@ -4,7 +4,7 @@
 止めたり失敗したりした回答を捨てると、始めてしまった操作（ジョブの投入、
 コミットなど）まで会話から消え、次の質問でモデルがそれを知らずに答える。
 """
-from .chat_records import MARK
+from .chat_records import MARK, SEARCHED, SEEN
 from .jobs.store import status_text
 
 STOPPED = '【停止：回答は途中まで】'
@@ -101,8 +101,22 @@ def record_lines(records):
     return lines
 
 
-def footer(records):
-    return '\n\n' + MARK + '\n' + '\n'.join(record_lines(records))
+def _web_lines(records, answer):
+    """外へ送った言葉と、見たページ。
+
+    続きの質問でAIが開けるのは、ここに残したページだけ（§133）。回答に使った
+    ページが分かれば、それだけを残す。
+    """
+    words = dict.fromkeys(r['searched'] for r in records if r.get('searched'))
+    pages = list(dict.fromkeys(u for r in records for u in r.get('pages', ())))
+    used = [u for u in pages if u in answer]
+    return ([SEARCHED + '、'.join(words)] if words else []) + [
+        SEEN + u for u in used or pages]
+
+
+def footer(records, answer=''):
+    return '\n\n' + MARK + '\n' + '\n'.join(
+        record_lines(records) + _web_lines(records, answer))
 
 
 def unfinished(answer, records, running, mark):
@@ -118,4 +132,4 @@ def unfinished(answer, records, running, mark):
     # 記録を付けた後に失敗したときは、二重に付けない。
     done = '\n\n' + MARK + '\n' in answer
     return (('\n\n' if answer.strip() else '') + mark
-            + (footer(records) if records and not done else ''))
+            + (footer(records, answer) if records and not done else ''))

@@ -115,6 +115,7 @@ class RemoteSettingsStore:
         remote.setdefault('config_allowed_networks',
                           list(DEFAULT_ALLOWED_NETWORKS))
         remote.setdefault('allow_isolated_exec', False)
+        remote.setdefault('allow_web_search', False)
         remote.setdefault('allow_ssh', False)
         remote.setdefault('ssh_targets', {})
         remote.setdefault('agent', {'enabled': False, 'lease_seconds': 120})

@@ -312,6 +312,25 @@ def search(materials, words):
             'text': '\n\n'.join(shown)}
 
 
+def nearest(materials, queries, seen, each, total):
+    """{資料の名前: 質問に近い所の本文}。seen にある所は、もう渡したので除く。
+
+    同じページが何度も見つかる検索で、同じ文を渡し直して文脈を使い切らない。
+    """
+    chosen, size, repeats = {}, 0, Repeats(materials)
+    for m, i in rank(materials, queries):
+        name, text = materials[m].name, materials[m].quote(i)
+        picked = chosen.setdefault(name, {})
+        if (name, i) in seen or size + len(text) > total or repeats(m, i) \
+                or sum(map(len, picked.values())) + len(text) > each:
+            continue
+        seen.add((name, i))
+        picked[i] = text
+        size += len(text)
+    return {name: '\n'.join(picked[i] for i in sorted(picked))
+            for name, picked in chosen.items() if picked}
+
+
 def read(material, start, limit=READ_CHARS):
     """指定した行から続けて読む。続きは next_start。"""
     if start > len(material.lines):

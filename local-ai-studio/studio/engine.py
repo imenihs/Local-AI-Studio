@@ -43,7 +43,7 @@ from .telemetry import current as development_trace
 from .tool_lanes import LANES, LaneBusy, NoResponse
 from .tool_pages import RESULT_CHARS
 from .engine_inference import install as install_inference
-from .web_sources import sources_for as web_sources_for  # noqa: F401 互換再輸出
+from .web_sources import page_reading_allowed, sources_for as web_sources_for  # noqa: F401 互換再輸出
 
 
 # ツール結果をモデルへ戻す際の文字数上限。切り詰めた事実を明記し、
@@ -176,7 +176,7 @@ def install(S):
             # 調査方法・対象・追加取得を自ら選ぶ（委任と調査の設計 §22）。
             # Fetched before taking the inference lock so a slow site does not block other requests.
             web=[]
-            if external is None and p.mode!='cloud' and S.CONFIG.get('web_fetch',{}).get('enabled',True):
+            if external is None and p.mode!='cloud' and page_reading_allowed(S.CONFIG):
                 try:web=await S.web_sources_for(p.text)
                 except Exception as e:yield S.event('warning',text='ページ取得処理に失敗: '+(str(e) or type(e).__name__))
                 for s in web:
@@ -586,15 +586,15 @@ def install(S):
                                             messages.append({'role':'tool','tool_name':name,'content':result_text})
                                             continue
                                         if material_turn is not None and name in MATERIAL_TOOLS:
-                                            urls=material_turn.to_fetch(args)
-                                            if urls:
-                                                yield S.event('stage',model='web',text='ページ取得: '+'、'.join(urls))
+                                            waiting=material_turn.waiting(name,args)
+                                            if waiting:
+                                                yield S.event('stage',model='web',text=waiting)
                                                 # 遅いサイトを待つ間、ほかの推論を止めない。
-                                                async with inference_turn.yielded():await material_turn.fetch(urls)
+                                                async with inference_turn.yielded():await material_turn.fetch(name,args)
                                             try:result=await LANES.run('work',name,material_turn.execute,name,args,limit=agent_cfg['tool_timeout_seconds'])
                                             except (NoResponse,LaneBusy) as e:result={'error':str(e) or '時間内に終わりませんでした'}
                                             yield S.event('stage',model=final_model,text=material_said(name,args,result))
-                                            tool_records.append(chat_partial.tool_record(name,result))
+                                            tool_records.append({**chat_partial.tool_record(name,result),**material_turn.record(name)})
                                             signature=read_signature(name,args)
                                             result_text=read_log.text(signature,result,json.dumps(result,ensure_ascii=False));tool_result_chars+=len(result_text)
                                             messages.append({'role':'tool','tool_name':name,'content':result_text})
@@ -663,10 +663,12 @@ def install(S):
                                 answer+=draft
                                 yield S.event('token',text=draft)
                                 yield S.event('warning',text='最終回答を完了できなかったため、途中結果を残します。')
+                            if material_turn is not None and (note:=material_turn.price_note(answer,messages)):
+                                answer+=note;yield S.event('token',text=note)
                             if tool_records and answer.strip():
                                 # 実行記録を確定文として残し、保存済み履歴と
                                 # 会話要約を通じて次ターンへジョブID等を引き継ぐ。
-                                footer=chat_partial.footer(tool_records)
+                                footer=chat_partial.footer(tool_records,answer)
                                 answer+=footer;yield S.event('token',text=footer)
                         if not answer.strip() and finish!='length':raise RuntimeError('モデルの回答が空です')
                     steer.hold()  # できあがった回答は、残し終えてから次へ渡す

@@ -58,6 +58,7 @@ OPERATIONS = {
     'data.project_write': 'プロジェクトを作る・直す',
     'data.project_delete': 'プロジェクトを消す',
     'external.web_read': 'Webページを読む',
+    'external.web_search': 'Webを検索する（チャット）',
     'service.status': 'Studioの状態を見る',
     'service.restart': 'Studioを再起動する（MCPから）',
     'service.backup': 'バックアップを作る・設定する',

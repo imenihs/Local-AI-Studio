@@ -16,7 +16,8 @@ import httpx
 from .documents import MAX_UPLOAD, extract
 
 MAX_URLS = 3
-MAX_BYTES = 1_000_000
+# 通販サイトの商品ページは、HTMLだけで1.3〜2.1MBある。
+MAX_BYTES = 3_000_000
 MAX_URL_CHARS = 4096
 MAX_REDIRECTS = 5
 FETCH_TIMEOUT_SECONDS = 12
@@ -32,6 +33,15 @@ DOCUMENTS = {
 _deadline = contextvars.ContextVar('web_fetch_deadline', default=None)
 
 
+def page_reading_allowed(config, principal_ids=None):
+    """公開ページを読んでよいか。画面の「操作の許可」でも止められる。"""
+    from .capability_registry import authorize_operation
+    config = config or {}
+    return bool(config.get('web_fetch', {}).get('enabled', True)) \
+        and authorize_operation(config, 'external.web_read',
+                                principal_ids=principal_ids)['allowed']
+
+
 # サーバ由来のヘッダ値をエラー文言へ入れる前に、制御文字と長さを切り捨てる。
 def _header_value(value):
     cleaned = re.sub(r'[^\x20-\x7e]', '?', value or '').strip()[:64]
@@ -40,16 +50,20 @@ URL_PATTERN = re.compile(r"""https?://[^\s<>"'｜「」『』【】、。！？�
 
 
 # 日本語の括弧・句読点にURLが食い込まないよう終端を整え、重複は取得前に除く。
-def message_urls(text):
-    urls = []
+def find_urls(text):
+    """[(始まりの位置, URL)] を、出てくる順で返す。"""
+    found = []
     for match in URL_PATTERN.finditer(text):
         url = match.group().rstrip('.,;!')
         for left, right in [('(', ')'), ('[', ']')]:
             while url.endswith(right) and url.count(right) > url.count(left):
                 url = url[:-1]
-        if url not in urls:
-            urls.append(url)
-    return urls
+        found.append((match.start(), url))
+    return found
+
+
+def message_urls(text):
+    return list(dict.fromkeys(url for _, url in find_urls(text)))
 
 
 # HTMLから可視テキストだけを抜く簡易パーサ。script/style/svg/template配下は捨てる。

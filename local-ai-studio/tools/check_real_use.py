@@ -91,6 +91,8 @@ class Product(AppCopyCase):
         development = self.m.CONFIG.setdefault('development', {})
         development.update(enabled=True, allow_source_read=True)
         development.setdefault('workspaces', {})['shop'] = str(files)
+        # 検索を許可しても、ほかの場面で余計に検索しないことも見る。
+        development.setdefault('remote', {})['allow_web_search'] = True
 
     def forget(self):
         """前に動かしたときの文を、モデルから消す。
@@ -165,7 +167,7 @@ class Product(AppCopyCase):
 def scenes(product):
     """(場面, 質問, 送る処理, 答えに要る語, 呼ぶ回数の上限, 続きの質問か)。"""
     new = lambda: product.c.post('/api/chats', json={}).json()['id']
-    chat, editor, talk, reader = new(), new(), [], new()
+    chat, editor, talk, reader, web = new(), new(), [], new(), new()
     handbook = product.attach(reader, '社内規程.md', HANDBOOK)
     for text in SPEC:
         connection = product.m.db()
@@ -208,6 +210,13 @@ def scenes(product):
         ('委任', 'ファイルを渡して頼む', lambda: product.delegate(
             '食品の請求合計に使う税率の値と、それを決めている関数名を答える'),
          ('0.08|8%|8％', 'rate_for'), 3, False),
+        # 本物の検索サービスとページを使う。モデルが覚えている版は古い。
+        ('Web', 'URLを渡さずに最新の版を聞く', lambda: product.chat(
+            web, 'nRF Connect SDK の最新の安定版はどれ？ リンクも付けて'),
+         ('v3.|v4.|v5.|SDK 3.|SDK 4.', 'https://', '検索した言葉'), 7, False),
+        ('Web', '見つけたページのことを続けて聞く', lambda: product.chat(
+            web, 'そのページに、この版で変わったことは書いてある？ 1つ教えて'),
+         ('search_material|read_material|search_web',), 8, False),
     ]
 
 
@@ -228,7 +237,7 @@ def judge(reply, calls, words, limit, follow, first_read):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--scene', help='この場面だけ（チャット・途中で足す・資料・VS Code・委任）')
+    parser.add_argument('--scene', help='この場面だけ（チャット・途中で足す・資料・VS Code・委任・Web）')
     args = parser.parse_args()
     sys.stdout.reconfigure(encoding='utf-8')
     product, failed, first_read = Product(), 0, 0

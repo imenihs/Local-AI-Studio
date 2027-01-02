@@ -207,8 +207,8 @@ class MarkdownDisplayTest(unittest.TestCase):
         # コードブロック内の見出し記号は変換対象にしない。
         self.assertIn('# 見出しではない', html('```\n# 見出しではない\n```'))
 
-    def test_links_and_images_stay_disabled(self):
-        self.assertNotIn('<a ', html('[x](https://example.com)'))
+    def test_images_stay_disabled(self):
+        # リンクの決まりは test_web_search.py で確かめる（§133）。
         self.assertNotIn('<img', html('![x](https://example.com/a.png)'))
 
     def test_display_css_and_code_label_contract(self):

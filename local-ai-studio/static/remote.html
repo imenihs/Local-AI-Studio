@@ -263,7 +263,10 @@
 </section>
       <section id="settings" class="remote-panel" aria-labelledby="settings-heading">
         <a class="panel-back" href="#status">← 概要へ戻る</a>
-  <h2 id="settings-heading">共通設定</h2><p class="sub">隔離した調査コマンドの許可と、監査ログ・検証用worktree・候補の写しの保持期間</p><div class="step" data-config-only>
+  <h2 id="settings-heading">共通設定</h2><p class="sub">Web検索と隔離した調査コマンドの許可、監査ログ・検証用worktree・候補の写しの保持期間</p><div class="step" data-config-only>
+  <h3>Web検索</h3>
+  <label class="check"><input type="checkbox" id="set-allow-web-search"> チャットのAIが、インターネットを検索して答えることを許可する</label>
+  <p class="note">AIが選んだ言葉を、DuckDuckGo の検索ページへ送ります。会話の中の言葉が入ることがあります。送った言葉は、回答の最後に出ます。正式な提携ではないため、断られて使えない時間があります。</p>
   <h3>隔離した調査コマンド</h3>
   <label class="check"><input type="checkbox" id="set-allow-isolated"> AIが選んだ調査コマンドの実行を許可する</label>
   <p class="note">WSL2の中に毎回作る使い捨ての環境で動きます。渡すのはソースの写しだけで、元のファイルの変更・通信・秘密ファイルの参照はできません。隔離を確認できない場合は実行しません。</p>

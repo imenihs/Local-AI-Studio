@@ -18,6 +18,9 @@ from . import chat_card_claim as card_claim
 from .chat_agent_definitions import TOOL_DEFINITIONS
 
 MARK = '【ツール実行記録】'
+# Web検索の記録の行。本人が見るもので、モデルへは渡さない。検索のたびに指示文が
+# 変わり、変わっていない会話まで読み直すことになる（§125）。
+SEARCHED, SEEN = '- 検索した言葉: ', '- 見たページ: '
 _APPROVAL = re.compile(r'承認要求ID: ([0-9a-f]{32})')
 MAX_RECORD_CHARS = 3000
 # カードが出なかった回答の代わりに渡す文。元の文は誤りなので渡さない。
@@ -108,7 +111,8 @@ def for_model(messages, find_approval):
     # 同じ行は1回だけ書く。「検索: ok」が質問のたびに増えると、指示文が変わり、
     # 変わっていない会話まで、モデルが毎回読み直す（§125）。
     lines = list(dict.fromkeys(
-        line for record in records for line in record.splitlines() if line))
+        line for record in records for line in record.splitlines()
+        if line and not line.startswith((SEARCHED, SEEN))))
     while len(lines) > 1 and sum(map(len, lines)) > MAX_RECORD_CHARS:
         lines.pop(0)  # 入り切らない分は、古い方から省く
     note = ('\n【これまでのツールの記録】サーバーが残した事実。初めて出た順で、'

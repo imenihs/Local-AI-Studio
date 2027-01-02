@@ -76,6 +76,7 @@ function settingsChanges() {
       note: shorter ? NOTE_SHORTER : "", level: shorter ? "danger" : "" });
   };
   toggle("隔離した調査コマンド", saved.allow_isolated_exec, "set-allow-isolated");
+  toggle("チャットからのWeb検索", saved.allow_web_search, "set-allow-web-search");
   toggle("SSH接続", saved.allow_ssh, "set-allow-ssh", true);
   rows.push(...entryChanges("SSH接続先", SSH_FIELD_LABELS,
     saved.ssh_targets || {}, currentRemote.ssh_targets || {}));

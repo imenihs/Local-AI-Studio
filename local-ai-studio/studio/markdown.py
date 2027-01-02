@@ -1,12 +1,56 @@
 # チャット本文のMarkdownを安全にHTML化する。数式はテキストとして温存し、描画は表示側に委ねる。
 """Safe Markdown rendering and math token preservation."""
 import re
+from urllib.parse import urlsplit
 from markdown_it import MarkdownIt
+from markdown_it.token import Token
 from markdown_it.rules_inline import StateInline
 from pygments import highlight
 from pygments.lexers import get_lexer_by_name, TextLexer
 from pygments.formatters import HtmlFormatter
 from pygments.util import ClassNotFound
+from .web_sources import find_urls
+
+
+def _web_address(url):
+    return url.lower().startswith(('http://', 'https://'))
+
+
+def _links(state):
+    """文の中に書かれたURLも押せるようにし、どのリンクにも行き先を付ける（§133）。
+
+    行き先のサイト名を見せるのは、文字と違う所へ飛ぶリンクに気付けるようにするため。
+    """
+    for block in state.tokens:
+        if block.type!='inline' or not block.children:continue
+        out=[];opened=None;label=''
+        for token in block.children:
+            if token.type=='link_open':
+                opened=token;label=''
+                token.attrSet('target','_blank');token.attrSet('rel','noopener noreferrer')
+                token.attrSet('title',str(token.attrGet('href')))
+                out.append(token);continue
+            if token.type=='link_close':
+                out.append(token)
+                host=urlsplit(str(opened.attrGet('href'))).hostname or ''
+                if host and host not in label:
+                    out.append(Token('text','',0,content='（'+host+'）'))
+                opened=None;continue
+            if opened is not None:label+=token.content
+            if opened is not None or token.type!='text' or token.content.startswith(('$','\\')):
+                out.append(token);continue
+            at=0
+            for start,url in find_urls(token.content):
+                link=state.md.normalizeLink(url)
+                out.append(Token('text','',0,content=token.content[at:start]))
+                out.append(Token('link_open','a',1,attrs={'href':link,'target':'_blank','rel':'noopener noreferrer'}))
+                out.append(Token('text','',0,content=url))
+                out.append(Token('link_close','a',-1))
+                at=start+len(url)
+            out.append(token if not at else Token('text','',0,content=token.content[at:]))
+        block.children=out
+
+
 # 数式区切りを先にトークン化し、Markdownのエスケープ処理でTeXのバックスラッシュが壊れるのを防ぐ。
 def render_markdown(p:dict):
     # Preserve math as text tokens so Markdown does not consume TeX backslashes.
@@ -40,10 +84,13 @@ def render_markdown(p:dict):
         try:lexer=get_lexer_by_name(lang) if lang else TextLexer()
         except ClassNotFound:lexer=TextLexer()
         return highlight(code,lexer,HtmlFormatter(nowrap=True))
-    # 生HTML・リンク・画像・自動リンクを無効化し、モデル出力経由のスクリプト注入や外部参照を塞ぐ。
+    # 生HTMLと画像を無効化し、モデル出力経由のスクリプト注入や、開くだけで外へ通信する参照を塞ぐ。
+    # リンクは http と https だけ。押したときだけ、別のタブで開く。
     # 入力長にも上限を掛け、巨大本文で描画処理を圧迫しない。
     # 表と打ち消し（~~..~~、モデル出力で頻出）は有効化する。
-    md=MarkdownIt('commonmark',{'html':False,'linkify':False,'highlight':highlight_code}).enable(['table','strikethrough']).disable(['image','link','autolink'])
+    md=MarkdownIt('commonmark',{'html':False,'linkify':False,'highlight':highlight_code}).enable(['table','strikethrough']).disable('image')
+    md.validateLink=_web_address
+    md.core.ruler.push('web_links',_links)
     md.inline.ruler.before('escape','local_math',math_rule)
     rendered=md.render(str(p.get('text',''))[:200000])
     # 本文見出しは画面の h1（画面名）・h2（モーダル等）の下に置くため

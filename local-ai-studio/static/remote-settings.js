@@ -336,6 +336,7 @@ function renderSettings(syncFields = true) {
   if (syncFields) {
   savedRemote = structuredClone(r);
   $("set-allow-isolated").checked = !!r.allow_isolated_exec;
+  $("set-allow-web-search").checked = !!r.allow_web_search;
   $("set-allow-ssh").checked = !!r.allow_ssh;
   $("set-agent-enabled").checked = !!(r.agent && r.agent.enabled);
   $("set-agent-lease").value = (r.agent && r.agent.lease_seconds) || 120;
