@@ -542,6 +542,7 @@ def install(app,db,base,config,ask,url,probe=None,gpu_lock=None,layer_fit=None):
             ('remote-settings-changes.js','application/javascript'),
             ('remote-settings-save.js','application/javascript'),
             ('remote-settings-grants.js','application/javascript'),
+            ('remote-switches.js','application/javascript'),
             ('remote-permissions.js','application/javascript')):
         def _serve_static(_name=_name,_media=_media):
             return FileResponse(base/'static'/_name,media_type=_media)

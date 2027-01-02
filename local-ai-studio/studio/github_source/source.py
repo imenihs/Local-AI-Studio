@@ -82,7 +82,7 @@ class GitHubSource(GitFetchMixin, WorktreeMixin, ChecksMixin, ExitOpsMixin):
     def _require_enabled(self):
         if not self.config.enabled:
             raise GitHubSourceError(
-                'GitHub検証連携は無効です（ローカル設定でenabledを有効化してください）')
+                'GitHub検証連携は無効です（/remote の「GitHub」で、このソースを有効化してください）')
         if not self.exe:
             raise GitHubSourceError('git実行ファイルが見つかりません')
 

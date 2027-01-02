@@ -11,10 +11,10 @@ import unittest
 from unittest.mock import patch
 
 import httpx
-from fastapi.testclient import TestClient
 
 from studio import web_prices, web_search, web_sources
 from studio.markdown import render_markdown
+from tests.switching import switch
 from tests.test_web_sources import AppCopyCase
 
 SHOP, SPEC, SHUT = ('https://shop.example/item', 'https://maker.example/spec',
@@ -335,15 +335,8 @@ class TestSearchInChat(AppCopyCase):
 
 class TestSetting(AppCopyCase):
     def test_saved_from_the_screen(self):
-        # 設定は、このPCからの接続だけが変えられる。
-        near = TestClient(self.m.app, client=('127.0.0.1', 50000))
-        near.headers.update(self.c.headers)
-        remote = near.get('/api/v1/remote/settings').json()['remote']
-        self.assertIs(remote['allow_web_search'], False)  # 既定は無効
-        remote['allow_web_search'] = True
-        r = near.put('/api/v1/remote/settings',
-                     json={'confirm': True, 'remote': remote})
-        self.assertEqual(r.status_code, 200, r.text)
+        self.assertFalse(web_search.allowed(self.m.CONFIG, []))  # 既定は無効
+        switch(self.m, 'allow_web_search')
         self.assertTrue(web_search.allowed(self.m.CONFIG, []))
 
 

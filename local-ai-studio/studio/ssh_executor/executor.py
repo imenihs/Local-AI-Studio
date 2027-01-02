@@ -139,8 +139,8 @@ class SshExecutor:
         if not self.config.allowed:
             # 明示許可が無いターゲットには接続すらしない（初期値False）。
             return self._refuse(
-                request, 'SSH target %r is not allowed in local config '
-                '(allowed=false)' % self.config.name)
+                request, 'SSH target %r is not allowed. Allow it '
+                'in the SSH section of /remote' % self.config.name)
         base_error = self._check_base_pin(request)
         if base_error:
             return self._refuse(request, base_error, ErrorKind.BASE_MISMATCH)

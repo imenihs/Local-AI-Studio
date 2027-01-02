@@ -36,6 +36,7 @@ from pathlib import Path, PurePosixPath
 # 読み取り対象としてもコミット対象としても扱わない。
 from .approval_context import ApprovalNeeded, is_approved
 from .approval_ranges import PROTECTED_BRANCHES
+from .permission_labels import not_allowed
 from .permission_status import effective_permission
 from .git_tools_safety import (  # noqa: F401 互換再輸出
     DENY_PARTS, GitToolsSafetyMixin,
@@ -111,7 +112,7 @@ class GitTools(GitToolsSafetyMixin):
     # 閉じる、という段階的な権限付与ができるように分けてある。
     def settings(self):
         dev = self.config.get('development', {})
-        return bool(dev.get('git_tools', False)), effective_permission(dev, 'allow_git_commit')
+        return effective_permission(dev, 'git_tools'), effective_permission(dev, 'allow_git_commit')
 
     def pull_enabled(self):
         return effective_permission(self.config.get('development', {}), 'allow_git_pull')
@@ -127,13 +128,13 @@ class GitTools(GitToolsSafetyMixin):
     def require(self, commit=False, pull=False, push=False):
         enabled, allow_commit = self.settings()
         if not enabled:
-            raise ValueError('Git tools are disabled (config.json development.git_tools)')
+            raise ValueError(not_allowed('git_tools'))
         if commit and not allow_commit:
-            raise ValueError('Git commit is disabled (config.json development.allow_git_commit)')
+            raise ValueError(not_allowed('allow_git_commit'))
         if pull and not self.pull_enabled():
-            raise ValueError('Git fetch/pull is disabled (config.json development.allow_git_pull)')
+            raise ValueError(not_allowed('allow_git_pull'))
         if push and not self.push_enabled():
-            raise ValueError('Git push is disabled (config.json development.allow_git_push)')
+            raise ValueError(not_allowed('allow_git_push'))
         if not self.exe:
             raise ValueError('git executable not found')
 

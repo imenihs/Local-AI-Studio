@@ -147,7 +147,7 @@ class RunsTest(RunsBase):
             with self.assertRaises(ValueError):
                 self.runs.start(ADMIN, 'self', 'ls', **extra)
         self.remote['allow_isolated_exec'] = False
-        with self.assertRaisesRegex(ValueError, '無効'):
+        with self.assertRaisesRegex(ValueError, '許可されていません'):
             self.runs.start(ADMIN, 'self', 'ls')
         self.assertEqual((self.runs.running(), self.runs.list(ADMIN)['total'],
                           self.runner.runs), (0, 0, []))

@@ -335,8 +335,6 @@ function renderSettings(syncFields = true) {
   const r = currentRemote;
   if (syncFields) {
   savedRemote = structuredClone(r);
-  $("set-allow-isolated").checked = !!r.allow_isolated_exec;
-  $("set-allow-web-search").checked = !!r.allow_web_search;
   $("set-allow-ssh").checked = !!r.allow_ssh;
   $("set-agent-enabled").checked = !!(r.agent && r.agent.enabled);
   $("set-agent-lease").value = (r.agent && r.agent.lease_seconds) || 120;
@@ -419,6 +417,7 @@ function renderSettings(syncFields = true) {
       $("set-ssh-root").value = t.project_root || "";
       $("set-ssh-retention").value = t.worktree_retention_days ?? "";
       $("set-ssh-allowed").checked = !!t.allowed;
+      $("set-ssh-public").checked = !!t.allow_public_host;
       renderProfileRows("set-ssh-profile-rows", t.test_profiles || {});
       $("set-ssh-add").textContent = `ターゲット「${n}」を更新して一覧へ反映（未保存）`;
       $("ssh-editor-summary").textContent =
@@ -651,6 +650,9 @@ $("set-ssh-add").onclick = async () => {
       allowed: $("set-ssh-allowed").checked,
       test_profiles: collectProfiles("set-ssh-profile-rows"),
     };
+    // 未設定のまま触っていない許可を、変更点に出さない。
+    if ($("set-ssh-public").checked || target.allow_public_host != null)
+      target.allow_public_host = $("set-ssh-public").checked;
     // 保持日数は空欄なら個別指定なし（全体設定が効く）。不正値は
     // サーバー側検証で明示エラーになり、部分保存はされない。
     if (retentionDays !== null) target.worktree_retention_days = retentionDays;

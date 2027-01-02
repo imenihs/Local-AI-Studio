@@ -365,7 +365,7 @@ class GitHubExitTest(unittest.TestCase):
         self.assertEqual(
             source._github_repo_slug('git@github.com:owner/repo.git'),
             'owner/repo')
-        with self.assertRaisesRegex(GitHubSourceError, 'github_repo'):
+        with self.assertRaisesRegex(GitHubSourceError, 'owner/repo の形で'):
             source._github_repo_slug(str(self.bare))
         # gh が無ければ明示エラー（PATを受け取る代替経路は作らない）。
         source.gh_runner = None

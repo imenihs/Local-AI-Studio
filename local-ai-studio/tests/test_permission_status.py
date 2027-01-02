@@ -24,7 +24,7 @@ class PermissionStatusTest(unittest.TestCase):
         row = _by(rows, 'development', 'allow_git_push')
         self.assertTrue(row['configured'])
         self.assertFalse(row['effective'])
-        self.assertIn('git_tools', row['reason'])
+        self.assertIn('Gitの状態・履歴・差分を見る', row['reason'])
 
     def test_host_test_needs_env(self):
         config = {'development': {'allow_host_test_execution': True}}

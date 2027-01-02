@@ -11,8 +11,11 @@ from fastapi import HTTPException, Request
 
 from .capability_settings import (SCOPE_KEYS, CapabilitySettingsError,
                                   Targets, _maps, apply_changes, build_view,
-                                  describe_changes, revision, with_maps)
+                                  describe_changes, read_until, revision,
+                                  with_maps)
 from .capability_resources import known_resource_ids
+from .permission_switches import (SCOPE, apply_switches, describe_switches,
+                                  stored_values)
 from .remote_settings import SettingsError
 from .user_auth import is_admin_session
 
@@ -89,17 +92,27 @@ def install_capability_settings(app, db, config, store, agents, apply_saved,
             current = store.load_merged_config()
             if p.get('expected_revision') != revision(current):
                 raise _Conflict
-            maps = apply_changes(_maps(current), p.get('changes'), known)
-            _reject_distributed(development, _maps(current), maps)
-            after = with_maps(current, maps)
-            outcome['changes'] = describe_changes(current, after, known)
+            maps, rules, switches = _maps(current), *_split(p.get('changes'))
+            if rules or not switches:
+                maps = apply_changes(maps, rules, known)
+                _reject_distributed(development, _maps(current), maps)
+            try:
+                after = apply_switches(
+                    with_maps(current, maps), switches, read_until)
+            except CapabilitySettingsError:
+                raise
+            except ValueError as e:
+                raise CapabilitySettingsError(str(e)) from None
+            outcome['changes'] = describe_switches(current, after) \
+                + describe_changes(current, after, known)
             outcome['view'] = build_view(after, after, known)
             if p.get('dry_run') is True or not outcome['changes']:
                 return None
             if p.get('confirm') is not True:
                 raise CapabilitySettingsError(
                     '保存には、変更点の確認（confirm=true）が必要です')
-            return maps
+            return {**(maps if rules else {}),
+                    **stored_values(development, after, switches)}
 
         try:
             backup = store.update_development(change)
@@ -117,6 +130,15 @@ def install_capability_settings(app, db, config, store, agents, apply_saved,
                 for row in outcome['changes']]}, client=audit_client(request))
         return {'saved': saved_now, 'backup': backup or None,
                 'changes': outcome['changes'], **outcome['view']}
+
+
+def _split(changes):
+    """拒否の変更と、スイッチの変更に分ける。"""
+    if not isinstance(changes, list):
+        return changes, []
+    switches = [c for c in changes
+                if isinstance(c, dict) and c.get('scope') == SCOPE]
+    return [c for c in changes if c not in switches], switches
 
 
 def _reject_distributed(local, before, after):

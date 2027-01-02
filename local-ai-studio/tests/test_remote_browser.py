@@ -42,9 +42,14 @@ let fixtureGrants = {
  diagnostics:[{workspace:'self',state:'active'}],
  execution_available:true};
 let isolatedCheck=null;
+const fixturePermissions=[
+ {key:'git_tools',scope:'global',label:'Gitの状態・履歴・差分を見る',configured:false,effective:false,reason:null},
+ {key:'allow_git_push',scope:'global',label:'リモートへ送る（push）',configured:true,effective:false,reason:'<b>先に</b>許可が要ります'},
+ {key:'allowed',scope:'ssh_target:beta',label:'接続の許可',configured:true,effective:false,reason:'SSH接続が無効です'},
+ {key:'allow_mcp_restart',scope:'global',label:'再起動する',configured:true,effective:true,reason:null}];
 const fixtureCopies={retention_days:14,error:null,running:false,next_run_at:'2026-01-02T00:00:00+09:00',
  last_run:{at:'2026-01-01T00:00:00+09:00',days:14,candidates:230,files:9,bytes:1900000000,left:2,failed:0}};
-const isolatedState=()=>({state:!fixtureRemote.allow_isolated_exec?'disabled':!isolatedCheck?'unchecked':isolatedCheck.ok?'ready':'unavailable',
+const isolatedState=()=>({state:!isolatedCheck?'unchecked':isolatedCheck.ok?'ready':'unavailable',
  reason:isolatedCheck&&isolatedCheck.reason,last_check:isolatedCheck});
 let fixtureBackup={configured:true,destination:'D:/bk',retention_days:14,keep_min:3,max_total_gb:30,schedule_interval_hours:24,
  schedule_enabled:true,next_run_at:null,running:false,last_run:null,incomplete:2,
@@ -60,9 +65,10 @@ window.fetch = async (url, opts={}) => {
  ssh_enabled:fixtureRemote.allow_ssh,ssh_targets:Object.keys(fixtureRemote.ssh_targets),
  agent_enabled:fixtureRemote.agent.enabled,agents:fixtureAgents,github_enabled:fixtureRemote.allow_github_source,
  github_sources:Object.keys(fixtureRemote.github_sources),host_test_execution_enabled:true,
- isolated_exec:isolatedState(),candidate_copies:fixtureCopies,descriptor_version:1,targets:[{resource_id:'workspace:self',adapter_id:'local_workspace',
+ isolated_exec:isolatedState(),candidate_copies:fixtureCopies,permissions:fixturePermissions,descriptor_version:1,targets:[{resource_id:'workspace:self',adapter_id:'local_workspace',
  enabled:true,online:true,capabilities:[{operation_id:'source.read',available:true,unavailable_reason:null},
- {operation_id:'exec.inspect',available:false,unavailable_reason:'対象環境の実証が未完了'}],
+ {operation_id:'exec.inspect',available:false,offered:true,unavailable_reason:'許可していません'},
+ {operation_id:'exec.operational',available:false,offered:false,unavailable_reason:'提供していません'}],
  environments:[{mode:'inspect',available:true},{mode:'operational',available:false,unavailable_reason:'目的別の操作・承認・復旧契約で扱う'}]}]});
  if(path.endsWith('/remote/settings')){
    if(fixtureRole==='reader')return respond({detail:'Forbidden'},403);
@@ -133,8 +139,14 @@ CHECK = r"""
   for(const id of ['status','flow-ssh','flow-agent','flow-github','settings','resource-grants']) await nav(id);
   await nav('status');
   await tick(); await tick(); await tick();
-  assert(el('target-capabilities').textContent.includes('workspace:self'),'capability target shown: '+el('target-capabilities').textContent.slice(0,200)+' / cards: '+el('status-cards').textContent.slice(0,200)+' / errors: '+errors.join(';'));
-  assert(el('target-capabilities').textContent.includes('exec.inspect：未提供'),'capability unavailable shown');
+  assert(el('target-capabilities').textContent.includes('self（このPC）'),'capability target shown: '+el('target-capabilities').textContent.slice(0,200)+' / cards: '+el('status-cards').textContent.slice(0,200)+' / errors: '+errors.join(';'));
+  assert(el('target-capabilities').textContent.includes('隔離した調査コマンド: 許可していません'),'what is missing and why');
+  assert(!el('target-capabilities').textContent.includes('exec.'),'no internal names, nothing that does not exist');
+  // 許可したのに使えないものだけを、変える場所のリンク付きで出す（§51）。
+  const problems=[...el('permission-problem-list').querySelectorAll('tr')].slice(1);
+  assert(!el('permission-problems').hidden&&problems.length===2,'only what is allowed but not usable');
+  assert(problems[0].textContent.includes('<b>先に</b>許可が要ります')&&problems[0].querySelector('a').hash==='#permissions','place to change');
+  assert(problems[1].textContent.includes('beta: 接続の許可')&&problems[1].querySelector('a').hash==='#flow-ssh','place of a target');
   await nav('flow-ssh');
   if(fixtureRole==='reader'){
    assert(el('ssh-editor').hidden,'reader editor hidden');
@@ -155,6 +167,7 @@ CHECK = r"""
    assert(el('set-ssh-host').value==='192.168.1.9','draft survives nav');
    approvals=false;el('set-ssh-add').click();await tick();
    assert(!el('dirty-banner').hidden,'cancelled confirm preserves dirty');
+   assert(!el('dirty-changes').textContent.includes('LANの外'),'untouched permission is not a change '+el('dirty-changes').textContent);
    assert(!calls.some(c=>c.method==='PUT'),'cancelled no PUT');
    approvals=true;el('settings-save').click();await tick();
    assert(fixtureRemote.ssh_targets.alpha.host==='192.168.1.9','saved');
@@ -173,23 +186,24 @@ CHECK = r"""
    input('set-ssh-host','not-saved'); el('settings-discard').click();await tick();
    assert(fixtureRemote.ssh_targets.alpha.host==='192.168.1.9','discard no write');
    assert(el('dirty-banner').hidden,'discard clears dirty');
-   // 隔離した調査コマンド: 既定は無効。許可の保存・確認・不成立の表示。
+   // LANの外への接続の許可は、接続先の欄で決める。
+   await nav('flow-ssh');
+   document.querySelector('[data-ssh-edit="alpha"]').click();
+   assert(!el('set-ssh-public').checked,'public host default off');
+   el('set-ssh-public').click();el('set-ssh-add').click();await tick();
+   assert(el('dirty-changes').textContent.includes('LANの外への接続を変更 できることが増えます'),'public host change '+el('dirty-changes').textContent);
+   el('settings-save').click();await tick();await tick();
+   assert(fixtureRemote.ssh_targets.alpha.allow_public_host===true,'public host saved');
+   // 共通設定: 元の値へ戻せば、未保存ではなくなる。短くするときは注意を出す。
    await nav('settings');
    const iso=()=>el('isolated-state').textContent;
-   assert(!el('set-allow-isolated').checked&&iso().includes('許可していません'),'isolated default off '+iso());
-   el('set-allow-isolated').click();await tick();
-   assert(!el('dirty-banner').hidden,'isolated toggle is unsaved');
-   assert(el('dirty-changes').textContent.includes('隔離した調査コマンド: 禁止 → 許可')&&el('dirty-changes').textContent.includes('できることが増えます'),'change shown before save '+el('dirty-changes').textContent);
-   // 元の値へ戻せば、未保存ではなくなる。
-   el('set-allow-isolated').click();await tick();
+   input('set-audit-retention','7');await tick();
+   assert(!el('dirty-banner').hidden,'retention is unsaved');
+   input('set-audit-retention','14');await tick();
    assert(el('dirty-banner').hidden,'reverting clears unsaved state');
-   el('set-allow-isolated').click();input('set-audit-retention','7');await tick();
-   assert(el('dirty-changes').children.length===2&&el('dirty-changes').textContent.includes('14日 → 7日')&&el('dirty-changes').textContent.includes('消えます'),'shorter retention warns');
+   input('set-audit-retention','7');await tick();
+   assert(el('dirty-changes').children.length===1&&el('dirty-changes').textContent.includes('14日 → 7日')&&el('dirty-changes').textContent.includes('消えます'),'shorter retention warns');
    input('set-audit-retention','14');
-   // チャットからのWeb検索（§133）: 既定は無効。保存の前に、許可の変化を見せる。
-   assert(!el('set-allow-web-search').checked,'web search default off');
-   el('set-allow-web-search').click();await tick();
-   assert(el('dirty-changes').textContent.includes('チャットからのWeb検索: 禁止 → 許可'),'web search change '+el('dirty-changes').textContent);
    // 候補の写しの片づけ: 前回の結果と、短くしたときの注意。
    const copies=el('copies-state').textContent;
    assert(copies.includes('230件・1.90 GB')&&copies.includes('ファイル2個')&&copies.includes('次回'),'copy cleanup state '+copies);
@@ -197,9 +211,7 @@ CHECK = r"""
    assert(el('dirty-changes').textContent.includes('判断の済んだ候補の写しの保持: 14日 → 7日'),'copy retention change '+el('dirty-changes').textContent);
    confirmMessages.length=0;el('settings-save').click();await tick();await tick();
    assert(confirmMessages.length===0,'save asks nothing again');
-   assert(fixtureRemote.allow_web_search===true,'web search saved');
-   assert(el('settings-result').textContent.includes('隔離した調査コマンド: 禁止 → 許可')&&!el('settings-result').textContent.includes('次にやること'),'result names the change '+el('settings-result').textContent);
-   assert(fixtureRemote.allow_isolated_exec===true,'isolated saved');
+   assert(el('settings-result').textContent.includes('候補の写しの保持: 14日 → 7日')&&!el('settings-result').textContent.includes('次にやること'),'result names the change '+el('settings-result').textContent);
    assert(fixtureRemote.candidate_copy_retention_days===7,'copy retention saved');
    isolatedCheck={ok:true,reason:null,checked_at:'2026-01-01T00:00:00+09:00'};
    el('isolated-check').click();await tick();
@@ -220,7 +232,6 @@ CHECK = r"""
    assert(el('dirty-banner').hidden,'backup is not in the common banner');
    el('backup-save').click();await tick();await tick();
    assert(confirmMessages.length===0&&fixtureBackup.max_total_gb===10&&el('backup-dirty').hidden,'backup saved');
-   await nav('settings');
    assert(iso().includes('使えません')&&iso().includes('<b>外部への通信</b>'),'isolated reason as text '+iso());
   }
   // 家族限定解禁の画面導線: 資源割当パネル・実行前確認・割当なし不可表示。

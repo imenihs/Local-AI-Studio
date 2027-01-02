@@ -1,25 +1,16 @@
-# 一時的許可の可視化と期限（確定設計 §51・§54、設計ID D）。
-# 全 allow_* の設定値と実効状態を読み取り専用で一覧化する層。
-# 変更経路は増やさず、値は真偽と食い違い理由だけを出す
-# （設定値そのもの・鍵・パスは出さない）。正式な付与・失効・
-# 期限は D-02 で置き換える暫定表示。
+# 許可の実効状態と期限（確定設計 §51・§54、設計ID D）。
+# 全 allow_* の設定値・実効状態・効いていない理由を作る。画面のスイッチ
+# （permission_switches）と /remote の概要が使う。真偽と理由だけを出し、
+# 設定値そのもの・鍵・パスは出さない。
 """Read-only effective-state listing for every allow_* permission flag."""
 import os
 from datetime import datetime, timezone
 
-# development 直下の許可と表示名。実効判定は各ゲートの実装に合わせる。
-_DEVELOPMENT_LABELS = (
-    ('allow_source_read', 'ソース読み取り'),
-    ('allow_supervisor_patch', '監督パッチ'),
-    ('allow_deterministic_patch', '決定的パッチ'),
-    ('allow_existing_test_edits', '既存テスト編集'),
-    ('allow_auto_promote', '候補の自動適用'),
-    ('allow_mcp_restart', 'MCP経由の再起動'),
-    ('allow_host_test_execution', 'ホスト試験実行'),
-    ('allow_git_commit', 'Gitコミット'),
-    ('allow_git_pull', 'Git取得・pull'),
-    ('allow_git_push', 'Git push'),
-)
+from .permission_labels import LABELS, SWITCHES, not_allowed
+
+# development 直下の許可。実効判定は各ゲートの実装に合わせる。
+_DEVELOPMENT_KEYS = tuple(
+    key for key, scope, *_ in SWITCHES if scope == 'development')
 _GIT_KEYS = ('allow_git_commit', 'allow_git_pull', 'allow_git_push')
 
 
@@ -29,6 +20,10 @@ def _row(scope, key, label, configured, effective, reason='', until=None):
             'until': until,
             'reason': reason if (bool(configured) != bool(effective)
                                  or until is not None) else ''}
+
+
+def _needs(key):
+    return '「' + LABELS[key] + '」も許可すると使えます'
 
 
 def parse_deadline(text, now=None):
@@ -48,6 +43,12 @@ def parse_deadline(text, now=None):
     return deadline <= current, False
 
 
+def until_text(until):
+    """期限を、このPCの時刻で表す。"""
+    moment = datetime.fromisoformat(until.strip().replace('Z', '+00:00'))
+    return moment.astimezone().strftime('%Y-%m-%d %H:%M')
+
+
 def permission_deadline(dev, key, now=None):
     """development.permission_until の期限判定（§54）。
 
@@ -61,19 +62,25 @@ def permission_deadline(dev, key, now=None):
     if raw is None:
         return None, False, ''
     if not isinstance(raw, dict):
-        return None, True, 'permission_until がオブジェクトでないため実効は無効'
+        return None, True, '期限の設定（permission_until）の書き方が正しくありません'
     if key not in raw:
         return None, False, ''
     value = raw.get(key)
     if not isinstance(value, str) or not value.strip():
-        return str(value), True, '期限の形式が不正なため実効は無効'
+        return str(value), True, '期限の書き方が正しくありません'
     text = value.strip()
     expired, invalid = parse_deadline(text, now=now)
     if invalid:
-        return text, True, '期限の形式が不正なため実効は無効'
+        return text, True, '期限の書き方が正しくありません'
     if expired:
-        return text, True, '期限切れのため実効は無効'
+        return text, True, '期限切れです'
     return text, False, ''
+
+
+def why_not(config, key):
+    """許可のスイッチ key が効いていない理由。断る文に付ける。"""
+    row = next(r for r in permission_status(config) if r['key'] == key)
+    return row['reason'] if row['configured'] else not_allowed(key)
 
 
 def effective_permission(dev, key, configured=None, now=None):
@@ -102,29 +109,30 @@ def permission_status(config):
     remote = dev.get('remote')
     remote = remote if isinstance(remote, dict) else {}
     rows = []
-    git_tools = bool(dev.get('git_tools', False))
+    git_tools = effective_permission(dev, 'git_tools')
     # ホスト試験は設定と環境変数の二重ゲート（test_runner の
     # host_execution_enabled と同じ判定。ここでは表示用に再計算する）。
     host_env = os.getenv('LOCALAI_ENABLE_UNSANDBOXED_TESTS') == '1'
     host_effective = effective_permission(dev, 'allow_host_test_execution') and host_env
-    for key, label in _DEVELOPMENT_LABELS:
+    for key in _DEVELOPMENT_KEYS:
         configured = bool(dev.get(key, False))
         until, blocked, deadline_reason = permission_deadline(dev, key)
         if key in _GIT_KEYS:
             effective = configured and git_tools and not blocked
-            reason = deadline_reason or 'development.git_tools が無効のため実効は無効'
+            reason = deadline_reason or _needs('git_tools')
         elif key == 'allow_host_test_execution':
             effective = host_effective
-            reason = deadline_reason or ('環境変数 LOCALAI_ENABLE_UNSANDBOXED_TESTS=1 が'
-                      '起動時に無いため実効は無効')
+            reason = deadline_reason or (
+                'local-ai-studio/start.local.bat に set "LOCALAI_ENABLE_'
+                'UNSANDBOXED_TESTS=1" と書いて、Studioを起動し直すと使えます')
         else:
             effective = configured and not blocked
             reason = deadline_reason
-        rows.append(_row('development', key, label, configured,
+        rows.append(_row('development', key, LABELS[key], configured,
                          effective, reason, until=until))
     # 既知一覧に無い allow_* は、表示漏れで戻し忘れる経路を作らない
     # よう実効判定不明として出す（黙って落とさない）。
-    known = {key for key, _label in _DEVELOPMENT_LABELS}
+    known = set(_DEVELOPMENT_KEYS)
     until_map = dev.get('permission_until')
     extra = set(until_map) if isinstance(until_map, dict) else set()
     for key in sorted(set(dev) | extra):
@@ -141,15 +149,16 @@ def permission_status(config):
         dev, 'allow_isolated_exec')
     source_read = effective_permission(dev, 'allow_source_read')
     rows.append(_row(
-        'development.remote', 'allow_isolated_exec', '隔離した調査コマンド',
+        'development.remote', 'allow_isolated_exec',
+        LABELS['allow_isolated_exec'],
         isolated, isolated and not iso_blocked and source_read,
-        iso_reason or 'ソース読み取りが無効のため実効は無効',
+        iso_reason or _needs('allow_source_read'),
         until=iso_until))
     searching = bool(remote.get('allow_web_search', False))
     web_until, web_blocked, web_reason = permission_deadline(
         dev, 'allow_web_search')
     rows.append(_row(
-        'development.remote', 'allow_web_search', 'チャットからのWeb検索',
+        'development.remote', 'allow_web_search', LABELS['allow_web_search'],
         searching, searching and not web_blocked, web_reason,
         until=web_until))
     allow_ssh = bool(remote.get('allow_ssh', False))
@@ -171,15 +180,15 @@ def permission_status(config):
             data = targets[name] if isinstance(targets[name], dict) else {}
             allowed = bool(data.get('allowed', False))
             rows.append(_row('ssh_target:' + str(name), 'allowed',
-                             'SSHターゲット許可', allowed,
+                             'このSSH接続先の利用', allowed,
                              allowed and allow_ssh,
-                             'SSH方式（allow_ssh）が無効のため実効は無効'))
+                             not_allowed('allow_ssh')))
             public = bool(data.get('allow_public_host', False))
             rows.append(_row(
                 'ssh_target:' + str(name), 'allow_public_host',
-                '公開ホスト許可', public,
+                'LANの外のアドレスへの接続', public,
                 public and allowed and allow_ssh,
-                'SSH方式またはターゲット許可が無効のため実効は無効'))
+                'SSH方式の有効化と、この接続先の許可の両方が要ります'))
     sources = remote.get('github_sources')
     if isinstance(sources, dict):
         for name in sorted(sources):
@@ -187,12 +196,13 @@ def permission_status(config):
             check = bool(data.get('allow_check_execution', False))
             rows.append(_row(
                 'github_source:' + str(name), 'allow_check_execution',
-                'GitHub check実行', check,
+                'このGitHubソースのテストの実行', check,
                 check and allow_github and host_effective,
-                'GitHub方式またはホスト試験実行が無効のため実効は無効'))
+                'GitHub方式の有効化と、「' + LABELS[
+                    'allow_host_test_execution'] + '」の両方が要ります'))
             write = bool(data.get('allow_github_write', False))
             rows.append(_row(
                 'github_source:' + str(name), 'allow_github_write',
-                'GitHub書き込み', write, write and allow_github,
-                'GitHub方式（allow_github_source）が無効のため実効は無効'))
+                'このGitHubソースへの書き込み', write, write and allow_github,
+                not_allowed('allow_github_source')))
     return rows

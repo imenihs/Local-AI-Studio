@@ -40,7 +40,7 @@ class PermissionUntilTest(unittest.TestCase):
         row = [r for r in permission_status({'development': dev})
                if r['key'] == 'allow_git_push'][0]
         self.assertFalse(row['effective'])
-        self.assertIn('不正', row['reason'])
+        self.assertIn('期限の書き方', row['reason'])
 
     def test_non_object_permission_until_disables(self):
         dev = {'allow_source_read': True, 'permission_until': 'soon'}

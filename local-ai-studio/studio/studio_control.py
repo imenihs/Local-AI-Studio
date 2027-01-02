@@ -24,6 +24,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
+from .permission_labels import not_allowed
 from .permission_status import effective_permission
 from .remote_ops.masking import mask_secrets
 from .tool_lanes import spawn
@@ -120,8 +121,7 @@ class StudioControl:
         job_ids, workflow_ids = self._active()
         reasons = []
         if not self.restart_enabled():
-            reasons.append('development.allow_mcp_restart が無効'
-                           '（config.local.json で有効化が必要）')
+            reasons.append(not_allowed('allow_mcp_restart'))
         if job_ids:
             reasons.append(f'実行中ジョブが{len(job_ids)}件ある')
         if workflow_ids:
@@ -234,8 +234,7 @@ class StudioControl:
                                    or len(reason) > 500):
             raise ValueError('reason must be a string of at most 500 characters')
         if not self.restart_enabled():
-            raise ValueError('MCP restart disabled locally; enable '
-                             'development.allow_mcp_restart in local config')
+            raise ValueError(not_allowed('allow_mcp_restart'))
         if self._restart_scheduled:
             raise ValueError('Restart already scheduled')
         job_ids, workflow_ids = self._active()

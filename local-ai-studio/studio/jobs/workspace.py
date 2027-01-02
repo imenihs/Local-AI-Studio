@@ -12,6 +12,7 @@ from agent.shared_text import search_lines
 from ..tool_pages import text_version
 from .paths import ACTIVE, DENY, MAX_FILE, JobInProgress, digest, require_editable_file, require_no_inline_secret, safe_name, source_path
 from ..remote_ops.masking import mask_secrets
+from ..permission_labels import not_allowed
 from ..permission_status import effective_permission
 
 # 1回の返事に入れる行数と文字数。探索全体の上限ではなく、続きは next_start で読む。
@@ -48,7 +49,7 @@ class JobWorkspaceMixin:
     # manifest に記録された範囲内に限り、行数・文字数にも上限を設ける。
     def candidate_source(self,id,name,start=1,end=120):
         row=self.get(id)
-        if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source reading disabled')
+        if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError(not_allowed('allow_source_read'))
         start,end=line_range(start,end)
         folder=self.base/'.localai-work'/id;active=row['status'] in ACTIVE
         if active and not (folder/'manifest.json').is_file():raise JobInProgress(id,row['status'])
@@ -163,7 +164,7 @@ class JobWorkspaceMixin:
         # E/V: 一覧はカーソルで続きを取得できる。固定500件で調査対象
         # 全体を切らない。総数と続き位置を明示する。
         root=self.workspace_root(workspace)
-        if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source listing/reading disabled; enable locally')
+        if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError(not_allowed('allow_source_read'))
         if type(limit)!=int or not 1<=limit<=500:raise ValueError('limit must be an integer 1-500')
         if cursor is not None and not isinstance(cursor,str):raise ValueError('cursor must be a string')
         names,scan_truncated=self._all_workspace_files(root)
@@ -177,7 +178,7 @@ class JobWorkspaceMixin:
         # E/V: 許可範囲のリテラル全文検索。関係の深い行から返す（§120）。続きの
         # cursor は「何件目から」。秘密・許可外は読取境界（source_path/DENY）で拒否する。
         root=self.workspace_root(workspace)
-        if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source listing/reading disabled; enable locally')
+        if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError(not_allowed('allow_source_read'))
         if not isinstance(terms,list) or not 1<=len(terms)<=4 or any(not isinstance(t,str) or not 2<=len(t.strip())<=64 or not t.isprintable() for t in terms):
             raise ValueError('terms requires 1-4 literal strings of 2-64 characters')
         if type(max_hits)!=int or not 1<=max_hits<=50:raise ValueError('max_hits must be an integer 1-50')
@@ -202,7 +203,7 @@ class JobWorkspaceMixin:
                 'next_cursor':str(offset+len(matches)) if more else None}
     def read_source(self,workspace,name,start=1,end=120):
         root=self.workspace_root(workspace)
-        if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError('Source reading disabled; enable locally')
+        if not effective_permission(self.config.get('development',{}),'allow_source_read'):raise ValueError(not_allowed('allow_source_read'))
         path=source_path(root,name)
         if not path.is_file():
             # フォルダ名を落とした指定が多い。探し直さずに済むよう、読める中から

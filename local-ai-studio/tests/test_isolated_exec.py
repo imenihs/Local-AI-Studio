@@ -24,6 +24,7 @@ from studio.isolated_exec import (
 from studio.jobs.workspace import JobWorkspaceMixin
 from studio.ownership import Scope
 from studio.target_descriptor import build_target_descriptors
+from tests.switching import switch
 
 ADMIN = Scope('user', owner_id='admin-id', username='owner', role='admin')
 OPERATOR = Scope('user', owner_id='op-id', username='member', role='operator')
@@ -106,14 +107,14 @@ class PolicyTest(Base):
     def test_disabled_by_default_and_nothing_starts(self):
         for value in ({}, {'allow_isolated_exec': False}):
             self.config['development']['remote'] = value
-            with self.assertRaisesRegex(ValueError, '無効'):
+            with self.assertRaisesRegex(ValueError, '許可されていません'):
                 self.exec.run('self', 'ls')
         self.assertEqual((self.runner.probes, self.runner.runs), (0, []))
         self.assertEqual(self.exec.status()['state'], 'disabled')
 
     def test_source_read_permission_is_also_required(self):
         self.config['development']['allow_source_read'] = False
-        with self.assertRaisesRegex(ValueError, 'Source reading disabled'):
+        with self.assertRaisesRegex(ValueError, 'allow_source_read'):
             self.exec.run('self', 'ls')
         self.assertEqual(self.runner.runs, [])
 
@@ -182,8 +183,8 @@ class PolicyTest(Base):
         before = capability()
         self.exec.check()
         self.assertNotEqual(before, capability())
-        self.assertIn(True, capability().values())
-        self.assertNotIn(True, before.values())
+        self.assertIs(capability()['available'], True)
+        self.assertIs(before['available'], False)
 
 
 class RequestTest(Base):
@@ -392,9 +393,12 @@ class EntryTest(unittest.TestCase):
         remote = self.client.get('/api/v1/remote/settings').json()['remote']
         self.assertIs(remote['allow_isolated_exec'], False)  # 既定は無効
         remote['allow_isolated_exec'] = True
+        # 共有キーの保存では増やせない。キーを持つAIが、自分に許可しないように。
         saved = self.client.put('/api/v1/remote/settings', json={
             'confirm': True, 'remote': remote})
         self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertIs(saved.json()['remote']['allow_isolated_exec'], False)
+        switch(self.m, 'allow_isolated_exec')
 
     def test_refused_until_enabled_in_settings_then_runs(self):
         error, body = self.call({'command': 'ls'})

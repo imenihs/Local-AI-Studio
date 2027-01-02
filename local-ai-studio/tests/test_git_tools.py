@@ -38,11 +38,11 @@ class GitToolsTest(unittest.TestCase):
 
     def test_disabled_by_default(self):
         g = GitTools(self.root, {}, lambda: [])
-        with self.assertRaisesRegex(ValueError, 'disabled'):
+        with self.assertRaisesRegex(ValueError, 'git_tools'):
             g.status()
         self.config['development']['allow_git_commit'] = False
         self.g.status()
-        with self.assertRaisesRegex(ValueError, 'commit is disabled'):
+        with self.assertRaisesRegex(ValueError, 'allow_git_commit'):
             self.g.commit(['a.py'], 'x')
 
     def test_read_tools(self):

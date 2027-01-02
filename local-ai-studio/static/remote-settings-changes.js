@@ -9,7 +9,8 @@ let savedRemote = null;
 
 const SSH_FIELD_LABELS = { host: "ホスト", port: "ポート", user: "ユーザー",
   key_file: "鍵ファイル", project_root: "プロジェクトルート",
-  allowed: "接続の許可", test_profiles: "テストプロファイル",
+  allowed: "接続の許可", allow_public_host: "LANの外への接続",
+  test_profiles: "テストプロファイル",
   worktree_retention_days: "worktree保持日数" };
 const GITHUB_FIELD_LABELS = { repository_root: "リポジトリルート",
   worktree_root: "worktreeルート", branch: "作業ブランチ",
@@ -18,7 +19,7 @@ const GITHUB_FIELD_LABELS = { repository_root: "リポジトリルート",
   allow_github_write: "GitHubへの書き込み",
   allow_check_execution: "テストの実行", test_profiles: "テストプロファイル" };
 // 有効にすると、AIや外部からできることが増える項目。
-const GRANT_FIELDS = new Set(["allowed", "allow_github_write",
+const GRANT_FIELDS = new Set(["allowed", "allow_public_host", "allow_github_write",
   "allow_check_execution"]);
 const NOTE_GRANT = "できることが増えます";
 const NOTE_DELETE = "保存すると登録が消えます";
@@ -75,8 +76,6 @@ function settingsChanges() {
     rows.push({ label, connection, text: `${old}${unit} → ${after}${unit}`,
       note: shorter ? NOTE_SHORTER : "", level: shorter ? "danger" : "" });
   };
-  toggle("隔離した調査コマンド", saved.allow_isolated_exec, "set-allow-isolated");
-  toggle("チャットからのWeb検索", saved.allow_web_search, "set-allow-web-search");
   toggle("SSH接続", saved.allow_ssh, "set-allow-ssh", true);
   rows.push(...entryChanges("SSH接続先", SSH_FIELD_LABELS,
     saved.ssh_targets || {}, currentRemote.ssh_targets || {}));

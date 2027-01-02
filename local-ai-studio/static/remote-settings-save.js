@@ -45,8 +45,6 @@ async function saveSettings() {
       "判断の済んだ候補の写しの保持日数", 1, 3650, 14);
   } catch (e) { showError("settings-result", e); return; }
   const changes = settingsChanges();
-  currentRemote.allow_isolated_exec = $("set-allow-isolated").checked;
-  currentRemote.allow_web_search = $("set-allow-web-search").checked;
   currentRemote.allow_ssh = $("set-allow-ssh").checked;
   currentRemote.agent = {
     ...(currentRemote.agent || {}),

@@ -47,8 +47,8 @@
         <h2 id="overview-heading">概要</h2>
         <p class="sub">登録状況と利用できる接続方式を確認し、操作したい方式を開きます。</p>
         <div id="status-cards" class="cards" aria-live="polite">読み込み中…</div>
-        <div class="step"><h3>許可の実効状態</h3><p class="note">全ての許可（allow_*）の設定値と実効状態の一覧です。表示専用で、ここからは変更できません。設定値と実効状態が食い違うものは理由を示します。</p><div id="permission-status" class="table-scroll" tabindex="0" role="region" aria-label="許可の実効状態一覧（横スクロール可能）"><p class="note">読み込み中…</p></div></div>
-        <div class="step"><h3>対象ごとの能力</h3><p class="note">対象ごとに、できる操作・未提供の操作と理由・環境を同じ形で示します。未提供は無効化の目的ではなく、成立条件（接続・有効化・実証）が欠ける事実です。</p><div id="target-capabilities" class="table-scroll" tabindex="0" role="region" aria-label="対象ごとの能力一覧（横スクロール可能）"><p class="note">読み込み中…</p></div></div>
+        <div class="step" id="permission-problems" hidden><h3>許可したのに、まだ使えないもの</h3><div id="permission-problem-list" class="table-scroll" tabindex="0" role="region" aria-label="許可したのに、まだ使えないもの（横スクロール可能）"></div></div>
+        <div class="step"><h3>登録した対象で、今できること</h3><div id="target-capabilities" class="table-scroll" tabindex="0" role="region" aria-label="登録した対象で、今できること（横スクロール可能）"><p class="note">読み込み中…</p></div></div>
         <div class="step intro"><h3>接続方式の選び方</h3><dl><dt>SSH接続</dt><dd>Studioから対象PCへ直接接続できる場合。</dd><dt>エージェント</dt><dd>対象PCからStudioへの外向き通信で接続する場合。</dd><dt>GitHub</dt><dd>リポジトリのコミット単位で検証・PR管理する場合。</dd></dl><p class="note">方式の有効化・登録と、実際に接続・検証できることは別です。</p></div>
       </section>
       <section id="flow-ssh" class="remote-panel" aria-labelledby="ssh-heading">
@@ -61,7 +61,7 @@
         <small class="hint">この画面とMCPで使う名前です。英数字と - _ が使えます。</small></label>
       <label>ホスト（IPアドレスかホスト名）
         <input id="set-ssh-host" placeholder="例: 192.168.1.10" autocapitalize="off" autocorrect="off" spellcheck="false">
-        <small class="hint">LAN内のIPが確実です。名前解決でLAN外へ向く場合は接続を拒否します。</small></label>
+        <small class="hint">LAN内のIPが確実です。名前がLANの外を指すときは、下の許可が無ければ接続しません。</small></label>
       <label>ポート
         <input id="set-ssh-port" type="number" inputmode="numeric" value="22" min="1" max="65535">
         <small class="hint">通常は22。~/.ssh/config の Port が443等ならその値に合わせてください。</small></label>
@@ -76,6 +76,7 @@
       <label>worktree保持日数（任意）
         <input id="set-ssh-retention" type="number" inputmode="numeric" min="1" max="3650" placeholder="空欄なら全体設定（既定7日）"></label>
       <label class="check"><input type="checkbox" id="set-ssh-allowed" checked> このターゲットを許可</label>
+      <label class="check"><input type="checkbox" id="set-ssh-public"> LANの外のアドレスへの接続を許可（インターネット上のサーバーなど）</label>
       <details class="wide"><summary>テストプロファイル（任意・詳細設定）</summary><p class="hint">プロファイル名と、実行する固定コマンドを1行に1つずつ入力します。JSONを書く必要はありません。空白を含む引数は " " で囲んでください。未設定の試験は合格になりません。</p><div id="set-ssh-profile-rows"></div><button type="button" data-profile-add="set-ssh-profile-rows">＋ テストプロファイル</button></details>
     </div>    <button id="set-ssh-add" class="primary">この接続先を一覧へ反映（未保存）</button><button type="button" data-discard-editor="ssh">入力を取り消し、一覧へ戻る</button><p class="note">このボタンは一覧への反映だけで、まだ保存されません。保存は画面上部の「設定を保存」1か所で、SSH・エージェント・GitHub・共通設定をまとめて保存します（資源割当・バックアップ設定は対象外）。</p></details></div>
     <div class="step" id="ssh-step3">
@@ -263,15 +264,7 @@
 </section>
       <section id="settings" class="remote-panel" aria-labelledby="settings-heading">
         <a class="panel-back" href="#status">← 概要へ戻る</a>
-  <h2 id="settings-heading">共通設定</h2><p class="sub">Web検索と隔離した調査コマンドの許可、監査ログ・検証用worktree・候補の写しの保持期間</p><div class="step" data-config-only>
-  <h3>Web検索</h3>
-  <label class="check"><input type="checkbox" id="set-allow-web-search"> チャットのAIが、インターネットを検索して答えることを許可する</label>
-  <p class="note">AIが選んだ言葉を、DuckDuckGo の検索ページへ送ります。会話の中の言葉が入ることがあります。送った言葉は、回答の最後に出ます。正式な提携ではないため、断られて使えない時間があります。</p>
-  <h3>隔離した調査コマンド</h3>
-  <label class="check"><input type="checkbox" id="set-allow-isolated"> AIが選んだ調査コマンドの実行を許可する</label>
-  <p class="note">WSL2の中に毎回作る使い捨ての環境で動きます。渡すのはソースの写しだけで、元のファイルの変更・通信・秘密ファイルの参照はできません。隔離を確認できない場合は実行しません。</p>
-  <p id="isolated-state" class="note" role="status" aria-live="polite">状態を取得中…</p>
-  <button type="button" id="isolated-check">隔離を確認</button>
+  <h2 id="settings-heading">共通設定</h2><p class="sub">監査ログ・検証用worktree・候補の写しの保持期間</p><div class="step" data-config-only>
   <h3>保持期間</h3>
   <label>監査ログ保持日数（日次分割、既定90日）
     <input id="set-audit-retention" type="number" inputmode="numeric" value="14" min="1" max="3650"></label>
@@ -288,14 +281,21 @@
       <section id="permissions" class="remote-panel" aria-labelledby="permissions-heading">
         <a class="panel-back" href="#status">← 概要へ戻る</a>
   <h2 id="permissions-heading">操作の許可</h2>
-  <p class="sub">操作を止めたり、毎回確認を付けたりします。操作・対象・利用者ごとに決められます。止めたものは、いつでもこの画面で戻せます。新しい許可を増やす画面ではありません。使えるのは、adminロールの利用者がログインしたときだけです。</p>
+  <p class="sub">AIと画面からできることを決めます。変えられるのは、管理者がログインしたときだけです。</p>
   <pre id="permission-result" class="result" tabindex="0" role="status" aria-live="polite"></pre>
   <button type="button" id="permission-reload">再読み込み</button>
   <div id="permission-body" hidden>
   <p id="permission-notice" class="note" role="status" hidden></p>
   <div id="permission-dirty" class="dirty" role="status" aria-live="polite" hidden><div><span>未保存の変更</span><ul id="permission-changes" class="changes"></ul></div><div class="dirty-actions"><button type="button" id="permission-discard">変更を破棄</button><button type="button" id="permission-save" class="primary">許可の設定を保存</button></div></div>
   <div class="step">
-    <h3>今の設定</h3>
+    <h3>許可すること</h3>
+    <div id="permission-switches" class="switches"></div>
+    <div id="isolated-tools" hidden><p id="isolated-state" class="note" role="status" aria-live="polite">状態を取得中…</p><button type="button" id="isolated-check">隔離を確認</button></div>
+    <p class="note">ほかのPCとGitHubの許可は、接続先と一緒に決めます: <a href="#flow-ssh">SSH接続</a>・<a href="#flow-agent">エージェント</a>・<a href="#flow-github">GitHub</a></p>
+  </div>
+  <div class="step">
+    <h3>その中で、止めるもの・毎回確認するもの</h3>
+    <p class="note">許可したことのうち、特定の対象・ブランチ・利用者の分だけを止められます。</p>
     <div id="permission-rules" class="table-scroll" tabindex="0" role="region" aria-label="今の設定（横スクロール可能）"></div>
     <h3>設定を追加</h3>
     <div class="fields">
@@ -313,7 +313,7 @@
   </div>
   <div class="step">
     <h3>操作ごとの今の効き方</h3>
-    <p class="note">「止めていません」でも、役割・資源割当・共通設定の許可が無ければ使えません。</p>
+    <p class="note">「止めていません」でも、上の「許可すること」と、利用者の役割・資源割当で許されていなければ使えません。</p>
     <label>表示 <select id="permission-filter"><option value="limited">制限しているものだけ</option></select></label>
     <div id="permission-operations" class="table-scroll" tabindex="0" role="region" aria-label="操作ごとの効き方（横スクロール可能）"></div>
   </div>
@@ -414,6 +414,7 @@
 <script src="static/remote-settings.js"></script>
 <script src="static/remote-settings-save.js"></script>
 <script src="static/remote-settings-grants.js"></script>
+<script src="static/remote-switches.js"></script>
 <script src="static/remote-permissions.js"></script>
 </body>
 </html>

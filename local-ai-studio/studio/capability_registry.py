@@ -41,6 +41,7 @@ from .capability_resources import (EXECUTION_ID_ALIASES, JOB_ID_ALIASES,
                                    resource_ids_for_workflow_request,
                                    resource_state,
                                    workspace_names_for_root)
+from .permission_labels import LABELS, METHODS, not_allowed
 from .permission_status import permission_status
 
 __all__ = ['EXECUTION_ID_ALIASES', 'JOB_ID_ALIASES', 'SESSION_ID_ALIASES', 'WORK_ID_ALIASES', 'WORKFLOW_ID_ALIASES', 'authorize_alias', 'authorize_both',
@@ -225,14 +226,14 @@ def _effective_map(config):
         effective[key] = bool(row['effective'])
         if row.get('reason'):
             reasons[key] = row['reason']
-    effective['development:git_tools'] = bool(dev.get('git_tools', False))
-    reasons.setdefault('development:git_tools',
-                       'development.git_tools が無効のため実効は無効')
-    effective['development.remote:agent_enabled'] = bool(
+        elif not row['effective'] and (
+                row['key'] in LABELS or row['key'] in METHODS):
+            reasons[key] = not_allowed(row['key'])
+        effective['development.remote:agent_enabled'] = bool(
         agent.get('enabled', False))
     reasons.setdefault(
         'development.remote:agent_enabled',
-        'エージェント方式（development.remote.agent.enabled）が無効')
+        not_allowed('agent_enabled'))
     return effective, reasons
 
 

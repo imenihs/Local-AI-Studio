@@ -68,6 +68,7 @@ PUBLIC_PAGES = {'/', '/dev', '/remote', '/assets/tex-svg.js',
                 '/static/remote-settings-changes.js',
                 '/static/remote-settings-save.js',
                 '/static/remote-settings-grants.js',
+                '/static/remote-switches.js',
                 '/static/remote-permissions.js'}
 # auth はユーザログインの me/password 用。ユーザ管理(/api/auth/users)は中継を
 # 通っても Studio 側のローカル管理ゲート（許可NW直接+Origin）で落ちる。

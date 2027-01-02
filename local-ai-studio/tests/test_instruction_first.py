@@ -105,7 +105,7 @@ class ChatChangeTest(CandidateBase):
 
     def test_commit_also_waits(self):
         # 設定で止めてあるコミットは、指示書より先に断る（§117）。
-        self.assertIn('disabled', self.call(
+        self.assertIn('許可されていません', self.call(
             'git_commit', workspace='self', paths=['sample.py'],
             message='x')['error'])
         self.dev.update(git_tools=True, allow_git_commit=True)

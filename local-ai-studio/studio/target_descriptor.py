@@ -11,15 +11,21 @@ DESCRIPTOR_VERSION = 1
 _EXEC_UNVERIFIED = '対象環境の実証（隔離・副作用・資源制御）が未完了'
 
 
-def _cap(operation_id, available, reason=None):
+def _cap(operation_id, available, reason=None, offered=True):
+    # offered=False は、その対象にもともと無い機能。画面には並べない。
     return {'operation_id': operation_id, 'available': bool(available),
+            'offered': offered,
             'unavailable_reason': None if available else reason}
+
+
+def _absent(operation_id, reason=_EXEC_UNVERIFIED):
+    return _cap(operation_id, False, reason, offered=False)
 
 
 def _isolated_cap(isolated):
     """隔離した調査コマンドの可否。理由は設定と確認結果から出す（AK）。"""
     if not isinstance(isolated, dict):
-        return _cap('exec.inspect', False, _EXEC_UNVERIFIED)
+        return _absent('exec.inspect')
     return _cap('exec.inspect', isolated.get('state') == 'ready',
                 isolated.get('reason') or _EXEC_UNVERIFIED)
 
@@ -70,11 +76,11 @@ def build_target_descriptors(status, workspaces=(), isolated=None):
             [_cap('source.list', True), _cap('source.search', True),
              _cap('source.read', True), _cap('candidate.edit', True),
              _isolated_cap(isolated),
-             _cap('exec.test', False, _EXEC_UNVERIFIED)],
+             _absent('exec.test')],
             True, True))
     ssh_enabled = bool(status.get('ssh_enabled'))
     for name in status.get('ssh_targets') or ():
-        reason = None if ssh_enabled else 'SSH方式がローカル設定で無効'
+        reason = None if ssh_enabled else 'SSH方式が無効（/remote の「SSH接続」で変える）'
         targets.append(_target(
             'ssh:' + str(name), 'ssh', ssh_enabled, None,
             [_cap('source.list', ssh_enabled, reason),
@@ -82,8 +88,8 @@ def build_target_descriptors(status, workspaces=(), isolated=None):
              _cap('source.read', ssh_enabled, reason),
              _cap('candidate.edit', ssh_enabled, reason),
              _cap('fixed_operation', ssh_enabled, reason),
-             _cap('exec.inspect', False, _EXEC_UNVERIFIED),
-             _cap('exec.test', False, _EXEC_UNVERIFIED)],
+             _absent('exec.inspect'),
+             _absent('exec.test')],
             ssh_enabled, ssh_enabled))
     agent_enabled = bool(status.get('agent_enabled'))
     for agent in status.get('agents') or ():
@@ -92,7 +98,7 @@ def build_target_descriptors(status, workspaces=(), isolated=None):
         online = bool(agent.get('online'))
         usable = agent_enabled and online
         if not agent_enabled:
-            reason = 'エージェント方式がローカル設定で無効'
+            reason = 'エージェント方式が無効（/remote の「エージェント」で変える）'
         elif not online:
             reason = '常駐エージェントが未接続'
         else:
@@ -105,19 +111,19 @@ def build_target_descriptors(status, workspaces=(), isolated=None):
              _cap('source.read', usable, reason),
              _cap('candidate.edit', usable, reason),
              _cap('fixed_operation', usable, reason),
-             _cap('exec.inspect', False, _EXEC_UNVERIFIED),
-             _cap('exec.test', False, _EXEC_UNVERIFIED)],
+             _absent('exec.inspect'),
+             _absent('exec.test')],
             usable, usable))
     github_enabled = bool(status.get('github_enabled'))
     for name in status.get('github_sources') or ():
-        reason = None if github_enabled else 'GitHub方式がローカル設定で無効'
+        reason = None if github_enabled else 'GitHub方式が無効（/remote の「GitHub」で変える）'
         targets.append(_target(
             'github:' + str(name), 'github', github_enabled, None,
             [_cap('source.list', github_enabled, reason),
              _cap('source.read', github_enabled, reason),
              _cap('git.fetch', github_enabled, reason),
              # GitHub自体はホスト実行器ではない（確定設計 §1）。
-             _cap('exec.inspect', False, 'GitHubは実行環境ではない'),
-             _cap('exec.test', False, 'GitHubは実行環境ではない')],
+             _absent('exec.inspect', 'GitHubは実行環境ではない'),
+             _absent('exec.test', 'GitHubは実行環境ではない')],
             github_enabled, False))
     return targets

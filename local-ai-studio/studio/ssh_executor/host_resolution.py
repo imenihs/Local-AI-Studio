@@ -91,9 +91,9 @@ def check_resolved_addresses(host, addresses, allow_public_host=False,
         if outside:
             return ('SSH host %r resolves outside the LAN/VPN range '
                     '(%s); refusing to connect (possible DNS '
-                    'rebinding). Use an IP literal or set '
-                    'allow_public_host in local config to permit it '
-                    'explicitly' % (host, ', '.join(outside)))
+                    'rebinding). Use an IP literal or allow '
+                    'addresses outside the LAN for this target in the '
+                    'SSH section of /remote' % (host, ', '.join(outside)))
     if pinned is not None and frozenset(addresses) != pinned:
         return ('SSH host %r resolution changed (%s -> %s); refusing '
                 'to connect (possible DNS rebinding). Reload the '

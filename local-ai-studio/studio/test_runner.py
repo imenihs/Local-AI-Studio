@@ -9,7 +9,7 @@ from pathlib import Path
 
 from .disk_space import require_free_space
 from .job_work import current_work, in_thread, tracked_process
-from .permission_status import effective_permission
+from .permission_status import effective_permission, why_not
 from .test_evidence import (REPORTER, chosen_names, modules_of, read_report,
                             settle)
 from agent.shared_text import is_secret_path
@@ -416,8 +416,8 @@ async def run_test_profile(candidate, config, profile, timeout=None):
     """Run a locally configured fixed command list inside the candidate."""
     if not host_execution_enabled(config):
         return {'status': 'skipped', 'profile': profile['name'],
-                'detail': 'Test profile configured but host execution requires explicit local opt-in '
-                          '(development.allow_host_test_execution and LOCALAI_ENABLE_UNSANDBOXED_TESTS=1).'}
+                'detail': 'Test profile configured but host execution requires explicit local opt-in. '
+                          + why_not(config, 'allow_host_test_execution')}
     import time as _time
     budget = max(10, min(1800, int(timeout or profile['timeout_seconds'])))
     deadline = _time.monotonic() + budget

@@ -370,7 +370,7 @@ async function loadStatus() {
       "登録 " + active.length + " 台 / オンライン " + active.filter(a => a.online === true).length + " 台")
       + "<br>" + next("flow-agent", "端末を管理")) +
     card("GitHub", s.github_enabled, "登録 " + s.github_sources.length + " 件<br>" + next("flow-github", "リポジトリを管理")) +
-    card("ホスト試験実行", s.host_test_execution_enabled, "実行許可の状態。接続・試験の成功を示すものではありません。");
+    '<div class="card"><strong>操作の許可</strong><p>AIと画面からできることを決めます。<br>' + next("permissions", "許可を見る・変える") + "</p></div>";
   for (const [id, enabled] of [["ssh-state",s.ssh_enabled],["agent-state",s.agent_enabled],["github-state",s.github_enabled]]) {
     $(id).textContent = enabled ? "方式：有効" : "方式：無効";
     $(id).className = "badge " + (enabled ? "done" : "todo");
@@ -397,38 +397,39 @@ async function loadStatus() {
     else renderSettingsAgents(agents);
   }
   renderTargetCapabilities(s.targets);
-  renderPermissionStatus(s.permissions);
+  renderPermissionProblems(s.permissions);
   renderIsolatedState(s.isolated_exec);
   renderCopiesState(s.candidate_copies);
   updateStepBadges();
 }
-// 対象・環境の能力表示（委任と調査の設計 §27）。remote_statusのtargetsを
-// そのまま同じ形で出し、操作入口は増やさない。値は必ずエスケープする。
+// 登録した対象で今できること（委任と調査の設計 §27）。できないものは、理由が
+// 分かって直せるものだけを出す。もともと無い機能は並べない。
+const TARGET_KINDS = { workspace: "このPC", ssh: "SSH", agent: "エージェント", github: "GitHub" };
+const TARGET_ABILITIES = { "source.list": "ファイルの一覧", "source.search": "検索",
+  "source.read": "読む", "candidate.edit": "候補を作る", fixed_operation: "決まった操作",
+  "git.fetch": "取得して検証", "exec.inspect": "隔離した調査コマンド" };
 function renderTargetCapabilities(targets) {
   const box = $("target-capabilities");
   if (!box) return;
-  if (!Array.isArray(targets) || !targets.length) {
-    box.innerHTML = "<p class='note'>対象の能力情報を取得できませんでした。状態を更新してください。</p>";
+  if (!Array.isArray(targets)) {
+    box.innerHTML = "<p class='note'>対象の状態を取得できませんでした。状態を更新してください。</p>";
     return;
   }
-  const capText = (t) => (t.capabilities || []).map((c) =>
-    htmlText(c.operation_id) + (c.available ? "：可" :
-      "：未提供（" + htmlText(c.unavailable_reason || "理由未提示") + "）")
-  ).join("<br>");
-  const envText = (t) => (t.environments || []).map((e) =>
-    htmlText(e.mode) + (e.available ? "：可" :
-      "：未提供" + (e.unavailable_reason ?
-        "（" + htmlText(e.unavailable_reason) + "）" : ""))
-  ).join("<br>");
-  box.innerHTML = "<table><caption>対象ごとの能力・未提供理由・環境</caption>" +
-    "<tr><th scope='col'>対象</th><th scope='col'>状態</th>" +
-    "<th scope='col'>能力</th><th scope='col'>環境</th></tr>" +
-    targets.map((t) => "<tr><td>" + htmlText(t.resource_id) + "</td><td>" +
-      (t.enabled ? "有効" : "無効") + " / " +
-      (t.online === true ? "オンライン" :
-       t.online === false ? "オフライン" : "接続状態不明") +
-      "</td><td>" + capText(t) + "</td><td>" + envText(t) +
-      "</td></tr>").join("") + "</table>";
+  if (!targets.length) { box.innerHTML = "<p class='note'>登録した対象はありません。</p>"; return; }
+  const name = (c) => TARGET_ABILITIES[c.operation_id] || c.operation_id;
+  box.innerHTML = "<table><tr><th scope='col'>対象</th><th scope='col'>できること</th>" +
+    "<th scope='col'>使えないものと理由</th></tr>" + targets.map((t) => {
+    const [kind, ...rest] = String(t.resource_id).split(":"), blocked = new Map();
+    const offered = (t.capabilities || []).filter((c) => c.available || c.offered !== false);
+    for (const c of offered.filter((c) => !c.available)) {
+      const reason = c.unavailable_reason || "理由を取得できませんでした";
+      blocked.set(reason, [...(blocked.get(reason) || []), name(c)]);
+    }
+    return "<tr><td>" + htmlText(rest.join(":") + "（" + (TARGET_KINDS[kind] || kind) + "）") +
+      "</td><td>" + htmlText(offered.filter((c) => c.available).map(name).join("・") || "—") +
+      "</td><td>" + ([...blocked].map(([reason, names]) =>
+        htmlText(names.join("・") + ": " + reason)).join("<br>") || "—") + "</td></tr>";
+  }).join("") + "</table>";
 }
 // 隔離した調査コマンドの状態（実行能力設計 §3.5）。成立しない条件は、
 // 何が足りないかが分かるように名前で出す。
@@ -478,26 +479,24 @@ async function checkIsolation() {
   } finally { button.disabled = false; }
 }
 if ($("isolated-check")) $("isolated-check").onclick = checkIsolation;
-// 許可の実効状態（確定設計 §51）。表示専用で変更入口は増やさない。
-// 設定値と実効状態が食い違うものは理由を併記し、実効判定不明は
-// 不明と明示する。値は必ずエスケープする。
-function renderPermissionStatus(permissions) {
-  const box = $("permission-status");
-  if (!box) return;
-  if (!Array.isArray(permissions) || !permissions.length) {
-    box.innerHTML = "<p class='note'>許可の実効状態を取得できませんでした。状態を更新してください。</p>";
-    return;
-  }
-  const state = (v) => v === true ? "有効" : v === false ? "無効" : "不明";
-  box.innerHTML = "<table><caption>許可の設定値と実効状態</caption>" +
-    "<tr><th scope='col'>対象</th><th scope='col'>許可</th>" +
-    "<th scope='col'>設定値</th><th scope='col'>実効状態</th>" +
-    "<th scope='col'>理由</th></tr>" +
-    permissions.map((p) => "<tr><td>" + htmlText(p.scope) + "</td><td>" +
-      htmlText(p.label) + "（" + htmlText(p.key) + "）</td><td>" +
-      state(p.configured) + "</td><td>" + state(p.effective) +
-      "</td><td>" + htmlText(p.reason || "") + "</td></tr>").join("") +
-    "</table>";
+// 許可したのに使えないもの（全体共通 §51）。直す場所へのリンクを必ず付ける。
+// 無ければ欄ごと出さない。許可の一覧と切り替えは「操作の許可」にある。
+function permissionPlace(p) {
+  if (p.scope.startsWith("ssh_target:") || p.key === "allow_ssh") return ["flow-ssh", "SSH接続"];
+  if (p.scope.startsWith("github_source:") || p.key === "allow_github_source") return ["flow-github", "GitHub"];
+  return ["permissions", "操作の許可"];
+}
+function renderPermissionProblems(permissions) {
+  const rows = (Array.isArray(permissions) ? permissions : [])
+    .filter((p) => p.configured && p.effective === false);
+  $("permission-problems").hidden = !rows.length;
+  $("permission-problem-list").innerHTML = rows.length
+    ? "<table><tr><th scope='col'>できること</th><th scope='col'>使えない理由</th><th scope='col'>変える場所</th></tr>" +
+      rows.map((p) => {
+        const [panel, label] = permissionPlace(p), owner = p.scope.split(":").slice(1).join(":");
+        return "<tr><td>" + htmlText((owner ? owner + ": " : "") + p.label) + "</td><td>" +
+          htmlText(p.reason || "") + "</td><td><a href='#" + panel + "'>" + label + "</a></td></tr>";
+      }).join("") + "</table>" : "";
 }
 // 端末ジョブ一覧の取得失敗は生エラーだけにせず、表示中が前回取得分
 // か切替前の端末分か初回未表示かと、次アクションを示す（タスクBH）。

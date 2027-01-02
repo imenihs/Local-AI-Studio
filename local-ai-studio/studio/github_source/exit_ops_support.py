@@ -71,8 +71,8 @@ class ExitOpsSupportMixin:
             return
         if not self.config.allow_github_write:
             raise GitHubSourceError(
-                'GitHub書き込みは無効です（ローカル設定で'
-                'allow_github_writeを有効化してください）')
+                'GitHub書き込みは無効です（/remote の「GitHub」で、'
+                'このソースへの書き込みを有効化してください。allow_github_write）')
         if confirm is not True:
             raise GitHubSourceError(
                 'GitHub書き込みには内容確認（confirm=true）が必要です')
@@ -164,7 +164,8 @@ class ExitOpsSupportMixin:
         if not host or len(parts) != 2 or not all(parts):
             raise GitHubSourceError(
                 'remoteからGitHubリポジトリ（owner/repo）を導出できません。'
-                'ローカル設定で github_repo を指定してください')
+                '/remote の「GitHub」の編集で、「GitHubリポジトリ」に '
+                'owner/repo の形で書いてください')
         return f'{parts[0]}/{parts[1]}' if host == 'github.com' \
             else f'{host}/{parts[0]}/{parts[1]}'
 

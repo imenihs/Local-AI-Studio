@@ -25,6 +25,7 @@ from pathlib import Path, PurePosixPath
 
 from . import candidate_check
 from .jobs.paths import EXTS, safe_name, source_path
+from .permission_labels import not_allowed
 from .permission_status import effective_permission
 from .remote_ops.masking import mask_secrets
 
@@ -259,7 +260,7 @@ class IsolatedExec:
     def status(self):
         check = self._last_check
         if not self.enabled():
-            state, reason = 'disabled', '設定で無効'
+            state, reason = 'disabled', '/remote の「操作の許可」で許可していない'
         elif check is None:
             state, reason = 'unchecked', '隔離を未確認（最初の実行時に確認する）'
         elif check['ok']:
@@ -342,7 +343,7 @@ class IsolatedExec:
         root = self.jobs.workspace_root(workspace)
         if not effective_permission(self.config.get('development', {}),
                                     'allow_source_read'):
-            raise ValueError('Source reading disabled; enable locally')
+            raise ValueError(not_allowed('allow_source_read'))
         return root
 
     def _source(self, workspace, paths, overlay=None):
@@ -422,8 +423,7 @@ class IsolatedExec:
     def prepare(self, workspace, command, paths=None, candidate_id=None):
         """許可と引数を確かめ、渡す写しを作る。ここでは何も動かさない。"""
         if not self.enabled():
-            raise ValueError('隔離した調査コマンドは無効です。システム設定の'
-                             '「共通設定」で有効にしてください')
+            raise ValueError(not_allowed(PERMISSION))
         if not isinstance(command, str) or not command.strip() \
                 or len(command) > MAX_COMMAND_CHARS or '\0' in command:
             raise ValueError('command は1〜%d字の文字列で指定してください'

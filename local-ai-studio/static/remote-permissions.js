@@ -12,17 +12,25 @@ const PERMISSION_RULE_STATES = {
   unknown: "知らない名前なので効いていません",
   invalid: "値が正しくないので止めています" };
 let permissionView = null;
+// 未保存の変更を重ねた見え方。無ければ保存済みのものを出す。
+let permissionShown = null;
 // 未保存の変更。キーは決まり1つ分で、同じ行への変更は後のもので置き換える。
 let permissionPending = new Map();
+// 最後に確認を通った変更。断られたら、画面の見え方ごとここへ戻す。
+let permissionAgreed = new Map();
 let permissionChanges = [];
 let permissionBusy = false;
 
+function clearPermissionPending() {
+  permissionPending.clear(); permissionAgreed.clear();
+  permissionChanges = []; permissionShown = null;
+}
 function permissionKey(change) {
   return JSON.stringify([change.scope, change.target, change.operation_id]);
 }
 function validPermissionView(v) {
   return isPlainObject(v) && typeof v.revision === "string"
-    && ["rules", "operations", "features", "resources", "principals", "git"]
+    && ["rules", "switches", "operations", "features", "resources", "principals", "git"]
       .every((key) => Array.isArray(v[key])) && isPlainObject(v.git_operations);
 }
 async function sendPermissions(changes, extra) {
@@ -55,7 +63,7 @@ function permissionTable(heads, rows) {
 function renderPermissionRules() {
   const box = $("permission-rules"), rules = permissionView.rules;
   if (!rules.length) {
-    box.replaceChildren(cell("止めている操作も、毎回確認にしている操作もありません。", "p"));
+    box.replaceChildren(cell("今はありません。", "p"));
     return;
   }
   box.replaceChildren(permissionTable(["範囲と操作", "効き方", "状態", "変更"],
@@ -72,7 +80,7 @@ function renderPermissionRules() {
         if (removing) permissionPending.delete(rule.key);
         else permissionPending.set(rule.key, { action: "remove",
           scope: rule.scope, target: rule.target, operation_id: rule.operation_id });
-        previewPermissions(rule.key);
+        previewPermissions();
       };
       action.append(button);
       row.append(cell(rule.label), cell(rule.text),
@@ -163,7 +171,9 @@ function refreshPermissionButtons() {
   $("permission-save").disabled = !ready || !permissionChanges.length;
   $("permission-discard").disabled = !ready;
   $("permission-reload").disabled = permissionBusy;
-  document.querySelectorAll("[data-permission-rule]").forEach((b) => { b.disabled = !ready; });
+  // 確認の通信中に次を押すと、後の変更が落ちる。終わるまで押せなくする。
+  document.querySelectorAll("[data-permission-rule], .switch input, .switch-limit button")
+    .forEach((b) => { b.disabled = !ready; });
 }
 function renderPermissions() {
   const view = permissionView;
@@ -176,10 +186,11 @@ function renderPermissions() {
     ? before : filter.dataset.touched ? before : "limited";
   const notes = [];
   if (view.file_differs) notes.push("設定ファイルが、この画面の外で変わっています。" +
-    "「今の設定」はファイルの内容で、まだ効いていません。保存するか、Studioを再起動すると効きます。");
+    "ここに出ているのはファイルの内容で、まだ効いていません。保存するか、Studioを再起動すると効きます。");
   if (view.target_error) notes.push(view.target_error + "。名前の代わりにIDを出しています。");
   $("permission-notice").textContent = notes.join("\n");
   $("permission-notice").hidden = !notes.length;
+  renderSwitches();
   renderPermissionRules(); renderPermissionOperations(); renderPermissionForm();
 }
 
@@ -191,36 +202,35 @@ async function loadPermissions() {
     const view = await api(PERMISSION_API);
     if (!validPermissionView(view))
       throw new Error("許可の設定の応答を読み取れませんでした");
-    permissionView = view;
-    permissionPending.clear(); permissionChanges = [];
+    permissionView = view; clearPermissionPending();
   } finally {
     permissionBusy = false;
     if (permissionView) renderPermissions(); else refreshPermissionButtons();
   }
 }
 // ためた変更を、書き込まずにサーバーで確かめる。効かない組み合わせは
-// ここで断られるので、直前に加えた1件（lastKey）だけを取り消す。
-async function previewPermissions(lastKey) {
+// ここで断られるので、直前の1件だけを取り消す。
+async function previewPermissions() {
   permissionBusy = true; refreshPermissionButtons();
   try {
     if (permissionPending.size) {
       const r = await sendPermissions([...permissionPending.values()], { dry_run: true });
-      permissionChanges = r.changes;
+      permissionChanges = r.changes; permissionShown = r;
       // 保存済みと同じになった変更は、未保存として残さない。
       const changed = new Set(r.changes.map((row) => row.key));
       for (const key of [...permissionPending.keys()])
         if (!changed.has(key)) permissionPending.delete(key);
-    } else permissionChanges = [];
+    } else { permissionChanges = []; permissionShown = null; }
+    permissionAgreed = new Map(permissionPending);
     show("permission-result", "");
     return true;
   } catch (e) {
-    permissionPending.delete(lastKey);
-    permissionChanges = permissionChanges.filter((row) => permissionPending.has(row.key));
+    permissionPending = new Map(permissionAgreed);
     showPermissionError("この変更は加えていません: ", e);
     return false;
   } finally {
     permissionBusy = false;
-    renderPermissionRules(); refreshPermissionButtons();
+    renderSwitches(); renderPermissionRules(); refreshPermissionButtons();
   }
 }
 function showPermissionError(prefix, e) {
@@ -236,15 +246,15 @@ $("permission-add").onclick = async () => {
     effect: $("permission-effect").value,
     // 入力はこの端末の時刻なので、時差の付いた時刻に直して送る。
     until: raw ? new Date(raw).toISOString() : null };
-  const key = permissionKey(change), previous = permissionPending.get(key);
+  const key = permissionKey(change);
   permissionPending.set(key, change);
-  if (await previewPermissions(key)) {
+  if (await previewPermissions()) {
     if (!permissionPending.has(key)) show("permission-result", "すでに同じ設定があります。");
     else $("permission-dirty").scrollIntoView({ block: "nearest" });
-  } else if (previous) { permissionPending.set(key, previous); await previewPermissions(key); }
+  }
 };
 $("permission-discard").onclick = () => {
-  permissionPending.clear(); permissionChanges = [];
+  clearPermissionPending(); switchLimitOpen.clear();
   show("permission-result", ""); renderPermissions();
 };
 $("permission-save").onclick = async () => {
@@ -256,7 +266,7 @@ $("permission-save").onclick = async () => {
   try {
     const r = await sendPermissions([...permissionPending.values()], { confirm: true });
     answered = true;
-    permissionView = r; permissionPending.clear(); permissionChanges = [];
+    permissionView = r; clearPermissionPending(); switchLimitOpen.clear();
     show("permission-result", (r.saved ? "保存しました。もう効いています。\n" : "変更はありませんでした。\n")
       + r.changes.map((row) => "・" + changeText(row)).join("\n")
       + (r.backup ? `\n変更前の設定は ${r.backup} に残しました。` : ""));
@@ -266,7 +276,11 @@ $("permission-save").onclick = async () => {
   } finally {
     permissionBusy = false;
     $("permission-result").removeAttribute("aria-busy");
-    if (answered) renderPermissions(); else refreshPermissionButtons();
+    if (answered) {
+      renderPermissions();
+      // 概要の知らせと、隔離の状態にも反映する。
+      loadStatus().catch((e) => showPermissionError("保存しましたが、状態を更新できませんでした: ", e));
+    } else refreshPermissionButtons();
   }
 };
 $("permission-reload").onclick = () => {

@@ -148,8 +148,9 @@ class SshTargetConfig:
             raise ValueError('Invalid SSH host: %r' % (self.host,))
         if not self.allow_public_host and not is_lan_host(self.host):
             raise ValueError(
-                'SSH target is not on the LAN (%s); set allow_public_host '
-                'in local config to permit it explicitly' % self.host)
+                'SSH target is not on the LAN (%s); allow addresses '
+                'outside the LAN for this target in the SSH section of '
+                '/remote' % self.host)
         if not isinstance(self.user, str) or not _USER.match(self.user):
             raise ValueError('Invalid SSH user: %r' % (self.user,))
         if type(self.port) is not int or not 1 <= self.port <= 65535:

@@ -20,7 +20,7 @@ _GROUPS = {
     "remote-settings.js": ("remote-settings-changes.js", "remote-settings.js",
                            "remote-settings-save.js",
                            "remote-settings-grants.js",
-                           "remote-permissions.js"),
+                           "remote-switches.js", "remote-permissions.js"),
     "remote.css": ("remote.css", "remote-components.css",
                    "remote-accessibility.css"),
     "index.css": ("index.css", "index-components.css",

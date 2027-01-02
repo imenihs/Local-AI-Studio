@@ -42,6 +42,7 @@ import local_config
 from agent.shared_files import write_file
 
 from .github_source import GitHubSourceConfig
+from .permission_labels import SWITCHES
 from .retention import (DEFAULT_AUDIT_RETENTION_DAYS,
                         DEFAULT_COPY_RETENTION_DAYS,
                         DEFAULT_WORKTREE_RETENTION_DAYS, append_daily_jsonl,
@@ -263,6 +264,9 @@ class RemoteSettingsStore:
         config_allowed_networks はローカルconfigでのみ変更できるため、
         preserve_allowed_networks が渡された場合は payload の値を無視して
         現在値を保持する（許可範囲をWeb UIから広げさせない）。
+        許可のスイッチ（§79）は、管理者だけが「操作の許可」で変える。ここでは
+        payload の値を使わず、今の値を保つ。共有キーを持つAIが、自分への許可を
+        増やせないようにするため。
         config.local.json が壊れている場合は上書きせず明示エラーにする
         （黙って配布側へ逃がしたり、既存のユーザ設定を消したりしない）。
         """
@@ -274,6 +278,9 @@ class RemoteSettingsStore:
             # 読み取りを全部終えてから書く。壊れたファイルがあれば
             # 何も書かずに弾く。
             data = self._read_json(self._local_path)
+            now = self.current_remote(self.load_merged_config())
+            remote.update({key: now[key] is True for key, scope, *_ in SWITCHES
+                           if scope == 'development.remote'})
             stored_remote = self._with_tombstones(remote)
             # 既存のユーザ設定（remote 以外）を壊さないよう、
             # development.remote だけを差し替える。

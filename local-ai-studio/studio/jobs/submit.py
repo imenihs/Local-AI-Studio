@@ -10,6 +10,7 @@ from contextlib import closing
 from ..delegation import apply_edits
 from ..edit_mismatch import EditMismatch
 from ..full_regression import is_docs_only
+from ..permission_labels import not_allowed
 from ..permission_status import effective_permission
 from .. import request_trace, work_link
 from ..project_instructions import check_decisions
@@ -127,8 +128,8 @@ class JobSubmitMixin:
         if mode not in ('auto','direct','patch',DETERMINISTIC_MODE):raise ValueError('Unknown development mode')
         # パッチ系モードは通常の開発許可とは別のローカル許可を要求する。
         # 外部から任意の置換を流し込める経路なので、既定では閉じておく。
-        if mode=='patch' and not effective_permission(cfg,'allow_supervisor_patch'):raise ValueError('Supervisor patch mode disabled locally')
-        if deterministic and not self.deterministic_patch_enabled():raise ValueError('Deterministic supervisor patch disabled locally; enable development.allow_deterministic_patch in local config')
+        if mode=='patch' and not effective_permission(cfg,'allow_supervisor_patch'):raise ValueError(not_allowed('allow_supervisor_patch'))
+        if deterministic and not self.deterministic_patch_enabled():raise ValueError(not_allowed('allow_deterministic_patch'))
         files=[safe_name(x) for x in files];new_files=[safe_name(x) for x in new_files];deleted=[safe_name(x) for x in deleted]
         if deleted:self._check_deletion(mode,workspace)
         decisions=check_decisions(request.get('instruction_decisions',[]))
@@ -169,7 +170,7 @@ class JobSubmitMixin:
             if name not in inherit_set:require_no_inline_secret(p,name)
             # 自プロジェクトの既存回帰テスト編集は、明示許可が無い限り拒否する。
             # 親候補で新規作成されたテストだけは引き継ぎ編集を許す例外扱い。
-            if root==self.base.resolve() and is_regression_test(name) and (name not in inherited or inherited[name] is not None) and not effective_permission(cfg,'allow_existing_test_edits'):raise ValueError('Existing regression tests protected: '+name)
+            if root==self.base.resolve() and is_regression_test(name) and (name not in inherited or inherited[name] is not None) and not effective_permission(cfg,'allow_existing_test_edits'):raise ValueError('Existing regression tests protected: '+name+'。'+not_allowed('allow_existing_test_edits'))
             base_hashes[name]=digest(p.read_bytes())
             # 差分に全文を出せないファイルは、消した内容を確認できないので断る。
             if name in deleted:p.read_text(encoding='utf-8')
@@ -223,7 +224,7 @@ class JobSubmitMixin:
         if auto_promote:
             if not deterministic:raise ValueError('auto_promote requires deterministic_patch mode')
             if verification_level not in ('none','related'):raise ValueError('auto_promote requires verification_level none or related; full stays approval-waiting')
-            if not effective_permission(cfg,'allow_auto_promote'):raise ValueError('Auto promote disabled locally; enable development.allow_auto_promote in local config')
+            if not effective_permission(cfg,'allow_auto_promote'):raise ValueError(not_allowed('allow_auto_promote'))
             # §53: 試験なし none の自動適用は docs 配下の .md だけ。
             if verification_level=='none' and not is_docs_only(files+new_files):raise ValueError('verification_level=none auto_promote is limited to docs/**/*.md; use related or full for code, CHANGELOG, or instruction files')
         review=request.get('local_review',mode=='auto')

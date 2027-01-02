@@ -15,7 +15,9 @@ from .capability_registry import (_EXTRA_OPERATIONS, _effective_map,
 from .capability_resources import (_until_state, confirm_value,
                                    is_known_resource,
                                    parse_git_rule)
-from .permission_status import parse_deadline, permission_status
+from .permission_status import parse_deadline, permission_status, until_text
+from .permission_switches import read_switches
+from .permission_switches import state as switch_state
 
 # 範囲 → development の下の設定キー。
 SCOPE_KEYS = {'feature': 'capability_features',
@@ -46,9 +48,9 @@ def _maps(config):
 
 
 def revision(config):
-    """4つの設定の版。別の画面や手作業での変更に気付くために使う。"""
+    """拒否の設定とスイッチの版。別の画面や手作業での変更に気付くために使う。"""
     return hashlib.sha256(json.dumps(
-        _maps(config), sort_keys=True, ensure_ascii=False,
+        [_maps(config), switch_state(config)], sort_keys=True, ensure_ascii=False,
         default=str).encode('utf-8')).hexdigest()
 
 
@@ -220,6 +222,13 @@ def _new_value(change, now=None):
             '操作を1つずつ選んでください')
     if until in (None, ''):
         return False if effect == 'deny' else 'confirm'
+    text = read_until(until, now=now)
+    return {'until': text} if effect == 'deny' \
+        else {'effect': 'confirm', 'until': text}
+
+
+def read_until(until, now=None):
+    """画面から来た期限を、保存する形にする。"""
     expired, invalid = parse_deadline(until, now=now) \
         if isinstance(until, str) else (False, True)
     if invalid:
@@ -228,10 +237,8 @@ def _new_value(change, now=None):
         raise CapabilitySettingsError(
             '期限が過ぎています。これから先の日時を選んでください')
     # 保存する時刻には必ず時差を付ける。読む環境で意味が変わらないように。
-    text = datetime.fromisoformat(until.strip().replace('Z', '+00:00')) \
+    return datetime.fromisoformat(until.strip().replace('Z', '+00:00')) \
         .astimezone().isoformat(timespec='seconds')
-    return {'until': text} if effect == 'deny' \
-        else {'effect': 'confirm', 'until': text}
 
 
 def _change_fields(change):
@@ -341,12 +348,6 @@ def with_maps(config, maps):
     return config
 
 
-def until_text(until):
-    """期限を、このPCの時刻で表す。"""
-    moment = datetime.fromisoformat(until.replace('Z', '+00:00'))
-    return moment.astimezone().strftime('%Y-%m-%d %H:%M')
-
-
 def _effect_text(rule):
     if rule is None or rule['state'] in ('expired', 'noop', 'unknown'):
         return '制限なし'
@@ -416,14 +417,13 @@ def _gate_note(rows, config):
     effective, _ = _effective_map(config)
     names = {f"{r['scope']}:{r['key']}": r['label']
              for r in permission_status(config)}
-    names['development:git_tools'] = 'Gitの操作'
     names['development.remote:agent_enabled'] = 'エージェント方式'
     closed = [[names.get(gate, gate) for gate in row['gates']
                if not effective.get(gate)] for row in gated]
     if not all(closed):
         return ''
     needed = sorted({name for group in closed for name in group})
-    return 'MCPからは使えません（許可「' + '」「'.join(needed) + '」が無効）'
+    return 'MCPからは使えません（「' + '」「'.join(needed) + '」を許可していません）'
 
 
 def operation_states(config, rules):
@@ -489,6 +489,7 @@ def build_view(saved, effective, targets):
         rule['text'] = _effect_text(rule)
     return {
         'revision': revision(saved), 'rules': rules,
+        'switches': read_switches(saved),
         # 手で書き換えたファイルは、保存か再起動まで効かない。
         'file_differs': revision(saved) != revision(effective),
         'operations': operation_states(effective, live),

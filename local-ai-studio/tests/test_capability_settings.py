@@ -244,7 +244,7 @@ class OperationViewTest(unittest.TestCase):
     def test_closed_gate_is_explained_separately(self):
         rows = {r['id']: r for r in operation_states({}, [])}
         self.assertEqual(rows['git.push']['state'], 'open')
-        self.assertIn('Git push', rows['git.push']['reasons'][0])
+        self.assertIn('リモートへ送る（push）', rows['git.push']['reasons'][0])
         self.assertEqual(rows['model.delegate']['reasons'], [])
 
 
@@ -394,8 +394,8 @@ class ApiTest(unittest.TestCase):
         self.assertEqual(undone.status_code, 200, undone.text)
 
     def test_revision_ignores_unrelated_settings(self):
-        self.assertEqual(revision(config_of(allow_git_push=True)),
-                         revision(config_of(allow_git_push=False)))
+        self.assertEqual(revision(config_of(test_profiles={})),
+                         revision(config_of(workspaces={})))
 
 
 if __name__ == '__main__':
