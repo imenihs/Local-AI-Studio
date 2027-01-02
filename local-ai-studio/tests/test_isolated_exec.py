@@ -184,7 +184,10 @@ class PolicyTest(Base):
         self.exec.check()
         self.assertNotEqual(before, capability())
         self.assertIs(capability()['available'], True)
+        self.assertNotIn('checked_on_use', capability())
         self.assertIs(before['available'], False)
+        # 使えないのではなく、頼まれたときに確かめる（画面の書き分けに使う）。
+        self.assertIs(before['checked_on_use'], True)
 
 
 class RequestTest(Base):

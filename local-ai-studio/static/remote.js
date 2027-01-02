@@ -416,17 +416,19 @@ function renderTargetCapabilities(targets) {
     return;
   }
   if (!targets.length) { box.innerHTML = "<p class='note'>登録した対象はありません。</p>"; return; }
-  const name = (c) => TARGET_ABILITIES[c.operation_id] || c.operation_id;
+  const name = (c) => (TARGET_ABILITIES[c.operation_id] || c.operation_id) +
+    (c.checked_on_use ? "（使うときに隔離を確かめます）" : "");
+  const usable = (c) => c.available || c.checked_on_use;
   box.innerHTML = "<table><tr><th scope='col'>対象</th><th scope='col'>できること</th>" +
     "<th scope='col'>使えないものと理由</th></tr>" + targets.map((t) => {
     const [kind, ...rest] = String(t.resource_id).split(":"), blocked = new Map();
     const offered = (t.capabilities || []).filter((c) => c.available || c.offered !== false);
-    for (const c of offered.filter((c) => !c.available)) {
+    for (const c of offered.filter((c) => !usable(c))) {
       const reason = c.unavailable_reason || "理由を取得できませんでした";
       blocked.set(reason, [...(blocked.get(reason) || []), name(c)]);
     }
     return "<tr><td>" + htmlText(rest.join(":") + "（" + (TARGET_KINDS[kind] || kind) + "）") +
-      "</td><td>" + htmlText(offered.filter((c) => c.available).map(name).join("・") || "—") +
+      "</td><td>" + htmlText(offered.filter(usable).map(name).join("・") || "—") +
       "</td><td>" + ([...blocked].map(([reason, names]) =>
         htmlText(names.join("・") + ": " + reason)).join("<br>") || "—") + "</td></tr>";
   }).join("") + "</table>";

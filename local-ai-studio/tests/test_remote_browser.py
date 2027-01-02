@@ -68,7 +68,8 @@ window.fetch = async (url, opts={}) => {
  isolated_exec:isolatedState(),candidate_copies:fixtureCopies,permissions:fixturePermissions,descriptor_version:1,targets:[{resource_id:'workspace:self',adapter_id:'local_workspace',
  enabled:true,online:true,capabilities:[{operation_id:'source.read',available:true,unavailable_reason:null},
  {operation_id:'exec.inspect',available:false,offered:true,unavailable_reason:'許可していません'},
- {operation_id:'exec.operational',available:false,offered:false,unavailable_reason:'提供していません'}],
+ {operation_id:'exec.operational',available:false,offered:false,unavailable_reason:'提供していません'},
+ {operation_id:'git.fetch',available:false,checked_on_use:true,unavailable_reason:'未確認'}],
  environments:[{mode:'inspect',available:true},{mode:'operational',available:false,unavailable_reason:'目的別の操作・承認・復旧契約で扱う'}]}]});
  if(path.endsWith('/remote/settings')){
    if(fixtureRole==='reader')return respond({detail:'Forbidden'},403);
@@ -141,6 +142,7 @@ CHECK = r"""
   await tick(); await tick(); await tick();
   assert(el('target-capabilities').textContent.includes('self（このPC）'),'capability target shown: '+el('target-capabilities').textContent.slice(0,200)+' / cards: '+el('status-cards').textContent.slice(0,200)+' / errors: '+errors.join(';'));
   assert(el('target-capabilities').textContent.includes('隔離した調査コマンド: 許可していません'),'what is missing and why');
+  assert(el('target-capabilities').querySelectorAll('td')[1].textContent.includes('取得して検証（使うときに隔離を確かめます）')&&!el('target-capabilities').textContent.includes('未確認'),'checked on use is not unusable');
   assert(!el('target-capabilities').textContent.includes('exec.'),'no internal names, nothing that does not exist');
   // 許可したのに使えないものだけを、変える場所のリンク付きで出す（§51）。
   const problems=[...el('permission-problem-list').querySelectorAll('tr')].slice(1);

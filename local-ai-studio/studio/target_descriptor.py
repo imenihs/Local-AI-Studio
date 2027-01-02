@@ -26,8 +26,12 @@ def _isolated_cap(isolated):
     """隔離した調査コマンドの可否。理由は設定と確認結果から出す（AK）。"""
     if not isinstance(isolated, dict):
         return _absent('exec.inspect')
-    return _cap('exec.inspect', isolated.get('state') == 'ready',
-                isolated.get('reason') or _EXEC_UNVERIFIED)
+    row = _cap('exec.inspect', isolated.get('state') == 'ready',
+               isolated.get('reason') or _EXEC_UNVERIFIED)
+    if isolated.get('state') == 'unchecked':
+        # 起動の後、まだ確かめていないだけ。頼まれたときに確かめて動く。
+        row['checked_on_use'] = True
+    return row
 
 
 def _environments(inspect_available, candidate_available):
